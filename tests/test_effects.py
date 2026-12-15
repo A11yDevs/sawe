@@ -1167,6 +1167,47 @@ def test_AR06_A6_a_settled_operation_is_not_judged_again(desk):
     assert desk.track(dispatch)['state'] == 'committed' and raw(desk, dispatch) == settled
 
 
+# --- an answer made of more than one publication (AR-08, AR-09) ----------------------------------------
+
+def answering(desk, keys, *findings, references=(), number=1):
+    """A correction whose answers come in one publication for each of ``findings``, and their items on GitHub."""
+    dispatch = desk.host.dispatch(number, 'developer')
+    desk.register(dispatch, 'correction', *(x for k in keys.values() for x in ('--finding', k)))
+    return dispatch, [answer(desk, dispatch, f, references) for f in findings]
+
+
+def answer(desk, dispatch, name, references):
+    desk.pull.report('correction-report', [proposal(name, 'DISPUTED')], references)
+    desk.host.publish(dispatch, desk.pull)
+    return desk.pull.comments[-1]
+
+
+def joint(result):
+    """The records of what was put together, in the evaluation."""
+    return [r for r in evaluation(result)['evidence'].values() if r['kind'] == 'publications']
+
+
+def test_AR08_each_part_keeps_when_it_was_first_seen_and_the_whole_has_no_moment(desk):
+    review, _, keys = corrected(desk)
+    dispatch, _ = answering(desk, keys, 'RV-01', references=[responds_to(review)])
+    first, = evaluation(desk.track(dispatch))['evidence'].values()
+    answer(desk, dispatch, 'RV-02', [responds_to(review)])
+    whole, = joint(desk.track(dispatch))
+    assert 'seen_at' not in whole
+    moments = {p['report']: p['seen_at'] for p in whole['of']}
+    assert moments.pop(first['report']) == first['seen_at'] and all(m > first['seen_at'] for m in moments.values())
+    desk.host.sessions.clear()  # each command opens the journal again
+    again = desk.track(dispatch)
+    assert joint(again) == [whole]
+    assert {r['report']: r['seen_at'] for r in evaluation(again)['evidence'].values() if 'report' in r} == {
+        p['report']: p['seen_at'] for p in whole['of']}
+    # An edited one is another version, read for the first time.
+    desk.pull.comments[-1]['includesCreatedEdit'] = True
+    records = evaluation(desk.track(dispatch))['evidence']
+    versions = sorted(r['seen_at'] for r in records.values() if r.get('report') == whole['of'][-1]['report'])
+    assert len(versions) == 2 and versions[0] == whole['of'][-1]['seen_at'] < versions[1]
+
+
 def test_the_meaning_of_version_1_does_not_change():
     """Whoever changes a contract or an effect has to add a version, since operations are bound to this one."""
     from hashlib import sha256

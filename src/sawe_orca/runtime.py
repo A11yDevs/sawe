@@ -738,10 +738,7 @@ class OrcaRuntime:
                            contested=lambda record: catalogue.contested(record, others),
                            refuted=lambda *witnessed: catalogue.refuted(binding, seen, *witnessed))
         catalogue.keep(evaluation, known)
-        for ref, record in evaluation["evidence"].items():  # seen again, it was acquired when it was first seen
-            was = known.get(ref)
-            if was and {**was, "seen_at": None} == {**record, "seen_at": None}:
-                record["seen_at"] = was["seen_at"]
+        catalogue.acquired(evaluation["evidence"], known)
         delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
         for ref, publication in catalogue.deliveries(contract, found).items():
             report, strength = publication["report"]["report_id"], (links.get(ref) or {}).get("strength", "consistent")

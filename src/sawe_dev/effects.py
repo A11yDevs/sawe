@@ -139,6 +139,24 @@ def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]]) -> 
                                  and _claims(r["link"])}, **evaluation["evidence"]}
 
 
+def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapping[str, Any]]) -> None:
+    """What is seen again as it was keeps when it was first seen. What was put together has no such moment: its parts have."""
+    def simple(records: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, Any]]:
+        return [(p["ref"], p) for r in records.values() for p in r.get("of", ())] + [
+            (ref, r) for ref, r in records.items() if "of" not in r]
+
+    first = dict(simple(known))
+    for ref, record in simple(evidence):
+        was = first.get(ref)
+        if was and _seen(was) == _seen(record):
+            record["seen_at"] = was["seen_at"]
+
+
+def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The record without what is not of the thing itself: when it was read, and its place in something else."""
+    return {k: v for k, v in record.items() if k not in ("seen_at", "ref")}
+
+
 def contested(record: Mapping[str, Any], others: Mapping[str, Sequence[str]]) -> set[str]:
     """Other operations with proof of this evidence, or of any part of it."""
     return {o for r in record.get("of") or (record,) for o in others.get(r.get("report"), ())}
@@ -197,7 +215,7 @@ def _together(binding: Mapping[str, Any], seen: Seen,
         refs, applies = [w["ref"] for w, _ in pool], {w["applicability"] for w, _ in pool}
         return [witness("+".join(refs), realization=True, reference=all_of(w["reference"] for w, _ in pool), attribution=strength,
                         applicability=applies.pop() if len(applies) == 1 else HISTORICAL if HISTORICAL in applies else UNDETERMINED,
-                        evidence={"kind": "publications", "modality": "derived", "of": [w["evidence"] for w, _ in pool]})]
+                        evidence={"kind": "publications", "modality": "derived", "of": [{**w["evidence"], "ref": w["ref"]} for w, _ in pool]})]
     return []
 
 
