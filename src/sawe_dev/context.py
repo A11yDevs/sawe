@@ -83,11 +83,11 @@ class Reports:
                      "succeeded_by": self._successors(report)}
             found.append({
                 "ref": self.refs[identifier], "type": report["report_type"], "role": report["role"],
-                "about": report["head_sha"], "current": self._about(report).matches(self.snapshot),
+                "published_at": report.get("snapshot"), "about": report["head_sha"], "current": self._about(report).matches(self.snapshot),
                 **{k: v for k, v in (("declares", said.get("verdict") or said.get("technical")),
                                      ("unverified", report.get("unverified") or None)) if v},
                 **{k: v for k, v in links.items() if v},
-                "detail": {"report_id": identifier, "base": report["base_sha"], "published_at": report.get("snapshot"),
+                "detail": {"report_id": identifier, "base": report["base_sha"],
                            "assessment": {k: said[k] for k in _DIMENSIONS if isinstance(said.get(k), (str, bool))},
                            "url": report.get("url")}})
         return found

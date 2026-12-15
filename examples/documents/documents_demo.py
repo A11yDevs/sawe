@@ -191,10 +191,13 @@ class DocumentsHost:
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
-        folder, now = self._folder(profile, target), self._state(journal, profile, target)
+        folder, asked = self._folder(profile, target), contexts.Span()
+        with asked:
+            now = self._state(journal, profile, target)
         executor, library = contexts.Lookup(OSError), contexts.Lookup(OSError)
         there = library(target, lambda: {} if folder.is_dir() else None)
-        artifacts = {name: _artifact(folder, name) for name in ("structure", "validation", "export")}
+        with asked:
+            artifacts = {name: _artifact(folder, name) for name in ("structure", "validation", "export")}
         unread = sorted(name for name, (found, _) in artifacts.items() if found is None)
         operations = []
         for row in contexts.operations(journal, DOMAIN, [target]):
@@ -218,9 +221,10 @@ class DocumentsHost:
             resources=[{"kind": "document", "id": target, **there}], operations=operations,
             decisions=[{"decision": "export", "capability": "export_document"}] if now["next"] == "decide_export" else [],
             needed=("library",), sources={
-                "library": contexts.source(contexts.UNAVAILABLE, "the document is not there") if there["answer"] != contexts.FOUND
-                else contexts.source(contexts.PARTIAL, f"unreadable: {', '.join(unread)}") if unread
-                else contexts.source(contexts.READ, scope="this document only"),
+                "library": contexts.source(contexts.UNAVAILABLE, "the document is not there", asked=asked) if there["answer"] != contexts.FOUND
+                else contexts.source(contexts.PARTIAL if unread else contexts.READ,
+                                     f"unreadable: {', '.join(unread)}" if unread else None,
+                                     asked=asked, scope="this document only"),
                 "executor": executor.source("no operation is open")})
 
     @staticmethod

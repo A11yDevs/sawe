@@ -71,12 +71,14 @@ class NormativeValidation:
         self.validator = validator
         self.status = "not_configured" if validator is None else "available"
         self.detail: str | None = None
+        self.asked = contexts.Span()
 
     def __call__(self, data: Mapping[str, Any]) -> bool | None:
         if self.status != "available":
             return None
         try:
-            return self.validator(data)
+            with self.asked:
+                return self.validator(data)
         except ValidatorUnavailable as exc:
             self.status, self.detail = "unavailable", str(exc)
             return None
@@ -805,6 +807,7 @@ class OrcaRuntime:
         repository, number = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        self.github.asked = contexts.Span()
         found = self._targeted(journal, profile, repository, number)
         identifier, pr, read = found["unit"], found["pr"], found["read"]
         sources = {"github": found["github"], "acp_validator": contexts.source(contexts.NOT_CONSULTED, "no PR was read")}
@@ -818,7 +821,8 @@ class OrcaRuntime:
             judged = result["acp_validation"]
             sources["acp_validator"] = contexts.source(
                 {"available": contexts.READ, "unavailable": contexts.UNAVAILABLE}.get(judged["status"], contexts.NOT_CONSULTED),
-                judged["detail"] or (None if judged["status"] == "available" else judged["status"]))
+                judged["detail"] or (None if judged["status"] == "available" else judged["status"]),
+                asked=read[4].asked, scope=f"{len(read[5]) + len(read[6])} published reports")
             reports = projected.Reports(read[5], normalized, Snapshot(read[1].get("headRefOid"), read[1].get("baseRefOid")))
 
         rows = contexts.operations(journal, DOMAIN, (identifier, found["unit"]), also=[
@@ -846,6 +850,9 @@ class OrcaRuntime:
             gaps += reports.unexplained(result["findings"]["items"])
         gaps.append(contexts.gap("global_capacity", "not_consulted", "sawe status"))
         sources["orca"] = orca.source("no dispatch or worktree is known")
+        sources["github"] = {**sources["github"], **contexts.source(
+            sources["github"]["status"], asked=self.github.asked,
+            scope=" and ".join([*(["the issue"] if found["issue"] else []), *(["the PR, its reports and checks"] if pr else [])]))}
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=identifier, profile=profile.name, goal=units.GOAL,
             snapshot=result["snapshot"] if result else {"head": None, "base": None, "known": False},

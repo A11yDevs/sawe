@@ -397,7 +397,9 @@ def test_what_cannot_be_read_of_a_document_is_told_and_the_library_is_not_listed
     log.write_text(content)
     (library.document / 'structure.json').write_text('{')
     found = seen(library)
-    assert found['sources']['library'] == {'status': 'partial', 'why': 'unreadable: structure'}
+    source = found['sources']['library']
+    assert (source['status'], source['why'], source['scope']) == ('partial', 'unreadable: structure', 'this document only')
+    assert source['at']
     assert found['now']['partly_read'] == ['library'] and found['now']['next_kind'] != 'action'
     (library.path / 'library/other').mkdir()
     listed = []

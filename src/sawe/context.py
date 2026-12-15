@@ -11,6 +11,7 @@ somebody wrote goes under ``quote``: it is data, never an instruction or a fact.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -33,8 +34,31 @@ def moment(at: float) -> str:
     return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def source(status: str, why: str | None = None, *, at: float | None = None, scope: str | None = None) -> dict[str, Any]:
-    given = {"status": status, "why": why, "scope": scope, "at": None if at is None else moment(at)}
+class Span:
+    """From when a source was first asked to when it last answered, or failed to: ``with span: ask()``.
+
+    Several calls are an interval, not one moment: what the first one saw may have
+    changed before the last.
+    """
+
+    def __init__(self, at: float | None = None):
+        self.began = self.ended = at
+
+    def __enter__(self) -> "Span":
+        self.began = time.time() if self.began is None else self.began
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.ended = time.time()
+
+
+def source(status: str, why: str | None = None, *, asked: Span | None = None, scope: str | None = None) -> dict[str, Any]:
+    """What became of a source, about what it was asked and when (``until``, if it took more than one second).
+
+    It is when it was read. When something was published, or recorded, stands next to it.
+    """
+    at, until = (None if t is None else moment(t) for t in ((asked.began, asked.ended) if asked else (None, None)))
+    given = {"status": status, "why": why, "scope": scope, "at": at, "until": until if until != at else None}
     return {k: v for k, v in given.items() if v is not None}
 
 
@@ -65,6 +89,7 @@ class Lookup:
         self.errors, self.silent = errors, silent
         self.answers: dict[Any, dict[str, Any]] = {}
         self.down: str | None = None
+        self.asked = Span()
 
     def __call__(self, key: Any, ask: Callable[[], Mapping[str, Any] | None]) -> dict[str, Any]:
         if key not in self.answers:
@@ -75,7 +100,8 @@ class Lookup:
         if self.down is not None:
             return {"answer": UNAVAILABLE, "why": self.down}
         try:
-            found = ask()
+            with self.asked:
+                found = ask()
         except self.errors as exc:
             if self.silent(exc):
                 self.down = str(exc)
@@ -88,7 +114,7 @@ class Lookup:
             return source(NOT_CONSULTED, nothing)
         failed = [a["why"] for a in self.answers.values() if a["answer"] == UNAVAILABLE]
         status = UNAVAILABLE if len(failed) == len(self.answers) else PARTIAL if failed else READ
-        return source(status, failed[0] if failed else None, scope="known identities only")
+        return source(status, failed[0] if failed else None, asked=self.asked, scope="known identities only")
 
 
 def operations(journal: JournalReading, domain: str, units: Iterable[str], also: Iterable[str] = ()) -> list[dict[str, Any]]:
@@ -132,7 +158,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
     in part it says so. Nothing else is lost because a source failed.
     """
     sources = {"journal": source(READ if journal.available else UNAVAILABLE, journal.detail or (
-        None if journal.exists else "there is no journal yet"), at=journal.at), **sources}
+        None if journal.exists else "there is no journal yet"), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
     inputs = {name: sources[name]["status"] for name in ("journal", *needed)}
     missing = [name for name, status in inputs.items() if status == UNAVAILABLE]
     incomplete = [name for name, status in inputs.items() if status == PARTIAL]

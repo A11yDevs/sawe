@@ -6,6 +6,8 @@ import subprocess
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
+from sawe.context import Span
+
 
 class GitHubError(RuntimeError):
     """gh is unavailable or returned invalid data."""
@@ -18,6 +20,7 @@ class GitHub:
     def __init__(self, executable: str = "gh", timeout: int = 60, runner: Runner | None = None):
         self.executable, self.timeout = executable, timeout
         self.runner = runner or self._run
+        self.asked = Span()  # since whoever reads began to count
 
     def _run(self, args: list[str]) -> str:
         try:
@@ -29,7 +32,8 @@ class GitHub:
         return proc.stdout
 
     def _json(self, args: list[str]) -> Any:
-        raw = self.runner([self.executable, *args])
+        with self.asked:
+            raw = self.runner([self.executable, *args])
         try:
             data = json.loads(raw) if isinstance(raw, str) else raw
         except json.JSONDecodeError as exc:

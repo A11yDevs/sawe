@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import (BASE, H1, H2, H3, PR, REPO, PullRequest, assert_same_answer, considers, finding, proposal,
+from acp_fixtures import (BASE, H1, H2, H3, PR, REPO, Observer, PullRequest, assert_same_answer, considers, finding, proposal,
                           responds_to)
 from orca_fixtures import worktree
 from sawe import context as contexts
@@ -130,9 +130,9 @@ def only(items):
 
 
 def timeless(context):
-    """The same sources give the same context, but for when the journal was read (K08)."""
-    journal = {k: v for k, v in context['sources']['journal'].items() if k != 'at'}
-    return {**context, 'sources': {**context['sources'], 'journal': journal}}
+    """The same sources give the same context, but for when each was read (K08)."""
+    return {**context, 'sources': {name: {k: v for k, v in found.items() if k not in ('at', 'until')}
+                                   for name, found in context['sources'].items()}}
 
 
 def record(context, kind):
@@ -747,6 +747,33 @@ def test_what_was_asked_launched_and_observed_may_all_differ(room):
     view = only(room.context()['operations']['items'])
     assert view['model'] == {'requested': 'a/one', 'launched': 'a/two', 'observed': ['a/three', 'a/two'], 'observed_in': 'session'}
     assert view['runtime'] == {'requested': 'claude', 'launched': 'opencode', 'observed': None, 'session_read_as': 'opencode'}
+
+
+def test_when_it_was_read_is_not_when_it_was_published_or_recorded(room, monkeypatch):
+    dispatch, *_ = room.reassessed()
+    clock = iter(range(2_000_000_000, 2_000_100_000, 10))
+    monkeypatch.setattr(contexts.time, 'time', lambda: next(clock))
+    found = room.context('--compact')
+    read = {name: (s['at'], s.get('until')) for name, s in found['sources'].items()}
+    assert all(at.startswith('2033-05-18') for at, _ in read.values())
+    assert len({at for at, _ in read.values()}) == 4  # four readings, not one moment
+    assert read['journal'][1] is None and read['github'][1] > read['github'][0]  # several calls: an interval
+    assert all(s['scope'] for s in found['sources'].values())
+    assert all(r['published_at'] and not r['published_at'].startswith('2033') for r in found['records'])
+    assert not only(found['operations']['items'])['recorded_at'].startswith('2033')
+
+    room.broken['github'] = GitHubError('down')
+    failed = room.context('--compact')['sources']
+    assert failed['github']['status'] == 'unavailable' and failed['github']['at'] and failed['github']['scope']
+    assert failed['acp_validator'] == {'status': 'not_consulted', 'why': 'no PR was read'}  # and no moment is invented
+
+
+def test_each_context_dates_its_own_reading(tmp_path, monkeypatch):
+    observer = Observer(PullRequest(), tmp_path)
+    runtime = OrcaRuntime(github=GitHub(runner=observer.pull.gh), validator=lambda report: True)
+    first = observer.context(runtime)['sources']['github']
+    monkeypatch.setattr(contexts.time, 'time', lambda: 2_000_000_000)
+    assert observer.context(runtime)['sources']['github']['at'] > first['at']
 
 
 # --- the form the kernel gives to any domain ---
