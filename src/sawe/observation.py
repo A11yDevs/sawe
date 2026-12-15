@@ -22,6 +22,11 @@ _PASSED = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 _MERGEABLE_OK = {"MERGEABLE"}
 _MERGEABLE_BAD = {"CONFLICTING", "DIRTY"}
 
+# Most restrictive first: a positive dimension never overrides a blocking one.
+_BLOCKING = ("MERGE_NOT_RECOMMENDED", "BLOCKERS_FOUND", "NOT_READY", "NOT_VERIFIABLE",
+             "AWAITING_VALIDATION")
+_POSITIVE = ("MERGE_RECOMMENDED", "READY", "NO_BLOCKERS")
+
 
 def checks_state(rollup: Sequence[Mapping[str, Any]] | None) -> str:
     """passed | failed | pending | unknown from the raw check rollup."""
@@ -62,7 +67,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 reports: Sequence[Mapping[str, Any]], invalid_envelopes: int = 0,
                 lifecycle: Sequence[str] = (), report_stages: Mapping[str, str] | None = None,
                 decision_map: Mapping[str, str] | None = None,
-                work_unit: str | None = None) -> dict:
+                work_unit: str | None = None, required_checks: Sequence[str] = (),
+                pending_operations: int = 0) -> dict:
     report_stages = dict(report_stages or {})
     decision_map = dict(decision_map or {})
 
@@ -94,10 +100,16 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             current.append(report)
 
     completed: list[str] = []
+    historical: list[str] = []
     for report in current:
         stage = report_stages.get(report["report_type"])
         if stage and stage not in completed:
             completed.append(stage)
+    for report in stale:
+        stage = report_stages.get(report["report_type"])
+        if stage and stage not in historical:
+            historical.append(stage)
+    progress = set(completed) | set(historical)
 
     # Explicit normative decisions only, per reported dimension.
     dimensions: dict[str, set[str]] = {}
@@ -106,13 +118,13 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             dimensions.setdefault(key, set()).add(value)
     conflicting = sorted(k for k, values in dimensions.items() if len(values) > 1)
     decisions = {k: sorted(v)[-1] for k, v in dimensions.items()} if not conflicting else {}
+    observed = [v for values in dimensions.values() for v in values]
+    blocking_found = [v for v in observed if v in _BLOCKING]
     primary = None
-    for key in ("merge_readiness", "decision", "verdict", "outcome"):
-        if key in decisions:
-            primary = decisions[key]
-            break
-    if conflicting:
-        primary = "CONFLICTING"
+    if blocking_found:
+        primary = next(v for v in _BLOCKING if v in blocking_found)
+    elif observed:
+        primary = next((v for v in _POSITIVE if v in observed), sorted(observed)[-1])
 
     gates = {"ci": checks, "draft": draft, "mergeable": mergeable,
              "merged": merged, "closed_unmerged": closed, "snapshot": "known" if snapshot_known and base_known else "unknown"}
@@ -135,6 +147,24 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         blocked.append("conflicting_decisions")
     if unverifiable:
         blocked.append("unverifiable_reports")
+    if stale and not merged and not closed:
+        blocked.append("revalidation_required")
+    if pending_operations:
+        blocked.append("pending_operations")
+    required = list(required_checks)
+    missing_required = []
+    if required:
+        names = {str(c.get("name") or "").lower(): c for c in (pull.get("statusCheckRollup") or [])}
+        for name in required:
+            check = names.get(name.lower())
+            if check is None:
+                missing_required.append(name)
+            elif str(check.get("conclusion") or "").upper() in _FAILED:
+                missing_required.append(name)
+            elif str(check.get("status") or "").upper() in _PENDING_STATUS or not check.get("conclusion"):
+                missing_required.append(name)
+    if missing_required:
+        blocked.append("required_checks_unproven")
 
     if merged:
         nxt = "merged"
@@ -145,7 +175,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     else:
         nxt = "maintainer_review"
         for stage in lifecycle:
-            if stage not in completed:
+            if stage not in progress:
                 nxt = stage
                 break
         mapped = decision_map.get(primary or "")
@@ -153,13 +183,15 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             nxt = mapped
 
     all_stages = bool(lifecycle) and all(stage in completed for stage in lifecycle)
+    # Positive evidence only: a missing or unknown decision is not readiness.
     merge_ready = (
         snapshot_known and base_known and not merged and not closed and not draft
         and checks == "passed" and mergeable == "mergeable"
-        and not conflicting and not unverifiable
+        and not conflicting and not unverifiable and not stale
+        and not missing_required and pending_operations == 0
         and bool(current)
         and all_stages
-        and primary != "MERGE_NOT_RECOMMENDED"
+        and primary == "MERGE_RECOMMENDED"
     )
 
     return {
@@ -179,6 +211,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                        "conflicting": conflicting,
                        "blocking": primary == "MERGE_NOT_RECOMMENDED"},
         "completed_stages": completed,
+        "historical_stages": historical,
+        "requires_revalidation": bool(stale) and not merged and not closed,
         "next": nxt,
         "gates": gates,
         "merge_ready": merge_ready,
@@ -186,4 +220,5 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "stale_reports": len(stale),
         "unverifiable_reports": len(unverifiable),
         "invalid_envelopes": invalid_envelopes,
+        "required_checks": {"configured": required, "unproven": missing_required},
     }
