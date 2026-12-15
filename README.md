@@ -217,7 +217,7 @@ Limits:
 
 - With Pi or Claude Code the objective stays `unproven` even if everything was delivered, because who acted is unknown. A human closes it.
 - `gh pr review` prints no identifier, so a review published with it is at most `associated`. `gh api …/reviews` returns one.
-- A commit counts when `git commit` or `git push` printed it. Quiet commands, and the first push of a branch alone, leave `head_advanced` unknown.
+- A commit counts when `git commit` or `git push` printed it, or when a quiet `git commit` was running at its date and the same command listed it. Otherwise `head_advanced` stays unknown.
 - The session is looked up in the directory of the worker, by the Dispatch id in its brief: track before the worktree is removed. What was already observed is kept.
 - The authorization file is a record of a human decision, not a security boundary.
 - Transcripts are read in memory; the journal keeps only profiles, models, session rules and the number of refusals per tool.

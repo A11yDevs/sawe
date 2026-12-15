@@ -133,7 +133,7 @@ class Desk:
 
     def __init__(self, path, capsys, pull=None, **config):
         self.path, self.capsys, self.pull, self.host = path, capsys, pull or PullRequest(), Host(path)
-        self.commits = []
+        self.commits, self.dates = [], {}
         (path / 'profiles').mkdir()
         (path / 'profiles/p.json').write_text(json.dumps({
             'schema_version': 1, 'name': 'p', 'domain': 'd',
@@ -144,7 +144,8 @@ class Desk:
             number = int(args[2].rpartition('/')[2])
             return json.dumps({'number': number, **({'pull_request': {}} if number == PR else {})})
         if args[-1] == 'headRefName,commits':
-            return json.dumps({'headRefName': BRANCH, 'commits': [{'oid': c} for c in self.commits]})
+            return json.dumps({'headRefName': BRANCH, 'commits': [
+                {'oid': c, 'committedDate': self.dates.get(c)} for c in self.commits]})
         return self.pull.gh(args)
 
     def run(self, *args, code=0):
@@ -451,6 +452,25 @@ def test_commit_created_by_the_operation_counts_once_it_is_in_the_pr(desk):
     assert desk.track(dispatch)['observation']['snapshots']['delivered'] is None  # not seen in the PR
     desk.commits = [H2]
     assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == H2
+
+
+def test_quiet_commit_and_first_push_are_credited_by_the_date_of_the_commit(desk):
+    """Issue #643: ``git commit -q``, a branch pushed for the first time, and the history listed after it."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, target=f'{REPO}#{ISSUE}')
+    now = datetime.now(timezone.utc)
+    desk.host.say(dispatch, command='git commit -q -m x && git log --oneline -2', at=now,
+                  answer=f'{H2[:8]} x\n{H3[:8]} work of another attempt\n')
+    desk.host.say(dispatch, command=f'git push -u origin {BRANCH}', answer=f' * [new branch]  {BRANCH} -> {BRANCH}')
+    desk.host.say(dispatch, command='gh pr create', answer=f'https://github.com/{REPO}/pull/{PR}')
+    desk.pull.head, desk.commits = H2, [H2, H3]
+    desk.dates = {H2: now.strftime('%Y-%m-%dT%H:%M:%SZ'), H3: '2026-01-01T00:00:00Z'}
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'committed'
+    assert result['observation']['snapshots']['delivered']['head'] == H2  # never H3, although it is later
 
 
 def test_correction_has_to_answer_its_target_findings(desk):

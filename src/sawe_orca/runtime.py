@@ -674,9 +674,9 @@ class OrcaRuntime:
             found = {r for r, p in published.items() if managed.confirmed(p, session)}
             if expectation["writes"]:
                 branch, commits = self.github.pull_commits(repository, pr)
-                heads = [p["head"] for p in published.values() if p["head"] not in commits] + commits
+                heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
                 mine = [h for h in dict.fromkeys(heads)
-                        if session.pushed(h, branch) or (h in commits and session.committed(h))]
+                        if session.pushed(h, branch) or (h in commits and session.committed(h, managed.moment(commits[h])))]
                 head = mine[-1] if mine else head
                 if "head_advanced" in expectation["effects"]:
                     # A report on a HEAD this operation did not deliver is not its delivery.

@@ -26,6 +26,7 @@ _COMMITS = re.compile(r"\bgit\b[^\n;&|]*\scommit\b")
 _PUSHES = re.compile(r"\bgit\b[^\n;&|]*\spush\b")
 # ``[branch 1a2b3c4] subject`` (git) or ``ok 1a2b3c4`` (rtk).
 _COMMITTED = re.compile(r"^(?:\[[^\]\n]*\s|ok )([0-9a-f]{7,40})\b", re.M)
+_LISTED = re.compile(r"\b[0-9a-f]{7,40}\b")
 _PUSHED = re.compile(r"[0-9a-f]{7,40}\.{2,3}([0-9a-f]{7,40})\s+\S+ -> (\S+)")
 
 
@@ -86,10 +87,21 @@ class Session:
             and re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", s.answer)
             for s in self.steps)
 
-    def committed(self, head: str) -> bool:
-        """This dispatch created the commit, which does not say that it was pushed."""
-        return any(head.startswith(c) for s in self.steps if _COMMITS.search(s.written)
-                   for c in _COMMITTED.findall(s.answer))
+    def committed(self, head: str, at: float | None) -> bool:
+        """This dispatch created the commit, which does not say that it was pushed.
+
+        ``git commit`` named it or, when quiet, was running at the date of the
+        commit and its answer lists it. A listed commit of another date is not its.
+        """
+        for step in self.steps:
+            if not _COMMITS.search(step.written):
+                continue
+            if any(head.startswith(c) for c in _COMMITTED.findall(step.answer)):
+                return True
+            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and any(
+                    head.startswith(c) for c in _LISTED.findall(step.answer)):
+                return True
+        return False
 
     def pushed(self, head: str, branch: str | None) -> bool:
         return any(head.startswith(c) and target == branch for s in self.steps if _PUSHES.search(s.written)

@@ -71,11 +71,12 @@ class GitHub:
             raise GitHubError(f"invalid issue from gh: {repository}#{number}")
         return item.get("pull_request") is not None
 
-    def pull_commits(self, repository: str, number: int) -> tuple[str | None, list[str]]:
-        """Branch of the PR and its commits, oldest first."""
+    def pull_commits(self, repository: str, number: int) -> tuple[str | None, dict[str, Any]]:
+        """Branch of the PR and the date of each of its commits, oldest first."""
         pull = self._json(["pr", "view", str(number), "--repo", repository, "--json", "headRefName,commits"])
         try:
-            return pull.get("headRefName"), [commit["oid"] for commit in pull.get("commits") or ()]
+            return pull.get("headRefName"), {commit["oid"]: commit.get("committedDate")
+                                             for commit in pull.get("commits") or ()}
         except (AttributeError, KeyError, TypeError) as exc:
             raise GitHubError(f"invalid commits from gh: {type(exc).__name__}") from None
 
