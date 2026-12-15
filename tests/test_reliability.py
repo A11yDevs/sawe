@@ -2,7 +2,6 @@ import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from threading import Barrier
 
 import pytest
@@ -11,6 +10,7 @@ from sawe import Action
 from sawe.journal import CapacityError, Journal, JournalError
 from sawe.layout import default_config_root, default_state_root
 from sawe.profile import ProjectProfile
+from sawe_dev.legacy import upgrade
 from sawe_orca.adapter import OrcaDomain, operation_key, reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca, OrcaError
@@ -157,7 +157,7 @@ def test_worktree_is_exclusive(tmp_path):
     first = OrcaDomain(cfg(issue=1), journal, orca, github)
     second = OrcaDomain(cfg(issue=2), journal, orca, github)
     first.execute(Action('dispatch_developer', 'demo/repo#1'))
-    with pytest.raises(JournalError, match='worktree busy'):
+    with pytest.raises(JournalError, match='resource busy'):
         second.execute(Action('dispatch_developer', 'demo/repo#2'))
 
 
@@ -227,7 +227,7 @@ def test_xdg_directories(monkeypatch, tmp_path):
 
 def recorded_dispatch(journal, issue, dispatch, worktree=None):
     record, _ = journal.reserve(operation_key=f'k{issue}', capability='dispatch_developer',
-                                target=f'demo/repo#{issue}', worktree=worktree or f'identity:{issue}')
+                                target=f'demo/repo#{issue}', resource=worktree or f'identity:{issue}')
     attempt = journal.begin_attempt(record['operation_id'])
     journal.record_receipt(record['operation_id'], attempt,
                            {'dispatchId': dispatch, 'taskId': 't'}, dispatch_id=dispatch)
@@ -239,7 +239,7 @@ def test_capacity_counts_the_union_of_orca_and_journal(tmp_path):
     for i in range(1, 5):
         recorded_dispatch(journal, i, f'd{i}')
     record, created = journal.reserve(
-        operation_key='k5', capability='c', target='demo/repo#5', worktree='identity:5',
+        operation_key='k5', capability='c', target='demo/repo#5', resource='identity:5',
         capacity_limit=8, observed_dispatch_ids=('d1', 'd2', 'd3', 'd4'))
     assert created  # 4 occupied, not 8
 
@@ -322,7 +322,7 @@ def test_doctor_returns_nonzero_on_failure(tmp_path, capsys):
 
 def test_receipt_persistence_is_atomic(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    record, _ = journal.reserve(operation_key='k', capability='c', target='t', worktree='identity:a')
+    record, _ = journal.reserve(operation_key='k', capability='c', target='t', resource='identity:a')
     attempt = journal.begin_attempt(record['operation_id'])
     with pytest.raises(JournalError):
         journal.record_receipt(record['operation_id'], 'at_unknown', {'dispatchId': 'd1'}, dispatch_id='d1')
@@ -360,8 +360,10 @@ def test_index_migration_from_previous_schema(tmp_path):
         'worker_completed',1,null,null,1,1);
     """)
     con.commit(); con.close()
+    assert Journal.migrate(db, {0: upgrade})['status'] == 'migrated'
     journal = Journal(db)
-    record, created = journal.reserve(operation_key='new', capability='c', target='t', worktree='identity:a')
+    assert journal.get('op_old')['resource'] == 'identity:a'
+    record, created = journal.reserve(operation_key='new', capability='c', target='t', resource='identity:a')
     assert created
 
 

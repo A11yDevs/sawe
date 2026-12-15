@@ -39,6 +39,9 @@ def load_config(path: Path):
     return validate_config(json.loads(path.read_text()))
 
 
+# Whose dispatch identities these are.
+EXECUTOR = "orca"
+
 _EXECUTION_ATTRIBUTES = frozenset({"agent", "model", "task_id", "worktree", "effort", "attempt_id"})
 
 
@@ -104,7 +107,7 @@ class OrcaDomain:
             workers = self.orca.workers()
             facts["orca_available"] = True
             observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
-            facts["capacity_available"] = self.journal.occupied_slots(observed) < self.worker_limit
+            facts["capacity_available"] = self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit
         except OrcaError:
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
@@ -160,7 +163,7 @@ class OrcaDomain:
         record, created = self.journal.reserve(
             operation_key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
-            profile=self.profile, worktree=cfg["worktree"], task=cfg["task_id"],
+            profile=self.profile, resource=cfg["worktree"], task=cfg["task_id"], executor=EXECUTOR,
             authority_id=cfg.get("authority_id"), capacity_limit=self.worker_limit,
             observed_dispatch_ids=observed,
         )

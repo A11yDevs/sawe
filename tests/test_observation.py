@@ -2,6 +2,7 @@ import json
 import pytest
 
 from sawe_orca.evidence import acp_reports, invalid_envelopes
+from sawe_dev import units
 from sawe_dev.observation import reconstruct
 from sawe.journal import Journal
 from sawe.profile import ProjectProfile
@@ -90,7 +91,7 @@ def test_work_unit_survives_restart(tmp_path):
     assert result['pending_stage'] is None  # the stage is reported, but nothing is proven ready
     assert (result['next'], result['next_kind'], result['merge_ready']) == ('gates_pending', 'waiting', False)
     reopened = Journal(tmp_path / 'j.db')
-    record = reopened.get_work_unit('demo/repo#pr7')
+    record = units.record(reopened, 'demo/repo#pr7')
     assert record and record['pr'] == 7 and record['profile'] == 'p'
 
 
@@ -158,13 +159,13 @@ def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
     record = journal.reserve(operation_key='k42', capability='dispatch_developer',
-                             target='demo/repo#42', worktree='identity:a')[0]
+                             target='demo/repo#42', resource='identity:a')[0]
     result = runtime.next(journal, profile, 100)
     assert result['work_unit'] == 'demo/repo#42'
     assert result['pr_ref'] == 'demo/repo#pr100'
     assert record['operation_id'] in result['pending_operations']
     reopened = Journal(tmp_path / 'j.db')
-    unit = reopened.get_work_unit('demo/repo#42')
+    unit = units.record(reopened, 'demo/repo#42')
     assert unit['issue'] == 42 and unit['pr'] == 100 and unit['profile'] == 'p'
 
 
@@ -255,7 +256,7 @@ def test_issue_pr_association_is_not_presumed(tmp_path):
     second = runtime.next(journal, profile, 200)
     assert first['work_unit'] == 'demo/repo#pr100' and first['issue_association'] == 'unverified'
     assert second['work_unit'] == 'demo/repo#pr200'
-    assert journal.get_work_unit('demo/repo#42') is None
+    assert units.record(journal, 'demo/repo#42') is None
 
 
 def _profile(tmp_path, **config):

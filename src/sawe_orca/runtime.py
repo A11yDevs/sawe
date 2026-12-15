@@ -21,14 +21,14 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe.engine import Capability
-from sawe.journal import ASSOCIATIONS, SLOT_STATES, Journal, JournalError
+from sawe.journal import SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
                           next_state, unaccepted)
 from sawe.transitions import validate_transitions
-from sawe.work_unit import unit_id
-from sawe_dev import lifecycle
+from sawe.snapshot import matches
+from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CORRECTING, compliance_rules, deliveries, describe, effects, moment,
@@ -37,7 +37,7 @@ from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.variants import work_class
 
-from .adapter import OrcaDomain, reconcile_operations, validate_config
+from .adapter import EXECUTOR, OrcaDomain, reconcile_operations, validate_config
 from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError
@@ -304,7 +304,7 @@ class OrcaRuntime:
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
-        known = journal.by_dispatch(dispatch)
+        known = journal.by_dispatch(dispatch, EXECUTOR)
         if known is not None:
             return self._registered(known, asked)
         if "findings_answered" in spec["effects"] and not findings:
@@ -318,12 +318,12 @@ class OrcaRuntime:
             pr = int(number)
         else:
             issue = int(number)
-            identifier = unit_id(repository, issue=issue)
-            pr = (journal.get_work_unit(identifier) or {}).get("pr")
+            identifier = units.unit_id(repository, issue=issue)
+            pr = (units.record(journal, identifier) or {}).get("pr")
         if pr is not None:
             result = self.next(journal, profile, pr, repository=repository)
             identifier = result["work_unit"]
-            issue = issue or (journal.get_work_unit(identifier) or {}).get("issue")
+            issue = issue or (units.record(journal, identifier) or {}).get("issue")
         unknown = sorted(set(findings) - {i["key"] for i in result["findings"]["items"]} if result else findings)
         if unknown:
             raise ValueError(f"findings not stated in {target}: {', '.join(unknown)}")
@@ -346,11 +346,12 @@ class OrcaRuntime:
                                          "pr" if pr == int(number) else "issue",
                                          association=(result or {}).get("issue_association"))}
         if result is None:
-            journal.upsert_work_unit(identifier, repository, issue=issue, profile=profile.name)
+            units.observe(journal, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
             operation_key=f"external:{dispatch}", capability=spec["capability"], target=target,
             dispatch_id=dispatch, run_id=worker["run"], task=worker["task"], profile=profile.name,
-            worktree=f'id:{worker["worktree"]}' if spec["writes"] else None,
+            resource=f'id:{worker["worktree"]}' if spec["writes"] else None, executor=EXECUTOR,
+            unit=(DOMAIN, identifier),
             authority_id=expectation["authority"].get("id"), expectation=expectation)
         return {"created": True, **self._described(record)} if created else self._registered(record, asked)
 
@@ -433,8 +434,8 @@ class OrcaRuntime:
         pull = self.github.pull_request_state(repository, pr)
         closes = any(ref.get("number") == expectation["issue"] and _same_repository(ref, repository)
                      for ref in pull.get("closingIssuesReferences") or ())
-        return journal.associate(operation["operation_id"], expectation["work_unit"], pr,
-                                 "closes_issue" if closes else "declared")
+        return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
+                               "closes_issue" if closes else "declared")
 
     def _created(self, repository: str, session: Session, notes: list[str]) -> int | None:
         """The PR this dispatch created: GitHub dates it while the command that names it ran."""
@@ -483,14 +484,14 @@ class OrcaRuntime:
             seen = {**session.summary(), "rules": rules}
         compatibility, configuration = self._compatibility(expectation, before, seen, notes)
 
-        unit = journal.get_work_unit(expectation["work_unit"]) or {}
+        unit = units.record(journal, expectation["work_unit"]) or {}
         pr = expectation["pr"] or unit.get("pr")
         if session is not None and expectation["pr"] is None and unit.get("pr_basis") != "created_by_operation":
             created = self._created(repository, session, notes)
             if created is not None:
                 try:
-                    unit = journal.associate(operation["operation_id"], expectation["work_unit"], created,
-                                             "created_by_operation")
+                    unit = units.associate(journal, operation["operation_id"], expectation["work_unit"], created,
+                                           "created_by_operation")
                     pr = created
                 except JournalError as exc:
                     notes.append(str(exc))
@@ -601,9 +602,8 @@ class OrcaRuntime:
             "effects": effects(expectation, current=current["head"], delivered=head, published=published,
                                        proven=confirmed, doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
-                          "applies_to_current": None if delivered is None else
-                          False if delivered["head"] != current["head"] else
-                          None if delivered["base"] is None else delivered["base"] == current["base"]}}
+                          "applies_to_current": None if delivered is None else matches(
+                              {k: delivered[k] for k in ("head", "base")}, current)}}
 
     def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
               authorization: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -639,16 +639,16 @@ class OrcaRuntime:
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
                    if isinstance(ref, dict) and _same_repository(ref, repository)]
         linked = issue if issue in closing else None
-        unit = journal.work_unit_of(repository, pr)
+        unit = units.of_pull(journal, repository, pr)
         if unit is not None:  # it started from that issue: the PR does not rename it
             linked = unit["issue"]
         observed = "closes_issue" if linked in closing else None
         basis = max(filter(None, (observed, (unit["pr_basis"] or "declared") if unit is not None else None)),
-                    key=ASSOCIATIONS.index, default=None)
+                    key=units.ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
-                      unit_id(repository, issue=linked) if linked else unit_id(repository, pr=pr))
-        journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name, pr_basis=observed,
-                                 references=(pull.get("url") or "",))
+                      units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))
+        units.observe(journal, repository, issue=linked, pr=pr, profile=profile.name, basis=observed,
+                      url=pull.get("url"))
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
                           if isinstance(ref, dict) and type(ref.get("number")) is int
@@ -714,7 +714,7 @@ class OrcaRuntime:
         result["profile"] = profile.name
         result["issue_association"] = ({"closes_issue": "verified"}.get(basis, basis) if linked else
                                        "unverified" if issue else "none")
-        result["work_unit_record"] = journal.get_work_unit(identifier)
+        result["work_unit_record"] = units.record(journal, identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
         return result
 

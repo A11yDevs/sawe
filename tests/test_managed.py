@@ -12,7 +12,7 @@ import pytest
 from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, finding, proposal,
                           responds_to)
 from sawe.cli import main
-from sawe.journal import Journal, JournalError, WorktreeBusyError
+from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted
 from sawe_orca.adapter import reconcile_operations
 from sawe_orca.github import GitHub
@@ -268,8 +268,9 @@ def test_issue_643_is_registered_before_its_pr_and_keeps_its_identity(desk):
     assert seen['compliance']['status'] == 'unknown' and seen['compliance']['checks']['profile'] == 'unknown'
     assert seen['session']['profiles'] == [] and seen['association'] == 'created_by_operation'
     event = [e for e in desk.run('operation', 'show', dispatch)['events'] if e['kind'] == 'associated']
-    assert len(event) == 1 and json.loads(event[0]['detail']) == {
-        'work_unit': unit, 'pr': PR, 'basis': 'created_by_operation'}
+    detail = json.loads(event[0]['detail'])
+    assert len(event) == 1 and (detail['work_unit'], detail['pr'], detail['basis'], detail['verified']) == (
+        unit, PR, 'created_by_operation', True)
     seen = desk.next()
     assert seen['work_unit'] == unit and seen['pr_ref'].endswith(f'#pr{PR}')
     assert seen['issue_association'] == 'created_by_operation' and seen['operations'] == []  # nothing to give up
@@ -686,9 +687,9 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     dispatch = desk.host.dispatch(1, 'developer')
     record = desk.register(dispatch)
     journal = Journal(desk.path / 'state/journal.db')
-    with pytest.raises(WorktreeBusyError):
+    with pytest.raises(ResourceBusyError):
         journal.reserve(operation_key='k', capability='dispatch_developer', target='o/r#1',
-                        worktree=f'id:repo::{TREE}')
+                        resource=f'id:repo::{TREE}')
     inventory = {'dispatchId': dispatch, 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}
     reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': [inventory]}}))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
@@ -881,27 +882,16 @@ def test_reused_session_is_read_only_within_the_dispatch(desk):
 def test_adoption_is_unique_and_exclusive(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     base = dict(capability='c', target='t', expectation={})
-    first, created = journal.adopt(operation_key='a', dispatch_id='d1', worktree='w', **base)
+    first, created = journal.adopt(operation_key='a', dispatch_id='d1', resource='w', **base)
     assert created and journal.adopt(operation_key='b', dispatch_id='d1', **base) == (first, False)
-    with pytest.raises(WorktreeBusyError):
-        journal.adopt(operation_key='c', dispatch_id='d2', worktree='w', **base)
+    with pytest.raises(ResourceBusyError):
+        journal.adopt(operation_key='c', dispatch_id='d2', resource='w', **base)
     with pytest.raises(JournalError, match='not abandoned'):
         journal.abandon(first['operation_id'], 'why', authority={})
     journal.record_observation(first['operation_id'], {'a': 1}, states=('worker_completed', 'failed'))
     journal.record_observation(first['operation_id'], {'a': 1})
     assert [e['kind'] for e in journal.events(first['operation_id'])] == [
         'adopted', 'observed', 'worker_completed', 'failed']
-
-
-def test_old_journal_gains_the_new_columns(tmp_path):
-    import sqlite3
-    path = tmp_path / 'j.db'
-    record = Journal(path).reserve(operation_key='k', capability='c', target='t')[0]
-    with sqlite3.connect(path) as connection:
-        for column in ('origin', 'run_id', 'expectation', 'observation'):
-            connection.execute(f'alter table operations drop column {column}')
-    kept = Journal(path).get(record['operation_id'])
-    assert kept['operation_key'] == 'k' and kept['origin'] is None
 
 
 def test_kernel_verdicts():

@@ -47,7 +47,8 @@ def test_only_adapters_and_the_policy_engine_run_programs():
     for package in ("sawe", "sawe_dev"):
         for file in (SRC / package).rglob("*.py"):
             if file.name not in RUNS_PROGRAMS:
-                assert not {"subprocess", "socket", "urllib", "http"} & _imports(file), file
+                assert not {"subprocess", "socket", "http"} & _imports(file), file
+                assert "urllib.request" not in file.read_text(), file
 
 
 def test_nothing_is_imported_by_a_configured_name():

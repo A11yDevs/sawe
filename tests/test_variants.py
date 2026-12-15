@@ -234,7 +234,7 @@ def test_unproven_operation_holds_every_transition(tmp_path, moment):
     pull.closing = [595]
     journal = observe.journal
     operation = journal.reserve(operation_key='k', capability='dispatch_developer', target=f'{REPO}#595',
-                                worktree='identity:a')[0]['operation_id']
+                                resource='identity:a')[0]['operation_id']
     journal.mark(operation, 'submitted')
     journal.mark(operation, 'worker_completed')
     result = observe.next()
