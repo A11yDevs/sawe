@@ -106,8 +106,10 @@ def label(contract: Mapping[str, Any]) -> str:
 
 def semantics(expectation: Mapping[str, Any]) -> str:
     """Which rules an operation is judged by: those of its contract, or the ones there were before any."""
-    contract = expectation.get("contract")
-    return label(contract) if isinstance(contract, Mapping) and contract.keys() >= {"id", "version"} else "legacy"
+    if "contract" not in expectation:
+        return "legacy"
+    contract = expectation["contract"]
+    return label(contract) if isinstance(contract, Mapping) and contract.keys() >= {"id", "version"} else "unreadable"
 
 
 def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, Any]) -> dict[str, Any]:
@@ -151,19 +153,20 @@ def _plain(node: Mapping[str, Any]) -> dict[str, Any]:
 
 def witness(ref: str, *, realization: bool | None, reference: bool | None, attribution: str, applicability: str,
             why: Iterable[str] = (), evidence: Mapping[str, Any] | None = None, elsewhere: str | None = None,
-            conflict: Iterable[str] = ()) -> dict[str, Any]:
+            conflict: Iterable[str] = (), differs: Iterable[str] = ()) -> dict[str, Any]:
     """One observation that may show an effect.
 
     ``realization``: what it shows happened, as the effect defines it. ``reference``: it is
-    about the state the contract asks for. ``applicability``: that state next to the one of
-    now, which never takes back what was shown. ``elsewhere``: the operation proven to have
-    made it, when it is another. ``conflict``: what contradicts it and nobody resolved.
+    about the state the contract asks for; ``differs`` names what is not the same, if it is
+    known. ``applicability``: that state next to the one of now, which never takes back what
+    was shown, nor makes up for another reference. ``elsewhere``: the operation proven to
+    have made it, when it is another. ``conflict``: what contradicts it and nobody resolved.
     """
     if attribution not in STRENGTHS:
         raise ValueError(f"unknown attribution {attribution}")
     return {"ref": ref, "realization": realization, "reference": reference, "attribution": attribution,
-            "applicability": NOT_APPLICABLE if reference is False else applicability, "why": sorted(set(why)),
-            "evidence": dict(evidence or {}), "elsewhere": elsewhere, "conflict": sorted(set(conflict))}
+            "applicability": applicability, "why": sorted(set(why)), "evidence": dict(evidence or {}),
+            "elsewhere": elsewhere, "conflict": sorted(set(conflict)), "differs": sorted(set(differs))}
 
 
 def _satisfied(seen: Mapping[str, Any], required: str) -> bool | None:
@@ -181,7 +184,7 @@ def _reasons(seen: Mapping[str, Any], required: str, value: bool | None) -> list
     if seen["realization"] is None and not seen["why"]:
         found.append("realization_not_known")
     if seen["reference"] is False:
-        found.append("another_reference")
+        found.append(":".join(("another_reference", *(["+".join(seen["differs"])] if seen["differs"] else []))))
     elif seen["reference"] is None and value is None:
         found.append("reference_not_known")
     if seen["elsewhere"]:
@@ -192,42 +195,70 @@ def _reasons(seen: Mapping[str, Any], required: str, value: bool | None) -> list
 
 
 _ORDER = {True: 2, None: 1, False: 0}
+_TOLD = ("realization", "reference", "attribution", "applicability", "elsewhere", "conflict", "differs")
 
 
 def _judge(leaf: Mapping[str, Any], witnesses: Sequence[Mapping[str, Any]], complete: bool, reason: str | None) -> dict[str, Any]:
-    """One effect, from the witness that shows most of it. Without any, only a complete look denies it."""
+    """One effect, from the witness that shows most of it. Without any, only a complete look denies it.
+
+    ``absent``: nothing this operation may have done was found, and nothing else could be
+    there. An effect that was done, but not as asked, is not satisfied and is not absent.
+    """
     required = leaf["attribution"]
-    answer = {"id": leaf["id"], "effect": leaf["effect"], "version": leaf["version"]}
+    answer = {"id": leaf["id"], "effect": leaf["effect"], "version": leaf["version"],
+              "absent": complete and all(w["elsewhere"] for w in witnesses)}
     rated = [(_satisfied(w, required), w) for w in witnesses]
     satisfaction = any_of([value for value, _ in rated] + ([] if complete else [None]))
     if not rated:
         return {**answer, "satisfaction": satisfaction, "realization": False if complete else None, "attribution": STRENGTHS[0],
-                "applicability": NOT_APPLICABLE if complete else UNDETERMINED,
+                "reference": None, "applicability": NOT_APPLICABLE if complete else UNDETERMINED,
                 "reasons": [reason or ("nothing_found" if complete else "not_fully_observed")], "evidence": [], "witnesses": []}
-    value, best = max(rated, key=lambda r: (_ORDER[r[0]], _ORDER[r[1]["reference"]], _ORDER[r[1]["realization"]],
-                                           STRENGTHS.index(r[1]["attribution"])))
+    # The order in which they were read decides nothing.
+    rated.sort(key=lambda r: r[1]["ref"])
+    value, best = max(rated, key=lambda r: (
+        _ORDER[r[0]], _ORDER[r[1]["reference"]], _ORDER[r[1]["realization"]], STRENGTHS.index(r[1]["attribution"]),
+        r[1]["applicability"] == CURRENT))
     reasons = [] if value else _reasons(best, required, value)
     if satisfaction is None and value is False:
         reasons.append(reason or "not_fully_observed")
-    return {**answer, "satisfaction": satisfaction, **{k: best[k] for k in ("realization", "attribution", "applicability")},
+    return {**answer, "satisfaction": satisfaction,
+            **{k: best[k] for k in ("realization", "reference", "attribution", "applicability")},
             "reasons": reasons, "evidence": [best["ref"]],
-            "witnesses": [{"ref": w["ref"], "satisfaction": v, **{k: w[k] for k in (
-                "realization", "reference", "attribution", "applicability", "elsewhere", "conflict") if w[k] not in (None, []) or
-                k in ("realization", "reference")}, **({} if v else {"reasons": _reasons(w, required, v)})} for v, w in rated]}
+            "witnesses": [{"ref": w["ref"], "satisfaction": v, **{k: w[k] for k in _TOLD if w[k] not in (None, []) or
+                           k in ("realization", "reference")},
+                           **({} if v else {"reasons": _reasons(w, required, v)})} for v, w in rated]}
 
 
-def _kept(before: Mapping[str, Any] | None, fresh: dict[str, Any]) -> dict[str, Any]:
-    """What was once shown stays shown: a later look that sees less, or an edit, does not undo it.
+def _remembered(leaf: Mapping[str, Any], before: Mapping[str, Any] | None, records: Mapping[str, Any],
+                contested: Callable[[Mapping[str, Any]], Iterable[str]]) -> list[dict[str, Any]]:
+    """Witnesses that once showed all of this effect, as history.
 
-    A contradiction does. It stays as history: the fresh answer goes with it.
+    A later look that sees less, or an edit, does not undo what they showed. What
+    contradicts them is asked again each time, and stays against them.
     """
-    if before is None or before["satisfaction"] is not True or fresh["satisfaction"] is True:
-        return fresh
-    held = set(before["evidence"])
-    if any(w["ref"] in held and (w.get("conflict") or w.get("elsewhere")) for w in fresh["witnesses"]):
-        return fresh
-    return {**before, "applicability": HISTORICAL,
-            "later": {k: fresh[k] for k in ("satisfaction", "reasons", "evidence")}}
+    found = []
+    for told in (before or {}).get("witnesses", ()):
+        record = records.get(told["ref"]) or {}
+        against = {*told.get("conflict", ()), *contested(record)}
+        past = witness(told["ref"], evidence=record, conflict=against, **{k: told.get(k) for k in (
+            "realization", "reference", "attribution")}, applicability=HISTORICAL)
+        if _satisfied({**past, "conflict": []}, leaf["attribution"]):
+            found.append(past)
+    return found
+
+
+def _with_history(leaf: Mapping[str, Any], past: Sequence[Mapping[str, Any]], witnesses: Sequence[Mapping[str, Any]],
+                  complete: bool, reason: str | None) -> dict[str, Any]:
+    fresh = _judge(leaf, witnesses, complete, reason)
+    now = {w["ref"]: w for w in witnesses}
+    # Seen again, it is the witness of now, unless that one only sees less.
+    past = [w for w in past if w["ref"] not in now or not (
+        _satisfied(now[w["ref"]], leaf["attribution"]) or now[w["ref"]]["conflict"] or now[w["ref"]]["elsewhere"])]
+    kept = {w["ref"] for w in past}
+    whole = _judge(leaf, [*past, *(w for w in witnesses if w["ref"] not in kept)], complete, reason)
+    if fresh["satisfaction"] is True or not kept & set(whole["evidence"]):
+        return whole
+    return {**whole, "later": {k: fresh[k] for k in ("satisfaction", "reasons", "evidence")}}
 
 
 def _aggregate(node: Mapping[str, Any], values: Mapping[str, bool | None]) -> tuple[bool | None, list[str], list[str]]:
@@ -247,12 +278,15 @@ def _aggregate(node: Mapping[str, Any], values: Mapping[str, bool | None]) -> tu
 
 def evaluate(contract: Mapping[str, Any], catalog: Catalog,
              look: Callable[[Mapping[str, Any]], tuple[Sequence[Mapping[str, Any]], bool, str | None]],
-             before: Mapping[str, Any] | None = None) -> dict[str, Any]:
+             before: Mapping[str, Any] | None = None, *,
+             contested: Callable[[Mapping[str, Any]], Iterable[str]] = lambda record: ()) -> dict[str, Any]:
     """What is known of each effect of a bound contract, and of all it requires.
 
     ``look`` answers one requirement: (witnesses, whether nothing else could be there,
-    why not). ``before`` is the last evaluation of the same contract.
+    why not). ``before`` is the last evaluation of the same contract. ``contested`` says
+    which other operations have proof of a piece of evidence that was recorded before.
     """
+    contract = contract if isinstance(contract, Mapping) else {}
     last = (before or {}).get("last") or before or {}
     same = last if last.get("digest") == contract.get("digest") and not last.get("unsupported") else {}
     problem = unsupported(contract, catalog)
@@ -265,11 +299,13 @@ def evaluate(contract: Mapping[str, Any], catalog: Catalog,
     for leaf in requirements(contract["requires"]):
         witnesses, complete, reason = look(leaf)
         records.update({w["ref"]: w["evidence"] for w in witnesses if w["evidence"]})
-        found.append(_kept(earlier.get(leaf["id"]), _judge(leaf, witnesses, complete, reason)))
+        found.append(_with_history(leaf, _remembered(leaf, earlier.get(leaf["id"]), records, contested),
+                                   witnesses, complete, reason))
     value, by, impeded = _aggregate(contract["requires"], {leaf["id"]: leaf["satisfaction"] for leaf in found})
     used = {ref for leaf in found for ref in (*leaf["evidence"], *(w["ref"] for w in leaf["witnesses"]),
                                               *(leaf.get("later") or {}).get("evidence", ()))}
-    conflicts = [leaf["id"] for leaf in found if any(w.get("conflict") for w in leaf["witnesses"])]
+    conflicts = {leaf["id"]: sorted({o for w in leaf["witnesses"] for o in w.get("conflict", ())}) for leaf in found
+                 if any(w.get("conflict") for w in leaf["witnesses"])}
     return {"schema": SCHEMA, "contract": label(contract), "digest": contract["digest"], "satisfaction": value,
             "satisfied_by": by, "impeded_by": impeded, **({"conflicts": conflicts} if conflicts else {}),
             "requirements": found, "evidence": {ref: records[ref] for ref in sorted(used) if ref in records}}

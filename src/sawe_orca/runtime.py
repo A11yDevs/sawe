@@ -25,7 +25,7 @@ from sawe.contracts import bind, requirements, semantics, unsupported
 from sawe.contracts import evaluate as judge
 from sawe.coordination import held
 from sawe.engine import Capability
-from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading
+from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleObservation
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
@@ -52,6 +52,8 @@ from .orca import Orca, OrcaError, OrcaUnreachable, directory
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
+# How many times an operation is judged if others are tracked at the same time.
+_ATTEMPTS = 3
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = "abandon_operation"
 # What an authorization is given for, and what it may not set by itself.
@@ -398,8 +400,8 @@ class OrcaRuntime:
                 "domain": DOMAIN, "work_unit": identifier, "target": target, "profile": profile.name, "purpose": purpose,
                 "role": spec["role"], "attempt": dispatch, "snapshot": start, "findings": findings, "since": started_at,
                 "resource": directory(worker["worktree"]) if spec["writes"] else None})
-            # The names 0.3.0 knows would let it judge this operation by other rules.
-            expectation["effects"] = [leaf["id"] for leaf in requirements(expectation["contract"]["requires"])]
+            # 0.3.0 would judge it by other rules: it looks these up as names, and these are not, so it stops.
+            expectation["effects"] = [{"id": leaf["id"]} for leaf in requirements(expectation["contract"]["requires"])]
         if result is None:
             units.observe(journal, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
@@ -512,6 +514,14 @@ class OrcaRuntime:
 
     def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         """Observe a followed operation: its worker, what it delivered and whether that is its objective."""
+        for _ in range(_ATTEMPTS - 1):
+            try:
+                return self._track(journal, profile, operation)
+            except StaleObservation:  # somebody else tracked this work meanwhile: judge again with what it found
+                operation = journal.get(operation["operation_id"])
+        return self._track(journal, profile, operation)
+
+    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         expectation = self._followed(profile, operation)
         before = json.loads(operation["observation"] or "{}")
         repository = operation["target"].partition("#")[0]
@@ -557,7 +567,11 @@ class OrcaRuntime:
                     notes.append(str(exc))
         if pr is None:
             notes.append("the Work Unit has no PR yet")
-        produced = (self._judged_by_contract(journal, profile, operation, pr, expectation, before, session)
+        # Every unit of this PR: one operation may have been registered by the PR and another by its issue.
+        basis = {unit: [operation if r["operation_id"] == operation["operation_id"] else r for r in journal.of_unit(DOMAIN, unit)]
+                 for unit in dict.fromkeys((expectation["work_unit"], *(units.sharing(journal, repository, pr) if pr else ())))}
+        others = [r for rows in basis.values() for r in rows if r["operation_id"] != operation["operation_id"]]
+        produced = (self._judged_by_contract(profile, operation, others, pr, expectation, before, session)
                     if "contract" in expectation else
                     self._produced(profile, repository, pr, expectation, before, session))
         assessment = assess(ended=ended, claimed=claimed, effects=produced.get("effects"),
@@ -575,7 +589,7 @@ class OrcaRuntime:
         state = next_state(operation["state"], assessment, accepted=not any(
             unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
         path = ("worker_completed", state) if ended else ()
-        return self._described(journal.record_observation(operation["operation_id"], observation, states=path))
+        return self._described(journal.record_observation(operation["operation_id"], observation, states=path, basis=basis))
 
     @staticmethod
     def _names(profile: ProjectProfile) -> list[str]:
@@ -667,22 +681,25 @@ class OrcaRuntime:
                           "applies_to_current": None if delivered is None else matches(
                               {k: delivered[k] for k in ("head", "base")}, current)}}
 
-    def _judged_by_contract(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], pr: int | None,
+    def _judged_by_contract(self, profile: ProjectProfile, operation: Mapping[str, Any],
+                            rest: Sequence[Mapping[str, Any]], pr: int | None,
                             expectation: Mapping[str, Any], before: Mapping[str, Any], session: Session | None) -> dict[str, Any]:
         """The same, for an operation with a versioned contract: each effect has its own witnesses and its own link.
 
         What linked a publication or a revision to this dispatch is recorded with the
         version it was seen in, so it holds without the session and never for an edited one.
+        ``rest`` are the other operations about this PR.
         """
         contract, earlier = expectation["contract"], before.get("evaluation") or {}
-        start, snapshots = expectation["snapshot"], before.get("snapshots") or {}
+        snapshots = before.get("snapshots") or {}
         nothing = {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
-                   "snapshots": {"initial": start, "delivered": snapshots.get("delivered"), "current": None, "applies_to_current": None}}
+                   "snapshots": {"initial": expectation["snapshot"], "delivered": snapshots.get("delivered"), "current": None, "applies_to_current": None}}
         if unsupported(contract, catalogue.EFFECTS) is not None or pr is None:
             seen = catalogue.Seen()
             return {**nothing, "evaluation": judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(
                 contract["binding"], leaf, seen), earlier)}
-        binding, repository, at = contract["binding"], operation["target"].partition("#")[0], time.time()
+        binding, start = contract["binding"], contract["binding"]["snapshot"]
+        repository, at = operation["target"].partition("#")[0], time.time()
         _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
         found = catalogue.candidates(binding, accepted)
         known = {**((earlier.get("last") or {}).get("evidence") or {}), **(earlier.get("evidence") or {})}
@@ -699,15 +716,17 @@ class OrcaRuntime:
                                   "how": "receipt", "receipt": receipt}
                 elif session.mentions(publication["report"]["report_id"], publication["at"]):
                     links[ref] = {"strength": "associated", "how": "mentioned"}
-            if expectation["writes"]:
+            if binding["resource"] is not None:
                 branch, commits = self.github.pull_commits(repository, pr)
                 for head in dict.fromkeys([*(p["head"] for p in found.values() if p["head"] not in commits), *commits]):
                     created = head in commits and session.committed(head, moment(commits[head]))
                     if created or session.pushed(head, branch):
                         revisions[head] = revisions.pop(head, False) or created
-        others = {report: row["operation_id"] for row in journal.of_unit(DOMAIN, expectation["work_unit"])
-                  if row["operation_id"] != operation["operation_id"]
-                  for report in (json.loads(row["observation"] or "{}").get("delivery") or {}).get("confirmed", ())}
+        others: dict[str, set[str]] = {}
+        for row in rest:  # by the proof each one has, not by what was concluded of it, which depends on who was first
+            told = json.loads(row["observation"] or "{}")
+            for report in {*(told.get("delivery") or {}).get("confirmed", ()), *catalogue.claimed_publications(told.get("evaluation"))}:
+                others.setdefault(report, set()).add(row["operation_id"])
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
@@ -715,7 +734,9 @@ class OrcaRuntime:
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))
-        evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier)
+        evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier,
+                           contested=lambda record: catalogue.contested(record, others))
+        catalogue.keep(evaluation, known)
         for ref, record in evaluation["evidence"].items():  # seen again, it was acquired when it was first seen
             was = known.get(ref)
             if was and {**was, "seen_at": None} == {**record, "seen_at": None}:
@@ -725,14 +746,15 @@ class OrcaRuntime:
             report, strength = publication["report"]["report_id"], (links.get(ref) or {}).get("strength", "consistent")
             if report not in others:
                 delivery[strength].append(report)
-            elif strength == "confirmed":  # two operations have proof of it: it is neither's
+            elif strength in ("confirmed", "associated") and (links[ref].get("how") == "receipt"):  # both have one: it is neither's
                 delivery["associated"].append(report)
         # A report may be its own and be about a revision that somebody else delivered.
         last = max((p for p in found.values() if p["report"]["report_id"] in delivery["confirmed"] and (
-            not expectation["writes"] or p["head"] in (*revisions, start.get("head")))), key=lambda p: p["at"], default=None)
-        head = next((h for h in reversed(revisions) if revisions[h] or h != start.get("head")), None)
+            binding["resource"] is None or p["head"] in (*revisions, start.get("head")))), key=lambda p: p["at"], default=None)
+        # Without the session nothing new is known of its revisions, nor which was the last.
+        head = None if session is None else next((h for h in reversed(revisions) if revisions[h] or h != start.get("head")), None)
         delivered = snapshots.get("delivered")
-        if head or last:
+        if head or last and not (session is None and delivered):
             same = last is not None and (head is None or last["head"] == head)
             source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
             delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}

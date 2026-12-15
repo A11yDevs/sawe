@@ -6,7 +6,7 @@ import json
 import pytest
 
 from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, all_of, any_of, bind, brief, digest, evaluate,
-                            requirements, unsupported, witness)
+                            requirements, semantics, unsupported, witness)
 from sawe.managed import assess, next_state
 
 CATALOG = {'made': {1: {'what': ('a', 'b')}, 2: {'what': ('a', 'b'), 'how': ('x',)}}, 'known': {1: {}}}
@@ -162,7 +162,7 @@ def test_C04_the_dimensions_of_an_effect_are_kept_apart(shown, complete, expecte
     leaf, = judged({'all_of': [made()]}, {'made@0': ((seen(**shown),), complete)})['requirements']
     assert (leaf['satisfaction'], leaf['reasons']) == (expected, reasons)
     assert leaf['realization'] is shown.get('realization', True) and leaf['attribution'] == shown.get('attribution', 'confirmed')
-    assert leaf['applicability'] == ('not_applicable' if shown.get('reference') is False else shown.get('applicability', CURRENT))
+    assert leaf['applicability'] == shown.get('applicability', CURRENT)  # whatever the contract refers to
 
 
 def test_C07_what_one_witness_lacks_is_not_taken_from_another():
@@ -183,7 +183,7 @@ def test_C13_the_same_effect_twice_keeps_its_parameters_and_witnesses_apart():
 def test_a_conflict_outside_the_chosen_alternative_is_told():
     result = judged({'any_of': [made('a'), made('b')]}, {
         'made@0': ((seen('a'),), True), 'made@1': ((seen('b', conflict=['op']),), True)})
-    assert result['satisfaction'] is True and result['conflicts'] == ['made@1'] == brief(result)['conflicts']
+    assert result['satisfaction'] is True and result['conflicts'] == {'made@1': ['op']} == brief(result)['conflicts']
 
 
 def test_an_effect_that_asks_for_no_attribution_is_satisfied_by_whoever_made_it():
@@ -201,9 +201,50 @@ def test_R25_a_later_look_that_sees_less_does_not_undo_what_was_shown():
         assert leaf['later']['satisfaction'] is not True and later['evidence']['w'] == {'at': 'w'}
     for against in ({'conflict': ['op']}, {'elsewhere': 'op', 'attribution': 'none'}):
         assert judged(requires, {'made@0': ((seen('w', **against),), True)}, proven)['satisfaction'] is not True
+    # Shown again by another witness, there is nothing to tell apart.
+    again, = judged(requires, {'made@0': ((seen('x', applicability=HISTORICAL),), True)}, proven)['requirements']
+    assert again['satisfaction'] is True and 'later' not in again
+    # Contested while nobody sees it any more: what it showed is neither kept as proof nor taken as absent.
+    gone = evaluate(bound(requires), CATALOG, lambda leaf: ((), True, None), proven, contested=lambda record: ['op'])
+    leaf, = gone['requirements']
+    assert (leaf['satisfaction'], leaf['reasons'], leaf['absent']) == (None, ['conflicting_evidence'], False)
+    # And it stays contested, whoever asks later.
+    assert judged(requires, {'made@0': ((), True)}, json.loads(json.dumps(gone)))['satisfaction'] is None
     other = copy.deepcopy(proven)
     other['digest'] = '0' * 64  # the proof of another contract is not the proof of this one
     assert judged(requires, {}, other)['satisfaction'] is None
+
+
+def test_the_order_of_the_witnesses_decides_nothing():
+    shown = [seen('c', attribution='none'), seen('b', applicability=HISTORICAL), seen('a', realization=F, why=['x']), seen('d')]
+    results = [judged({'all_of': [made()]}, {'made@0': (order, True)}) for order in itertools.permutations(shown)]
+    assert all(r == results[0] for r in results) and results[0]['requirements'][0]['evidence'] == ['d']
+
+
+@pytest.mark.parametrize('shown, complete, absent', [
+    ([], True, True), ([], False, False), ([{'attribution': 'none', 'elsewhere': 'op'}], True, True),
+    ([{'attribution': 'none', 'elsewhere': 'op'}], False, False), ([{'attribution': 'none'}], True, False),
+    ([{'reference': F}], True, False), ([{'realization': F, 'why': ['x']}], True, False), ([{'conflict': ['op']}], True, False),
+    ([{'attribution': 'none', 'elsewhere': 'op'}, {'reference': F}], True, False)])
+def test_AR02_not_satisfied_is_not_absent_and_only_absence_lets_an_operation_fail(shown, complete, absent):
+    evaluation = judged({'all_of': [made()]}, {'made@0': ([seen(str(n), **s) for n, s in enumerate(shown)], complete)})
+    assert evaluation['requirements'][0]['absent'] is absent
+    result = assess(ended=True, claimed='failed', confirmed=(), associated=(), consistent=(), evaluation=evaluation)
+    assert next_state('submitted', result, True) == ('failed' if absent else 'worker_completed')
+
+
+def test_AR02_every_effect_has_to_be_absent():
+    evaluation = judged({'all_of': [made('a'), made('b')]}, {'made@0': ((), True), 'made@1': ((seen(reference=F),), True)})
+    assert set(assess(ended=True, claimed='failed', confirmed=(), associated=(), consistent=(), evaluation=evaluation)[
+        'objective']['effects'].values()) == {False}
+    assert next_state('submitted', assess(ended=True, claimed='failed', confirmed=(), associated=(), consistent=(),
+                                          evaluation=evaluation), True) == 'worker_completed'
+
+
+def test_a_contract_nobody_can_read_is_not_a_legacy_one():
+    assert [semantics(e) for e in ({}, {'contract': None}, {'contract': {}}, {'contract': {'id': 'c', 'version': 1}})] == [
+        'legacy', 'unreadable', 'unreadable', 'c@1']
+    assert evaluate(None, CATALOG, lambda leaf: pytest.fail('nothing is looked at'))['unsupported'] == 'contract_form_not_supported'
 
 
 # --- the objective ---------------------------------------------------------------

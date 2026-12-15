@@ -96,6 +96,12 @@ def associate(journal: Journal, operation_id: str, identifier: str, pr: int, bas
     return record(journal, identifier)  # type: ignore[return-value]
 
 
+def sharing(journal: Journal, repository: str, pr: int) -> list[str]:
+    """Every unit this PR is known in: its own and those of the issues it is associated with."""
+    return list(dict.fromkeys((unit_id(repository, pr=pr), *(
+        u["unit_id"] for u in journal.units_with(DOMAIN, reference(repository, PULL_REQUEST, pr))))))
+
+
 def of_pull(journal: Journal, repository: str, pr: int) -> dict[str, Any] | None:
     """The unit that started as an issue and now has this PR."""
     for stored in journal.units_with(DOMAIN, reference(repository, PULL_REQUEST, pr)):

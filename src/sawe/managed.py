@@ -120,10 +120,13 @@ def next_state(state: str, assessment: Mapping[str, Any], accepted: bool) -> str
         return state
     if assessment["objective"]["status"] == PROVEN:
         return "committed" if accepted else "worker_completed"
-    nothing = set(assessment["objective"]["effects"].values()) == {False}
     claimed = assessment["worker"]["claimed"]
-    # Under a versioned contract silence is not a claim: whoever says nothing did not say it failed.
-    gave_up = claimed == "failed" if "evaluation" in assessment else claimed != "succeeded"
+    if "evaluation" in assessment:
+        # What was done and is not what was asked is not nothing, and whoever says nothing did not say it failed.
+        effects = assessment["evaluation"]["requirements"]
+        nothing, gave_up = bool(effects) and all(leaf["absent"] for leaf in effects), claimed == "failed"
+    else:
+        nothing, gave_up = set(assessment["objective"]["effects"].values()) == {False}, claimed != "succeeded"
     if nothing and assessment["delivery"]["status"] == "none" and gave_up:
         return "failed"  # it says so, and nothing observed contradicts it
     return "worker_completed"

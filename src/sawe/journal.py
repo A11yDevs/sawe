@@ -151,6 +151,16 @@ class ResourceBusyError(JournalError):
     """Another active operation already holds this resource."""
 
 
+class StaleObservation(JournalError):
+    """What an observation was judged from is no longer what the journal has."""
+
+
+def _observed(rows: Iterable[Mapping[str, Any]], operation_id: str) -> dict[str, Any]:
+    """What was observed of each operation and, of this one, also its state."""
+    return {r["operation_id"]: (r["observation"], r["state"] if r["operation_id"] == operation_id else None)
+            for r in rows if r["observation"] is not None or r["operation_id"] == operation_id}
+
+
 class FormatError(JournalError):
     """The file is not a journal of this format. It is never changed or adapted."""
 
@@ -427,8 +437,13 @@ class Journal:
             ).fetchone()), True
 
     def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
-                           states: tuple[str, ...] = ()) -> dict[str, Any]:
-        """Keep the latest observation and follow ``states`` in order, atomically."""
+                           states: tuple[str, ...] = (), basis: Mapping[str, Iterable[Mapping[str, Any]]] | None = None) -> dict[str, Any]:
+        """Keep the latest observation and follow ``states`` in order, atomically.
+
+        ``basis``: the operations of each Work Unit this was judged with, as they were then. If
+        what was observed of any of them changed meanwhile, or this one did, it raises
+        ``StaleObservation`` and writes nothing: two commands at once do not settle each other.
+        """
         encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
         with self.transaction() as connection:
             row = connection.execute(
@@ -436,6 +451,11 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            if basis is not None:
+                now = [r for unit in basis for r in connection.execute(
+                    "select operation_id, state, observation from operations where domain=? and unit_id=?", (row["domain"], unit))]
+                if _observed(now, operation_id) != _observed([r for rows in basis.values() for r in rows], operation_id):
+                    raise StaleObservation(f"{operation_id} was judged from observations that changed meanwhile; track it again")
             if row["observation"] != encoded:
                 connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
                                    (encoded, time.time(), operation_id))
