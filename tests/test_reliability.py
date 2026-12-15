@@ -76,13 +76,15 @@ def test_cross_authorization_is_rejected(tmp_path):
 
 
 def test_parameters_digest_binding(tmp_path):
+    from sawe_orca.runtime import parameters_digest
     runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
     profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 1})
     authorization = {'profile': 'alpha', 'target': 'demo/repo#1', 'capabilities': ['dispatch_developer'],
-                     'parameters_digest': 'wrong', 'approved': True,
+                     'parameters_digest': parameters_digest({'repository': 'demo/repo', 'issue': 2}),
+                     'approved': True,
                      'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='other parameters'):
+    with pytest.raises(ValueError, match='effective parameters'):
         runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
                            authorization=authorization, parameters={},
                            journal=Journal(tmp_path / 'j.db'))
@@ -103,16 +105,22 @@ def test_operation_key_ignores_execution_attributes():
 
 def test_attempts_are_separate_from_operation(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    record, _ = journal.reserve(operation_key='k', capability='c', target='t')
-    first = journal.begin_attempt(record['operation_id'])
-    with pytest.raises(JournalError, match='already active'):
-        journal.begin_attempt(record['operation_id'])
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    operation = record['operation_id']
+    first = journal.begin_attempt(operation)
+    with pytest.raises(JournalError, match='reconcile before'):
+        journal.begin_attempt(operation)          # active attempt
     journal.finish_attempt(first, 'uncertain', detail='timeout')
-    second = journal.begin_attempt(record['operation_id'])
-    rows = journal.attempts(record['operation_id'])
+    with pytest.raises(JournalError, match='reconcile before'):
+        journal.begin_attempt(operation)          # uncertain attempt is fenced
+    journal.mark(operation, 'not_committed', detail='proven not executed')
+    journal.reopen(operation, 'proven not executed')
+    second = journal.begin_attempt(operation)     # new attempt, same operation
+    assert first != second
+    rows = journal.attempts(operation)
     assert [r['number'] for r in rows] == [1, 2]
-    assert rows[0]['state'] == 'uncertain'
-    assert journal.get(record['operation_id'])['attempt'] == 2
+    assert rows[0]['state'] == 'not_committed'
+    assert journal.get(operation)['attempt'] == 2
 
 
 def test_invalid_transition_is_rejected(tmp_path):
@@ -323,3 +331,111 @@ def test_receipt_persistence_is_atomic(tmp_path):
     assert journal.attempts(record['operation_id'])[0]['state'] == 'started'
     journal.record_receipt(record['operation_id'], attempt, {'dispatchId': 'd1'}, dispatch_id='d1')
     assert journal.get(record['operation_id'])['dispatch_id'] == 'd1'
+
+
+# --- P1-09/10/11/12/13, P2-07/08/10 --------------------------------------
+
+def test_historical_workers_do_not_occupy_capacity(tmp_path):
+    history = [{'dispatchId': f'h{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}
+               for i in range(100)]
+    domain = OrcaDomain(cfg(), Journal(tmp_path / 'j.db'), Orca(runner=orca_runner(workers=history)),
+                        GitHub(runner=github_runner))
+    assert domain.observe(Action('dispatch_developer', 'demo/repo#1'))['capacity_available']
+    assert domain.execute(Action('dispatch_developer', 'demo/repo#1'))['dispatchId'] == 'd1'
+
+
+def test_index_migration_from_previous_schema(tmp_path):
+    import sqlite3
+    db = tmp_path / 'j.db'
+    con = sqlite3.connect(db)
+    con.executescript("""
+      create table operations (operation_id text primary key, operation_key text not null unique,
+        capability text not null, target text not null, parameters text not null default '{}',
+        profile text, worktree text, task text, authority_id text, state text not null,
+        attempt integer not null default 0, receipt text, detail text,
+        created_at real not null, updated_at real not null);
+      create unique index operations_active_worktree on operations(worktree)
+        where worktree is not null and state in ('intended','submitted','worker_completed','uncertain');
+      insert into operations values ('op_old','old','c','t','{}',null,'identity:a',null,null,
+        'worker_completed',1,null,null,1,1);
+    """)
+    con.commit(); con.close()
+    journal = Journal(db)
+    record, created = journal.reserve(operation_key='new', capability='c', target='t', worktree='identity:a')
+    assert created
+
+
+@pytest.mark.parametrize('liveness,expected', [('running', 'submitted'), ('exited', 'worker_completed')])
+def test_reconcile_requires_exited_worker(tmp_path, liveness, expected):
+    journal = Journal(tmp_path / 'j.db')
+    domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
+    domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+    workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': liveness}]
+    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    assert journal.pending()[0]['state'] == expected
+
+
+def test_executor_blocks_even_if_policy_allows(tmp_path):
+    from sawe import Capability, Engine
+    from sawe.engine import Decision
+
+    class Permissive:
+        def evaluate(self, action, facts):
+            return Decision(True, ())
+
+    journal = Journal(tmp_path / 'j.db')
+    domain = OrcaDomain(cfg(approved=False), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
+    engine = Engine(Permissive(), {'dispatch_developer': Capability(domain.observe, domain.execute)})
+    with pytest.raises(JournalError, match='not approved'):
+        engine.run(Action('dispatch_developer', 'demo/repo#1'), execute=True)
+    assert journal.summary() == {'not_committed': 1}
+
+
+def test_digest_covers_effective_profile_values(tmp_path):
+    from sawe_orca.runtime import parameters_digest
+    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
+    authorization = {'profile': 'alpha', 'target': 'demo/repo#10', 'capabilities': ['dispatch_developer'],
+                     'parameters_digest': parameters_digest({'repository': 'demo/repo', 'issue': 10}),
+                     'approved': True,
+                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 10})
+    runtime._authorize('dispatch_developer', profile, authorization, {}, runtime._effective(profile, {}))
+    changed = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 11})
+    with pytest.raises(ValueError, match='target'):
+        runtime._authorize('dispatch_developer', changed, authorization, {}, runtime._effective(changed, {}))
+    same_target = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                                 config={'repository': 'demo/repo', 'issue': 10, 'agent': 'other'})
+    with pytest.raises(ValueError, match='effective parameters'):
+        runtime._authorize('dispatch_developer', same_target, authorization, {}, runtime._effective(same_target, {}))
+
+
+def test_authority_renewal_keeps_identity():
+    first = operation_key(cfg(authority_id='authority-1'), 'dispatch_developer', {})
+    second = operation_key(cfg(authority_id='authority-2'), 'dispatch_developer', {})
+    assert first == second
+
+
+def test_reconcile_recovers_attempt_receipt(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    attempt = journal.begin_attempt(record['operation_id'])
+    journal.finish_attempt(attempt, 'submitted', receipt={'dispatchId': 'd7'})
+    workers = [{'dispatchId': 'd7', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
+    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    assert observations[0]['dispatch_id'] == 'd7'
+    assert observations[0]['reconciled'] == 'worker_completed'
+
+
+def test_transaction_rolls_back_between_updates(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    operation = record['operation_id']
+    attempt = journal.begin_attempt(operation)
+    journal.mark(operation, 'uncertain', detail='fenced')
+    with pytest.raises(JournalError):
+        journal.record_receipt(operation, attempt, {'dispatchId': 'd1'}, dispatch_id='d1')
+    # The attempt update ran first and was rolled back with the invalid operation transition.
+    assert journal.attempts(operation)[0]['state'] == 'started'
+    assert journal.get(operation)['state'] == 'uncertain'

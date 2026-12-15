@@ -101,32 +101,39 @@ def _domain_summary(domain: Domain) -> dict[str, Any]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sawe")
-    parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root,
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config-dir", type=Path, default=argparse.SUPPRESS,
                         help="configuration root (default: ~/.config/sawe)")
-    parser.add_argument("--state-dir", type=Path, default=default_state_root(),
+    common.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS,
                         help="journal directory (default: $XDG_STATE_HOME/sawe)")
-    parser.add_argument("--authorization", type=Path, help="authorization file (default: <config-dir>/pilot.json)")
-    parser.add_argument("--config", type=Path, help=argparse.SUPPRESS)  # deprecated alias
+    common.add_argument("--authorization", type=Path, default=argparse.SUPPRESS,
+                        help="authorization file (default: <config-dir>/pilot.json)")
+    common.add_argument("--config", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+    parser = argparse.ArgumentParser(prog="sawe")
+    parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
+    parser.add_argument("--state-dir", type=Path, default=default_state_root())
+    parser.add_argument("--authorization", type=Path)
+    parser.add_argument("--config", type=Path, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    domain = sub.add_parser("domain", help="list or show external domain definitions")
+    domain = sub.add_parser("domain", parents=[common], help="list or show external domain definitions")
     domain_sub = domain.add_subparsers(dest="domain_cmd", required=True)
-    domain_sub.add_parser("list")
-    show = domain_sub.add_parser("show")
+    domain_sub.add_parser("list", parents=[common])
+    show = domain_sub.add_parser("show", parents=[common])
     show.add_argument("name")
 
-    profile = sub.add_parser("profile", help="list or show project profiles")
+    profile = sub.add_parser("profile", parents=[common], help="list or show project profiles")
     profile_sub = profile.add_subparsers(dest="profile_cmd", required=True)
-    profile_sub.add_parser("list")
-    pshow = profile_sub.add_parser("show")
+    profile_sub.add_parser("list", parents=[common])
+    pshow = profile_sub.add_parser("show", parents=[common])
     pshow.add_argument("name")
 
-    sub.add_parser("status", help="operations in the journal")
-    sub.add_parser("doctor", help="check installation, configuration and dependencies")
-    sub.add_parser("reconcile", help="reconcile pending operations with the environment")
+    sub.add_parser("status", parents=[common], help="operations in the journal")
+    sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
+    sub.add_parser("reconcile", parents=[common], help="reconcile pending operations with the environment")
     for name in ("check", "dispatch"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, parents=[common])
         p.add_argument("target", help="owner/repo#issue")
         p.add_argument("--profile", help="project profile name")
         p.add_argument("--capability", help="capability when the domain declares several")
@@ -137,7 +144,7 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--model", help="override the profile model")
         if name == "dispatch":
             p.add_argument("--live", action="store_true", help="operator-only; default is observe")
-    p = sub.add_parser("demo", help="local file domain; no Orca or OPA required")
+    p = sub.add_parser("demo", parents=[common], help="local file domain; no Orca or OPA required")
     p.add_argument("path", type=Path)
     return parser
 
