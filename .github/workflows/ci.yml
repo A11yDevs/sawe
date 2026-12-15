@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[dev]'
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: '1.4.2'
+      - run: opa check --strict src/sawe_orca/policies
+      - run: opa test src/sawe_orca/policies -v
+      - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
+      - run: sawe demo README.md
+  package:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install build
+      - run: python -m build
+      - run: python -m pip install dist/*.whl
+      - run: sawe demo README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sawe-distributions
+          path: dist/

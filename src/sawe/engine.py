@@ -1,0 +1,57 @@
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Protocol
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    target: str
+
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    reasons: tuple[str, ...] = ()
+
+
+class DecisionEngine(Protocol):
+    def evaluate(self, action: Action, facts: Mapping[str, Any]) -> Decision: ...
+
+
+@dataclass(frozen=True)
+class Capability:
+    observe: Callable[[Action], Mapping[str, Any]]
+    execute: Callable[[Action], Mapping[str, Any]]
+
+
+class Engine:
+    """Observe then authorize then invoke. Host supplies transaction/locking boundary.
+
+    No predicted effects are applied to observed state. No retries on failure.
+    """
+    def __init__(self, decision: DecisionEngine, capabilities: Mapping[str, Capability]):
+        self.decision = decision
+        self.capabilities = dict(capabilities)
+
+    def _check(self, action: Action) -> Decision:
+        if action.name not in self.capabilities:
+            return Decision(False, ("UNKNOWN_CAPABILITY",))
+        try:
+            decision = self.decision.evaluate(action, self.capabilities[action.name].observe(action))
+            if type(decision.allowed) is not bool or (decision.allowed and decision.reasons):
+                raise ValueError("inconsistent decision")
+            return decision
+        except Exception:
+            return Decision(False, ("OBSERVATION_OR_POLICY_UNAVAILABLE",))
+
+    def check(self, action: Action) -> Decision:
+        return self._check(action)
+
+    def run(self, action: Action, *, execute: bool = False) -> dict:
+        decision = self._check(action)
+        if not decision.allowed:
+            return {"status": "denied", "reasons": list(decision.reasons)}
+        if not execute:
+            return {"status": "observed", "allowed": True}
+        # A failed side effect can be ambiguous. The caller must reconcile, not retry.
+        return {"status": "submitted", "receipt": dict(self.capabilities[action.name].execute(action))}

@@ -1,0 +1,13 @@
+{
+  "approved": false,
+  "repository": "OWNER/REPO",
+  "issue": 1,
+  "task_id": "task_REPLACE",
+  "worktree": "identity:REPLACE",
+  "agent": "codex",
+  "model": "REPLACE",
+  "expires_at": "2000-01-01T00:00:00+00:00",
+  "single_launch_within_global_limit": false,
+  "model_and_account_verified": false,
+  "dependencies_and_exclusive_worktree_verified": false
+}
