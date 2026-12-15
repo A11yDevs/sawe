@@ -24,6 +24,7 @@ def now(result: Mapping[str, Any], addresses: Mapping[str, str]) -> dict[str, An
     checks, work = result["required_checks"], result.get("work_class") or {}
     view = {"next": result["next"], "next_kind": result["next_kind"], "transition": result["selected_transition"],
             "merge_ready": result["merge_ready"], "impediments": result["impediments"],
+            **({"engaged": result["engaged"]} if result["engaged"] else {}),
             "pending_stage": result["pending_stage"], "required_checks": checks["status"],
             "checks": [{"name": name, "state": state, "required": required,
                         **({"url": addresses[name]} if name in addresses else {})}

@@ -315,7 +315,8 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
 
 
 def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
-                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None) -> list[dict]:
+                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+                         prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
     """The kernel's evaluation with the guards of this domain and its merge gates.
 
     Every ``human_only`` transition asks for the merge decision, so it always
@@ -323,4 +324,4 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
     caller may waive some, for work that has no review to prove them.
     """
     return evaluate(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
-                    human=MERGE_READINESS, waived=waived, held=held)
+                    human=MERGE_READINESS, waived=waived, held=held, prevented=prevented)

@@ -18,7 +18,7 @@ from sawe import context as contexts
 from sawe.cli import main
 from sawe.journal import Journal, JournalReading
 from sawe.work_unit import ResourceRef, WorkUnit
-from sawe_dev.findings import STATES
+from sawe_dev.findings import STATES, evaluate_transitions
 from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca, OrcaError, OrcaUnreachable
@@ -268,15 +268,139 @@ def test_the_real_cycle_shows_each_dimension_and_promotes_none(room):
     assert ('recorded_outcome', 'older_than_the_end_of_the_worker') in gaps(found)
 
 
-def test_a_reassessment_already_dispatched_is_shown_next_to_what_next_still_recommends(room):
-    """Nothing here corrects it: only a correction holds that transition (section 7, for F03)."""
-    _, key, registered, *_ = room.reassessed()
-    found = room.context('--compact')
-    assert (found['now']['next_kind'], found['now']['transition']) == ('action', 'request_reassessment')
-    assert found['now']['impediments']['pending_operations'] == 'wait'
-    assert only(found['operations']['items'])['id'] == registered['operation_id']
-    assert next(f for f in found['findings']['items'] if f['key'] == key)['state'] == 'awaiting_reassessment'
+# --- C23: what is needed is not recommended again while a known operation may be doing it ---
 
+def needing(room):
+    """A correction at H2 that nobody assessed: the reassessment is needed."""
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review', [finding('RV-01'), finding('RV-03')])
+    room.pull.head = H2
+    fix = room.pull.report('correction-report', [proposal('RV-01'), proposal('RV-03')], [responds_to(review)])
+    return review, fix, {f['key'].rpartition(':')[2]: f['key'] for f in room.next()['findings']['items']}
+
+
+def answered(room):
+    """The same answer from ``next`` and ``context``, whole and compact."""
+    result, short = room.next(), room.next('--compact')
+    whole, small = room.context(), room.context('--compact')
+    assert_same_answer(whole, result), assert_same_answer(small, result)
+    for found in (short, whole['now'], small['now']):
+        assert found.get('engaged', {}) == result['engaged']
+        assert found['impediments'] == result['impediments']
+    assert short['next_kind'] == result['next_kind']
+    return result
+
+
+def aim(keys, *names):
+    return [x for name in names for x in ('--finding', keys[name])]
+
+
+def why(result):
+    return {(transition, found['status'], found.get('why')) for transition, operations in result['engaged'].items()
+            for found in operations.values()}
+
+
+def reassess(result):
+    return next(t for t in result['transitions'] if t['name'] == 'request_reassessment')
+
+
+def test_a_needed_reassessment_is_recommended_while_no_operation_is_known(room):
+    needing(room)
+    result = answered(room)
+    assert (result['next_kind'], result['selected_transition'], result['engaged']) == ('action', 'request_reassessment', {})
+    assert ('unregistered_operations', 'not_searched') in gaps(room.context())  # it does not say that nobody works on it
+
+
+@pytest.mark.parametrize('state', ['submitted', 'intended', 'uncertain'])
+def test_a_reassessment_under_way_is_waited_for_and_stays_needed(room, state):
+    _, _, keys = needing(room)
+    registered = room.register(room.host.dispatch(1, 'architect', runtime='claude'), 'reassessment', *aim(keys, 'RV-01', 'RV-03'))
+    with sqlite3.connect(room.path / 'state/journal.db') as journal:
+        journal.execute('update operations set state=?', (state,))
+    journal.close()
+    result = answered(room)
+    assert (result['next'], result['next_kind'], result['selected_transition']) == ('await_operation', 'waiting', None)
+    assert not any(t['eligible'] for t in result['transitions'])
+    assert result['engaged'] == {'request_reassessment': {registered['operation_id']: {'status': 'operation_in_progress'}}}
+    assert result['impediments']['operation_in_progress'] == 'wait'
+    assert result['findings']['reassessment_required'] is True  # the need did not go away
+
+
+def test_an_ended_reassessment_without_proof_is_reconciled_and_not_repeated(room):
+    _, _, keys = needing(room)
+    dispatch = room.host.dispatch(1, 'architect', runtime='claude')
+    room.register(dispatch, 'reassessment', *aim(keys, 'RV-01', 'RV-03'))
+    room.host.finish(dispatch)
+    assert room.track(dispatch)['state'] == 'worker_completed'
+    result = answered(room)
+    assert (result['next_kind'], result['selected_transition']) == ('reconciliation', None)
+    assert result['findings']['operation_outcome_unproven'] is True and result['findings']['reassessment_required'] is True
+
+
+def test_a_proven_reassessment_lets_the_next_step_be_calculated_again(room):
+    review, fix, keys = needing(room)
+    dispatch = room.host.dispatch(1, 'architect')
+    room.register(dispatch, 'architectural_review', *aim(keys, 'RV-01', 'RV-03'))
+    assert answered(room)['next'] == 'await_operation'
+    room.pull.report('architectural-review', [finding('RV-01', 'RESOLVED'), finding('RV-03')],
+                     [considers(review), considers(fix)])
+    room.host.publish(dispatch, room.pull)
+    room.host.finish(dispatch)
+    assert room.track(dispatch)['state'] == 'committed'
+    result = answered(room)
+    assert (result['next_kind'], result['selected_transition'], result['engaged']) == ('action', 'request_correction', {})
+
+
+@pytest.mark.parametrize('purpose, target', [('technical_review', TARGET), ('reassessment', f'{REPO}#{ISSUE}')])
+def test_other_work_holds_nothing(room, purpose, target):
+    """Another role, and the same role for another Work Unit."""
+    _, _, keys = needing(room)
+    aimed = aim(keys, 'RV-01', 'RV-03') if target == TARGET else ()
+    room.register(room.host.dispatch(1, 'reviewer', runtime='claude'), purpose, *aimed, target=target)
+    result = answered(room)
+    assert (result['next_kind'], result['selected_transition'], result['engaged']) == ('action', 'request_reassessment', {})
+
+
+def test_what_is_still_needed_and_independent_is_recommended_over_what_is_under_way():
+    facts = {'reassessment_required': True, 'revalidation_required': True}
+    transitions = [{'name': n, 'requires': {f: True}} for n, f in (('a', 'reassessment_required'), ('b', 'revalidation_required'))]
+    first, second = evaluate_transitions(facts, transitions, prevented={'a': ['operation_in_progress']})
+    assert (first['eligible'], first['unmet'], second['eligible']) == (False, ['operation_in_progress'], True)
+
+
+@pytest.mark.parametrize('aimed, purpose, reason', [
+    (('RV-03',), 'reassessment', 'other_findings'),
+    ((), 'reassessment', 'another_report_expected')])
+def test_the_same_role_is_not_the_same_work(room, aimed, purpose, reason):
+    _, _, keys = needing(room)
+    room.register(room.host.dispatch(1, 'architect', runtime='claude'), purpose, *aim(keys, *aimed))
+    result = answered(room)
+    assert (result['next_kind'], result['selected_transition']) == ('reconciliation', None)
+    assert why(result) == {('request_reassessment', 'operation_overlap_unknown', reason)}
+    assert result['impediments']['operation_overlap_unknown'] == 'human'
+
+
+def test_an_operation_about_another_revision_is_neither_the_current_one_nor_ignored(room):
+    review, _, keys = needing(room)
+    room.register(room.host.dispatch(1, 'architect', runtime='claude'), 'reassessment', *aim(keys, 'RV-01', 'RV-03'))
+    room.pull.head = H3
+    room.pull.report('correction-report', [proposal('RV-01'), proposal('RV-03')], [responds_to(review)])
+    result = answered(room)
+    assert result['next_kind'] == 'reconciliation' and not any(t['eligible'] for t in result['transitions'])
+    assert why(result) == {('request_reassessment', 'operation_overlap_unknown', 'another_snapshot')}
+
+
+def test_an_association_that_was_only_declared_does_not_prove_the_same_work(room):
+    needing(room)
+    dispatch = room.host.dispatch(1, 'architect', runtime='claude')
+    room.register(dispatch, 'reassessment', target=f'{REPO}#{ISSUE}')
+    room.run('operation', 'associate', dispatch, '--profile', 'p', '--pr', str(PR))
+    result = answered(room)
+    assert result['next_kind'] == 'reconciliation'
+    assert why(result) == {('request_reassessment', 'operation_overlap_unknown', 'association_not_proven')}
+
+
+# --- C01: what had to be looked up ---
 
 def test_what_the_coordinator_had_to_look_up_is_there(room):
     """C01: the facts of E1-E3 about a PR in the middle of its cycle."""

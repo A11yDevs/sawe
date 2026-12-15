@@ -25,6 +25,8 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "next": result["next"], "next_kind": result["next_kind"], "merge_ready": result["merge_ready"],
         "transition": result["selected_transition"],
         "impediments": result["impediments"],
+        # Needed, but an open operation does it or may do it: which one, and why it is not known.
+        **({"engaged": result["engaged"]} if result.get("engaged") else {}),
         "reports": {reference(p["url"]): p["type"] for p in result["publication"] if p.get("verified")},
     }
     optional = {

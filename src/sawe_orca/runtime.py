@@ -34,7 +34,7 @@ from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev import context as projected
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
+from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, engaged, moment,
                                  published_since, stage_mismatch)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
@@ -756,6 +756,8 @@ class OrcaRuntime:
                 report_stages, decision_map,
                 consolidated_before=reviewer_concludes or bool(conclusions),
                 reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
+        closing = {f"{repository}#{n}" for n in numbers - ({pr} | ({linked} if linked else set()))} | (
+            {f"{repository}#{linked}"} if basis in ("closes_issue", "created_by_operation") else set())
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),
@@ -766,6 +768,9 @@ class OrcaRuntime:
             unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
             held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
+            # A correction that may be running already holds every transition.
+            engaged=engaged(profile.config, transitions, [r for r in running if r["capability"] not in CORRECTING], facts,
+                            belongs=lambda r: r["target"] == f"{repository}#{pr}" or r["target"] in closing),
         )
         result["findings"] = facts
         result["work_class"] = {**work, "waived": list(waived)}

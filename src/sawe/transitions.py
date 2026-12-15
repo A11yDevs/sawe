@@ -44,14 +44,17 @@ def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
 
 def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], *,
              guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None,
-             waived: Iterable[str] = (), held: Mapping[str, Any] | None = None) -> list[dict]:
+             waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+             prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
     """Declarative preconditions: each one must be positively proven.
 
     ``guards`` apply to every transition that does not state them itself.
     ``human`` are the conditions the domain demands of every ``human_only``
     transition: configuration can add to them, not remove or contradict them. Only
     the caller may waive some. ``held`` names transitions that the compliance of
-    an operation does not allow.
+    an operation does not allow. ``prevented`` gives the reasons the domain has
+    against one transition that nothing else prevents, such as the same work being
+    already under way: that it is needed stays a fact, that it can be started does not follow.
     """
     human, waived = dict(human or {}), set(waived)
     evaluated = []
@@ -68,6 +71,7 @@ def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
         unmet = [name for name, expected in requires.items() if facts.get(name) is not expected]
         if (held or {}).get(transition["name"]):
             unmet.append(NOT_ACCEPTED)
+        unmet = unmet or list((prevented or {}).get(transition["name"], ()))
         evaluated.append({"name": transition["name"], "stage": transition.get("stage") or transition["name"],
                           "capability": transition.get("capability"), "human_only": human_only,
                           "eligible": not unmet, "unmet": unmet})
