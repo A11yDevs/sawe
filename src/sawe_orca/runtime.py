@@ -19,11 +19,11 @@ import tempfile
 from typing import Any, Mapping
 
 from sawe.engine import Capability
-from sawe.journal import Journal
+from sawe.journal import SLOT_STATES, Journal
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 
-from sawe.evidence import acp_reports, invalid_envelopes
+from sawe.evidence import collect_reports
 from sawe.findings import Snapshot, derive_facts
 from sawe.observation import reconstruct
 from sawe.work_unit import unit_id
@@ -34,6 +34,8 @@ from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
 
 CAPABILITIES = frozenset({"dispatch_developer"})
+# Capabilities whose worker may be writing a correction.
+_CORRECTING = frozenset({"dispatch_developer"})
 _OPERATIONAL = ("repository", "issue", "task_id", "worktree", "agent", "model", "worker_limit")
 
 
@@ -43,17 +45,30 @@ def parameters_digest(parameters: Mapping[str, Any]) -> str:
     ).hexdigest()
 
 
-def external_validator(path: str):
-    """Run the installed ACP validator on one envelope. Stays in the integration."""
+class ValidatorUnavailable(RuntimeError):
+    """The normative validator could not run: no report was judged."""
+
+
+def external_validator(path: str, python: str | None = None):
+    """Run the installed ACP validator on one envelope. Stays in the integration.
+
+    ``python`` selects an interpreter that has the validator's dependencies. A
+    validator that fails to run is an error, never a verdict on the report.
+    """
     def validate(data: Mapping[str, Any]) -> bool:
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
             json.dump(dict(data), handle, ensure_ascii=False)
             name = handle.name
         try:
-            proc = subprocess.run([sys.executable, path, name], capture_output=True, text=True, timeout=60)
-            return proc.returncode == 0
+            proc = subprocess.run([python or sys.executable, path, name],
+                                  capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValidatorUnavailable(f"ACP validator did not run: {type(exc).__name__}") from None
         finally:
             os.unlink(name)
+        if proc.returncode != 0 and proc.stderr.strip():
+            raise ValidatorUnavailable(f"ACP validator did not run: {proc.stderr.strip()[-300:]}")
+        return proc.returncode == 0
     return validate
 
 
@@ -63,6 +78,32 @@ def _target(config: Mapping[str, Any]) -> str:
 
 def _target_matches(pattern: str, target: str) -> bool:
     return pattern == target or fnmatch.fnmatchcase(target, pattern)
+
+
+def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
+    """Closing references may point to another repository; absent means this one."""
+    other = reference.get("repository")
+    if not isinstance(other, Mapping):
+        return True
+    return f'{(other.get("owner") or {}).get("login")}/{other.get("name")}' == repository
+
+
+def _evidential(config: Mapping[str, Any], report_stages: Mapping[str, str],
+                normalized: acp.Normalized) -> list[str]:
+    """Lifecycle stages that a published report has to prove for this PR.
+
+    Human stages are decided, not reported; a reassessment only exists once
+    there is a correction to assess.
+    """
+    human = config.get("human_stages", ["merge"])
+    skip = set(human)
+    if not any(c.answers for c in normalized.corrections):
+        skip.add(report_stages.get("architectural-reassessment"))
+    elif not any(c.answers and any(a.decisive and a.report_id in c.lineage for a in normalized.assessments)
+                 for c in normalized.corrections):
+        # Corrected before the first consolidation: that consolidation assesses it.
+        skip.add(report_stages.get("architectural-reassessment"))
+    return [stage for stage in config.get("lifecycle") or () if stage not in skip]
 
 
 class OrcaRuntime:
@@ -136,10 +177,11 @@ class OrcaRuntime:
         artifacts = self.github.pull_artifacts(pull)
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
-        validator = external_validator(validator_path) if isinstance(validator_path, str) and validator_path else None
-        reports = acp_reports(artifacts, repository=repository, pr=pr, validator=validator,
-                              role_types=profile.config.get("acp_role_types"), versions=versions)
-        invalid = invalid_envelopes(artifacts, repository=repository, pr=pr, versions=versions)
+        validator = (external_validator(validator_path, profile.config.get("acp_validator_python"))
+                     if isinstance(validator_path, str) and validator_path else None)
+        accepted, rejected = collect_reports(
+            artifacts, repository=repository, pr=pr, validator=validator, versions=versions,
+            role_types=profile.config.get("acp_role_types") or acp.ROLE_TYPES)
         # The issue is linked only when the PR verifiably closes it; never presumed.
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
                    if isinstance(ref, dict)]
@@ -147,33 +189,48 @@ class OrcaRuntime:
         identifier = unit_id(repository, issue=linked) if linked else unit_id(repository, pr=pr)
         journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name,
                                  references=(pull.get("url") or "",))
-        targets = {f"{repository}#{pr}"} | ({f"{repository}#{issue}"} if linked else set())
-        operations = tuple(r["operation_id"] for r in journal.pending() if r.get("target") in targets)
+        # Operations target an issue; every issue this PR closes belongs to it.
+        numbers = {pr} | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
+                          if isinstance(ref, dict) and type(ref.get("number")) is int
+                          and _same_repository(ref, repository)}
+        targets = {f"{repository}#{number}" for number in numbers}
+        pending = journal.pending()
+        related = [r for r in pending if r.get("target") in targets]
+        # A finished worker writes nothing more; its outcome is judged by the reports.
+        running = [r for r in related if r["state"] in SLOT_STATES]
+        correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in _CORRECTING]
+        if not correcting and issue and not linked and any(
+                r.get("target") == f"{repository}#{issue}" and r["state"] in SLOT_STATES for r in pending):
+            correcting = None  # it may belong to this PR: the association is unproven
+        normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
+                                   finding_links=profile.config.get("finding_links"))
+        facts = derive_facts(
+            assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
+            snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
+            correction_operations=correcting,
+        )
+        report_stages = profile.config.get("report_stages") or {}
+        decision_map = profile.config.get("decision_map") or {}
+        transitions = profile.config.get("transitions")
+        if transitions is None:
+            transitions = acp.default_transitions(
+                report_stages, decision_map,
+                consolidated_before=any(a.decisive for a in normalized.assessments))
         result = reconstruct(
-            repository=repository, pr=pr, pull=pull, reports=reports,
-            invalid_envelopes=len(invalid),
-            lifecycle=profile.config.get("lifecycle") or (),
-            report_stages=profile.config.get("report_stages") or {},
-            decision_map=profile.config.get("decision_map") or {},
+            repository=repository, pr=pr, pull=pull, reports=accepted,
+            invalid_envelopes=len(rejected),
+            lifecycle=_evidential(profile.config, report_stages, normalized),
+            report_stages=report_stages, decision_map=decision_map,
             work_unit=identifier,
             required_checks=profile.config.get("required_checks") or (),
-            pending_operations=len(operations),
-        )
-        normalized = acp.normalize_reports(artifacts, validator=validator)
-        finding_links = profile.config.get("finding_links") or {}
-        report_links = profile.config.get("report_links") or {}
-        facts = derive_facts(
-            findings=[f for report in normalized for f in report["findings"]],
-            corrections=acp.corrections(normalized, report_links),
-            reassessments=acp.reassessments(normalized, report_links),
-            snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
-            active_operations=len(operations),
+            pending_operations=len(running), facts=facts, transitions=transitions,
         )
         result["findings"] = facts
+        result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]
         result["profile"] = profile.name
         result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")
         result["work_unit_record"] = journal.get_work_unit(identifier)
-        result["pending_operations"] = operations
+        result["pending_operations"] = tuple(r["operation_id"] for r in related)
         return result
 
     def status(self, journal: Journal) -> Mapping[str, Any]:

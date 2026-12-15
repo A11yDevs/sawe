@@ -84,6 +84,31 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 - On first use, an existing `~/.local/state/sawe/journal.json` is imported as fenced `uncertain` records; the file is preserved.
 
 
+## PR lifecycle (`sawe next`, shadow mode)
+
+`sawe next OWNER/REPO#PR --profile NAME` reads one PR and its published ACP reports and answers with a single decision. It never writes to GitHub or dispatches anything; `request_merge_decision` only means a human may be asked.
+
+1. **Evidence** (`sawe.evidence.collect_reports`): one pipeline extracts, validates and deduplicates reports. Anything refused is listed in `rejected_reports` and supports no fact. If it belongs to this PR it also keeps absence claims unknown until an Architect report that references it concludes.
+2. **Identity** (`sawe_orca.acp`): a finding is identified by the report that originated it. A repeated id is the same finding only when the typed ACP `references` lead back to that report. Timestamps and collection order are never used.
+3. **Facts** (`sawe.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
+4. **Decision** (`sawe.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
+
+Besides lifecycle stages, `next` can be `await_operation` (a correction may still be running), `reconciliation` (evidence a human must settle) or `gates_pending` (the reports point to a step whose facts are not proven; see `blocked`).
+
+Optional profile `config` keys:
+
+| Key | Use |
+|---|---|
+| `acp_validator`, `acp_validator_python` | Normative validator, and an interpreter that has its dependencies (`jsonschema`). A validator that cannot run is an error, not a verdict. |
+| `report_links` | `{report id: [report ids it takes into account]}`: relation confirmed by the maintainer but missing from `references`. |
+| `finding_links` | `{finding key: finding key it duplicates}`: duplicates with different ids. |
+| `human_stages` | Lifecycle stages decided by a human, not by a report (default `["merge"]`). |
+| `transitions` | Replaces the default transitions. Explicit preconditions are mandatory, and `human_only` ones always keep the full readiness set. |
+
+Limits: ACP has no field linking a report to the operation that produced it, so that link is not claimed; legacy line-based metadata is not read; inline comments are not canonical reports.
+
+To run the acceptance cycle against the installed validator: `SAWE_ACP_PYTHON=/path/to/python-with-jsonschema python -m pytest -q tests/test_lifecycle.py`.
+
 ## Orca pilot (operator-supervised, not a security boundary)
 
 1. Register this Git checkout in Orca with Add Repo. `orca.yaml` optionally prepares a per-worktree venv. No automatic agent launches.
@@ -114,7 +139,7 @@ The config and journal are not a privilege boundary: a same-user process with ar
 
 `sawe` exports Action, Decision, Capability, Engine and the DecisionEngine protocol. Capabilities provide observed facts and execute a concrete action. The generic `sawe.opa` backend evaluates a policy given JSON input. `sawe_orca` supplies the domain, adapter, policy and CLI. The core does not import the integration package. Domain facts are not inferred by an LLM. The engine returns an observed decision or submission receipt, never an assumed effect.
 
-The narrow policy is derived from workflow v1.6.8 §§2, 4.2, 6, 7.1, 7.3; full workflow enforcement is outside scope. Human attestations are temporary pilot preconditions, not automatic verification. The developer-only one-shot design intentionally avoids inventing an Orca worker inventory schema. No Reviewer/Planner/Architect dispatch, ACP parser, automatic global worker limit, PDDL, HTTP/MCP, or recovery of notification routing yet.
+The narrow policy is derived from workflow v1.6.8 §§2, 4.2, 6, 7.1, 7.3; full workflow enforcement is outside scope. Human attestations are temporary pilot preconditions, not automatic verification. The developer-only one-shot design intentionally avoids inventing an Orca worker inventory schema. No Reviewer/Planner/Architect dispatch, automatic global worker limit, PDDL, HTTP/MCP, or recovery of notification routing yet.
 
 Next: qualify live CLI and global inventory, durable per-operation reservations, reliable authorization and model/account verification, ACP and review routes; then add a second production domain and PDDL planning (shadow mode), without coupling capabilities to Rego. The Acessilia Core can eventually import the library and supply its own domain and adapters.
 

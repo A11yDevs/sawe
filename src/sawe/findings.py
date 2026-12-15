@@ -1,24 +1,33 @@
 """Finding identity and correction lifecycle (domain-independent).
 
-Internal model only: these are not ACP envelopes or new wire enums.
+Internal model only: integrations translate their protocol into these records.
 
-    Work Unit          -> one task (issue/PR)
-    Finding            -> stable identity of a problem across snapshots
-    Finding observation-> the finding's condition at one snapshot
-    Correction         -> intervention linked to treated findings
-    Reassessment       -> independent verification of corrections
+    Finding     -> stable identity of a problem: where it was first reported
+    Observation -> what one assessment report says about a finding at a snapshot
+    Assessment  -> an evaluator's report: its observations and its lineage
+    Correction  -> a claimed delivery answering findings; never a resolution
+    EvidenceGap -> published evidence that could not be used
 
-A finding's identity is its origin (repository, PR, origin report, local id).
-HEAD, severity, model, agent or authorization are observation attributes, never
-identity. Facts are tri-state: True, False or None (unknown).
+``lineage`` is the set of reports a report explicitly succeeds or takes into
+account, transitively. It is the only thing that orders reports: timestamps and
+collection order are never consulted.
+
+Each finding is classified from the observations no other assessment succeeded;
+facts are then aggregated from those classifications. Facts are tri-state: True
+(proven), False (its negation is proven) or None (unknown).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Mapping
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping, Sequence
 
-RESOLVED_STATES = frozenset({"RESOLVED", "WITHDRAWN"})
-OPEN_STATES = frozenset({"OPEN", "REOPENED", "PARTIALLY_RESOLVED", "NOT_VERIFIABLE"})
+# Classification of one finding at the current snapshot.
+RESOLVED = "resolved"
+NOT_BLOCKING = "not_blocking"
+OPEN = "open"                                    # proven blocker, no unassessed correction
+AWAITING_REASSESSMENT = "awaiting_reassessment"  # a correction answered it, nobody assessed it
+REVALIDATION = "revalidation_required"           # observed only at another snapshot
+UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -31,151 +40,266 @@ class Snapshot:
         return bool(self.head and self.base)
 
     def matches(self, other: "Snapshot") -> bool | None:
-        if not self.known or not other.known:
-            return None
-        return self.head == other.head and self.base == other.base
+        for mine, theirs in ((self.head, other.head), (self.base, other.base)):
+            if mine and theirs and mine != theirs:
+                return False
+        return True if self.known and other.known else None
 
 
 @dataclass(frozen=True)
 class Finding:
+    """Identity only; condition belongs to observations."""
     repository: str
     pr: int
-    report_id: str
+    report_id: str  # report that originated the finding
     local_id: str
-    origin: str
-    snapshot: Snapshot
-    status: str
-    blocking: bool
-    original_severity: str | None = None
-    assessed_severity: str | None = None
-    evidence_ids: tuple[str, ...] = ()
-    report_type: str | None = None
-    channel: str | None = None
-    url: str | None = None
 
     @property
     def key(self) -> str:
         return f"{self.repository}:pr{self.pr}:{self.report_id}:{self.local_id}"
 
-    def observation(self) -> dict[str, Any]:
-        return {"key": self.key, "origin": self.origin, "status": self.status,
-                "blocking": self.blocking, "snapshot": {"head": self.snapshot.head,
-                                                        "base": self.snapshot.base},
+
+@dataclass(frozen=True)
+class Observation:
+    finding: Finding
+    report_id: str  # report that carries this observation
+    snapshot: Snapshot
+    resolved: bool | None
+    blocking: bool | None
+    status: str | None = None  # the protocol's own term, kept for provenance
+    local_id: str | None = None
+    original_severity: str | None = None
+    assessed_severity: str | None = None
+    evidence_ids: tuple[str, ...] = ()
+
+    @property
+    def cleared(self) -> bool | None:
+        """Does it stop blocking? Contradictory or missing values prove nothing."""
+        if self.resolved is True:
+            return None if self.blocking is True else True
+        if self.blocking is False:
+            return True
+        return False if self.resolved is False and self.blocking is True else None
+
+    def describe(self) -> dict[str, Any]:
+        return {"report": self.report_id, "local_id": self.local_id, "status": self.status,
+                "resolved": self.resolved, "blocking": self.blocking,
+                "snapshot": {"head": self.snapshot.head, "base": self.snapshot.base},
                 "severity": {"original": self.original_severity, "assessed": self.assessed_severity},
-                "evidence_ids": list(self.evidence_ids), "report_type": self.report_type,
-                "channel": self.channel, "url": self.url}
+                "evidence_ids": list(self.evidence_ids)}
+
+
+@dataclass(frozen=True)
+class Assessment:
+    report_id: str
+    snapshot: Snapshot
+    observations: tuple[Observation, ...] = ()
+    lineage: frozenset[str] = frozenset()
+    complete: bool = True  # every finding it carries could be read
+    decisive: bool = False  # it concludes on the whole change, not only on findings
+    additional_review: bool | None = None
 
 
 @dataclass(frozen=True)
 class Correction:
     report_id: str
     snapshot: Snapshot
-    finding_keys: tuple[str, ...] = ()
-    operation_id: str | None = None
-    evidence_ids: tuple[str, ...] = ()
+    fixed: frozenset[str] = frozenset()  # finding keys claimed as fixed
+    disputed: frozenset[str] = frozenset()  # finding keys contested by the author
+    lineage: frozenset[str] = frozenset()
 
     @property
-    def key(self) -> str:
-        return f"correction:{self.report_id}"
+    def answers(self) -> frozenset[str]:
+        return self.fixed | self.disputed
 
 
 @dataclass(frozen=True)
-class Reassessment:
-    report_id: str
-    snapshot: Snapshot
-    resolved: Mapping[str, bool] = field(default_factory=dict)
-    evidence_ids: tuple[str, ...] = ()
-
-    @property
-    def key(self) -> str:
-        return f"reassessment:{self.report_id}"
+class EvidenceGap:
+    """Unusable evidence: it proves nothing, but it may hide a blocker."""
+    reason: str
+    source: str | None = None
+    snapshot: Snapshot = Snapshot(None, None)
+    acknowledged_by: frozenset[str] = frozenset()  # reports that explicitly considered it
 
 
-def _tri(value: bool | None) -> bool | None:
-    return value
+def _heads(observations: Sequence[Observation], lineage: Mapping[str, frozenset[str]]) -> list[Observation]:
+    reporters = {o.report_id for o in observations}
+    return [o for o in observations
+            if not any(o.report_id in lineage[other] for other in reporters if other != o.report_id)]
 
 
-def derive_facts(*, findings: list[Finding], corrections: list[Correction],
-                 reassessments: list[Reassessment], snapshot: Snapshot,
-                 active_operations: int = 0) -> dict[str, Any]:
-    """Normalized facts with evidence references; None means unknown."""
-    applicable: list[Finding] = []
-    unverifiable: list[Finding] = []
-    historical: list[Finding] = []
-    for finding in findings:
-        match = finding.snapshot.matches(snapshot)
-        if match is True:
-            applicable.append(finding)
-        elif match is None:
-            unverifiable.append(finding)
-        else:
-            historical.append(finding)
+def _classify(key: str, observations: Sequence[Observation], corrections: Sequence[Correction],
+              lineage: Mapping[str, frozenset[str]], snapshot: Snapshot) -> dict[str, Any]:
+    heads = _heads(observations, lineage)
+    matches = {id(o): o.snapshot.matches(snapshot) for o in heads}
+    current = [o for o in heads if matches[id(o)] is True]
+    cleared = {o.cleared for o in heads}
+    pending = [c for c in corrections if key in c.answers and c.snapshot.matches(snapshot) is True
+               and not any(c.report_id in lineage[o.report_id] for o in current)]
 
-    blocking_open = [f for f in applicable if f.blocking and f.status not in RESOLVED_STATES]
     if not snapshot.known:
-        correctable = None
-    elif blocking_open:
-        correctable = True
+        state, reason = UNKNOWN, "snapshot_unknown"
+    elif all(o.blocking is False for o in observations) and cleared == {True}:
+        state = RESOLVED if all(o.resolved is True for o in heads) else NOT_BLOCKING
+        reason = "never_blocking"
+    elif not heads:
+        state, reason = UNKNOWN, "no_prevailing_observation"
+    elif len(current) == len(heads) and cleared == {True}:
+        state = RESOLVED if all(o.resolved is True for o in heads) else NOT_BLOCKING
+        reason = "assessed_at_snapshot"
+    elif pending:
+        state, reason = AWAITING_REASSESSMENT, "correction_not_assessed"
+    elif None in matches.values():
+        state, reason = UNKNOWN, "observation_snapshot_unknown"
+    elif len(current) < len(heads):
+        state, reason = REVALIDATION, "observation_from_other_snapshot"
+    elif cleared == {False}:
+        state, reason = OPEN, "assessed_at_snapshot"
     else:
-        correctable = False
+        state = UNKNOWN
+        reason = "conflicting_observations" if len(cleared) > 1 else "not_verifiable"
+    return {"key": key, "state": state, "reason": reason,
+            # A blocker whose last word is "open" stays outstanding as it ages.
+            "outstanding": state not in (RESOLVED, NOT_BLOCKING) and cleared == {False},
+            "corrections": sorted(c.report_id for c in pending),
+            "observations": [o.describe() for o in sorted(heads, key=lambda o: (o.report_id, o.local_id or ""))],
+            "history": sorted({o.report_id for o in observations} - {o.report_id for o in heads})}
 
-    current_corrections = [c for c in corrections if c.snapshot.matches(snapshot) is True]
-    verified = [c for c in current_corrections if c.finding_keys]
-    correction_in_progress: bool | None = (
-        True if active_operations else (False if current_corrections else None))
-    delivery_verified: bool | None = bool(verified) if snapshot.known else None
 
-    current_reassessments = [r for r in reassessments if r.snapshot.matches(snapshot) is True]
-    reassessment_required: bool | None
-    if delivery_verified is True:
-        reassessment_required = not current_reassessments
-    elif delivery_verified is False:
-        reassessment_required = False
+def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Correction],
+                 snapshot: Snapshot, correction_operations: Sequence[str] | None = (),
+                 gaps: Sequence[EvidenceGap] = ()) -> dict[str, Any]:
+    """Facts about findings at ``snapshot``, with the records that support them.
+
+    ``correction_operations`` lists the operations that may still be writing a
+    correction for this target; None means the inventory could not be proven.
+    """
+    lineage = {a.report_id: a.lineage for a in assessments}
+    grouped: dict[str, list[Observation]] = {}
+    for assessment in assessments:
+        for observation in assessment.observations:
+            grouped.setdefault(observation.finding.key, []).append(observation)
+    items = [_classify(key, grouped[key], corrections, lineage, snapshot) for key in sorted(grouped)]
+    states = {item["state"] for item in items}
+
+    current = [a for a in assessments if a.snapshot.matches(snapshot) is True]
+    decisive = [a for a in current if a.decisive
+                and not any(a.report_id in other.lineage for other in assessments)]
+    # The whole evaluation is current when one conclusion accounts for every other report.
+    consolidated = [a for a in decisive
+                    if {o.report_id for o in assessments} <= a.lineage | {a.report_id}]
+    open_gaps = [g for g in gaps if not any(a.report_id in g.acknowledged_by for a in decisive)]
+    # A gap from another snapshot cannot be a correction delivered at this one.
+    hidden_delivery = [g for g in open_gaps if g.snapshot.matches(snapshot) is not False]
+    inventory = bool(current) and all(a.complete for a in current) and not open_gaps
+
+    def known(value: bool | None) -> bool | None:
+        return value if snapshot.known else None
+
+    if OPEN in states:
+        correctable: bool | None = True
     else:
-        reassessment_required = None
-
-    # Required set spans snapshots: a resolved finding keeps its identity, and
-    # history alone must not block when a valid reassessment resolved it.
-    required = {f.key for f in findings if f.blocking and f.status not in RESOLVED_STATES}
-    resolutions: dict[str, bool] = {}
-    for reassessment in current_reassessments:
-        for key, value in reassessment.resolved.items():
-            resolutions[key] = resolutions.get(key, True) and value
-    if not snapshot.known:
-        all_resolved = None
-    elif not required:
-        all_resolved = True if applicable or current_reassessments else None
-    elif all(key in resolutions for key in required):
-        all_resolved = all(resolutions[key] for key in required)
+        correctable = False if inventory and states <= {RESOLVED, NOT_BLOCKING} else None
+    if any(item["outstanding"] for item in items):
+        resolved: bool | None = False
     else:
-        all_resolved = False
+        resolved = True if inventory and states <= {RESOLVED, NOT_BLOCKING} else None
 
+    waiting = {item["key"] for item in items if item["state"] == AWAITING_REASSESSMENT}
+    unassessed = {report for item in items for report in item["corrections"]
+                  if item["state"] == AWAITING_REASSESSMENT}
+    delivered = any(c.report_id in unassessed and c.fixed & waiting for c in corrections)
+    absent = None if hidden_delivery else False
+    additional = {a.additional_review for a in decisive}
+
+    by_state = lambda state: [item["key"] for item in items if item["state"] == state]  # noqa: E731
     return {
-        "correctable_blocking_findings_present": _tri(correctable),
-        "correction_in_progress": _tri(correction_in_progress),
-        "correction_delivery_verified": _tri(delivery_verified),
-        "reassessment_required": _tri(reassessment_required),
-        "all_required_findings_resolved": _tri(all_resolved),
-        "applicable_findings": [f.key for f in applicable],
-        "blocking_open_findings": [f.key for f in blocking_open],
-        "unverifiable_findings": [f.key for f in unverifiable],
-        "historical_findings": [f.key for f in historical],
-        "corrections": [c.key for c in corrections],
-        "reassessments": [r.key for r in reassessments],
+        "correctable_blocking_findings_present": known(correctable),
+        "correction_in_progress": None if correction_operations is None else bool(correction_operations),
+        "correction_delivery_verified": known(True if delivered else absent),
+        "reassessment_required": known(True if waiting else absent),
+        "revalidation_required": known(REVALIDATION in states or (None if UNKNOWN in states else False)),
+        "consolidation_required": known(any(a.decisive for a in assessments) and not consolidated),
+        "required_reviews_current": known(bool(consolidated)),
+        "additional_review_required": known(
+            True if True in additional else (False if additional == {False} else None)),
+        "all_required_findings_resolved": known(resolved),
+        "reconciliation_required": bool(open_gaps) or any(
+            item["reason"] in ("conflicting_observations", "no_prevailing_observation",
+                               "observation_snapshot_unknown") for item in items),
+        "items": items,
+        "blocking_open_findings": by_state(OPEN),
+        "awaiting_reassessment_findings": by_state(AWAITING_REASSESSMENT),
+        "revalidation_findings": by_state(REVALIDATION),
+        "resolved_findings": by_state(RESOLVED),
+        "unknown_findings": by_state(UNKNOWN),
+        "assessments": sorted(a.report_id for a in assessments),
+        "conclusions": sorted(a.report_id for a in decisive),
+        "corrections": sorted(c.report_id for c in corrections),
+        "correction_operations": None if correction_operations is None else sorted(correction_operations),
+        "gaps": sorted(({"reason": g.reason, "source": g.source} for g in open_gaps),
+                       key=lambda g: (g["reason"], g["source"] or "")),
         "snapshot": {"head": snapshot.head, "base": snapshot.base, "known": snapshot.known},
     }
 
 
-def evaluate_transitions(facts: Mapping[str, Any], transitions: list[Mapping[str, Any]]) -> list[dict]:
-    """Declarative preconditions: a required fact must be positively proven."""
-    eligible = []
+# What must be proven before a human is asked to decide on the merge.
+MERGE_READINESS: Mapping[str, bool] = {
+    "all_required_findings_resolved": True,
+    "correctable_blocking_findings_present": False,
+    "reassessment_required": False,
+    "revalidation_required": False,
+    "consolidation_required": False,
+    "required_reviews_current": True,
+    "additional_review_required": False,
+    "required_stages_reported": True,
+    "merge_recommended": True,
+    "required_checks_passed": True,
+    "administrative_ready": True,
+    "conflicting_operation_pending": False,
+}
+
+
+def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
+    """Reject configurations that would be eligible by omission."""
+    if not isinstance(transitions, (list, tuple)):
+        raise ValueError("transitions must be a list")
+    names = set()
     for transition in transitions:
-        requires = transition.get("requires") or {}
-        unmet = [name for name, expected in requires.items() if facts.get(name) is not expected]
-        if not unmet:
-            eligible.append({"name": transition.get("name"), "capability": transition.get("capability"),
-                             "human_only": bool(transition.get("human_only"))})
-        else:
-            eligible.append({"name": transition.get("name"), "capability": transition.get("capability"),
-                             "human_only": bool(transition.get("human_only")), "unmet": unmet})
-    return eligible
+        if not isinstance(transition, Mapping):
+            raise ValueError("a transition must be an object")
+        name, requires = transition.get("name"), transition.get("requires")
+        if not isinstance(name, str) or not name or name in names:
+            raise ValueError(f"transition needs a unique name: {name!r}")
+        names.add(name)
+        if not isinstance(requires, Mapping) or not requires:
+            raise ValueError(f"transition {name} needs explicit preconditions")
+        if any(type(expected) is not bool for expected in requires.values()):
+            raise ValueError(f"transition {name}: preconditions must be true or false")
+        if type(transition.get("human_only", False)) is not bool:
+            raise ValueError(f"transition {name}: human_only must be true or false")
+    return tuple(transitions)
+
+
+def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]]) -> list[dict]:
+    """Declarative preconditions: each one must be positively proven.
+
+    ``human_only`` transitions ask for the merge decision, so they always carry
+    the readiness preconditions; configuration can add to them, not remove.
+    """
+    evaluated = []
+    for transition in validate_transitions(list(transitions)):
+        human = transition.get("human_only", False)
+        requires = dict(transition["requires"])
+        if human:
+            if any(requires.get(name, expected) is not expected for name, expected in MERGE_READINESS.items()):
+                raise ValueError(f"transition {transition['name']} contradicts merge readiness")
+            requires.update(MERGE_READINESS)
+        unknown = sorted(set(requires) - set(facts))
+        if unknown:
+            raise ValueError(f"transition {transition['name']} requires unknown facts: {', '.join(unknown)}")
+        unmet = [name for name, expected in requires.items() if facts[name] is not expected]
+        evaluated.append({"name": transition["name"], "stage": transition.get("stage") or transition["name"],
+                          "capability": transition.get("capability"), "human_only": human,
+                          "eligible": not unmet, "unmet": unmet})
+    return evaluated
