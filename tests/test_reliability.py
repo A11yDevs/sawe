@@ -1,4 +1,3 @@
-import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -6,11 +5,12 @@ from threading import Barrier
 
 import pytest
 
+from sawe.work_unit import ResourceRef
 from sawe import Action
 from sawe.journal import CapacityError, Journal, JournalError
+from orca_fixtures import shown
 from sawe.layout import default_config_root, default_state_root
 from sawe.profile import ProjectProfile
-from sawe_dev.legacy import upgrade
 from sawe_orca.adapter import OrcaDomain, operation_key, reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca, OrcaError
@@ -35,6 +35,8 @@ def orca_runner(workers=None, fail_start=False, calls=None):
             if fail_start:
                 raise subprocess.TimeoutExpired('orca', 1)
             return {'ok': True, 'result': {'dispatchId': 'd1', 'taskId': 'task_abc'}}
+        if 'worktree' in args:
+            return shown(args)
         if 'worker-list' in args:
             return {'ok': True, 'result': {'workers': workers or []}}
         return {'ok': True, 'result': {}}
@@ -110,8 +112,8 @@ def test_attempts_are_separate_from_operation(tmp_path):
     first = journal.begin_attempt(operation)
     with pytest.raises(JournalError, match='reconcile before'):
         journal.begin_attempt(operation)          # active attempt
-    journal.finish_attempt(first, 'uncertain', detail='timeout')
-    with pytest.raises(JournalError, match='reconcile before'):
+    journal.record_failure(operation, first, 'timeout')
+    with pytest.raises(JournalError, match='reconcile the previous'):
         journal.begin_attempt(operation)          # uncertain attempt is fenced
     journal.mark(operation, 'not_committed', detail='proven not executed')
     journal.reopen(operation, 'proven not executed')
@@ -203,17 +205,6 @@ def test_uncertain_without_receipt_is_not_matched(tmp_path):
 
 # --- Migração do journal antigo -----------------------------------------
 
-def test_legacy_journal_is_preserved_on_migration(tmp_path):
-    legacy = tmp_path / 'journal.json'
-    legacy.write_text(json.dumps({'status': 'uncertain', 'target': 'demo/repo#9', 'receipt': {'dispatchId': 'd9'}}))
-    journal = Journal(tmp_path / 'journal.db')
-    record = journal.migrate_legacy(legacy)
-    assert legacy.is_file()
-    assert record['state'] == 'uncertain'
-    assert journal.migrate_legacy(legacy)['operation_id'] == record['operation_id']  # idempotent
-    assert len(journal.pending()) == 1
-
-
 # --- XDG ----------------------------------------------------------------
 
 def test_xdg_directories(monkeypatch, tmp_path):
@@ -225,9 +216,9 @@ def test_xdg_directories(monkeypatch, tmp_path):
 
 # --- P1-01/02/03: contabilidade de capacidade ----------------------------
 
-def recorded_dispatch(journal, issue, dispatch, worktree=None):
+def recorded_dispatch(journal, issue, dispatch):
     record, _ = journal.reserve(operation_key=f'k{issue}', capability='dispatch_developer',
-                                target=f'demo/repo#{issue}', resource=worktree or f'identity:{issue}')
+                                target=f'demo/repo#{issue}', resource=ResourceRef('n', 'k', str(issue)))
     attempt = journal.begin_attempt(record['operation_id'])
     journal.record_receipt(record['operation_id'], attempt,
                            {'dispatchId': dispatch, 'taskId': 't'}, dispatch_id=dispatch)
@@ -239,7 +230,7 @@ def test_capacity_counts_the_union_of_orca_and_journal(tmp_path):
     for i in range(1, 5):
         recorded_dispatch(journal, i, f'd{i}')
     record, created = journal.reserve(
-        operation_key='k5', capability='c', target='demo/repo#5', resource='identity:5',
+        operation_key='k5', capability='c', target='demo/repo#5', resource=ResourceRef('n', 'k', '5'),
         capacity_limit=8, observed_dispatch_ids=('d1', 'd2', 'd3', 'd4'))
     assert created  # 4 occupied, not 8
 
@@ -285,15 +276,6 @@ def test_override_cannot_escape_authorization(tmp_path):
 
 # --- P1-07: incerteza legada bloqueia o alvo -----------------------------
 
-def test_legacy_uncertainty_blocks_the_same_target(tmp_path):
-    legacy = tmp_path / 'journal.json'
-    legacy.write_text(json.dumps({'status': 'uncertain', 'target': 'demo/repo#9'}))
-    journal = Journal(tmp_path / 'j.db')
-    journal.migrate_legacy(legacy)
-    with pytest.raises(JournalError, match='unresolved uncertainty'):
-        journal.reserve(operation_key='new', capability='c', target='demo/repo#9')
-
-
 # --- P2-04: registro explícito de capacidades ----------------------------
 
 def test_unknown_capability_is_rejected(tmp_path):
@@ -322,7 +304,7 @@ def test_doctor_returns_nonzero_on_failure(tmp_path, capsys):
 
 def test_receipt_persistence_is_atomic(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    record, _ = journal.reserve(operation_key='k', capability='c', target='t', resource='identity:a')
+    record, _ = journal.reserve(operation_key='k', capability='c', target='t', resource=ResourceRef('n', 'k', 'a'))
     attempt = journal.begin_attempt(record['operation_id'])
     with pytest.raises(JournalError):
         journal.record_receipt(record['operation_id'], 'at_unknown', {'dispatchId': 'd1'}, dispatch_id='d1')
@@ -342,29 +324,6 @@ def test_historical_workers_do_not_occupy_capacity(tmp_path):
                         GitHub(runner=github_runner))
     assert domain.observe(Action('dispatch_developer', 'demo/repo#1'))['capacity_available']
     assert domain.execute(Action('dispatch_developer', 'demo/repo#1'))['dispatchId'] == 'd1'
-
-
-def test_index_migration_from_previous_schema(tmp_path):
-    import sqlite3
-    db = tmp_path / 'j.db'
-    con = sqlite3.connect(db)
-    con.executescript("""
-      create table operations (operation_id text primary key, operation_key text not null unique,
-        capability text not null, target text not null, parameters text not null default '{}',
-        profile text, worktree text, task text, authority_id text, state text not null,
-        attempt integer not null default 0, receipt text, detail text,
-        created_at real not null, updated_at real not null);
-      create unique index operations_active_worktree on operations(worktree)
-        where worktree is not null and state in ('intended','submitted','worker_completed','uncertain');
-      insert into operations values ('op_old','old','c','t','{}',null,'identity:a',null,null,
-        'worker_completed',1,null,null,1,1);
-    """)
-    con.commit(); con.close()
-    assert Journal.migrate(db, {0: upgrade})['status'] == 'migrated'
-    journal = Journal(db)
-    assert journal.get('op_old')['resource'] == 'identity:a'
-    record, created = journal.reserve(operation_key='new', capability='c', target='t', resource='identity:a')
-    assert created
 
 
 @pytest.mark.parametrize('liveness,expected', [('running', 'submitted'), ('exited', 'worker_completed')])
@@ -419,17 +378,6 @@ def test_authority_renewal_keeps_identity():
     assert first == second
 
 
-def test_reconcile_recovers_attempt_receipt(tmp_path):
-    journal = Journal(tmp_path / 'j.db')
-    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
-    attempt = journal.begin_attempt(record['operation_id'])
-    journal.finish_attempt(attempt, 'submitted', receipt={'dispatchId': 'd7'})
-    workers = [{'dispatchId': 'd7', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
-    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
-    assert observations[0]['dispatch_id'] == 'd7'
-    assert observations[0]['reconciled'] == 'worker_completed'
-
-
 def test_transaction_rolls_back_between_updates(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     record = journal.reserve(operation_key='k', capability='c', target='t')[0]
@@ -461,17 +409,6 @@ def test_failed_worker_not_exited_keeps_resources(tmp_path):
     assert journal.pending()[0]['state'] == 'submitted'
 
 
-def test_attach_dispatch_never_transitions(tmp_path):
-    journal = Journal(tmp_path / 'j.db')
-    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
-    operation = record['operation_id']
-    journal.mark(operation, 'uncertain', detail='fenced')
-    journal.attach_dispatch(operation, 'd9', {'dispatchId': 'd9'})
-    current = journal.get(operation)
-    assert current['state'] == 'uncertain'
-    assert current['dispatch_id'] == 'd9'
-
-
 def test_reconcile_legacy_worker_completed(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     record = journal.reserve(operation_key='k', capability='c', target='t')[0]
@@ -483,17 +420,6 @@ def test_reconcile_legacy_worker_completed(tmp_path):
     observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
     assert journal.get(operation)['state'] == 'worker_completed'
     assert observations[0]['dispatch_id'] == 'd9'
-
-
-def test_legacy_identity_blocks_duplicate(tmp_path):
-    from sawe_orca.adapter import legacy_operation_key
-    journal = Journal(tmp_path / 'j.db')
-    config = cfg()
-    legacy = legacy_operation_key(config, 'dispatch_developer', {})
-    journal.reserve(operation_key=legacy, capability='dispatch_developer', target='demo/repo#1')
-    domain = OrcaDomain(config, journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    with pytest.raises(JournalError, match='another identity'):
-        domain.execute(Action('dispatch_developer', 'demo/repo#1'))
 
 
 def test_no_attempt_after_submitted(tmp_path):

@@ -6,15 +6,16 @@ authorization policy lives in the external domain definition.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from sawe import coordination
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
+from sawe.work_unit import ResourceRef
 from sawe_dev import DOMAIN, units
 
 from .github import GitHub, GitHubError
@@ -62,17 +63,12 @@ def operation_key(config, capability: str, parameters) -> str:
                                       {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES})
 
 
-def legacy_operation_key(config, capability: str, parameters) -> str:
-    """Identity used before v0.1.x removed authority_id from the key."""
-    unit = {
-        "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
-        "capability": capability,
-        "target": f'{config["repository"]}#{config["issue"]}',
-        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
-    }
-    return hashlib.sha256(
-        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+def worktree_ref(host: str | None, path: str | None) -> ResourceRef:
+    """The worktree as a resource: a directory of a host, however a selector named it.
+
+    Two workspaces in one directory are the same resource, because their files are.
+    """
+    return ResourceRef(EXECUTOR, "worktree", f"{quote(host, safe='')}:{path}" if host and path else None)
 
 
 class OrcaDomain:
@@ -120,7 +116,11 @@ class OrcaDomain:
         facts["prerequisites_attested"] = cfg.get("dependencies_and_exclusive_worktree_verified") is True
         return facts
 
-    def _recheck(self, action: Action) -> list[str]:
+    def _worktree(self) -> ResourceRef:
+        found = self.orca.worktree(self.cfg["worktree"])
+        return worktree_ref(found["host"], found["directory"])
+
+    def _recheck(self, action: Action, resource: ResourceRef) -> list[str]:
         """Critical preconditions, again, immediately before the side effect."""
         problems = []
         if self.cfg.get("approved") is not True:
@@ -142,6 +142,11 @@ class OrcaDomain:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
         except OrcaError as exc:
             problems.append(f"orca unavailable: {exc}")
+        try:
+            if self._worktree() != resource:
+                problems.append(f"{self.cfg['worktree']} is no longer the reserved worktree")
+        except OrcaError as exc:
+            problems.append(f"worktree not identified: {exc}")
         return problems
 
     def execute(self, action: Action) -> dict:
@@ -151,15 +156,20 @@ class OrcaDomain:
         except OrcaError as exc:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
         observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
+        try:  # without knowing which one it is, nobody can say that it is free
+            resource = self._worktree()
+        except OrcaError as exc:
+            raise JournalError(f"worktree not identified: {exc}") from None
         unit = units.observe(self.journal, cfg["repository"], issue=cfg["issue"], profile=self.profile)
         return coordination.submit(
             self.journal, key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
-            recheck=lambda: self._recheck(action),
+            recheck=lambda: self._recheck(action, resource),
             start=lambda _: self.orca.worker_start(
                 task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
             identify=lambda receipt: receipt.get("dispatchId"),
-            profile=self.profile, resource=cfg["worktree"], task=cfg["task_id"], executor=EXECUTOR,
+            profile=self.profile, resource=resource, executor=EXECUTOR,
+            expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
             unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
             capacity_limit=self.worker_limit, observed_dispatch_ids=observed)
 
@@ -177,25 +187,11 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
     workers = orca.workers()
     observations = []
     for record in journal.pending():
-        if record["executor"] not in (None, "", EXECUTOR):
+        if record["executor"] not in ("", EXECUTOR):
             continue  # somebody else's: Orca knows nothing about it
-        receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
-        dispatch = receipt.get("dispatchId") or record.get("dispatch_id")
-        if not dispatch:
-            for attempt in reversed(journal.attempts(record["operation_id"])):
-                if attempt.get("receipt"):
-                    dispatch = json.loads(attempt["receipt"]).get("dispatchId")
-                    if dispatch:
-                        break
+        dispatch = record["dispatch_id"]
         observation = {"operation_id": record["operation_id"], "state": record["state"],
                        "dispatch_id": dispatch or None, "orca": "not_found"}
-        if dispatch and not record.get("dispatch_id"):
-            journal.attach_dispatch(record["operation_id"], dispatch, receipt or None)
-            if record["state"] == "intended":
-                # The attempt receipt proves a dispatch was submitted; that is a
-                # separate, explicit transition from recovering its identity.
-                journal.mark(record["operation_id"], "submitted", receipt=receipt or None,
-                             detail="recovered from persisted attempt")
         if dispatch:
             matches = [w for w in workers if w.get("dispatchId") == dispatch]
             if len(matches) > 1:

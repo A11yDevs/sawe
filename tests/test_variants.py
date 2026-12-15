@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from sawe.work_unit import ResourceRef
 from acp_fixtures import (H2, H3, PASSED, PENDING, REPO, Observer, PullRequest, considers, finding, proposal, responds_to,
                           supersedes)
 from sawe_dev.projection import compact
@@ -234,7 +235,7 @@ def test_unproven_operation_holds_every_transition(tmp_path, moment):
     pull.closing = [595]
     journal = observe.journal
     operation = journal.reserve(operation_key='k', capability='dispatch_developer', target=f'{REPO}#595',
-                                resource='identity:a')[0]['operation_id']
+                                resource=ResourceRef('n', 'k', 'a'))[0]['operation_id']
     journal.mark(operation, 'submitted')
     journal.mark(operation, 'worker_completed')
     result = observe.next()

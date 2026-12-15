@@ -1,6 +1,7 @@
 import json
 import pytest
 
+from sawe.work_unit import ResourceRef
 from sawe_orca.evidence import acp_reports, invalid_envelopes
 from sawe_dev import units
 from sawe_dev.observation import reconstruct
@@ -164,7 +165,7 @@ def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
     record = journal.reserve(operation_key='k42', capability='dispatch_developer',
-                             target='demo/repo#42', resource='identity:a')[0]
+                             target='demo/repo#42', resource=ResourceRef('n', 'k', 'a'))[0]
     result = runtime.next(journal, profile, 100)
     assert result['work_unit'] == 'demo/repo#42'
     assert result['pr_ref'] == 'demo/repo#pr100'

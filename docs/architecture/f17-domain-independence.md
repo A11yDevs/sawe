@@ -1,8 +1,9 @@
 # SAWE — F17: Domain Independence & Kernel Boundary
 
-**Status:** Ratificada pelo mantenedor em 2026-12-15 como baseline do F17, nos termos da seção 14  
+**Status:** Revisão 2 — proposta para ratificação pelo mantenedor (baseline limpa 0.2.0)  
 **Baseline:** PR A11yDevs/sawe #13, HEAD `c0e3dbfd537d43ab86456d757576f9489041b9c1`, base `acc724d51c04b0a2fc503426bdd0195af8685fc4`  
-**Escopo:** refatoração incremental do kernel e das fronteiras de integração; preparação para F10  
+**Implementação de referência:** PR #14 empilhada sobre #13, commit `f0f997a` informado pelo Developer; delta de simplificação ainda não ratificado.
+**Escopo:** refatoração incremental do kernel e das fronteiras de integração; baseline persistente limpa 0.2.0; preparação para F10  
 **Modo de operação:** Shadow / Managed Observation. Sem habilitação de execução autônoma.
 
 ## 1. Propósito e autoridade
@@ -112,7 +113,7 @@ O relacionamento entre WorkUnit e referências externas preserva tipo, fonte, fo
 
 Snapshots podem conter uma ou várias revisões, por exemplo `{source: hash, structure: revision}` no domínio documental, ou `{head: sha, base: sha}` no domínio de software. Revisão ausente ou incomparável não comprova igualdade. Preservar estado inicial, estado entregue e estado atual e sua aplicabilidade. Evidência histórica válida não comprova automaticamente o estado atual.
 
-Findings podem permanecer na camada de domínio enquanto não houver abstração comum demonstrada. Se compartilhados, sua identidade deve usar escopo/WorkUnit, origem e identificador local, sem exigir GitHub. Preservar as distinções entre achado, correção alegada, reavaliação independente, resolução e necessidade de revalidação. O normalizador ACP preserva a identidade canônica anterior ou uma correspondência explícita de migração; não recriar RVs por troca de representação.
+Findings podem permanecer na camada de domínio enquanto não houver abstração comum demonstrada. Se compartilhados, sua identidade deve usar escopo/WorkUnit, origem e identificador local, sem exigir GitHub. Preservar as distinções entre achado, correção alegada, reavaliação independente, resolução e necessidade de revalidação. O normalizador ACP preserva a identidade canônica anterior ou uma correspondência explícita no domínio de software; não recriar RVs por troca de representação.
 
 Fatos usam lógica trivalente: `true`, `false`, `unknown`. A ausência de um fato requerido ou uma observação falha impede conclusão positiva. Conflitos de evidência permanecem explícitos; precedência, supersessão e relevância dependem das regras declaradas do domínio. Não inventar um novo formato universal de ACP.
 
@@ -120,7 +121,7 @@ Fatos usam lógica trivalente: `true`, `false`, `unknown`. A ausência de um fat
 
 Preservar a separação existente `Action`, `Capability.observe`, `Capability.execute`, `DecisionEngine`. A capacidade é resolvida por registro explícito fornecido pelo host; não por uma lista universal de `dispatch_developer`. Um domínio desconhecido ou uma capacidade não registrada falha de modo conservador.
 
-A Operation persiste a intenção material, objetivo, snapshot inicial conhecido, efeitos esperados e parâmetros que determinam sua identidade. A Attempt mantém identificadores externos (run/task/dispatch ou equivalentes), executor, resultados e evidências. Alterar modelo, renovar autorização ou recuperar uma sessão não cria automaticamente nova intenção material. Quando o significado do trabalho muda, o domínio determina uma nova identidade ou replanejamento. Chaves existentes devem permanecer reconhecíveis. O registro de um despacho externo é observação, não uma reserva retroativa de autoridade nem um novo despacho.
+A Operation persiste a intenção material, objetivo, snapshot inicial conhecido, efeitos esperados e parâmetros que determinam sua identidade. A Attempt mantém identificadores externos (run/task/dispatch ou equivalentes), executor, resultados e evidências. Alterar modelo, renovar autorização ou recuperar uma sessão não cria automaticamente nova intenção material. Quando o significado do trabalho muda, o domínio determina uma nova identidade ou replanejamento. Na baseline 0.2.0, a identidade semântica deve permanecer estável entre tentativas e reinícios; não é exigido reconhecer chaves dos schemas experimentais anteriores. O registro de um despacho externo é observação, não uma reserva retroativa de autoridade nem um novo despacho.
 
 ## 5. Portas mínimas e fluxo de controle
 
@@ -160,7 +161,7 @@ Os nomes atuais podem permanecer como API de compatibilidade. Os significados n�
 - I05 — Uma violação de perfil observada não se torna compatibilidade por política. Outras violações e incertezas permanecem explícitas; a política de observação não é política de execução.
 - I06 — Uma operação potencialmente ativa ou com resultado incerto não pode ser repetida automaticamente nem ter seu recurso exclusivo liberado sem reconciliação segura.
 - I07 — Correção e reavaliação preservam identidade do achado, proveniência e revisão avaliada.
-- I08 — Histórico de operações terminais permanece consultável. Falha ou não conformidade relevante não deve desaparecer semanticamente apenas porque a operação saiu da lista de pendentes. F17 deve ao menos preservar e expor esses registros; qualquer mudança no gate normativo requer validação do domínio.
+- I08 — Histórico de operações terminais da baseline vigente permanece consultável. O histórico experimental anterior é preservado em arquivo separado conforme a seção 8. Falha ou não conformidade relevante não deve desaparecer semanticamente apenas porque a operação saiu da lista de pendentes. F17 deve ao menos preservar e expor esses registros; qualquer mudança no gate normativo requer validação do domínio.
 - I09 — Abandono exige autoridade adequada, evidência de término, motivo e registro. Não é mecanismo para simular sucesso ou dispensar validação.
 - I10 — Evidência de execução e política devem ser versionáveis e auditáveis. Alterações de configuração não reescrevem retrospectivamente as observações.
 
@@ -183,20 +184,42 @@ Preservar vínculo de autoridade, escopo, capacidade, digest de parâmetros mate
 
 OPA continua sendo o mecanismo de políticas existente. Não criar uma segunda linguagem de políticas. As regras de conformidade do Managed Observation continuam registradas e aplicadas, sem serem confundidas com permissões live. Mudanças materiais nas políticas do Acessilia precisam de aprovação humana.
 
-## 8. Persistência, recursos e migração
+## 8. Persistência, recursos e baseline limpa 0.2.0
 
-Manter um único journal SQLite. Generalizar o modelo lógico antes de decidir a forma física de tabelas. Um recurso exclusivo pode ser worktree, árvore documental ou arquivo; não implementar alocação sofisticada de GPU nesta etapa. A reserva deve continuar transacional e impedir dois escritores conflitantes. Preservar capacidade/slots e o tratamento conservador de workers incertos. IDs externos precisam de escopo de executor/instância quando necessário para evitar colisões; não descartar os IDs legados.
+### 8.1 Decisão de compatibilidade persistente
 
-### Migração obrigatória
+Manter um único journal SQLite, com schema genérico, versionado e validado. A 0.2.0 constitui uma fronteira incompatível com os formatos persistentes experimentais anteriores. A compatibilidade de CLI, domínio, workflow e ACP permanece obrigatória; compatibilidade de leitura/escrita do banco antigo não é exigida nesta transição excepcional.
 
-1. Identificar versões e formatos legados reais (baseline #13 e versão instalada, se diferente). Trabalhar sobre cópias nos testes; manter backup consistente com SQLite/WAL.
-2. Definir correspondência determinística de WorkUnit, recurso, operação, tentativa, associação e autorização. Preservar IDs/chaves ou aliases duráveis sem criar duplicidade.
-3. Usar migração versionada e transacional, ou mecanismo equivalente com rollback testado. Não apagar/recriar o banco para contornar incompatibilidade.
-4. Preservar estados ativos, reservas, recibos, observações, eventos, datas, evidências e referências. Dados antigos incompletos continuam desconhecidos; não fabricar proveniência.
-5. Verificar contagens e vínculos antes/depois, repetição idempotente da migração, falha parcial e recuperação. Testar reserva conflitante e recuperação de tentativa incerta após migrar.
-6. Não migrar o journal operacional do usuário sem autorização e validação em cópia. Durante a refatoração, evitar uso simultâneo de versões incompatíveis sobre o mesmo banco.
+O relato do Developer informa que o journal operacional contém zero operações, tentativas e eventos, e 12 PRs observadas. Essa informação justifica a proposta, mas DEVE ser revalidada antes de qualquer mudança operacional, inclusive a existência de outros journals e de workers ativos. O protótipo local não foi auditado independentemente.
 
-Colunas legadas podem permanecer temporariamente como camada de compatibilidade, desde que não sejam requisitos do contrato genérico e não haja duas fontes concorrentes de verdade. O domínio de desenvolvimento deve resolver associações issue/PR e equivalência de worktree fora da semântica universal do journal.
+Remover a importação de `journal.json`, o tradutor e o comando `journal migrate` para schemas experimentais, aliases de chaves antigas, campos e ramificações exclusivamente legados. Remover recuperação de recibos gravados apenas na tentativa somente se a atomicidade atual e os testes demonstrarem que esse estado não é alcançável no fluxo suportado. Preservar recuperação de falhas e estados incertos legítimos. `run_id` e `task` específicos do Orca devem permanecer em metadados da integração, não como colunas obrigatórias do kernel. Preservar `dispatch_id`, `--config` e a proteção estrutural existente enquanto necessários. Não implementar antecipadamente migrações futuras.
+
+### 8.2 Identidade canônica e exclusividade
+
+A reserva de um recurso DEVE ser transacional e compartilhada por operações adotadas e despachadas. Worktree, árvore documental ou arquivo são recursos concretos; o kernel trabalha com identidade genérica, qualificada por namespace/autoridade e opaca quanto à infraestrutura. Preservar capacidade/slots, idempotência e o tratamento conservador de workers incertos.
+
+O adaptador responsável DEVE resolver as representações `id:…` e `identity:…` para uma mesma identidade canônica quando houver evidência de que designam a mesma worktree no mesmo escopo. Não basta substituir prefixos: verificar identidade do recurso, escopo da instalação e correspondência entre identificadores. Identificadores semelhantes de recursos distintos não podem colidir. Se a equivalência necessária não puder ser comprovada, bloquear a execução que depende da exclusividade e reportar a lacuna; não presumir que os recursos são distintos.
+
+Ambas as origens de operação usam a mesma porta de reserva e a mesma proteção transacional. Uma operação possivelmente ativa ou incerta mantém sua reserva até reconciliação segura, nos termos de I06. O registro de operação externa não autoriza seu despacho nem garante exclusividade retroativa sobre ações realizadas fora do SAWE. Se a adoção descobrir conflito já existente, registrar a situação sem mascará-la nem liberar o recurso para novo despacho. O escopo da garantia é o journal e os participantes que respeitam o mecanismo; não prometer lock distribuído sobre Orca ou outros executores.
+
+Testes obrigatórios: mesma worktree com representações distintas, nas duas ordens de registro; disputa concorrente por conexões independentes; operação incerta e reinício; liberação somente após resolução segura; recursos distintos sem colisão; identidade ambígua sem autorização de novo despacho. Usar fixtures, sem lançar workers reais.
+
+### 8.3 Validação de schema e isolamento
+
+A 0.2.0 DEVE rejeitar journal de formato incompatível antes de qualquer alteração de schema ou dados. Validar versão e estrutura efetiva: tabelas, colunas, tipos, chaves, restrições e índices relevantes. Evitar comparação textual frágil de SQL; quando alguma restrição não puder ser inspecionada diretamente, utilizar verificação estrutural equivalente ou representação canônica justificada. Não reparar automaticamente um banco incompatível. Testar versão ausente/incorreta, estrutura adulterada apesar de versão correta, arquivo legado e abertura concorrente.
+
+Preservar a proteção que impede a versão anterior de escrever no schema novo, inclusive o índice identificado pelo Developer, enquanto necessária. Não confiar exclusivamente nessa proteção: usar isolamento operacional por diretório de estado e impedir uso simultâneo de versões incompatíveis. Ensaiar abertura da baseline nova pela versão anterior em cópia descartável. Caso não seja possível garantir rejeição sem escrita pela versão anterior, exigir isolamento explícito de caminhos e reportar essa limitação, sem alterar o banco real.
+
+### 8.4 Procedimento de transição (somente após autorização humana)
+
+1. Confirmar merge das PRs #13 e #14, nessa ordem, e identificar os commits efetivamente instaláveis. Registrar versão antiga, executável, configuração, caminhos de estado e inventário dos journals.
+2. Suspender novos despachos e aguardar término/reconciliação de todos os workers relevantes, sem interrompê-los abruptamente. Verificar ausência de reservas ativas, tentativas incertas e operações não reconciliadas. Se houver estado relevante que não possa ser descartado com segurança, interromper a transição e consultar o mantenedor.
+3. Parar os processos que acessam o journal. Arquivar o diretório inteiro de estado (incluindo WAL/SHM e outros auxiliares existentes) de forma consistente com SQLite. Registrar hashes e inventário do arquivo arquivado e preservar uma versão executável compatível com sua leitura. Não excluir os dados nem misturar journals experimentais separados.
+4. Instalar a 0.2.0 integrada, preservar configuração, perfis, políticas e validador ACP, atualizar a skill. Criar um diretório de estado vazio, explicitamente isolado da versão anterior (preferencialmente versionado), configurar de forma consistente a CLI e o Coordinator e executar `sawe doctor` e `sawe status`.
+5. Confirmar journal novo vazio e schema correto, reobservar PRs em modo somente leitura e reconciliar o estado externo antes de permitir novos despachos. Autorizações anteriores devem ser reavaliadas; o reset não as amplia nem cria autorização nova. Preservar GitHub, worktrees, sessões e evidências experimentais.
+6. Ensaiar rollback em cópias: parar a versão nova, arquivar também seu estado e restaurar a versão/configuração anterior com seu próprio diretório de estado. Não sobrescrever o arquivo histórico nem perder operações novas silenciosamente. Rollback não desfaz efeitos externos; reconciliá-los antes de retomar.
+
+Nesta PR são autorizáveis apenas código, documentação e testes em cópias. Merge, tag, atualização da instalação estável e transição operacional exigem decisões separadas do mantenedor. A dispensa de migração é excepcional para a 0.2.0 experimental; uma versão futura com operações reais exigirá estratégia de evolução de dados aprovada, não reset automático.
 
 ## 9. Compatibilidade e composição
 
@@ -238,7 +261,7 @@ A decisão humana é representada por fixture explícita, nunca por autoaprovaç
 | Lote | Resultado verificável | Achados |
 |---|---|---|
 | A — Extrair semântica | Parser ACP, estado GitHub, gates de merge e projeções fora do kernel; avaliador genérico preservado | DI-03/04/05/06/11 |
-| B — Identidade e persistência | WorkUnit, referência, snapshot e reserva genéricos; migração e equivalências testadas | DI-01/02/06 |
+| B — Identidade e persistência | WorkUnit, referência, snapshot e reserva genéricos; schema novo, rejeição de legado e equivalências testadas | DI-01/02/06 |
 | C — Composição e portas | Runtime/CLI compatíveis, capacidades injetáveis, autorização genérica sem enfraquecimento | DI-07/08/09/10 |
 | D — Qualificação | Demo documental completo, testes arquiteturais e regressão software | DI-12 e validação transversal |
 
@@ -249,18 +272,18 @@ A ordem pode ser ajustada por dependências técnicas documentadas. Introduzir o
 | ID | Evidência exigida |
 |---|---|
 | A01 | Instanciar e acompanhar WorkUnit sem repository/issue/PR/worktree. Identidade permanece estável após associação. |
-| A02 | Reservar recurso genérico e impedir escritor conflitante; preservar idempotência, incerteza e histórico após reinício. |
+| A02 | Reservar recurso genérico e impedir escritor conflitante; preservar idempotência, incerteza e histórico após reinício. Testar exclusividade entre adoção e despacho, identidade canônica, concorrência, ambiguidade e ausência de colisão, conforme 8.2. |
 | A03 | Avaliar transição human_only documental sem nenhum fato de merge; regressão confirma gates de merge obrigatórios no domínio de software. |
 | A04 | Introduzir capacidade e efeito do demo sem modificar o kernel para reconhecê-los. |
 | A05 | Evidências ACP interpretadas fora do kernel; domínio documental executa ciclo completo sem importar/consultar integrações de software. |
 | A06 | Usar mesmo journal, avaliação de efeitos, políticas e motor de transições nos dois domínios; não duplicar algoritmos de coordenação. |
-| A07 | Migração em banco legado com operações ativas, terminais, incertas, associações e autorizações; preservar referências e exclusividade, testar repetição e falha. |
+| A07 | Baseline 0.2.0 limpa e versionada; recusar formatos incompatíveis sem alteração, inclusive schema divergente com versão correta. Ensaiar arquivamento, isolamento, inicialização e rollback em cópias, com hashes e inventário; preservar a proteção contra escrita por versões antigas. Sem importação ou migração legada obrigatória; não tocar no estado operacional sem autorização. Ver seções 8.1–8.4. |
 | A08 | Comandos/saídas relevantes do Coordinator e skill sawe-pilot permanecem compatíveis; snapshots e associações não perdem proveniência. |
 | A09 | Regressões de perfil incompatível, efeito sem conformidade comprovada, entrega histórica, tentativa distinta, abandono e autorização; nenhuma redução de gates. |
 | A10 | Testes arquiteturais verificam direção de dependências e contratos; testes comportamentais demonstram substituição real de domínio. |
 | A11 | Execução autônoma continua desabilitada; testes/CI não disparam workers live; ACP e workflow normativo não alterados. |
 
-Executar a suíte Python completa e os comandos OPA indicados no `AGENTS.md`, além dos testes de migração, compatibilidade e demo. Reexecutar cenários representativos dos pilotos #1066 e #643/#1232 em fixtures/replay ou observação autorizada e somente leitura; identificar claramente dados reais e simulados. Reportar lacunas de validação normativa ACP se o validador local não estiver disponível. Não alegar economia de tokens sem medição.
+Executar a suíte Python completa e os comandos OPA indicados no `AGENTS.md`, além dos testes de schema, inicialização/rollback em cópias, exclusividade entre origens, compatibilidade e demo. Reexecutar cenários representativos dos pilotos #1066 e #643/#1232 em fixtures/replay ou observação autorizada e somente leitura; identificar claramente dados reais e simulados. Reportar lacunas de validação normativa ACP se o validador local não estiver disponível. Não alegar economia de tokens sem medição.
 
 ## 13. Rastreabilidade e limites da baseline
 
@@ -276,7 +299,7 @@ Limitações conhecidas da #13 a preservar como explícitas, não mascarar: atri
 
 ## 14. Decisões para ratificação e margem de implementação
 
-O mantenedor deve ratificar: (a) fronteira kernel/domínio/infraestrutura; (b) preservação de semântica e compatibilidade; (c) qualificação em dois domínios; (d) F17 antes de F10; (e) ausência de execução autônoma. A política de migração do journal operacional e qualquer alteração material de autoridade ou gate permanecem decisões humanas.
+O mantenedor deve ratificar: (a) fronteira kernel/domínio/infraestrutura; (b) preservação de semântica e compatibilidade; (c) qualificação em dois domínios; (d) F17 antes de F10; (e) ausência de execução autônoma. A dispensa excepcional de migração, a adoção da versão 0.2.0 e o procedimento de transição da seção 8 exigem ratificação. A autorização de implementar o delta não ratifica automaticamente o F17 nem autoriza merge, tag ou alteração operacional. Qualquer alteração material de autoridade ou gate permanece decisão humana.
 
 O Developer pode decidir nomes de módulos, dataclasses versus estruturas existentes, representação interna, organização de testes e ordem de extrações, desde que satisfaça os contratos e invariantes. Não precisa reproduzir os pseudocódigos literalmente. Quando duas alternativas satisfizerem os requisitos, preferir a menor alteração que demonstre independência real. Não introduzir uma abstração apenas para completar uma taxonomia.
 

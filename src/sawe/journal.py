@@ -12,21 +12,20 @@ An ``uncertain`` operation is never retried automatically: it must be
 reconciled first. The journal stores intentions and observed receipts, never
 inferred success.
 
-Targets, resources and references are names given by the domain. Each journal has
-a version: one written by another is refused, never adapted on the way. Only
-``migrate`` changes it, on request, after a backup and in one transaction.
+Targets, resources and references are names given by the domain. A journal has a
+format, its version and schema: a file of any other is refused, unchanged.
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-import tempfile
 import time
 import uuid
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 from urllib.parse import quote
 
 from .work_unit import ResourceRef, WorkUnit
@@ -49,7 +48,7 @@ _TRANSITIONS = {
 }
 
 _SCHEMA = (
-    """create table if not exists operations (
+    """create table operations (
   operation_id  text primary key,
   operation_key text not null unique,
   capability    text not null,
@@ -57,14 +56,12 @@ _SCHEMA = (
   parameters    text not null default '{}',
   profile       text,
   resource      text,
-  task          text,
   dispatch_id   text,
   authority_id  text,
   origin        text,
-  run_id        text,
   expectation   text,
   observation   text,
-  executor      text,
+  executor      text not null default '',
   domain        text,
   unit_id       text,
   state         text not null,
@@ -74,10 +71,11 @@ _SCHEMA = (
   created_at    real not null,
   updated_at    real not null
 )""",
-    "create index if not exists operations_state on operations(state)",
-    """create unique index if not exists operations_active_resource on operations(resource)
-  where resource is not null and state in ('intended','submitted','uncertain')""",
-    """create table if not exists attempts (
+    "create index operations_state on operations(state)",
+    # What was already running when it was recorded may share a resource; a reservation never does.
+    """create unique index operations_active_resource on operations(resource)
+  where resource is not null and origin is null and state in ('intended','submitted','uncertain')""",
+    """create table attempts (
   attempt_id   text primary key,
   operation_id text not null references operations(operation_id),
   number       integer not null,
@@ -88,7 +86,7 @@ _SCHEMA = (
   updated_at   real not null,
   unique (operation_id, number)
 )""",
-    """create table if not exists units (
+    """create table units (
   domain            text not null,
   unit_id           text not null,
   subject_namespace text not null,
@@ -100,10 +98,10 @@ _SCHEMA = (
   updated_at        real not null,
   primary key (domain, unit_id)
 )""",
-    # Named after a table of the unversioned format on purpose: releases that only
-    # know that format fail when they open this one, instead of writing into it.
-    "create index if not exists work_units on units(updated_at)",
-    """create table if not exists unit_references (
+    # A guard, not a need: releases before 0.2.0 create a table of this name when they open a journal: they
+    # fail here, instead of adding their columns to this format and writing into it.
+    "create index work_units on units(updated_at)",
+    """create table unit_references (
   domain      text not null,
   unit_id     text not null,
   namespace   text not null,
@@ -118,33 +116,20 @@ _SCHEMA = (
   primary key (domain, unit_id, namespace, kind, identifier),
   foreign key (domain, unit_id) references units(domain, unit_id)
 )""",
-    "create index if not exists unit_references_resource on unit_references(namespace, kind, identifier)",
-    """create table if not exists events (
+    "create index unit_references_resource on unit_references(namespace, kind, identifier)",
+    """create table events (
   id           integer primary key autoincrement,
   operation_id text not null references operations(operation_id),
   at           real not null,
   kind         text not null,
   detail       text
 )""",
-    "create index if not exists events_operation on events(operation_id, id)",
+    "create index events_operation on events(operation_id, id)",
 )
 
-# An identity given by one executor says nothing about another's. A record that
-# does not name its executor may be anyone's, so it is never taken as different.
-_SCOPE = "(?='' or executor is null or executor in ('', ?))"
-
-
-@dataclass
-class Imported:
-    """What an upgrade read from the previous format, for the journal to write."""
-    units: list[tuple[WorkUnit, str | None, float]] = field(default_factory=list)  # unit, locator, updated_at
-    # unit, resource, basis, verified, locator, updated_at
-    references: list[tuple[WorkUnit, ResourceRef, str | None, bool | None, str | None, float]] = field(
-        default_factory=list)
-    operations: dict[str, tuple[str, str]] = field(default_factory=dict)  # operation id: (domain, unit id)
-
-
-Upgrade = Callable[[sqlite3.Connection], Imported]
+# An identity given by one executor says nothing about another's. Who does not name
+# an executor, when recording or asking, may mean any: it is never taken as different.
+_SCOPE = "(?='' or executor in ('', ?))"
 
 
 def occupied_slots(observed_dispatch_ids, rows) -> int:
@@ -166,30 +151,75 @@ class ResourceBusyError(JournalError):
     """Another active operation already holds this resource."""
 
 
-class MigrationRequired(JournalError):
-    """The journal was written in an earlier format."""
+class FormatError(JournalError):
+    """The file is not a journal of this format. It is never changed or adapted."""
 
 
-def _name(resource: ResourceRef | str | None) -> str | None:
-    """A domain may name an exclusive resource by itself; a reference never equals such a name
-    that has a ``:``."""
-    return resource.key if isinstance(resource, ResourceRef) else resource
+def _structure(connection: sqlite3.Connection) -> dict[str, Any]:
+    """What SQLite says it enforces, by object; not how it was written."""
+    found: dict[str, Any] = {}
+    for kind, name, sql in connection.execute(
+            "select type, name, sql from sqlite_master where name not like 'sqlite_%'").fetchall():
+        if kind == "index":
+            # Its predicate is only in the text; the columns are with the table.
+            found[name] = (kind, " ".join(sql.partition(" where ")[2].split()))
+        elif kind == "table":
+            indexes = [(None if origin != "c" else index, unique, partial, tuple(connection.execute(
+                "select name, desc, coll from pragma_index_xinfo(?) where key order by seqno", (index,)).fetchall()))
+                for index, unique, origin, partial in connection.execute(
+                    'select name, "unique", origin, partial from pragma_index_list(?)', (name,)).fetchall()]
+            found[name] = (
+                kind, connection.execute('select name, upper(type), "notnull", dflt_value, pk, hidden'
+                                         " from pragma_table_xinfo(?) order by cid", (name,)).fetchall(),
+                sorted(connection.execute('select "table", "from", "to", on_update, on_delete'
+                                          " from pragma_foreign_key_list(?)", (name,)).fetchall()),
+                sorted(indexes, key=repr),
+                # No pragma tells these.
+                sorted(re.findall(r"\b(?:check|collate|conflict|strict|without|autoincrement)\b", sql.lower())))
+        else:
+            found[name] = (kind,)
+    return found
 
 
-def _read_only(path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True, timeout=5)
-
-
-def _version(connection: sqlite3.Connection) -> int | None:
-    """None for a file without a journal."""
+def _format(connection: sqlite3.Connection) -> tuple[int, dict[str, Any]]:
+    """(version, structure) of a file, both from one moment."""
+    factory, connection.row_factory = connection.row_factory, None
     alone = not connection.in_transaction
-    if alone:  # both answers from one moment, or a journal being created would look old
-        connection.execute("begin")
-    version = connection.execute("pragma user_version").fetchone()[0]
-    tables = connection.execute("select 1 from sqlite_master where type='table' and name='operations'").fetchone()
     if alone:
-        connection.execute("commit")
-    return None if version == 0 and tables is None else version
+        connection.execute("begin")
+    try:
+        return connection.execute("pragma user_version").fetchone()[0], _structure(connection)
+    finally:
+        if alone:
+            connection.execute("commit")
+        connection.row_factory = factory
+
+
+def _found(path: Path) -> tuple[int | None, dict[str, Any]]:
+    """The format of an existing file, opened in a way that cannot change it."""
+    with closing(sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True, timeout=5)) as connection:
+        try:
+            return _format(connection)
+        except sqlite3.OperationalError:
+            raise
+        except sqlite3.DatabaseError:
+            return None, {}  # not even a database
+
+
+def _create(connection: sqlite3.Connection) -> None:
+    for statement in _SCHEMA:
+        connection.execute(statement)
+    connection.execute(f"pragma user_version={VERSION}")
+
+
+@cache
+def _expected() -> tuple[int, dict[str, Any]]:
+    with closing(sqlite3.connect(":memory:")) as connection:
+        _create(connection)
+        return _format(connection)
+
+
+_EMPTY: tuple[int, dict[str, Any]] = (0, {})
 
 
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -202,141 +232,39 @@ class Journal:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         for attempt in range(5):
             try:
-                with closing(self._connect()) as connection:
-                    self._open(connection)
-                return
+                return self._open()
             except sqlite3.OperationalError:
                 if attempt == 4:
                     raise
                 time.sleep(0.05 * (attempt + 1))
 
-    def _open(self, connection: sqlite3.Connection) -> None:
-        version = _version(connection)
-        if version is None:
-            connection.execute("pragma journal_mode=wal")
-            connection.execute("begin immediate")
-            try:
-                if _version(connection) is None:
-                    self._create(connection)
-                connection.execute("commit")
-            except BaseException:
-                connection.execute("rollback")
-                raise
-            version = _version(connection)
-        if version != VERSION:
-            if version is not None and version < VERSION:
-                raise MigrationRequired(f"{self.path} has format {version}, this SAWE needs {VERSION}:"
-                                        " nothing was changed; run `sawe journal migrate --check`, then without --check")
-            raise JournalError(f"{self.path} has format {version}, newer than the {VERSION} of this SAWE")
+    def _open(self) -> None:
+        found = _found(self.path) if self.path.is_file() else _EMPTY
+        if found == _EMPTY:
+            with closing(self._connect()) as connection:
+                connection.execute("pragma journal_mode=wal")
+                connection.execute("begin immediate")
+                try:
+                    if _format(connection) == _EMPTY:  # nobody else created it meanwhile
+                        _create(connection)
+                    connection.execute("commit")
+                except BaseException:
+                    connection.execute("rollback")
+                    raise
+                found = _format(connection)
+        if found != _expected():
+            raise FormatError(
+                f"{self.path} is not a journal of format {VERSION}"
+                f" ({'not a database' if found[0] is None else f'found {found[0]}, or another structure'}):"
+                " nothing was changed; keep it, and start a new journal in another state directory")
 
     @staticmethod
-    def _create(connection: sqlite3.Connection) -> None:
-        for statement in _SCHEMA:
-            connection.execute(statement)
-        connection.execute(f"pragma user_version={VERSION}")
-
-    @staticmethod
-    def version(path: Path) -> int | None:
-        """Format of a journal, without changing it; None if there is none."""
-        if not Path(path).is_file():
-            return None
-        with closing(_read_only(path)) as connection:
-            return _version(connection)
-
-    @classmethod
-    def migrate(cls, path: Path, upgrades: Mapping[int, Upgrade], *, check: bool = False) -> dict[str, Any]:
-        """Bring a journal to this format: all of it, or nothing.
-
-        ``upgrades`` maps a format to what translates it into the next one, given by
-        whoever knows it. A backup is taken while no one can write. ``check`` does
-        everything on a temporary copy instead.
-        """
-        path = Path(path)
-        version = cls.version(path)
-        if version is None:
-            raise JournalError(f"no journal at {path}")
-        if version == VERSION:
-            return {"status": "current", "version": VERSION, "path": str(path)}
-        if version > VERSION:
-            raise JournalError(f"{path} has format {version}, newer than the {VERSION} of this SAWE")
-        missing = [v for v in range(version, VERSION) if v not in upgrades]
-        if missing:
-            raise JournalError(f"nothing here translates format {missing[0]} of {path}")
-        if check:
-            with tempfile.TemporaryDirectory() as directory:
-                copy = Path(directory) / path.name
-                cls._copy(path, copy)
-                return {**cls._upgrade(copy, version, upgrades), "status": "checked", "path": str(path)}
-        backup = path.with_name(f"{path.name}.v{version}-{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:6]}.bak")
-        return {**cls._upgrade(path, version, upgrades, backup), "path": str(path), "backup": str(backup)}
-
-    @staticmethod
-    def _copy(source: Path, target: Path) -> None:
-        with closing(_read_only(source)) as origin, \
-                closing(sqlite3.connect(target)) as copy:
-            origin.backup(copy)
-            if copy.execute("pragma integrity_check").fetchone()[0] != "ok":
-                raise JournalError(f"the copy of {source} is not sound; nothing was changed")
-
-    @classmethod
-    def _upgrade(cls, path: Path, version: int, upgrades: Mapping[int, Upgrade],
-                 backup: Path | None = None) -> dict[str, Any]:
-        def content(columns: Mapping[str, list[str]] | None = None) -> dict[str, tuple[list[str], list[tuple]]]:
-            found = {}
-            for table in ("operations", "attempts", "events"):
-                names = [row["name"] for row in connection.execute(f"pragma table_info({table})")]
-                names = [n for n in names if columns is None or n in columns[table]]
-                rows = connection.execute(f"select {', '.join(names)} from {table} order by rowid") if names else ()
-                found[table] = (names, [tuple(row) for row in rows])
-            return found
-
-        with closing(cls._connect_to(path)) as connection:
-            connection.execute("begin immediate")  # readers go on; nobody else writes
-            try:
-                if _version(connection) != version:
-                    raise JournalError(f"{path} was changed by somebody else; nothing was done")
-                if backup is not None:
-                    cls._copy(path, backup)
-                before, units, references = content(), 0, 0
-                for step in range(version, VERSION):
-                    imported = upgrades[step](connection)
-                    cls._create(connection)
-                    for unit, locator, at in imported.units:
-                        cls._insert_unit(connection, unit, locator, at)
-                    for unit, ref, basis, verified, locator, at in imported.references:
-                        # When it was recorded and by whom is not known, and is not made up.
-                        connection.execute(
-                            "insert into unit_references(domain, unit_id, namespace, kind, identifier, basis, verified,"
-                            " locator, updated_at) values (?,?,?,?,?,?,?,?,?)",
-                            (unit.domain, unit.id, ref.namespace, ref.kind, ref.identifier, basis, verified, locator, at))
-                    for operation_id, (domain, unit_id) in imported.operations.items():
-                        connection.execute("update operations set domain=?, unit_id=? where operation_id=?",
-                                           (domain, unit_id, operation_id))
-                    units, references = len(imported.units), len(imported.references)
-                after = content({table: names for table, (names, _) in before.items()})
-                for table, (names, rows) in before.items():
-                    kept = after[table][0]
-                    at = [names.index(name) for name in kept]
-                    if [tuple(row[n] for n in at) for row in rows] != after[table][1]:
-                        raise JournalError(f"the upgrade changed recorded {table}")
-                if connection.execute("pragma foreign_key_check").fetchone() is not None:
-                    raise JournalError("the upgrade left broken references")
-                connection.execute("commit")
-            except BaseException:
-                connection.execute("rollback")
-                raise
-            active = connection.execute(
-                "select count(*) from operations where state in (?,?,?,?)", ACTIVE).fetchone()[0]
-            return {"status": "migrated", "from": version, "version": VERSION,
-                    **{table: len(rows) for table, (_, rows) in before.items()},
-                    "active_operations": active, "units": units, "references": references}
+    def compatible(path: Path) -> bool | None:
+        """Whether a file is a journal of this format, without changing it; None if there is none."""
+        return _found(path) == _expected() if Path(path).is_file() else None
 
     def _connect(self) -> sqlite3.Connection:
-        return self._connect_to(self.path)
-
-    @staticmethod
-    def _connect_to(path: Path) -> sqlite3.Connection:
-        connection = sqlite3.connect(path, timeout=5, isolation_level=None)
+        connection = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("pragma busy_timeout=5000")
         connection.execute("pragma foreign_keys=on")
@@ -367,7 +295,7 @@ class Journal:
 
     def reserve(self, *, operation_key: str, capability: str, target: str,
                 parameters: Mapping[str, Any] | None = None, profile: str | None = None,
-                resource: ResourceRef | str | None = None, task: str | None = None,
+                resource: ResourceRef | None = None,
                 authority_id: str | None = None, capacity_limit: int | None = None,
                 observed_dispatch_ids: tuple[str, ...] = (), executor: str = "",
                 unit: tuple[str, str] | None = None,
@@ -377,12 +305,15 @@ class Journal:
         Occupied slots are the union of the dispatch identities observed in the
         executor and journal reservations not represented in that inventory, so a
         worker is never counted twice. An ``uncertain`` operation keeps its slot.
+        A resource not known which cannot be reserved, and whoever may still act on
+        one of its kind without it being known which keeps all of them busy.
         ``unit`` is the (domain, id) of the Work Unit this is done for, and
         ``expectation`` what it should achieve, from which state.
         """
-        resource = _name(resource)
         if not operation_key or not capability or not target:
             raise JournalError("operation_key, capability and target are required")
+        if resource is not None and resource.identifier is None:
+            raise JournalError(f"cannot reserve a resource without knowing which: {resource.key}")
         encoded = json.dumps(dict(parameters or {}), sort_keys=True, ensure_ascii=False)
         now = time.time()
         with self.transaction() as connection:
@@ -408,43 +339,57 @@ class Journal:
                     raise CapacityError(
                         f"worker capacity exhausted: {occupied} occupied >= {capacity_limit}"
                     )
-            self._hold(connection, resource)
+            self._hold(connection, resource and resource.key)
             operation_id = "op_" + uuid.uuid4().hex
             connection.execute(
                 "insert into operations(operation_id, operation_key, capability, target, parameters,"
-                " profile, resource, task, authority_id, executor, domain, unit_id, expectation, state,"
-                " created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (operation_id, operation_key, capability, target, encoded, profile, resource, task, authority_id,
+                " profile, resource, authority_id, executor, domain, unit_id, expectation, state,"
+                " created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (operation_id, operation_key, capability, target, encoded, profile, resource and resource.key, authority_id,
                  executor, *(unit or (None, None)),
                  None if expectation is None else json.dumps(expectation, ensure_ascii=False), "intended", now, now),
             )
             self._event(connection, operation_id, "intended",
-                        {"target": target, "resource": resource, "task": task, "profile": profile})
+                        {"target": target, "resource": resource and resource.key, "profile": profile})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone()), True
 
     @staticmethod
-    def _hold(connection: sqlite3.Connection, resource: str | None) -> None:
-        """Refuse a resource that an operation that may still act holds."""
-        busy = connection.execute(
-            "select operation_id from operations where resource=? and state in"
-            " ('intended','submitted','uncertain')", (resource,)).fetchone() if resource is not None else None
-        if busy is not None:
-            raise ResourceBusyError(f"resource busy: {resource} ({busy['operation_id']})")
+    def _holders(connection: sqlite3.Connection, key: str | None, but: str = "") -> list[str]:
+        """Operations that may still act on a resource, or on one of its kind if it is not known which."""
+        if key is None:
+            return []
+        group = "/".join(key.split("/", 2)[:2]) + "/"
+        return [row["operation_id"] for row in connection.execute(
+            "select operation_id from operations where state in ('intended','submitted','uncertain') and operation_id<>?"
+            " and (resource in (?, ?) or (?=? and substr(resource, 1, length(?))=?)) order by created_at, rowid",
+            (but, key, group, key, group, group, group))]
+
+    @classmethod
+    def _hold(cls, connection: sqlite3.Connection, key: str | None, but: str = "") -> None:
+        busy = cls._holders(connection, key, but)
+        if busy:
+            raise ResourceBusyError(f"resource busy: {key} ({', '.join(busy)})")
+
+    def contenders(self, operation_id: str) -> list[str]:
+        """Other operations that may still act on the resource of this one."""
+        with closing(self._connect()) as connection:
+            row = connection.execute("select resource from operations where operation_id=?", (operation_id,)).fetchone()
+            return self._holders(connection, row and row["resource"], operation_id)
 
     def adopt(self, *, operation_key: str, capability: str, target: str, dispatch_id: str,
-              expectation: Mapping[str, Any], run_id: str | None = None, task: str | None = None,
-              resource: ResourceRef | str | None = None, profile: str | None = None,
+              expectation: Mapping[str, Any],
+              resource: ResourceRef | None = None, profile: str | None = None,
               authority_id: str | None = None, executor: str = "",
               unit: tuple[str, str] | None = None) -> tuple[dict[str, Any], bool]:
         """Record an operation that somebody else already submitted.
 
-        It reserves nothing, because the effect already happened, but it holds the
-        resource like any other writer. One dispatch is one operation: registering
-        it again returns the first record.
+        It is not refused, because the effect already happened, but it holds the
+        resource like any other writer. If another one may still be acting on it, that
+        is recorded, and nothing is reserved there until both are settled. One dispatch
+        is one operation: registering it again returns the first record.
         """
-        resource = _name(resource)
         if not operation_key or not capability or not target or not dispatch_id:
             raise JournalError("operation_key, capability, target and dispatch_id are required")
         now = time.time()
@@ -455,17 +400,20 @@ class Journal:
             ).fetchone()
             if existing is not None:
                 return _row(existing), False
-            self._hold(connection, resource)
+            others = self._holders(connection, resource and resource.key)
             operation_id = "op_" + uuid.uuid4().hex
             connection.execute(
-                "insert into operations(operation_id, operation_key, capability, target, profile, resource, task,"
-                " dispatch_id, authority_id, origin, run_id, expectation, executor, domain, unit_id, state,"
-                " created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (operation_id, operation_key, capability, target, profile, resource, task, dispatch_id,
-                 authority_id, "external", run_id, json.dumps(expectation, ensure_ascii=False), executor,
+                "insert into operations(operation_id, operation_key, capability, target, profile, resource,"
+                " dispatch_id, authority_id, origin, expectation, executor, domain, unit_id, state,"
+                " created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (operation_id, operation_key, capability, target, profile, resource and resource.key, dispatch_id,
+                 authority_id, "external", json.dumps(expectation, ensure_ascii=False), executor,
                  *(unit or (None, None)), "submitted", now, now),
             )
-            self._event(connection, operation_id, "adopted", {"dispatch_id": dispatch_id, "run_id": run_id})
+            self._event(connection, operation_id, "adopted", {"dispatch_id": dispatch_id})
+            if others:
+                self._event(connection, operation_id, "resource_conflict",
+                            {"resource": resource and resource.key, "operations": others})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone()), True
@@ -684,30 +632,6 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
-    def attach_dispatch(self, operation_id: str, dispatch_id: str,
-                        receipt: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """Record an already persisted dispatch identity without a state change."""
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            raise JournalError("dispatch_id is required")
-        with self.transaction() as connection:
-            row = connection.execute(
-                "select * from operations where operation_id=?", (operation_id,)
-            ).fetchone()
-            if row is None:
-                raise JournalError(f"unknown operation: {operation_id}")
-            if row["dispatch_id"] and row["dispatch_id"] != dispatch_id:
-                raise JournalError(f"operation already bound to {row['dispatch_id']}")
-            connection.execute(
-                "update operations set dispatch_id=?, receipt=coalesce(?, receipt), updated_at=?"
-                " where operation_id=?",
-                (dispatch_id, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
-                 time.time(), operation_id),
-            )
-            self._event(connection, operation_id, "dispatch_recovered", {"dispatch_id": dispatch_id})
-            return _row(connection.execute(
-                "select * from operations where operation_id=?", (operation_id,)
-            ).fetchone())
-
     def begin_attempt(self, operation_id: str) -> str:
         """Register a new attempt for the same semantic operation.
 
@@ -742,24 +666,6 @@ class Journal:
             )
             self._event(connection, operation_id, "attempt", {"attempt_id": attempt_id, "number": number})
             return attempt_id
-
-    def finish_attempt(self, attempt_id: str, state: str, *, receipt: Mapping[str, Any] | None = None,
-                       detail: str | None = None) -> None:
-        allowed = {"submitted", "uncertain", "failed", "not_committed"}
-        if state not in allowed:
-            raise JournalError(f"invalid attempt result: {state}")
-        with self.transaction() as connection:
-            row = connection.execute("select * from attempts where attempt_id=?", (attempt_id,)).fetchone()
-            if row is None:
-                raise JournalError(f"unknown attempt: {attempt_id}")
-            if row["state"] != "started":
-                raise JournalError(f"attempt already finished: {attempt_id} ({row['state']})")
-            connection.execute(
-                "update attempts set state=?, receipt=coalesce(?, receipt), detail=coalesce(?, detail),"
-                " updated_at=? where attempt_id=?",
-                (state, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
-                 detail, time.time(), attempt_id),
-            )
 
     def record_failure(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
         """Persist an uncertain outcome for the attempt and the operation atomically."""
@@ -802,6 +708,7 @@ class Journal:
                 raise JournalError(f"unknown operation: {operation_id}")
             if row["state"] not in ("failed", "not_committed"):
                 raise JournalError(f"operation {operation_id} is {row['state']}: cannot reopen")
+            self._hold(connection, row["resource"], operation_id)  # somebody else may have it by now
             connection.execute(
                 "update operations set state='intended', detail=?, updated_at=? where operation_id=?",
                 (f"reopened: {reason}"[:500], time.time(), operation_id),
@@ -837,20 +744,6 @@ class Journal:
         finally:
             connection.close()
         return occupied_slots(observed_dispatch_ids, rows)
-
-    def find_active(self, target: str, capability: str,
-                    parameters: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
-        """An active operation for the same work, whatever key algorithm recorded it."""
-        encoded = json.dumps(dict(parameters or {}), sort_keys=True, ensure_ascii=False)
-        connection = self._connect()
-        try:
-            return _row(connection.execute(
-                "select * from operations where target=? and capability=? and parameters=?"
-                " and state in ('intended','submitted','worker_completed','uncertain')"
-                " order by created_at limit 1", (target, capability, encoded)
-            ).fetchone())
-        finally:
-            connection.close()
 
     def get(self, operation_id: str) -> dict[str, Any] | None:
         connection = self._connect()
@@ -904,35 +797,3 @@ class Journal:
             )]
         finally:
             connection.close()
-
-    def migrate_legacy(self, path: Path) -> dict[str, Any] | None:
-        """Import an uncertain record of the old single-attempt JSON journal.
-
-        The original file is preserved: it is copied, never deleted.
-        """
-        path = Path(path)
-        if not path.is_file():
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or not data:
-            return None
-        status = str(data.get("status", "unknown"))
-        state = "uncertain" if status in ("uncertain", "receipt_received") else "abandoned"
-        key = "legacy:" + uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(data, sort_keys=True)).hex
-        with self.transaction() as connection:
-            existing = connection.execute("select * from operations where operation_key=?", (key,)).fetchone()
-            if existing is not None:
-                return _row(existing)
-            operation_id = "op_" + uuid.uuid4().hex
-            now = time.time()
-            connection.execute(
-                "insert into operations(operation_id, operation_key, capability, target, parameters,"
-                " state, receipt, detail, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?)",
-                (operation_id, key, "legacy", str(data.get("target", "legacy")), "{}", state,
-                 json.dumps(data.get("receipt")) if data.get("receipt") else None,
-                 f"migrated from {path.name}: {status}", now, now),
-            )
-            self._event(connection, operation_id, "migrated", {"source": str(path), "status": status})
-            return _row(connection.execute(
-                "select * from operations where operation_id=?", (operation_id,)
-            ).fetchone())

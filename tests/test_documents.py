@@ -331,7 +331,7 @@ def test_both_domains_share_one_journal_without_meeting(library):
     journal = library.journal
     units.observe(journal, REPO, issue=1, profile='p')
     other = journal.reserve(operation_key='k', capability='dispatch_developer', target=f'{REPO}#1',
-                            resource='identity:a', executor='orca', capacity_limit=1)[0]
+                            resource=ResourceRef('n', 'k', 'a'), executor='orca', capacity_limit=1)[0]
     assert outcome(library.do('extract_structure')) == ('committed', 'proven')  # not held by the other domain
     library.do('validate_structure', track=False)
     seen = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': []}}))

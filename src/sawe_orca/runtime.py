@@ -29,7 +29,7 @@ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, c
                           next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
-from sawe_dev import DOMAIN, legacy, lifecycle, units
+from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
@@ -38,12 +38,12 @@ from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.variants import work_class
 
-from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config
+from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError
 from .opencode import OpenCode
-from .orca import Orca, OrcaError
+from .orca import Orca, OrcaError, directory
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -129,7 +129,6 @@ class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
     attestations = ATTESTATIONS
-    upgrades = {0: legacy.upgrade}
 
     @staticmethod
     def options(command: str, parser: argparse.ArgumentParser) -> None:
@@ -170,7 +169,11 @@ class OrcaRuntime:
     @staticmethod
     def record(row: Mapping[str, Any]) -> dict[str, Any]:
         """A journal record as it has always been shown here."""
-        return {**row, "worktree": row["resource"]}
+        execution = json.loads(row["expectation"] or "{}").get("execution") or {}
+        worktree = execution.get("worktree") if row["resource"] else None
+        if worktree and row["origin"] == "external":  # Orca's id, as the selector that names it
+            worktree = f"id:{worktree}"
+        return {**row, "worktree": worktree, "task": execution.get("task"), "run_id": execution.get("run")}
 
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
                  worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None,
@@ -366,7 +369,7 @@ class OrcaRuntime:
             start = {"head": None, "base": None, "source": "unknown"}
         else:
             start = {"head": result["snapshot"]["head"], "base": result["snapshot"]["base"], "source": "observed"}
-        execution = {key: worker[key] for key in ("run", "task", "dispatch", "worktree", "runtime", "model")}
+        execution = {key: worker[key] for key in ("run", "task", "dispatch", "host", "worktree", "runtime", "model")}
         expectation = {
             **spec, "work_unit": identifier, "issue": issue, "pr": pr, "snapshot": start, "findings": findings,
             "started_at": started_at, "execution": execution,
@@ -380,11 +383,13 @@ class OrcaRuntime:
             units.observe(journal, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
             operation_key=f"external:{dispatch}", capability=spec["capability"], target=target,
-            dispatch_id=dispatch, run_id=worker["run"], task=worker["task"], profile=profile.name,
-            resource=f'id:{worker["worktree"]}' if spec["writes"] else None, executor=EXECUTOR,
-            unit=(DOMAIN, identifier),
+            dispatch_id=dispatch, profile=profile.name, executor=EXECUTOR, unit=(DOMAIN, identifier),
+            resource=worktree_ref(worker["host"], directory(worker["worktree"])) if spec["writes"] else None,
             authority_id=expectation["authority"].get("id"), expectation=expectation)
-        return {"created": True, **self._described(record)} if created else self._registered(record, asked)
+        if not created:
+            return self._registered(record, asked)
+        others = journal.contenders(record["operation_id"])
+        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {})}
 
     def _registered(self, record: Mapping[str, Any], asked: Mapping[str, Any]) -> dict[str, Any]:
         """The existing record of a dispatch, if it was registered as it is being asked now."""
@@ -406,7 +411,7 @@ class OrcaRuntime:
         found = {}
         for name in profiles if runtime is not None else ():
             try:
-                answer = runtime.permissions(managed.directory(execution["worktree"]), name, requires)
+                answer = runtime.permissions(directory(execution["worktree"]), name, requires)
                 if answer is not None:
                     found[name] = answer
             except RuntimeEvidenceError as exc:
@@ -503,7 +508,7 @@ class OrcaRuntime:
             notes.append(f"no evidence is read from the runtime {execution['runtime']['launched']}")
         else:
             try:
-                session = runtime.session(managed.directory(execution["worktree"]), operation["dispatch_id"],
+                session = runtime.session(directory(execution["worktree"]), operation["dispatch_id"],
                                           expectation["started_at"])
             except RuntimeEvidenceError as exc:
                 notes.append(str(exc))
@@ -676,7 +681,7 @@ class OrcaRuntime:
         if unit is not None:  # it started from that issue: the PR does not rename it
             linked = unit["issue"]
         observed = "closes_issue" if linked in closing else None
-        basis = max(filter(None, (observed, (unit["pr_basis"] or "declared") if unit is not None else None)),
+        basis = max(filter(None, (observed, unit["pr_basis"] if unit is not None else None)),
                     key=units.ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
                       units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))

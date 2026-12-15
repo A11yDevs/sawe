@@ -79,7 +79,7 @@ def observe(journal: Journal, repository: str, *, issue: int | None = None, pr: 
     journal.register_unit(item, locator=url if issue is None else None)
     if issue is not None and pr is not None:
         journal.refer(DOMAIN, item.id, reference(repository, PULL_REQUEST, pr), basis=basis,
-                      source="github" if basis else None, verified=VERIFIED.get(basis), locator=url, over=(None,))
+                      source="github" if basis else None, verified=VERIFIED.get(basis), locator=url)
     return record(journal, item.id)  # type: ignore[return-value]
 
 
@@ -91,7 +91,7 @@ def associate(journal: Journal, operation_id: str, identifier: str, pr: int, bas
     weaker = ASSOCIATIONS[:ASSOCIATIONS.index(basis)]
     journal.refer(DOMAIN, identifier, ResourceRef(stored["subject"].namespace if stored else _HOST, PULL_REQUEST, str(pr)),
                   basis=basis, source={"declared": "caller", "closes_issue": "github"}.get(basis, operation_id),
-                  verified=VERIFIED[basis], over=(None, *weaker) if weaker else (), single=True, exclusive=True,
+                  verified=VERIFIED[basis], over=weaker, single=True, exclusive=True,
                   operation_id=operation_id, detail={"pr": pr})
     return record(journal, identifier)  # type: ignore[return-value]
 

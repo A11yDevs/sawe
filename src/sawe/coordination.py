@@ -33,10 +33,6 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
     ``recheck`` lists what no longer holds. ``start`` receives the attempt id.
     ``identify`` finds in the receipt the identity the executor gave.
     """
-    prior = journal.find_active(target, capability, parameters)
-    if prior is not None and prior["operation_key"] != key:
-        raise JournalError(
-            f"operation already recorded under another identity: {prior['operation_id']} ({prior['state']})")
     record, created = journal.reserve(operation_key=key, capability=capability, target=target,
                                       parameters=parameters, **reservation)
     operation_id = record["operation_id"]

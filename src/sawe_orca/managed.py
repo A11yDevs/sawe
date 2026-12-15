@@ -12,10 +12,6 @@ from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN,
 
 from .transcript import Session
 
-def directory(worktree: str) -> str:
-    """Path inside ``<repo>::<path>`` or, for a folder, ``<repo>::<path>::workspace:<id>``."""
-    return worktree.partition("::")[2].partition("::workspace:")[0]
-
 
 def evidence(publication: Mapping[str, Any], session: Session, repository: str, pr: int) -> dict[str, Any] | None:
     """What shows that the dispatch published this content; None if nothing does.

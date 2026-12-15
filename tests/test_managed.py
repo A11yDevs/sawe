@@ -14,8 +14,9 @@ from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullReq
 from sawe.authorization import parameters_digest
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
+from sawe.work_unit import ResourceRef
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted
-from sawe_orca.adapter import reconcile_operations
+from sawe_orca.adapter import reconcile_operations, worktree_ref
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
@@ -42,12 +43,14 @@ class Host:
         self.workers, self.sessions, self.calls, self.agents = {}, {}, [], json.loads(json.dumps(AGENTS))
         self.opencode_up, self.pi = True, path / 'pi'
 
-    def dispatch(self, number, profile, *, directory=TREE, model=MODEL, runtime='opencode', folder='', asked=MODEL):
+    def dispatch(self, number, profile, *, directory=TREE, model=MODEL, runtime='opencode', folder='', asked=MODEL,
+                 host='local'):
         """The Coordinator starts a worker; the runtime serves it with ``profile``."""
         ids = f'ctx_{number:012x}', f'task_{number:012x}'
         at = datetime.now(timezone.utc) - timedelta(seconds=5)
         self.workers[ids[0]] = {
             'dispatch': {'id': ids[0], 'runId': 'run_1', 'taskId': ids[1],
+                         **({'hostScope': {'kind': 'local', 'hostId': host}} if host else {}),
                          'dispatchedAt': at.strftime('%Y-%m-%d %H:%M:%S')},
             'worker': {'state': 'ready', 'worktreeId': f'repo::{directory}{folder}', 'startOptions': {'launch': {
                 'requested': {'agent': runtime, 'model': asked}, 'effective': {'agent': runtime, 'model': model}}}},
@@ -693,7 +696,7 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     journal = Journal(desk.path / 'state/journal.db')
     with pytest.raises(ResourceBusyError):
         journal.reserve(operation_key='k', capability='dispatch_developer', target='o/r#1',
-                        resource=f'id:repo::{TREE}')
+                        resource=worktree_ref('local', TREE))
     inventory = {'dispatchId': dispatch, 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}
     reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': [inventory]}}))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
@@ -886,10 +889,13 @@ def test_reused_session_is_read_only_within_the_dispatch(desk):
 def test_adoption_is_unique_and_exclusive(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     base = dict(capability='c', target='t', expectation={})
-    first, created = journal.adopt(operation_key='a', dispatch_id='d1', resource='w', **base)
+    first, created = journal.adopt(operation_key='a', dispatch_id='d1', resource=ResourceRef('n', 'k', 'w'), **base)
     assert created and journal.adopt(operation_key='b', dispatch_id='d1', **base) == (first, False)
-    with pytest.raises(ResourceBusyError):
-        journal.adopt(operation_key='c', dispatch_id='d2', resource='w', **base)
+    # Another one was already there: that happened, so it is recorded, and neither hides the other.
+    second, created = journal.adopt(operation_key='c', dispatch_id='d2', resource=ResourceRef('n', 'k', 'w'), **base)
+    assert created and journal.contenders(second['operation_id']) == [first['operation_id']]
+    conflict = journal.events(second['operation_id'])[-1]
+    assert conflict['kind'] == 'resource_conflict' and first['operation_id'] in conflict['detail']
     with pytest.raises(JournalError, match='not abandoned'):
         journal.abandon(first['operation_id'], 'why', authority={})
     journal.record_observation(first['operation_id'], {'a': 1}, states=('worker_completed', 'failed'))

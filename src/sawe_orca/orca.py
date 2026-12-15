@@ -11,6 +11,11 @@ import subprocess
 from typing import Any, Callable
 
 
+def directory(worktree: str) -> str:
+    """Path inside ``<repo>::<path>`` or, for a folder, ``<repo>::<path>::workspace:<id>``."""
+    return worktree.partition("::")[2].partition("::workspace:")[0]
+
+
 class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation."""
 
@@ -85,17 +90,30 @@ class Orca:
         verdict = (result.get("projection") or {}).get("liveness")
         if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
             raise OrcaError(f"invalid worker record for {dispatch}")
-        launch = options.get("launch") or {}
+        launch, host = options.get("launch") or {}, (record.get("hostScope") or {}).get("hostId")
         asked, launched = launch.get("requested") or {}, launch.get("effective") or {}
         found = {"dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),
                  "state": worker.get("state"), "liveness": (verdict or {}).get("verdict"),
-                 "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
+                 "host": host if isinstance(host, str) else None, "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
                  "model": {"requested": asked.get("model"), "launched": launched.get("model")}}
         for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
             if not isinstance(found[key], str) or not found[key]:
                 raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
         return found
+
+    def worktree(self, selector: str) -> dict[str, str]:
+        """The host and directory a selector names now, if every identifier Orca gives agrees."""
+        found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
+        found = found if isinstance(found, dict) else {}
+        host, path, identity = found.get("hostId"), found.get("path"), found.get("identity") or {}
+        if not all(isinstance(v, str) and v for v in (host, path, found.get("id"))) or directory(found["id"]) != path:
+            raise OrcaError(f"{selector} does not name one worktree")
+        form, _, asked = selector.partition(":")
+        named = {"id": found["id"], "identity": identity.get("key")}.get(form)
+        if named != asked or (identity and identity.get("executionHostId") != host):
+            raise OrcaError(f"{selector}: Orca answered with another worktree")
+        return {"host": host, "directory": path}
 
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])

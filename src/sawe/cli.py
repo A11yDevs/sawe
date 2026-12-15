@@ -14,7 +14,7 @@ from typing import Any, Iterable, Mapping, Protocol
 
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
-from .journal import VERSION, Journal, Upgrade
+from .journal import VERSION, Journal
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
@@ -28,7 +28,6 @@ class Runtime(Protocol):
     """
 
     attestations: Iterable[str]  # fields only the authorization may carry
-    upgrades: Mapping[int, Upgrade]  # journal formats this host can translate
 
     def options(self, command: str, parser: argparse.ArgumentParser) -> None:
         """Add the options of the domain to ``command``."""
@@ -174,10 +173,6 @@ def _parser(runtime: Runtime | None = None) -> argparse.ArgumentParser:
     close.add_argument("operation", help="operation or dispatch id")
     close.add_argument("--profile", required=True, help="project profile name")
     close.add_argument("--reason", required=True)
-    journal = sub.add_parser("journal", parents=[common], help="format of the journal")
-    migrate = journal.add_subparsers(dest="journal_cmd", required=True).add_parser(
-        "migrate", parents=[common], help="bring a journal of an earlier release to this format, after a backup")
-    migrate.add_argument("--check", action="store_true", help="try it on a temporary copy; change nothing")
     sub.add_parser("status", parents=[common], help="operations in the journal")
     sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
     sub.add_parser("reconcile", parents=[common], help="reconcile pending operations with the environment")
@@ -213,15 +208,8 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                           "config_keys": sorted(profile.config)}
         elif args.cmd == "doctor":
             result = {"checks": _doctor(layout, runtime, Path(args.state_dir).expanduser() / "journal.db")}
-        elif args.cmd == "journal":
-            result = Journal.migrate(Path(args.state_dir).expanduser() / "journal.db",
-                                     getattr(runtime, "upgrades", {}), check=args.check)
         else:
-            state_dir = Path(args.state_dir).expanduser()
-            legacy = state_dir / "journal.json"
-            journal = Journal(state_dir / "journal.db")
-            if legacy.is_file():
-                journal.migrate_legacy(legacy)
+            journal = Journal(Path(args.state_dir).expanduser() / "journal.db")
             if args.cmd == "status":
                 result = {"journal": journal.summary(), "pending": [_shown(runtime, r) for r in journal.pending()],
                           **({"runtime": runtime.status(journal)} if runtime else {})}
@@ -312,9 +300,8 @@ def _doctor(layout: ConfigLayout, runtime: Runtime | None, journal: Path) -> lis
         except ProfileError as exc:
             checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
     checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
-    version = Journal.version(journal)
-    checks.append({"check": "journal", "ok": version in (None, VERSION), "version": version,
-                   **({} if version in (None, VERSION) else {"detail": f"this SAWE needs format {VERSION}"})})
+    ok = Journal.compatible(journal) is not False
+    checks.append({"check": "journal", "ok": ok, **({} if ok else {"detail": f"this SAWE needs format {VERSION}"})})
     if runtime is not None:
         checks.extend(runtime.doctor(layout))
     return checks
