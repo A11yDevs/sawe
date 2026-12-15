@@ -1,6 +1,6 @@
 # SAWE — Symbolic Agentic Workflow Engine
 
-Domain-independent, library-first orchestration kernel. v0.1.0 is an execution/policy pilot, not yet a PDDL planner.
+Domain-independent, library-first orchestration kernel. v0.2.0 is an execution/policy pilot, not yet a PDDL planner.
 
 ## Quick start (macOS/Linux, Python 3.11+)
 
@@ -30,7 +30,7 @@ SAWE keeps domain definitions, project configuration and authorization separate:
   domains/<name>/policies/*.rego
   profiles/<name>.json          # project profile: references a domain + configuration
   pilot.json                    # authorization (human-owned)
-~/.local/state/sawe/journal.json # launch journal (never in the config dir)
+~/.local/state/sawe/journal.db   # operation journal (never in the config dir)
 ```
 
 A minimal domain descriptor:
@@ -67,31 +67,28 @@ sawe profile show demo-a
 sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails: no authorization
 ```
 
-### Migration from the embedded layout
-
-- `src/sawe_orca/policies/` no longer exists. Move each application-specific policy into `~/.config/sawe/domains/<name>/policies/` and describe it in `domain.json`. The Acessilia Orca domain is at `~/.config/sawe/domains/acessilia-orca/`.
-- Split the old single config: target fields (`repository`, `issue`, `task_id`, `worktree`, `agent`, `model`) go to the profile `config`; `approved`, `expires_at` and attestations stay in `pilot.json`.
-- `--config <file>` is a deprecated alias of `--authorization <file>`.
-- `check`/`dispatch` now require `--profile <name>`; `status` and `demo` are unchanged.
-- Repository examples are synthetic (`examples/domains`, `examples/profiles`); CI checks the OPA policies under `examples/` and `tests/fixtures/domains/`.
-
 ### Operations, XDG and overrides
 
 - `XDG_CONFIG_HOME` (default `~/.config`) holds `sawe/` configuration; `XDG_STATE_HOME` (default `~/.local/state`) holds `sawe/journal.db`. `--config-dir` and `--state-dir` override.
+- `--config <file>` is an alias of `--authorization <file>`.
 - A profile keeps stable project settings (`repository`, `worker_limit`, default `agent`/`model`). Per-operation values override them: `sawe check OWNER/REPO#N --profile NAME --task task_x --worktree identity:y --model m`. The target also overrides the profile's repository and issue.
 - Authorization may bind itself to a profile, target, parameters digest and capacity limit; a mismatched authorization is refused.
 - The journal is a multi-operation SQLite record: semantic key (independent of model/agent), attempts, and states `intended → submitted → worker_completed → committed/failed`, with `uncertain` fenced against automatic retries. `sawe reconcile` matches by exact dispatch identity and never turns worker completion into task success.
-- On first use, an existing `~/.local/state/sawe/journal.json` is imported as fenced `uncertain` records; the file is preserved.
+- A journal has a format: its version and its structure. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Earlier releases also fail to open the new format, but that is only a guard: give each release its own state directory and never run two on the same one.
+- An exclusive resource has one writer, whether SAWE dispatched it or the Coordinator did and registered it. For Orca it is a directory of a host, whatever selector named it, so two workspaces in one directory are the same resource. A dispatch whose worktree Orca cannot identify is refused, and so is any dispatch while a registered writer is in an unknown worktree. A registration is never refused for that: the work already started, so `resource_conflict` lists who else may be writing there. This covers what is in the journal, not what nobody registered.
 
+### Moving to 0.2.0
+
+Only with the maintainer's authorization; the whole procedure is in section 8.4 of `docs/architecture/f17-domain-independence.md`. In short: no new dispatches, every worker ended and reconciled, nothing using the journal; then rename the whole state directory, with its `-wal` and `-shm`, keeping an inventory with hashes and an installation that can read it; install, and check `sawe doctor` and an empty `sawe status`. Going back means putting the new directory aside the same way and restoring the old one. Neither undoes what workers already did.
 
 ## PR lifecycle (`sawe next`, shadow mode)
 
 `sawe next OWNER/REPO#PR --profile NAME` reads one PR and its published ACP reports and answers with a single decision. It never writes to GitHub or dispatches anything; `request_merge_decision` only means a human may be asked.
 
-1. **Evidence** (`sawe.evidence.collect_reports`): one pipeline extracts, validates and deduplicates reports. Anything refused is listed in `rejected_reports` and supports no fact. If it belongs to this PR it also keeps absence claims unknown until an Architect report that references it concludes.
+1. **Evidence** (`sawe_orca.evidence.collect_reports`): one pipeline extracts, validates and deduplicates reports. Anything refused is listed in `rejected_reports` and supports no fact. If it belongs to this PR it also keeps absence claims unknown until an Architect report that references it concludes.
 2. **Identity and relations** (`sawe_orca.acp`): a finding is identified by the report that originated it. A repeated id is the same finding only when the typed ACP `references` lead back to that report. Only `supersedes` replaces a report, and only of the same role. `considers` takes a report into account; the Architect's conclusion consolidates the Reviewer's findings that way, never the opposite. `responds_to` is the Developer's answer and settles nothing. Reports are never ordered by timestamp or collection order.
-3. **Facts** (`sawe.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
-4. **Decision** (`sawe.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
+3. **Facts** (`sawe_dev.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
+4. **Decision** (`sawe_dev.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
 
 A correction that may still be running, or that ended without a proven delivery, holds every transition and readiness (`operation_outcome_unproven`) until a human settles it. `selected_transition` names the eligible transition behind `next`.
 
@@ -107,11 +104,11 @@ A correction that may still be running, or that ended without a proven delivery,
 
 `impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
 
-`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
+`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe_dev.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
 
 ### Lifecycle variants
 
-`variants` in the profile says which stages each class of work omits, and which conditions bring one back. The kernel (`sawe.variants`) has one rule and knows no class; see `integration/profiles/` for the Acessilia workflow (section 4.1).
+`variants` in the profile says which stages each class of work omits, and which conditions bring one back. The kernel (`sawe_dev.variants`) has one rule and knows no class; see `integration/profiles/` for the Acessilia workflow (section 4.1).
 
 ```json
 {"classes": {"feat": {}, "fix": {"omits": ["architectural_review"]},
@@ -208,6 +205,8 @@ A delivery can be proven while its compliance is unknown: the two are never merg
 
 Accepting `unknown` lets the work go on; the record still says `unknown`. The profiles shipped here accept what the runtimes cannot show and nothing violated, for every transition: the workflow keeps role and tool apart, and records what cannot be verified as such.
 
+`settled_operations` of `sawe next` lists the operations that are over, with how they ended; `--compact` shows those that failed, were given up or are not known to be compliant. They hold nothing. `resource_conflicts`, in both outputs, lists who else may be writing where an operation of this PR may be; `--compact` leaves it out when there is none.
+
 A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
 
 `close` observes the operation again. It refuses one whose worker is not known to have ended, or that is proven and accepted. It needs an authorization with an `authority_id` and the capability `abandon_operation`, bound to that task. The journal keeps the authorization, the reason and the last observation.
@@ -266,7 +265,7 @@ sawe dispatch 'OWNER/REPO#1' --live
 
 The CLI issues `orca orchestration worker-start --task ... --worktree identity:... --agent ... --model ... --full --json` only after OPA allows the action. Actual receipt shape may vary by Orca version; no completion is inferred. `gh issue view` confirms the issue is open. No GH writes. No polling. Continue using native Orca events and ACP outside SAWE.
 
-The journal (`~/.local/state/sawe/journal.json`) is written before launch, under a POSIX file lock. **One launch attempt per journal**, even on timeout or error. A receipt does not prove effective model, completion or exit. `sawe status` reports only this journal, not global workers. Never clear it to retry an uncertain launch. Inspect Orca task/dispatch, GitHub and worktree; only a human may archive the journal after confirming the outcome and absence of conflicting activity, then configure a new pilot. This lock serializes cooperating local SAWE calls only, not external launches.
+The journal (`~/.local/state/sawe/journal.db`) is written before launch, in one transaction. **One launch attempt per operation**, even on timeout or error. A receipt does not prove effective model, completion or exit. `sawe status` reports only this journal, not global workers. Never clear it to retry an uncertain launch. Inspect Orca task/dispatch, GitHub and worktree; only a human may archive the journal after confirming the outcome and absence of conflicting activity, then configure a new pilot. It serializes cooperating local SAWE calls only, not external launches.
 
 The config and journal are not a privilege boundary: a same-user process with arbitrary shell/file access can bypass them or call Orca directly. The CLI accepts a config path for development; it must not be treated as human authentication. The Coordinator skill in `integration/SKILL.md` is read-only guidance; install only after reviewing permissions. Do not enable autonomous enforcement until the trusted configuration, inventory, authorization and runtime boundaries are implemented and tested. Live Orca integration has not been tested in the packaging environment.
 
@@ -277,11 +276,25 @@ The config and journal are not a privilege boundary: a same-user process with ar
 
 ## Architecture
 
-`sawe` exports Action, Decision, Capability, Engine and the DecisionEngine protocol. Capabilities provide observed facts and execute a concrete action. The generic `sawe.opa` backend evaluates a policy given JSON input. `sawe_orca` supplies the domain, adapter, policy and CLI. The core does not import the integration package. Domain facts are not inferred by an LLM. The engine returns an observed decision or submission receipt, never an assumed effect.
+Dependencies point to the kernel, and tests check it:
+
+| Package | Knows |
+|---|---|
+| `sawe` | Work Units, resources, snapshots, operations and attempts, the journal, transitions, authorizations, the assessment of results, OPA and the commands. No domain. |
+| `sawe_dev` | Software development: issues, PRs, findings, merge gates, lifecycle variants, and effects. |
+| `sawe_orca` | Orca, GitHub, ACP and agent runtimes, and their composition with `sawe_dev` behind the `sawe` command. |
+| `examples/documents` | A second domain, local and synthetic: extract, validate, correct and export a document. It uses only `sawe`. |
+
+A host gives the kernel what is particular through `main(runtimes=[...], extensions=[...])`, with objects already built (`sawe.composition`):
+
+- A `Runtime` is one domain: what a target means, its options, its observers and the capabilities that can be executed, registered explicitly by adapter and name.
+- An `Extension` is a namespace with commands of its own, such as `sawe document inspect report --profile documents` of the example. A repeated or reserved namespace is refused when the host is put together. An effect goes through `Context.perform`, the same path as `sawe dispatch`.
+
+The profile chooses the domain: the runtime with the name of its domain definition or, failing that, the only one that can execute something the definition declares. None or several is an error; there is no default. Choosing authorizes nothing. So every command that takes `--profile` needs the domain definition to be installed, `sawe next` included. A followed operation only accepts a profile of its own domain. The installed `sawe` has the software domain alone. Nothing is imported by a configured name. Domain facts are not inferred by an LLM, and a receipt is never taken for an effect. See `docs/architecture/f17-domain-independence.md`.
 
 The narrow policy is derived from workflow v1.6.8 §§2, 4.2, 6, 7.1, 7.3; full workflow enforcement is outside scope. Human attestations are temporary pilot preconditions, not automatic verification. The developer-only one-shot design intentionally avoids inventing an Orca worker inventory schema. No Reviewer/Planner/Architect dispatch, automatic global worker limit, PDDL, HTTP/MCP, or recovery of notification routing yet.
 
-Next: qualify live CLI and global inventory, durable per-operation reservations, reliable authorization and model/account verification, ACP and review routes; then add a second production domain and PDDL planning (shadow mode), without coupling capabilities to Rego. The Acessilia Core can eventually import the library and supply its own domain and adapters.
+Next: qualify live CLI and global inventory, durable per-operation reservations, reliable authorization and model/account verification, ACP and review routes; then PDDL planning (shadow mode), without coupling capabilities to Rego. The Acessilia Core can eventually import the library and supply its own domain and adapters.
 
 ## GitHub
 

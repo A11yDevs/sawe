@@ -1,7 +1,7 @@
-"""ACP normalization: installed protocol fields -> SAWE's generic records.
+"""ACP normalization: installed protocol fields -> records of the development domain.
 
-Kept in the integration: the kernel never learns ACP field names. Input is only
-what ``sawe.evidence.collect_reports`` accepted or rejected.
+Kept in the integration: neither the kernel nor the development domain learns ACP
+field names. Input is only what ``evidence.collect_reports`` accepted or rejected.
 
 | ACP field                                   | SAWE record                          |
 |---------------------------------------------|--------------------------------------|
@@ -32,10 +32,10 @@ link is never claimed.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from sawe.findings import Assessment, Correction, EvidenceGap, Finding, Observation, Snapshot
+from sawe_dev.findings import Assessment, Correction, EvidenceGap, Finding, Normalized, Observation, Snapshot
 
 ASSESSMENT_TYPES = ("technical-review", "architectural-review", "architectural-reassessment")
 # ACP section 3: which role may publish each report type.
@@ -56,15 +56,6 @@ _FOREIGN = {"repository_mismatch", "pr_mismatch"}
 _RELATIONS = ("supersedes", "considers", "responds_to")
 
 Publication = tuple[str, int]
-
-
-@dataclass(frozen=True)
-class Normalized:
-    assessments: tuple[Assessment, ...]
-    corrections: tuple[Correction, ...]
-    gaps: tuple[EvidenceGap, ...]
-    # What reports cite and no publication of this PR explains: traceable, never facts.
-    cited: tuple[Mapping[str, Any], ...] = ()
 
 
 def snapshot(data: Mapping[str, Any]) -> Snapshot:
@@ -341,35 +332,3 @@ def _observation(finding: Finding, report_id: str, at: Snapshot, item: Mapping[s
                        status=status if isinstance(status, str) else None, local_id=item["id"],
                        original_severity=item.get("original_severity"),
                        assessed_severity=item.get("assessed_severity"), evidence_ids=cited)
-
-
-def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[str, str], *,
-                        consolidated_before: bool = True, reviewer_concludes: bool = False) -> list[dict[str, Any]]:
-    """Correction cycle of the ACP flow, in order of precedence.
-
-    Stage labels follow the profile vocabulary. These are recommendations: the
-    capability still has to pass policy, authorization and reservation.
-    """
-    reassessment = report_stages.get("architectural-reassessment", "reassessment")
-    if not consolidated_before:
-        reassessment = report_stages.get("architectural-review", reassessment)
-    # Whoever concluded is who brings the conclusion up to date.
-    renewal = report_stages.get("technical-review", "technical_review") if reviewer_concludes else reassessment
-    idle = {"correction_in_progress": False}
-    # A finished operation without a delivery is reconciled, not dispatched again.
-    settled = {**idle, "operation_outcome_unproven": False}
-    return [
-        {"name": "request_correction", "stage": decision_map.get("MERGE_NOT_RECOMMENDED", "corrections"),
-         "capability": "dispatch_developer",
-         "requires": {"correctable_blocking_findings_present": True, "reassessment_required": False, **settled}},
-        {"name": "request_reassessment", "stage": reassessment,
-         "requires": {"reassessment_required": True, **idle}},
-        {"name": "request_revalidation", "stage": renewal,
-         "requires": {"revalidation_required": True, **idle}},
-        {"name": "request_consolidation", "stage": renewal,
-         "requires": {"consolidation_required": True, **idle}},
-        {"name": "request_additional_review", "stage": report_stages.get("technical-review", "technical_review"),
-         "requires": {"additional_review_required": True, "required_reviews_current": True, **idle}},
-        {"name": "request_merge_decision", "stage": decision_map.get("MERGE_RECOMMENDED", "maintainer_review"),
-         "human_only": True, "requires": {"required_checks_passed": True}},
-    ]

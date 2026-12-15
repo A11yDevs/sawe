@@ -1,8 +1,10 @@
 import json
 import pytest
 
-from sawe.evidence import acp_reports, invalid_envelopes
-from sawe.observation import reconstruct
+from sawe.work_unit import ResourceRef
+from sawe_orca.evidence import acp_reports, invalid_envelopes
+from sawe_dev import units
+from sawe_dev.observation import reconstruct
 from sawe.journal import Journal
 from sawe.profile import ProjectProfile
 from sawe_orca.github import GitHub
@@ -90,7 +92,7 @@ def test_work_unit_survives_restart(tmp_path):
     assert result['pending_stage'] is None  # the stage is reported, but nothing is proven ready
     assert (result['next'], result['next_kind'], result['merge_ready']) == ('gates_pending', 'waiting', False)
     reopened = Journal(tmp_path / 'j.db')
-    record = reopened.get_work_unit('demo/repo#pr7')
+    record = units.record(reopened, 'demo/repo#pr7')
     assert record and record['pr'] == 7 and record['profile'] == 'p'
 
 
@@ -103,21 +105,30 @@ def test_next_rejects_repository_mismatch(tmp_path):
         runtime.next(Journal(tmp_path / 'j.db'), profile, 7, repository='other/repo')
 
 
-def test_cli_forwards_target_repository(tmp_path):
+def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
     from sawe.cli import main
+    from acp_fixtures import define_domain
     import json as _json
     profile = {'schema_version': 1, 'name': 'p', 'domain': 'd', 'config': {'repository': 'demo/repo'}}
     (tmp_path / 'profiles').mkdir()
     (tmp_path / 'profiles/p.json').write_text(_json.dumps(profile))
+    define_domain(tmp_path)
     seen = {}
 
     class Runtime:
-        def next(self, journal, profile, pr, repository=None):
-            seen.update(pr=pr, repository=repository)
+        domain, capabilities = 'd', ()
+
+        def next(self, journal, profile, target):
+            seen.update(target=target)
             return {'ok': True}
 
-    assert main(['--config-dir', str(tmp_path), 'next', 'other/repo#7', '--profile', 'p'], runtime=Runtime()) == 0
-    assert seen == {'pr': 7, 'repository': 'other/repo'}
+    assert main(['--config-dir', str(tmp_path), 'next', 'other/repo#7', '--profile', 'p'], runtimes=[Runtime()]) == 0
+    assert seen == {'target': 'other/repo#7'}
+    for target, message in (('other/repo#7', 'does not match profile'), ('demo/repo', 'owner/repo#number')):
+        capsys.readouterr()
+        assert main(['--config-dir', str(tmp_path), 'next', target, '--profile', 'p'],
+                    runtimes=[OrcaRuntime(github=GitHub(runner=lambda _: 1 / 0))]) == 1
+        assert message in _json.loads(capsys.readouterr().out)['message']
 
 
 def test_review_channel_is_recognized(tmp_path):
@@ -158,13 +169,13 @@ def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
     record = journal.reserve(operation_key='k42', capability='dispatch_developer',
-                             target='demo/repo#42', worktree='identity:a')[0]
+                             target='demo/repo#42', resource=ResourceRef('n', 'k', 'a'))[0]
     result = runtime.next(journal, profile, 100)
     assert result['work_unit'] == 'demo/repo#42'
     assert result['pr_ref'] == 'demo/repo#pr100'
     assert record['operation_id'] in result['pending_operations']
     reopened = Journal(tmp_path / 'j.db')
-    unit = reopened.get_work_unit('demo/repo#42')
+    unit = units.record(reopened, 'demo/repo#42')
     assert unit['issue'] == 42 and unit['pr'] == 100 and unit['profile'] == 'p'
 
 
@@ -233,7 +244,7 @@ def test_base_change_invalidates_report():
 
 
 def test_gate_vocabulary_is_normalized():
-    from sawe.observation import checks_state, mergeable_state
+    from sawe_dev.observation import checks_state, mergeable_state
     assert checks_state([]) == 'unknown'
     assert checks_state([{'status': 'COMPLETED', 'conclusion': 'WEIRD'}]) == 'unknown'
     assert checks_state([{'status': 'COMPLETED', 'conclusion': 'FAILURE'}]) == 'failed'
@@ -255,7 +266,7 @@ def test_issue_pr_association_is_not_presumed(tmp_path):
     second = runtime.next(journal, profile, 200)
     assert first['work_unit'] == 'demo/repo#pr100' and first['issue_association'] == 'unverified'
     assert second['work_unit'] == 'demo/repo#pr200'
-    assert journal.get_work_unit('demo/repo#42') is None
+    assert units.record(journal, 'demo/repo#42') is None
 
 
 def _profile(tmp_path, **config):

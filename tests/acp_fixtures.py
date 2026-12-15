@@ -18,6 +18,18 @@ SKILLS = {'developer': 'acessilia-developer@1.2', 'reviewer': 'acessilia-reviewe
 ROLES = {'implementation-report': 'developer', 'correction-report': 'developer',
          'technical-review': 'reviewer', 'architectural-review': 'architect',
          'architectural-reassessment': 'architect'}
+
+
+def define_domain(config, name='d', capabilities=(('orca', 'dispatch_developer'),)):
+    """The definition a profile refers to, with a policy that allows nothing."""
+    directory = config / 'domains' / name
+    directory.mkdir(parents=True)
+    (directory / 'guard.rego').write_text('package t\ndecision := {"allow": false, "reasons": ["NO"]}\n')
+    (directory / 'domain.json').write_text(json.dumps({
+        'schema_version': 1, 'name': name, 'policy': {'file': 'guard.rego', 'query': 'data.t.decision'},
+        'capabilities': {capability: {'adapter': adapter} for adapter, capability in capabilities}}))
+
+
 PASSED = [{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]
 PENDING = [{'name': 'tests', 'status': 'IN_PROGRESS', 'conclusion': None}]
 PROFILE = {

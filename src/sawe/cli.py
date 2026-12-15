@@ -1,54 +1,30 @@
 """Generic SAWE command line.
 
-The kernel owns parsing, domain/profile resolution, policy evaluation and the
-durable journal. Execution adapters and environment probes are supplied by an
-integration package through the small ``Runtime`` protocol below.
+The kernel owns these commands, how a profile leads to a domain, policy evaluation
+and the durable journal. What a target means, the options that describe it, the
+observers, the executors and any other command come from the host: see
+``sawe.composition``.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import shutil
+import sys
+from functools import cached_property
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Iterable, Mapping
 
+from .composition import Composition, CompositionError, Extension, Runtime
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
-from .journal import Journal
+from .journal import VERSION, Journal
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
-from .projection import compact
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
-
-class Runtime(Protocol):
-    """What an integration provides. The kernel never imports an integration."""
-
-    def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
-                   authorization: Mapping[str, Any], parameters: Mapping[str, Any],
-                   journal: Journal) -> Capability: ...
-
-    def status(self, journal: Journal) -> Mapping[str, Any]: ...
-
-    def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
-
-    def next(self, journal: Journal, profile: ProjectProfile, pr: int,
-             repository: str | None = None) -> Mapping[str, Any]: ...
-
-    def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
-                 findings: list[str], snapshot: Mapping[str, Any] | None,
-                 authorization: Mapping[str, Any]) -> Mapping[str, Any]: ...
-
-    def associate(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
-                  pr: int) -> Mapping[str, Any]: ...
-
-    def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]: ...
-
-    def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
-              authorization: Mapping[str, Any]) -> Mapping[str, Any]: ...
-
-    def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
+# Names no extension may take, also when a composition does not offer the command.
+COMMANDS = ("domain", "profile", "next", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
 
 
 class DemoPolicy:
@@ -64,50 +40,86 @@ def demo(path: Path):
     return engine.run(Action("validate_file", str(path)), execute=True)
 
 
-def _layout(args) -> ConfigLayout:
-    return ConfigLayout(Path(args.config_dir).expanduser())
+class Context:
+    """One invocation, as its handler sees it. Nothing is read or opened before it is asked for."""
+
+    def __init__(self, args: argparse.Namespace, composition: Composition):
+        self.args, self.composition = args, composition
+        self.layout = ConfigLayout(Path(args.config_dir).expanduser())
+        self.journal_path = Path(args.state_dir).expanduser() / "journal.db"
+
+    @cached_property
+    def journal(self) -> Journal:
+        return Journal(self.journal_path)
+
+    @cached_property
+    def _resolved(self) -> tuple[ProjectProfile, Domain, Runtime]:
+        name = getattr(self.args, "profile", None)
+        if not name:
+            raise ValueError("informe --profile NAME (veja: sawe profile list)")
+        found = self.composition.resolve(self.layout.profile(name), self.layout.domains_dir)
+        extension = getattr(self.args, "extension", None)
+        if extension is not None and extension.domain not in (None, found[2].domain):
+            raise ProfileError(f"{extension.namespace} is for {extension.domain}; profile {name} is of {found[2].domain}")
+        return found
+
+    @property
+    def profile(self) -> ProjectProfile:
+        return self._resolved[0]
+
+    @property
+    def runtime(self) -> Runtime:
+        """The domain of the profile. There is no other way to it, and no default."""
+        return self._resolved[2]
+
+    @cached_property
+    def authorization(self) -> dict[str, Any]:
+        chosen = self.args.authorization or self.args.config
+        path = Path(chosen).expanduser() if chosen else self.layout.authorization_file
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("authorization must be an object")
+        return data
+
+    def ask(self, method: str, *given: Any, command: str, **parameters: Any) -> Any:
+        """The answer of the domain of the profile to a command that every domain may have."""
+        answer = getattr(self.runtime, method, None)
+        if answer is None:
+            raise ValueError(f"{self.runtime.domain} does not support {command}")
+        return answer(self.journal, self.profile, *given, **parameters, **self.parameters(command))
+
+    def parameters(self, command: str) -> dict[str, Any]:
+        return self.runtime.parameters(command, self.args) if hasattr(self.runtime, "parameters") else {}
+
+    def shown(self, row: Mapping[str, Any]) -> Mapping[str, Any]:
+        runtime = self.composition.of(row["domain"])
+        return runtime.record(row) if hasattr(runtime, "record") else dict(row)
+
+    def perform(self, capability: str | None, target: str, parameters: Mapping[str, Any] | None = None, *,
+                live: bool = False) -> dict[str, Any]:
+        """Evaluate one capability under the policy of its domain and, only if ``live``, execute it.
+
+        It is the one way from a command to an effect.
+        """
+        profile, domain, runtime = self._resolved
+        requested = capability or (next(iter(domain.capabilities)) if len(domain.capabilities) == 1 else None)
+        if requested is None or requested not in domain.capabilities:
+            raise ValueError(f"informe --capability ({', '.join(sorted(domain.capabilities))})")
+        spec, parameters = domain.capabilities[requested], dict(parameters or {})
+        registered = runtime.capability(spec["adapter"], requested, spec, profile=profile, parameters=parameters,
+                                        authorization=self.authorization, journal=self.journal)
+        engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: registered})
+        return engine.run(Action(requested, target, parameters), execute=live)
 
 
-def _authorization(args, layout: ConfigLayout) -> dict[str, Any]:
-    chosen = args.authorization or args.config
-    path = Path(chosen).expanduser() if chosen else layout.authorization_file
-    if not path.is_file():
-        return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("authorization must be an object")
-    return data
+# --- the commands every composition may have ---
 
-
-def _select(args) -> tuple[ProjectProfile, Domain]:
-    if not args.profile:
-        raise ValueError("informe --profile NAME (veja: sawe profile list)")
-    layout = _layout(args)
-    profile = load_profile(layout.profile(args.profile))
-    return profile, resolve_domain(profile, layout.domains_dir)
-
-
-_TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)")
-
-
-def _operation_parameters(args) -> dict[str, Any]:
-    """Per-operation parameters, keeping stable project configuration in the profile."""
-    parameters: dict[str, Any] = {}
-    match = _TARGET.fullmatch(args.target)
-    if match:
-        parameters["repository"], parameters["issue"] = match.group(1), int(match.group(2))
-    if args.issue is not None:
-        parameters["issue"] = args.issue
-    if args.task is not None:
-        parameters["task_id"] = args.task
-    for key in ("worktree", "agent", "model"):
-        value = getattr(args, key)
-        if value is not None:
-            parameters[key] = value
-    return parameters
-
-
-def _domain_summary(domain: Domain) -> dict[str, Any]:
+def _domain(ctx: Context) -> Mapping[str, Any]:
+    if ctx.args.domain_cmd == "list":
+        return {"domains": ctx.layout.list_domains()}
+    domain = load_domain(ctx.layout.domain(ctx.args.name))
     return {
         "name": domain.name, "version": domain.version, "description": domain.description,
         "directory": str(domain.directory),
@@ -116,7 +128,109 @@ def _domain_summary(domain: Domain) -> dict[str, Any]:
     }
 
 
-def _parser() -> argparse.ArgumentParser:
+def _described(ctx: Context, name: str) -> tuple[ProjectProfile, Domain, Runtime | None]:
+    """A profile that is only looked at: its domain may be none of this composition."""
+    path = ctx.layout.profile(name)
+    profile = load_profile(path)
+    domain = resolve_domain(profile, ctx.layout.domains_dir)
+    try:
+        runtime = ctx.composition.select(domain)
+    except ProfileError:
+        return profile, domain, None
+    return load_profile(path, getattr(runtime, "attestations", ())), domain, runtime
+
+
+def _profile(ctx: Context) -> Mapping[str, Any]:
+    if ctx.args.profile_cmd == "list":
+        return {"profiles": ctx.layout.list_profiles()}
+    profile, domain, _ = _described(ctx, ctx.args.name)
+    return {"name": profile.name, "file": str(profile.file), "domain": domain.name, "config_keys": sorted(profile.config)}
+
+
+def _next(ctx: Context) -> Mapping[str, Any]:
+    result = ctx.ask("next", ctx.args.target, command="next")
+    return ctx.runtime.compact(result) if ctx.args.compact else result
+
+
+def _perform(ctx: Context) -> Mapping[str, Any]:
+    return ctx.perform(ctx.args.capability, ctx.args.target, ctx.parameters(ctx.args.cmd),
+                       live=getattr(ctx.args, "live", False))
+
+
+def _register(ctx: Context) -> Mapping[str, Any]:
+    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register",
+                   authorization=ctx.authorization)
+
+
+def _record(ctx: Context) -> dict[str, Any]:
+    record = ctx.journal.get(ctx.args.operation) or ctx.journal.by_dispatch(ctx.args.operation)
+    if record is None:
+        raise ValueError(f"unknown operation: {ctx.args.operation}")
+    return record
+
+
+def _show(ctx: Context) -> Mapping[str, Any]:
+    record = _record(ctx)
+    return {**ctx.shown(record), "expectation": json.loads(record["expectation"] or "null"),
+            "observation": json.loads(record["observation"] or "null"),
+            "events": ctx.journal.events(record["operation_id"])}
+
+
+def _followed(method: str, *given: str):
+    def handler(ctx: Context) -> Mapping[str, Any]:
+        record = _record(ctx)
+        if record["domain"] != ctx.runtime.domain:
+            raise ProfileError(f"{record['operation_id']} is of domain {record['domain'] or 'unknown'};"
+                               f" profile {ctx.profile.name} is of {ctx.runtime.domain}")
+        if record["profile"] != ctx.profile.name:
+            raise ProfileError(f"{record['operation_id']} belongs to profile {record['profile']}")
+        return ctx.ask(method, record, *(getattr(ctx.args if name != "authorization" else ctx, name) for name in given),
+                       command=f"operation {method}")
+    return handler
+
+
+def _status(ctx: Context) -> Mapping[str, Any]:
+    states = {r.domain: r.status(ctx.journal) for r in ctx.composition.runtimes if hasattr(r, "status")}
+    several = len(ctx.composition.runtimes) > 1
+    return {"journal": ctx.journal.summary(), "pending": [ctx.shown(r) for r in ctx.journal.pending()],
+            **({"runtimes": states} if several else {"runtime": state for state in states.values()})}
+
+
+def _reconcile(ctx: Context) -> Mapping[str, Any]:
+    return {"observations": [seen for r in ctx.composition.runtimes if hasattr(r, "reconcile")
+                             for seen in r.reconcile(ctx.journal)]}
+
+
+def _doctor(ctx: Context) -> Mapping[str, Any]:
+    layout, checks = ctx.layout, []
+    checks.append({"check": "config-dir", "ok": layout.root.is_dir(), "path": str(layout.root)})
+    for name in layout.list_domains():
+        try:
+            load_domain(layout.domain(name))
+            checks.append({"check": f"domain:{name}", "ok": True})
+        except DomainError as exc:
+            checks.append({"check": f"domain:{name}", "ok": False, "detail": str(exc)})
+    for name in layout.list_profiles():
+        try:
+            runtime = _described(ctx, name)[2]
+            checks.append({"check": f"profile:{name}", "ok": True, "runtime": runtime and runtime.domain})
+        except ProfileError as exc:
+            checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
+    checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
+    ok = Journal.compatible(ctx.journal_path) is not False
+    checks.append({"check": "journal", "ok": ok, **({} if ok else {"detail": f"this SAWE needs format {VERSION}"})})
+    for runtime in ctx.composition.runtimes:
+        if hasattr(runtime, "doctor"):
+            checks.extend(runtime.doctor(layout))
+    return {"checks": checks}
+
+
+def _parser(composition: Composition, selected: Runtime | None) -> argparse.ArgumentParser:
+    """The commands of this composition, with the options that ``selected`` adds to the common ones."""
+    def extend(command: str, parser: argparse.ArgumentParser) -> None:
+        if hasattr(selected, "options"):
+            selected.options(command, parser)
+
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config-dir", type=Path, default=argparse.SUPPRESS,
                         help="configuration root (default: ~/.config/sawe)")
@@ -134,186 +248,126 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     domain = sub.add_parser("domain", parents=[common], help="list or show external domain definitions")
+    domain.set_defaults(handler=_domain)
     domain_sub = domain.add_subparsers(dest="domain_cmd", required=True)
     domain_sub.add_parser("list", parents=[common])
     show = domain_sub.add_parser("show", parents=[common])
     show.add_argument("name")
 
     profile = sub.add_parser("profile", parents=[common], help="list or show project profiles")
+    profile.set_defaults(handler=_profile)
     profile_sub = profile.add_subparsers(dest="profile_cmd", required=True)
     profile_sub.add_parser("list", parents=[common])
     pshow = profile_sub.add_parser("show", parents=[common])
     pshow.add_argument("name")
 
-    nxt = sub.add_parser("next", parents=[common], help="read-only next transition for one PR")
-    nxt.add_argument("target", help="owner/repo#pr")
-    nxt.add_argument("--compact", action="store_true",
-                     help="only the decision, its impediments and evidence references")
-    nxt.add_argument("--profile", required=True, help="project profile name")
+    def add(commands, name: str, handler, help: str, *, target: bool = False, operation: bool = False,
+            profile: bool | None = None) -> argparse.ArgumentParser:
+        """``profile``: whether it is required; None if the command takes none."""
+        found = commands.add_parser(name, parents=[common], help=help)
+        found.set_defaults(handler=handler)
+        if target:
+            found.add_argument("target", help="the work, as its domain names it")
+        if operation:
+            found.add_argument("operation", help="operation or dispatch id")
+        if profile is not None:
+            found.add_argument("--profile", required=profile, help="project profile name")
+        return found
+
+    if composition.offers("next"):
+        nxt = add(sub, "next", _next, "read-only next transition of one piece of work", target=True, profile=True)
+        if composition.offers("compact"):
+            nxt.add_argument("--compact", action="store_true",
+                             help="only the decision, its impediments and evidence references")
+        else:
+            nxt.set_defaults(compact=False)
+        extend("next", nxt)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
-    operation_sub = operation.add_subparsers(dest="operation_cmd", required=True)
-    register = operation_sub.add_parser("register", parents=[common], help="record a dispatch that already happened")
-    register.add_argument("target", help="owner/repo#number: the PR, or the issue while there is none")
-    register.add_argument("--profile", required=True, help="project profile name")
-    register.add_argument("--dispatch", required=True, help="dispatch id given by the orchestrator")
-    register.add_argument("--purpose", required=True, help="purpose configured in the profile")
-    register.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
-    register.add_argument("--head", help="HEAD when it was dispatched, if it is not the current one")
-    register.add_argument("--base", help="base when it was dispatched")
-    track = operation_sub.add_parser("track", parents=[common], help="observe the worker, its delivery and objective")
-    track.add_argument("operation", help="operation or dispatch id")
-    track.add_argument("--profile", required=True, help="project profile name")
-    associate = operation_sub.add_parser("associate", parents=[common], help="tell the PR of an operation born in an issue")
-    associate.add_argument("operation", help="operation or dispatch id")
-    associate.add_argument("--profile", required=True, help="project profile name")
-    associate.add_argument("--pr", type=int, required=True)
-    show = operation_sub.add_parser("show", parents=[common], help="recorded operation and its events")
-    show.add_argument("operation", help="operation or dispatch id")
-    close = operation_sub.add_parser("close", parents=[common],
-                                     help="give up an ended operation; needs a human authorization")
-    close.add_argument("operation", help="operation or dispatch id")
-    close.add_argument("--profile", required=True, help="project profile name")
-    close.add_argument("--reason", required=True)
-    sub.add_parser("status", parents=[common], help="operations in the journal")
-    sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
-    sub.add_parser("reconcile", parents=[common], help="reconcile pending operations with the environment")
-    for name in ("check", "dispatch"):
-        p = sub.add_parser(name, parents=[common])
-        p.add_argument("target", help="owner/repo#issue")
-        p.add_argument("--profile", help="project profile name")
-        p.add_argument("--capability", help="capability when the domain declares several")
-        p.add_argument("--issue", type=int, help="override the profile issue")
-        p.add_argument("--task", help="override the profile task id")
-        p.add_argument("--worktree", help="override the profile worktree identity")
-        p.add_argument("--agent", help="override the profile agent")
-        p.add_argument("--model", help="override the profile model")
-        if name == "dispatch":
-            p.add_argument("--live", action="store_true", help="operator-only; default is observe")
-    p = sub.add_parser("demo", parents=[common], help="local file domain; no Orca or OPA required")
-    p.add_argument("path", type=Path)
+    operations = operation.add_subparsers(dest="operation_cmd", required=True)
+    if composition.offers("register"):
+        register = add(operations, "register", _register, "record a dispatch that already happened",
+                       target=True, profile=True)
+        register.add_argument("--dispatch", required=True, help="dispatch id given by the orchestrator")
+        register.add_argument("--purpose", required=True, help="purpose configured in the profile")
+        extend("operation register", register)
+    if composition.offers("track"):
+        add(operations, "track", _followed("track"), "observe the worker, its delivery and objective",
+            operation=True, profile=True)
+    if composition.offers("associate"):
+        extend("operation associate", add(operations, "associate", _followed("associate"),
+                                          "tell what resource came out of an operation", operation=True, profile=True))
+    add(operations, "show", _show, "recorded operation and its events", operation=True)
+    if composition.offers("close"):
+        close = add(operations, "close", _followed("close", "reason", "authorization"),
+                    "give up an ended operation; needs a human authorization", operation=True, profile=True)
+        close.add_argument("--reason", required=True)
+    add(sub, "status", _status, "operations in the journal")
+    add(sub, "doctor", _doctor, "check installation, configuration and dependencies")
+    if composition.offers("reconcile"):
+        add(sub, "reconcile", _reconcile, "reconcile pending operations with the environment")
+    if composition.offers("capability"):
+        for name, text in (("check", "evaluate whether a capability may be executed"),
+                           ("dispatch", "evaluate a capability and, with --live, execute it")):
+            p = add(sub, name, _perform, text, target=True, profile=False)
+            p.add_argument("--capability", help="capability when the domain declares several")
+            extend(name, p)
+            if name == "dispatch":
+                p.add_argument("--live", action="store_true", help="operator-only; default is observe")
+    add(sub, "demo", lambda ctx: demo(ctx.args.path), "local file domain; no executor or OPA required").add_argument(
+        "path", type=Path)
+    for extension in composition.extensions:
+        own = sub.add_parser(extension.namespace, parents=[common], help=extension.help)
+        own.set_defaults(extension=extension)
+        try:
+            extension.register_commands(own.add_subparsers(dest="extension_cmd", required=True), [common])
+        except (argparse.ArgumentError, ValueError) as exc:  # which one depends on the Python
+            raise CompositionError(f"{extension.namespace}: {exc}") from None
     return parser
 
 
-def main(argv=None, *, runtime: Runtime | None = None) -> int:
-    args = _parser().parse_args(argv)
-    layout = _layout(args)
+def _chosen(argv: list[str]) -> argparse.Namespace:
+    """Profile and configuration of an invocation, before knowing which options its domain adds."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)  # or --pr would be taken for --profile
+    parser.add_argument("--profile")
+    parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
+    return parser.parse_known_args(argv)[0]
+
+
+def _failed(exc: Exception) -> int:
+    # Never retry a possibly dispatched action. Check the journal and the executor.
+    print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
+                      "note": "Inspect the journal and the executor before retrying."}))
+    return 1
+
+
+def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
+         extensions: Iterable[Extension] = ()) -> int:
+    """``runtimes`` and ``extensions`` are all there is: nothing is discovered or imported by name."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    composition = Composition(runtimes, extensions, COMMANDS)
+    selected, chosen = composition.runtimes[0] if len(composition.runtimes) == 1 else None, None
+    if len(composition.runtimes) > 1:
+        chosen = _chosen(argv)
+        if chosen.profile:
+            layout = ConfigLayout(chosen.config_dir.expanduser())
+            try:
+                selected = composition.resolve(layout.profile(chosen.profile), layout.domains_dir)[2]
+            except (ValueError, OSError) as exc:
+                if not {"-h", "--help"} & set(argv):  # help needs no valid profile
+                    return _failed(exc)
+    args = _parser(composition, selected).parse_args(argv)
     try:
-        if args.cmd == "demo":
-            result = demo(args.path)
-        elif args.cmd == "domain":
-            result = ({"domains": layout.list_domains()} if args.domain_cmd == "list"
-                      else _domain_summary(load_domain(layout.domain(args.name))))
-        elif args.cmd == "profile":
-            if args.profile_cmd == "list":
-                result = {"profiles": layout.list_profiles()}
-            else:
-                profile = load_profile(layout.profile(args.name))
-                result = {"name": profile.name, "file": str(profile.file),
-                          "domain": resolve_domain(profile, layout.domains_dir).name,
-                          "config_keys": sorted(profile.config)}
-        elif args.cmd == "doctor":
-            result = {"checks": _doctor(layout, runtime)}
-        else:
-            state_dir = Path(args.state_dir).expanduser()
-            legacy = state_dir / "journal.json"
-            journal = Journal(state_dir / "journal.db")
-            if legacy.is_file():
-                journal.migrate_legacy(legacy)
-            if args.cmd == "status":
-                result = {"journal": journal.summary(), "pending": journal.pending(),
-                          **({"runtime": runtime.status(journal)} if runtime else {})}
-            elif args.cmd == "next":
-                if runtime is None:
-                    raise ValueError("next requires an integration runtime")
-                match = _TARGET.fullmatch(args.target)
-                if not match:
-                    raise ValueError("target must be owner/repo#pr")
-                layout_local = _layout(args)
-                profile = load_profile(layout_local.profile(args.profile))
-                result = runtime.next(journal, profile, int(match.group(2)), repository=match.group(1))
-                if args.compact:
-                    result = compact(result)
-            elif args.cmd == "operation":
-                result = _operation(args, layout, journal, runtime)
-            elif args.cmd == "reconcile":
-                if runtime is None:
-                    raise ValueError("reconcile requires an integration runtime")
-                result = {"observations": runtime.reconcile(journal)}
-            else:
-                if runtime is None:
-                    raise ValueError("check/dispatch require an integration runtime")
-                profile, domain = _select(args)
-                authorization = _authorization(args, layout)
-                requested = args.capability or (next(iter(domain.capabilities)) if len(domain.capabilities) == 1 else None)
-                if requested is None or requested not in domain.capabilities:
-                    raise ValueError(f"informe --capability ({', '.join(sorted(domain.capabilities))})")
-                parameters = _operation_parameters(args)
-                adapter = domain.capabilities[requested]["adapter"]
-                capability = runtime.capability(adapter, requested, domain.capabilities[requested],
-                                                profile=profile, authorization=authorization,
-                                                parameters=parameters, journal=journal)
-                engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: capability})
-                result = engine.run(Action(requested, args.target, parameters), execute=getattr(args, "live", False))
+        if chosen is not None and (getattr(args, "profile", None), args.config_dir) != (chosen.profile, chosen.config_dir):
+            raise ValueError("write --profile and --config-dir in full: they choose the domain")
+        if not callable(getattr(args, "handler", None)):
+            raise CompositionError(f"{args.cmd}: the command has no handler")
+        result = args.handler(Context(args, composition))
         print(json.dumps(result, ensure_ascii=False))
         if isinstance(result, dict) and result.get("status") == "denied":
             return 2
-        if args.cmd == "doctor" and any(not c.get("ok") for c in result.get("checks", [])):
+        if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
             return 1
         return 0
     except Exception as exc:
-        # Never retry a possibly dispatched action. Check journal and Orca manually.
-        print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
-                          "note": "Inspect journal and Orca before retrying."}))
-        return 1
-
-
-def _operation(args, layout: ConfigLayout, journal: Journal, runtime: Runtime | None) -> Mapping[str, Any]:
-    if args.operation_cmd == "register":
-        if runtime is None:
-            raise ValueError("operation register requires an integration runtime")
-        if not _TARGET.fullmatch(args.target):
-            raise ValueError("target must be owner/repo#number")
-        if (args.base or args.head) and not re.fullmatch(r"[0-9a-f]{40}", args.head or ""):
-            raise ValueError("--head must be a full commit SHA")
-        return runtime.register(
-            journal, load_profile(layout.profile(args.profile)), args.target, args.dispatch, args.purpose,
-            findings=args.finding, snapshot={"head": args.head, "base": args.base} if args.head else None,
-            authorization=_authorization(args, layout))
-    record = journal.get(args.operation) or journal.by_dispatch(args.operation)
-    if record is None:
-        raise ValueError(f"unknown operation: {args.operation}")
-    if args.operation_cmd != "show":
-        if runtime is None:
-            raise ValueError(f"operation {args.operation_cmd} requires an integration runtime")
-        profile = load_profile(layout.profile(args.profile))
-        if args.operation_cmd == "track":
-            return runtime.track(journal, profile, record)
-        if args.operation_cmd == "associate":
-            return runtime.associate(journal, profile, record, args.pr)
-        return runtime.close(journal, profile, record, args.reason, _authorization(args, layout))
-    return {**record, "expectation": json.loads(record["expectation"] or "null"),
-            "observation": json.loads(record["observation"] or "null"),
-            "events": journal.events(record["operation_id"])}
-
-
-def _doctor(layout: ConfigLayout, runtime: Runtime | None) -> list[dict[str, Any]]:
-    checks = []
-    checks.append({"check": "config-dir", "ok": layout.root.is_dir(), "path": str(layout.root)})
-    for name in layout.list_domains():
-        try:
-            load_domain(layout.domain(name))
-            checks.append({"check": f"domain:{name}", "ok": True})
-        except DomainError as exc:
-            checks.append({"check": f"domain:{name}", "ok": False, "detail": str(exc)})
-    for name in layout.list_profiles():
-        try:
-            profile = load_profile(layout.profile(name))
-            resolve_domain(profile, layout.domains_dir)
-            checks.append({"check": f"profile:{name}", "ok": True})
-        except ProfileError as exc:
-            checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
-    checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
-    if runtime is not None:
-        checks.extend(runtime.doctor(layout))
-    return checks
+        return _failed(exc)

@@ -6,14 +6,17 @@ authorization policy lives in the external domain definition.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
+from sawe import coordination
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
+from sawe.work_unit import ResourceRef
+from sawe_dev import DOMAIN, units
 
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
@@ -39,6 +42,12 @@ def load_config(path: Path):
     return validate_config(json.loads(path.read_text()))
 
 
+# What a human attests in the authorization, because SAWE cannot observe it.
+ATTESTATIONS = ("single_launch_within_global_limit", "model_and_account_verified",
+                "dependencies_and_exclusive_worktree_verified")
+# Whose dispatch identities these are.
+EXECUTOR = "orca"
+
 _EXECUTION_ATTRIBUTES = frozenset({"agent", "model", "task_id", "worktree", "effort", "attempt_id"})
 
 
@@ -49,28 +58,17 @@ def operation_key(config, capability: str, parameters) -> str:
     the same work, never a second activity. Materially different work (another
     HEAD, target or parameters) keeps a distinct identity.
     """
-    unit = {
-        # Renewing authority_id must not create a new semantic identity.
-        "capability": capability,
-        "target": f'{config["repository"]}#{config["issue"]}',
-        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
-    }
-    return hashlib.sha256(
-        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    # Renewing authority_id must not create a new semantic identity.
+    return coordination.operation_key(capability, f'{config["repository"]}#{config["issue"]}',
+                                      {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES})
 
 
-def legacy_operation_key(config, capability: str, parameters) -> str:
-    """Identity used before v0.1.x removed authority_id from the key."""
-    unit = {
-        "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
-        "capability": capability,
-        "target": f'{config["repository"]}#{config["issue"]}',
-        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
-    }
-    return hashlib.sha256(
-        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+def worktree_ref(host: str | None, path: str | None) -> ResourceRef:
+    """The worktree as a resource: a directory of a host, however a selector named it.
+
+    Two workspaces in one directory are the same resource, because their files are.
+    """
+    return ResourceRef(EXECUTOR, "worktree", f"{quote(host, safe='')}:{path}" if host and path else None)
 
 
 class OrcaDomain:
@@ -104,7 +102,7 @@ class OrcaDomain:
             workers = self.orca.workers()
             facts["orca_available"] = True
             observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
-            facts["capacity_available"] = self.journal.occupied_slots(observed) < self.worker_limit
+            facts["capacity_available"] = self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit
         except OrcaError:
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
@@ -118,8 +116,12 @@ class OrcaDomain:
         facts["prerequisites_attested"] = cfg.get("dependencies_and_exclusive_worktree_verified") is True
         return facts
 
-    def _revalidate(self, action: Action, record: dict) -> None:
-        """Recheck critical preconditions immediately before the side effect."""
+    def _worktree(self) -> ResourceRef:
+        found = self.orca.worktree(self.cfg["worktree"])
+        return worktree_ref(found["host"], found["directory"])
+
+    def _recheck(self, action: Action, resource: ResourceRef) -> list[str]:
+        """Critical preconditions, again, immediately before the side effect."""
         problems = []
         if self.cfg.get("approved") is not True:
             problems.append("not approved")
@@ -140,9 +142,12 @@ class OrcaDomain:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
         except OrcaError as exc:
             problems.append(f"orca unavailable: {exc}")
-        if problems:
-            self.journal.mark(record["operation_id"], "not_committed", detail="; ".join(problems)[:500])
-            raise JournalError("preconditions failed: " + "; ".join(problems))
+        try:
+            if self._worktree() != resource:
+                problems.append(f"{self.cfg['worktree']} is no longer the reserved worktree")
+        except OrcaError as exc:
+            problems.append(f"worktree not identified: {exc}")
+        return problems
 
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
@@ -150,41 +155,23 @@ class OrcaDomain:
             workers = self.orca.workers()
         except OrcaError as exc:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
-        active = self.orca.active_workers(workers)
-        observed = tuple(w["dispatchId"] for w in active if w.get("dispatchId"))
-        prior = self.journal.find_active(action.target, action.name, action.parameters)
-        if prior is not None and prior["operation_key"] != operation_key(cfg, action.name, action.parameters):
-            raise JournalError(
-                f"operation already recorded under another identity: {prior['operation_id']} ({prior['state']})"
-            )
-        record, created = self.journal.reserve(
-            operation_key=operation_key(cfg, action.name, action.parameters),
+        observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
+        try:  # without knowing which one it is, nobody can say that it is free
+            resource = self._worktree()
+        except OrcaError as exc:
+            raise JournalError(f"worktree not identified: {exc}") from None
+        unit = units.observe(self.journal, cfg["repository"], issue=cfg["issue"], profile=self.profile)
+        return coordination.submit(
+            self.journal, key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
-            profile=self.profile, worktree=cfg["worktree"], task=cfg["task_id"],
-            authority_id=cfg.get("authority_id"), capacity_limit=self.worker_limit,
-            observed_dispatch_ids=observed,
-        )
-        operation_id = record["operation_id"]
-        if not created:
-            if record["state"] in ("failed", "not_committed"):
-                raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
-            raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
-        self._revalidate(action, record)
-        attempt_id = self.journal.begin_attempt(operation_id)
-        try:
-            receipt = self.orca.worker_start(
-                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"],
-            )
-        except BaseException as exc:
-            self.journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
-            raise
-        dispatch_id = receipt.get("dispatchId") if isinstance(receipt, dict) else None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            detail = "invalid dispatch receipt: dispatchId missing"
-            self.journal.record_failure(operation_id, attempt_id, detail)
-            raise JournalError(detail)
-        self.journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=dispatch_id)
-        return receipt
+            recheck=lambda: self._recheck(action, resource),
+            start=lambda _: self.orca.worker_start(
+                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+            identify=lambda receipt: receipt.get("dispatchId"),
+            profile=self.profile, resource=resource, executor=EXECUTOR,
+            expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
+            unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
+            capacity_limit=self.worker_limit, observed_dispatch_ids=observed)
 
     def reconcile(self) -> list[dict]:
         return reconcile_operations(self.journal, self.orca)
@@ -200,23 +187,11 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
     workers = orca.workers()
     observations = []
     for record in journal.pending():
-        receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
-        dispatch = receipt.get("dispatchId") or record.get("dispatch_id")
-        if not dispatch:
-            for attempt in reversed(journal.attempts(record["operation_id"])):
-                if attempt.get("receipt"):
-                    dispatch = json.loads(attempt["receipt"]).get("dispatchId")
-                    if dispatch:
-                        break
+        if record["executor"] not in ("", EXECUTOR):
+            continue  # somebody else's: Orca knows nothing about it
+        dispatch = record["dispatch_id"]
         observation = {"operation_id": record["operation_id"], "state": record["state"],
                        "dispatch_id": dispatch or None, "orca": "not_found"}
-        if dispatch and not record.get("dispatch_id"):
-            journal.attach_dispatch(record["operation_id"], dispatch, receipt or None)
-            if record["state"] == "intended":
-                # The attempt receipt proves a dispatch was submitted; that is a
-                # separate, explicit transition from recovering its identity.
-                journal.mark(record["operation_id"], "submitted", receipt=receipt or None,
-                             detail="recovered from persisted attempt")
         if dispatch:
             matches = [w for w in workers if w.get("dispatchId") == dispatch]
             if len(matches) > 1:

@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from sawe.work_unit import ResourceRef
 from acp_fixtures import (H2, H3, PASSED, PENDING, REPO, Observer, PullRequest, considers, finding, proposal, responds_to,
                           supersedes)
-from sawe.projection import compact
-from sawe.variants import select
-from sawe_orca.runtime import _configured_checks
+from sawe_dev.projection import compact
+from sawe_dev.variants import select
+from sawe_dev.lifecycle import configured_checks
 
 PROFILES = Path(__file__).parents[1] / 'integration/profiles'
 VARIANTS = json.loads((PROFILES / 'acessilia-observe.json').read_text())['config']['variants']
@@ -234,7 +235,7 @@ def test_unproven_operation_holds_every_transition(tmp_path, moment):
     pull.closing = [595]
     journal = observe.journal
     operation = journal.reserve(operation_key='k', capability='dispatch_developer', target=f'{REPO}#595',
-                                worktree='identity:a')[0]['operation_id']
+                                resource=ResourceRef('n', 'k', 'a'))[0]['operation_id']
     journal.mark(operation, 'submitted')
     journal.mark(operation, 'worker_completed')
     result = observe.next()
@@ -358,7 +359,7 @@ def test_profile_adds_checks_per_target_branch_and_cannot_remove_those_of_github
     _, observe = reviewed(tmp_path, required_checks={'develop': ['sdk'], 'main': ['release']})
     assert observe.next()['required_checks']['states'] == {'tests': 'passed', 'sdk': 'missing'}
     with pytest.raises(ValueError):
-        _configured_checks({'required_checks': {'develop': 'tests'}}, 'develop')
+        configured_checks({'required_checks': {'develop': 'tests'}}, 'develop')
 
 
 def test_no_requirement_is_not_an_unknown_requirement(tmp_path):

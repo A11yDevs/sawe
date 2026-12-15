@@ -9,17 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, finding, proposal,
+from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, define_domain, finding, proposal,
                           responds_to)
+from sawe.authorization import parameters_digest
 from sawe.cli import main
-from sawe.journal import Journal, JournalError, WorktreeBusyError
+from sawe.journal import Journal, JournalError, ResourceBusyError
+from sawe.work_unit import ResourceRef
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted
-from sawe_orca.adapter import reconcile_operations
+from sawe_orca.adapter import reconcile_operations, worktree_ref
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
 from sawe_orca.pi import Pi
-from sawe_orca.runtime import OrcaRuntime, parameters_digest
+from sawe_orca.runtime import OrcaRuntime
 from sawe_orca.transcript import RuntimeEvidenceError
 
 ISSUE, BRANCH = 643, 'topic'
@@ -41,12 +43,14 @@ class Host:
         self.workers, self.sessions, self.calls, self.agents = {}, {}, [], json.loads(json.dumps(AGENTS))
         self.opencode_up, self.pi = True, path / 'pi'
 
-    def dispatch(self, number, profile, *, directory=TREE, model=MODEL, runtime='opencode', folder='', asked=MODEL):
+    def dispatch(self, number, profile, *, directory=TREE, model=MODEL, runtime='opencode', folder='', asked=MODEL,
+                 host='local'):
         """The Coordinator starts a worker; the runtime serves it with ``profile``."""
         ids = f'ctx_{number:012x}', f'task_{number:012x}'
         at = datetime.now(timezone.utc) - timedelta(seconds=5)
         self.workers[ids[0]] = {
             'dispatch': {'id': ids[0], 'runId': 'run_1', 'taskId': ids[1],
+                         **({'hostScope': {'kind': 'local', 'hostId': host}} if host else {}),
                          'dispatchedAt': at.strftime('%Y-%m-%d %H:%M:%S')},
             'worker': {'state': 'ready', 'worktreeId': f'repo::{directory}{folder}', 'startOptions': {'launch': {
                 'requested': {'agent': runtime, 'model': asked}, 'effective': {'agent': runtime, 'model': model}}}},
@@ -136,7 +140,8 @@ class Desk:
     def __init__(self, path, capsys, pull=None, **config):
         self.path, self.capsys, self.pull, self.host = path, capsys, pull or PullRequest(), Host(path)
         self.commits, self.dates, self.opened = [], {}, '2026-01-01T00:00:00Z'
-        (path / 'profiles').mkdir()
+        define_domain(path)
+        (path / 'profiles').mkdir(exist_ok=True)
         (path / 'profiles/p.json').write_text(json.dumps({
             'schema_version': 1, 'name': 'p', 'domain': 'd',
             'config': {**PROFILE, 'operations': OPERATIONS, **config}}))
@@ -152,12 +157,16 @@ class Desk:
                 {'oid': c, 'committedDate': self.dates.get(c)} for c in self.commits]})
         return self.pull.gh(args)
 
+    def composition(self, runtime):
+        return {'runtimes': [runtime]}
+
     def run(self, *args, code=0):
         self.host.save_pi()
         runtime = OrcaRuntime(orca=Orca(runner=self.host.orca), github=GitHub(runner=self.gh),
                               validator=lambda report: True,
                               runtimes={'opencode': OpenCode(runner=self.host.opencode), 'pi': Pi(self.host.pi)})
-        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args], runtime=runtime)
+        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],
+                   **self.composition(runtime))
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out
@@ -268,8 +277,9 @@ def test_issue_643_is_registered_before_its_pr_and_keeps_its_identity(desk):
     assert seen['compliance']['status'] == 'unknown' and seen['compliance']['checks']['profile'] == 'unknown'
     assert seen['session']['profiles'] == [] and seen['association'] == 'created_by_operation'
     event = [e for e in desk.run('operation', 'show', dispatch)['events'] if e['kind'] == 'associated']
-    assert len(event) == 1 and json.loads(event[0]['detail']) == {
-        'work_unit': unit, 'pr': PR, 'basis': 'created_by_operation'}
+    detail = json.loads(event[0]['detail'])
+    assert len(event) == 1 and (detail['work_unit'], detail['pr'], detail['basis'], detail['verified']) == (
+        unit, PR, 'created_by_operation', True)
     seen = desk.next()
     assert seen['work_unit'] == unit and seen['pr_ref'].endswith(f'#pr{PR}')
     assert seen['issue_association'] == 'created_by_operation' and seen['operations'] == []  # nothing to give up
@@ -342,6 +352,9 @@ def test_proven_delivery_under_another_profile_stays_non_compliant_and_holds(des
     assert held['next_kind'] == 'reconciliation' and held['impediments']['operation_not_accepted'] == 'human'
     assert 'operation_outcome_unproven' not in held['impediments']
     assert desk.close(dispatch, bound=('pr', PR))['observation']['objective']['status'] == 'proven'
+    # Given up, it holds nothing; that it was not done as asked stays in sight.
+    settled, = desk.next()['settled_operations']
+    assert (settled['state'], settled['objective'], settled['compliance']) == ('abandoned', 'proven', 'non_compliant')
     assert desk.next()['next'] == 'technical_review'
 
 
@@ -686,9 +699,9 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     dispatch = desk.host.dispatch(1, 'developer')
     record = desk.register(dispatch)
     journal = Journal(desk.path / 'state/journal.db')
-    with pytest.raises(WorktreeBusyError):
+    with pytest.raises(ResourceBusyError):
         journal.reserve(operation_key='k', capability='dispatch_developer', target='o/r#1',
-                        worktree=f'id:repo::{TREE}')
+                        resource=worktree_ref('local', TREE))
     inventory = {'dispatchId': dispatch, 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}
     reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': [inventory]}}))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
@@ -881,27 +894,19 @@ def test_reused_session_is_read_only_within_the_dispatch(desk):
 def test_adoption_is_unique_and_exclusive(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     base = dict(capability='c', target='t', expectation={})
-    first, created = journal.adopt(operation_key='a', dispatch_id='d1', worktree='w', **base)
+    first, created = journal.adopt(operation_key='a', dispatch_id='d1', resource=ResourceRef('n', 'k', 'w'), **base)
     assert created and journal.adopt(operation_key='b', dispatch_id='d1', **base) == (first, False)
-    with pytest.raises(WorktreeBusyError):
-        journal.adopt(operation_key='c', dispatch_id='d2', worktree='w', **base)
+    # Another one was already there: that happened, so it is recorded, and neither hides the other.
+    second, created = journal.adopt(operation_key='c', dispatch_id='d2', resource=ResourceRef('n', 'k', 'w'), **base)
+    assert created and journal.contenders(second['operation_id']) == [first['operation_id']]
+    conflict = journal.events(second['operation_id'])[-1]
+    assert conflict['kind'] == 'resource_conflict' and first['operation_id'] in conflict['detail']
     with pytest.raises(JournalError, match='not abandoned'):
         journal.abandon(first['operation_id'], 'why', authority={})
     journal.record_observation(first['operation_id'], {'a': 1}, states=('worker_completed', 'failed'))
     journal.record_observation(first['operation_id'], {'a': 1})
     assert [e['kind'] for e in journal.events(first['operation_id'])] == [
         'adopted', 'observed', 'worker_completed', 'failed']
-
-
-def test_old_journal_gains_the_new_columns(tmp_path):
-    import sqlite3
-    path = tmp_path / 'j.db'
-    record = Journal(path).reserve(operation_key='k', capability='c', target='t')[0]
-    with sqlite3.connect(path) as connection:
-        for column in ('origin', 'run_id', 'expectation', 'observation'):
-            connection.execute(f'alter table operations drop column {column}')
-    kept = Journal(path).get(record['operation_id'])
-    assert kept['operation_key'] == 'k' and kept['origin'] is None
 
 
 def test_kernel_verdicts():

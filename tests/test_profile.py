@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from sawe import ConfigLayout, ProfileError, load_profile, resolve_domain
+from sawe_orca.runtime import OrcaRuntime
 
 ROOT = Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"
@@ -46,7 +47,7 @@ def test_rejects_authorization_in_profile(tmp_path, key):
     path = tmp_path / "p.json"
     path.write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "d", "config": {key: True}}))
     with pytest.raises(ProfileError, match="authorization"):
-        load_profile(path)
+        load_profile(path, OrcaRuntime.attestations)
 
 
 def test_rejects_unknown_key(tmp_path):

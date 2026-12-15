@@ -5,7 +5,7 @@ from .runtime import OrcaRuntime
 
 
 def main(argv=None) -> int:
-    return _main(argv, runtime=OrcaRuntime())
+    return _main(argv, runtimes=[OrcaRuntime()])
 
 
 if __name__ == "__main__":

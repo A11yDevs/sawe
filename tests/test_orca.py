@@ -8,6 +8,7 @@ from sawe.opa import OPA
 from sawe_orca.adapter import OrcaDomain, load_config, operation_key, reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca
+from orca_fixtures import shown
 
 
 @pytest.fixture
@@ -27,6 +28,8 @@ def clients(cfg, workers=None, calls=None):
             if calls is not None:
                 calls.append(args)
             return {'ok': True, 'result': {'dispatchId': 'd1', 'taskId': cfg['task_id']}}
+        if 'worktree' in args:
+            return shown(args)
         if 'worker-list' in args:
             return {'ok': True, 'result': {'workers': workers}}
         return {'ok': True, 'result': {}}
@@ -56,6 +59,8 @@ def test_dispatch_and_fence(tmp_path, cfg):
 
 def test_uncertain_fence(tmp_path, cfg):
     def runner(args):
+        if 'worktree' in args:
+            return shown(args)
         if 'worker-list' in args:
             return {'ok': True, 'result': {'workers': []}}
         raise subprocess.TimeoutExpired('orca', 1)

@@ -41,6 +41,12 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "operations": [o["operation_id"] for o in result.get("operations") or ()],
         "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "compliance")}
                      for o in result.get("operations") or () if "purpose" in o},
+        # Who else may be writing where an operation of this PR may be, whatever it works on.
+        "resource_conflicts": result.get("resource_conflicts"),
+        # Over, but failed, given up or not known to have been done as asked.
+        "settled": {o["operation_id"]: {k: v for k, v in o.items() if k not in ("operation_id", "capability")}
+                    for o in result.get("settled_operations") or ()
+                    if o["state"] != "committed" or o.get("compliance") != "compliant"},
         "acp_validation": ((result.get("acp_validation") or {}).get("status")
                            if (result.get("acp_validation") or {}).get("status") != "available" else None),
     }

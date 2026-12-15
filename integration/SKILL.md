@@ -21,6 +21,8 @@ Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in t
 4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
 5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
 
+`settled` lists operations that are over but failed, were given up or are not known to have been done as asked. It holds nothing; mention it when you ask for a decision.
+
 If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `next`/`next_kind`, what was done and why. Do not edit reports or configuration to make SAWE agree.
 
 `transition` identifies the recommended transition; use it, not the stage label, when recording a decision. `required_checks: not_required` means the branch requires none; look at `optional_checks` before asking for a merge decision.
@@ -31,7 +33,7 @@ If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `ne
 
 Registering and tracking are records. They never dispatch, and they do not authorize.
 
-1. Right after a dispatch: `sawe operation register OWNER/REPO#N --profile PROFILE --dispatch ctx_… --purpose PURPOSE`. `N` is the PR, or the issue while there is no PR. Purposes: `implementation`, `correction` (repeat `--finding KEY` for each target, with keys from the detail of `sawe next`), `technical_review`, `architectural_review`, `reassessment`.
+1. Right after a dispatch: `sawe operation register OWNER/REPO#N --profile PROFILE --dispatch ctx_… --purpose PURPOSE`. `N` is the PR, or the issue while there is no PR. Purposes: `implementation`, `correction` (repeat `--finding KEY` for each target, with keys from the detail of `sawe next`), `technical_review`, `architectural_review`, `reassessment`. `resource_conflict` in the answer lists other operations that may still be writing in the same worktree: tell the maintainer, and dispatch nothing else there. While it lasts, `resource_conflicts` in `sawe next` says the same for each operation.
 2. Once the worker has answered for the first time, when it opens a PR, and when it ends: `sawe operation track ctx_… --profile PROFILE`. Never poll. If the PR was not recognized, `sawe operation associate ctx_… --profile PROFILE --pr N`, which records it as `declared` until there is evidence.
 3. `compatibility: incompatible` means the runtime loaded another profile than the role needs, or denies it a required action, whatever the brief or the worker says. Tell the maintainer; do not repeat the same dispatch. `unverified` and `conditional` are not approval either: say so. `compliance` sums it up with runtime, model and authorization.
 4. `worker: ended` is not a delivery, and `delivery` is not the objective. Only `objective: proven` is; `missing` says what lacks proof. `proven` with `compliance: unknown` is a real delivery by somebody who cannot be verified: report both. `operation_outcome_unproven` or `operation_not_accepted` in `sawe next` hold the transitions: reconcile with the workflow, then ask the maintainer to close the operation.
@@ -41,4 +43,4 @@ Registering and tracking are records. They never dispatch, and they do not autho
 
 ## Journal and preconditions
 
-Use `sawe status` for the durable journal and Orca worker summary, `sawe doctor` for installation/configuration/dependencies, and `sawe check OWNER/REPO#ISSUE --profile NAME` to evaluate preconditions. `sawe dispatch ... --profile NAME` without `--live` only evaluates; `sawe reconcile` compares pending operations with Orca and never infers success. Never run `--live`, edit `~/.config/sawe/`, or clear the journal. A human performs the initial controlled live test; continue to use the existing workflow for other operations. A successful observation is not authorization to bypass the existing workflow.
+Use `sawe status` for the durable journal and Orca worker summary, `sawe doctor` for installation/configuration/dependencies, and `sawe check OWNER/REPO#ISSUE --profile NAME` to evaluate preconditions. `sawe dispatch ... --profile NAME` without `--live` only evaluates; `sawe reconcile` compares pending operations with Orca and never infers success. Never run `--live`, edit `~/.config/sawe/`, or clear the journal. If SAWE says that the file is not a journal of its format, stop and tell the maintainer; do not move or delete it. A human performs the initial controlled live test; continue to use the existing workflow for other operations. A successful observation is not authorization to bypass the existing workflow.

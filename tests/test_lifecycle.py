@@ -5,6 +5,7 @@ published artifacts.
 """
 import pytest
 
+from sawe.work_unit import ResourceRef
 from acp_fixtures import (BASE, H2, H3, PASSED, PENDING, PR, REPO, Observer, PullRequest, considers, envelope,
                           finding, installed_validator, proposal, responds_to, supersedes)
 from sawe_orca.github import GitHub
@@ -54,7 +55,7 @@ def vertical(pull, observe, journal):
     # The correction is under way: no equivalent dispatch is suggested.
     pull.closing = [595]
     operation = journal.reserve(operation_key='w07', capability='dispatch_developer',
-                                target=f'{REPO}#595', worktree='identity:a')[0]['operation_id']
+                                target=f'{REPO}#595', resource=ResourceRef('n', 'k', 'a'))[0]['operation_id']
     result = observe.next()
     assert result['findings']['correction_in_progress'] is True
     assert result['next'] == 'await_operation' and eligible(result) == []
@@ -323,7 +324,7 @@ def test_running_operation_holds_the_pending_stage(tmp_path, capability):
     result = observe.next()
     assert (result['next'], result['next_kind']) == ('implementation', 'pending_stage')
     observe.journal.reserve(operation_key='w02', capability=capability, target=f'{REPO}#{PR}',
-                            worktree='identity:a')
+                            resource=ResourceRef('n', 'k', 'a'))
     result = observe.next()
     assert (result['next'], result['next_kind']) == ('await_operation', 'waiting')
     assert result['pending_stage'] == 'implementation'  # still visible
@@ -332,7 +333,7 @@ def test_running_operation_holds_the_pending_stage(tmp_path, capability):
 def test_favourable_conclusion_waits_for_a_running_operation(tmp_path):
     pull, _, _ = opened()
     observe = Observer(pull, tmp_path)
-    observe.journal.reserve(operation_key='x', capability='notify', target=f'{REPO}#{PR}', worktree='identity:a')
+    observe.journal.reserve(operation_key='x', capability='notify', target=f'{REPO}#{PR}', resource=ResourceRef('n', 'k', 'a'))
     result = observe.next()
     assert (result['next'], result['next_kind'], result['merge_ready']) == ('await_operation', 'waiting', False)
 
@@ -403,7 +404,7 @@ def test_finished_worker_without_delivery_is_reconciled_not_dispatched_again(tmp
     observe = Observer(pull, tmp_path)
     journal = observe.journal
     operation = journal.reserve(operation_key='w07', capability='dispatch_developer', target=f'{REPO}#595',
-                                worktree='identity:a')[0]['operation_id']
+                                resource=ResourceRef('n', 'k', 'a'))[0]['operation_id']
     journal.mark(operation, 'submitted')
     assert observe.next()['operations'][0]['worker'] == 'may_be_running'
     journal.mark(operation, 'worker_completed')
@@ -552,12 +553,12 @@ def test_operations_are_attributed_by_capability_target_and_association(tmp_path
     pull, _, _ = opened(finding())
     observe = Observer(pull, tmp_path)
     journal = observe.journal
-    journal.reserve(operation_key='x', capability='dispatch_developer', target=f'{REPO}#1', worktree='identity:x')
+    journal.reserve(operation_key='x', capability='dispatch_developer', target=f'{REPO}#1', resource=ResourceRef('n', 'k', 'x'))
     assert observe.next()['findings']['correction_in_progress'] is False  # unrelated work
     unproven = Observer(pull, tmp_path, issue=1).next()
     assert unproven['findings']['correction_in_progress'] is None
     assert unproven['next'] == 'reconciliation'
-    journal.reserve(operation_key='y', capability='notify', target=f'{REPO}#{PR}', worktree='identity:y')
+    journal.reserve(operation_key='y', capability='notify', target=f'{REPO}#{PR}', resource=ResourceRef('n', 'k', 'y'))
     result = observe.next()
     assert result['findings']['correction_in_progress'] is False
     assert 'pending_operations' in result['blocked'] and result['next'] == 'corrections'

@@ -9,8 +9,7 @@ change. Bindings are mandatory for real operations.
 """
 from __future__ import annotations
 
-import fnmatch
-import hashlib
+import argparse
 import json
 import os
 import re
@@ -18,42 +17,41 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe.authorization import check_binding, valid_at
+from sawe.coordination import held
 from sawe.engine import Capability
-from sawe.journal import ASSOCIATIONS, SLOT_STATES, Journal, JournalError
+from sawe.journal import SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-
-from sawe.evidence import collect_reports
-from sawe.findings import Snapshot, derive_facts, validate_transitions
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, PROVEN, UNKNOWN, assess, compatibility, comply,
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
                           next_state, unaccepted)
-from sawe.observation import reconstruct, required_states
-from sawe.variants import select
-from sawe.work_unit import unit_id
+from sawe.transitions import validate_transitions
+from sawe.snapshot import matches
+from sawe_dev import DOMAIN, lifecycle, units
+from sawe_dev.findings import Snapshot, derive_facts
+from sawe_dev.observation import reconstruct, required_states
+from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
+                                 published_since)
+from sawe_dev.operations import purpose as purpose_of
+from sawe_dev.projection import compact
+from sawe_dev.variants import work_class
 
-from .adapter import OrcaDomain, reconcile_operations, validate_config
+from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
+from .evidence import collect_reports
 from .github import GitHub, GitHubError
 from .opencode import OpenCode
-from .orca import Orca, OrcaError
+from .orca import Orca, OrcaError, directory
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
-CAPABILITIES = frozenset({"dispatch_developer"})
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = "abandon_operation"
-# Capabilities whose worker may be writing a correction.
-_CORRECTING = frozenset({"dispatch_developer"})
-_OPERATIONAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model", "worker_limit")
-
-
-def parameters_digest(parameters: Mapping[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(dict(parameters), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+# What an authorization is given for, and what it may not set by itself.
+_MATERIAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
+_OPERATIONAL = (*_MATERIAL, "worker_limit")
 
 
 class ValidatorUnavailable(RuntimeError):
@@ -109,10 +107,6 @@ def _target(config: Mapping[str, Any]) -> str:
     return f'{config.get("repository")}#{config.get("issue", config.get("pr"))}'
 
 
-def _target_matches(pattern: str, target: str) -> bool:
-    return pattern == target or fnmatch.fnmatchcase(target, pattern)
-
-
 def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
     """Closing references may point to another repository; absent means this one."""
     other = reference.get("repository")
@@ -131,153 +125,68 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
-_TITLE = re.compile(r"([a-z]+)(?:\([^)]*\))?(!)?: ")
-
-
-def _declared_impact(body: Any, declaration: str) -> bool | None:
-    """``<declaration>: none`` or ``: present`` on a line of the PR description.
-
-    Template comments are not statements, and contradicting lines state nothing.
-    """
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", str(body or ""), flags=re.S)
-    pattern = rf"^[ \t>*_-]*{re.escape(declaration)}[ \t*_]*:[ \t*_]*(none|present)\b[ \t.*_]*$"
-    stated = {value.lower() for value in re.findall(pattern, text, flags=re.I | re.M)}
-    return stated == {"present"} if len(stated) == 1 else None
-
-
-def _work_class(config: Mapping[str, Any], pull: Mapping[str, Any], paths: Sequence[str] | None) -> dict[str, Any]:
-    """Variant of this PR: class from its title, scope from its files, impact from its description."""
-    title = _TITLE.match(str(pull.get("title") or ""))
-    variants = config.get("variants")
-    impact = variants.get("impact") if isinstance(variants, Mapping) else None
-    stated = (_declared_impact(pull.get("body"), str(impact.get("declaration")))
-              if isinstance(impact, Mapping) else None)
-    return select(config.get("lifecycle") or (), variants, name=title[1] if title else None, paths=paths,
-                  flags=("breaking_change",) if title and title[2] else (), impact=stated)
-
-
-def _configured_checks(config: Mapping[str, Any], branch: str) -> list[str]:
-    """Checks the profile adds to those GitHub requires, for all or some target branches."""
-    value = config.get("required_checks") or []
-    if isinstance(value, Mapping):
-        value = [name for pattern, names in value.items() if fnmatch.fnmatchcase(branch, pattern)
-                 for name in (names if isinstance(names, list) else [None])]
-    if not isinstance(value, (list, tuple)) or not all(isinstance(name, str) and name for name in value):
-        raise ValueError("required_checks must be a list of names, or map branch patterns to such lists")
-    return list(value)
-
-
-def _delivered(accepted: Sequence[Mapping[str, Any]], head: Any) -> bool:
-    """The Developer's deliveries lead from an implementation-report to the current HEAD.
-
-    Each correction-report continues the delivery of its ``previous_head_sha``. The
-    base is not part of it: when only the base moves, nothing new was delivered.
-    """
-    deliveries = [r["content"] for r in accepted if not r.get("unverified") and r["role"] == "developer"
-                  and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"]
-    seen, reached = set(), {head}
-    while reached - seen:
-        seen |= reached
-        here = [d for d in deliveries if d["head_sha"] in reached]
-        if any(d["report_type"] == "implementation-report" for d in here):
-            return True
-        reached = {d.get("previous_head_sha") for d in here} - {None}
-    return False
-
-
-def _waived(normalized: acp.Normalized) -> tuple[str, ...]:
-    """Review conditions that cannot exist for a class without any review.
-
-    They are waived, not presumed true, and only while nobody assessed the PR
-    and no evidence is in doubt.
-    """
-    if normalized.assessments or normalized.gaps:
-        return ()
-    return ("all_required_findings_resolved", "correctable_blocking_findings_present",
-            "required_reviews_current", "additional_review_required", "merge_recommended")
-
-
-def _evidential(config: Mapping[str, Any], lifecycle: Sequence[str], report_stages: Mapping[str, str],
-                normalized: acp.Normalized) -> list[str]:
-    """Lifecycle stages that a published report has to prove for this PR.
-
-    Human stages are decided, not reported; a reassessment only exists once
-    there is a correction to assess. Where the class omits the architectural
-    review, that reassessment is the Architect's first conclusion.
-    """
-    human = config.get("human_stages", ["merge"])
-    skip = set(human)
-    if not any(c.answers for c in normalized.corrections):
-        skip.add(report_stages.get("architectural-reassessment"))
-    elif report_stages.get("architectural-review") not in lifecycle:
-        if any(a.decisive for a in normalized.assessments):  # under either of its report types
-            skip.add(report_stages.get("architectural-reassessment"))
-    elif not any(c.answers and any(a.decisive and a.report_id in c.responds_to for a in normalized.assessments)
-                 for c in normalized.corrections):
-        # Corrected before the first consolidation: that consolidation assesses it.
-        skip.add(report_stages.get("architectural-reassessment"))
-    return [stage for stage in lifecycle if stage not in skip]
-
-
-def _published_since(artifact: Mapping[str, Any], moment: float) -> bool:
-    try:
-        published = datetime.fromisoformat(str(artifact.get("snapshot")).replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return published.tzinfo is not None and published.timestamp() >= int(moment)  # GitHub truncates to seconds
-
-
-def _operation(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
-               normalized: acp.Normalized) -> dict[str, Any]:
-    """Associate one operation of this Work Unit with the deliveries it may explain.
-
-    A followed operation has one assessment, the recorded one. For the others the
-    journal knows only the target and when they were recorded, and ACP does not
-    name operations: the association excludes older Developer reports, and what
-    remains is ``consistent``, never proof of causality.
-    """
-    finished = record["state"] not in SLOT_STATES
-    if record.get("origin") == "external":
-        expectation, seen = json.loads(record["expectation"]), json.loads(record["observation"] or "{}")
-        worker = (seen.get("worker") or {}).get("status")
-        ended = worker == "ended" or (worker is None and finished)
-        objective = (seen.get("objective") or {}).get("status", "unproven" if ended else "pending")
-        delivery = seen.get("delivery") or {}
-        deliveries = sorted(r for strength in ("confirmed", "associated", "consistent")
-                            for r in delivery.get(strength, ()))
-        answering = set(delivery.get("confirmed", ()))
-        followed = {"purpose": expectation["purpose"], "role": expectation["role"],
-                    "compliance": (seen.get("compliance") or {}).get("status", "unknown"),
-                    "checks": (seen.get("compliance") or {}).get("checks") or dict.fromkeys(managed.CHECKS, UNKNOWN),
-                    "delivery": delivery.get("status", "none"),
-                    # Once its slot is free, only a worker known to have ended and a proven
-                    # objective let the next transition go; compliance is judged for each one.
-                    "unresolved": finished and not (ended and objective == PROVEN)}
-    else:
-        correcting, followed, ended = record["capability"] in _CORRECTING, {}, finished
-        deliveries = sorted(
-            r["report_id"] for r in reports
-            if correcting and not r.get("unverified") and r["role"] == "developer"
-            and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"
-            and any(_published_since(a, record["created_at"]) for a in r["artifacts"]))
-        objective = ("not_assessed" if not correcting or not finished else
-                     "delivery_consistent" if deliveries else "unproven")
-        answering = set(deliveries)
-    answered = {key for c in normalized.corrections if c.report_id in answering for key in c.answers}
-    return {"operation_id": record["operation_id"], "capability": record["capability"],
-            "state": record["state"], "worker": "finished" if ended else "may_be_running",
-            "objective": objective, "consistent_deliveries": deliveries, "findings": sorted(answered), **followed}
-
-
 class OrcaRuntime:
+    """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
+
+    domain = DOMAIN
+    attestations = ATTESTATIONS
+
+    @staticmethod
+    def options(command: str, parser: argparse.ArgumentParser) -> None:
+        """Options of this domain for a generic command."""
+        if command == "operation register":
+            parser.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
+            parser.add_argument("--head", help="HEAD when it was dispatched, if it is not the current one")
+            parser.add_argument("--base", help="base when it was dispatched")
+        elif command == "operation associate":
+            parser.add_argument("--pr", type=int, required=True)
+        elif command in ("check", "dispatch"):
+            parser.add_argument("--issue", type=int, help="override the profile issue")
+            parser.add_argument("--task", help="override the profile task id")
+            parser.add_argument("--worktree", help="override the profile worktree identity")
+            parser.add_argument("--agent", help="override the profile agent")
+            parser.add_argument("--model", help="override the profile model")
+
+    @staticmethod
+    def parameters(command: str, args: argparse.Namespace) -> dict[str, Any]:
+        if command == "operation register":
+            if (args.base or args.head) and not re.fullmatch(r"[0-9a-f]{40}", args.head or ""):
+                raise ValueError("--head must be a full commit SHA")
+            return {"findings": args.finding, "snapshot": {"head": args.head, "base": args.base} if args.head else None}
+        if command == "operation associate":
+            return {"pr": args.pr}
+        if command not in ("check", "dispatch"):
+            return {}
+        # Per-operation parameters, keeping stable project configuration in the profile.
+        found: dict[str, Any] = {}
+        try:
+            found["repository"], found["issue"] = units.parse(args.target)
+        except ValueError:
+            pass  # the profile may say it; the policy and the authorization are checked against the target
+        given = {"issue": args.issue, "task_id": args.task, "worktree": args.worktree, "agent": args.agent,
+                 "model": args.model}
+        return {**found, **{k: v for k, v in given.items() if v is not None}}
+
+    @staticmethod
+    def record(row: Mapping[str, Any]) -> dict[str, Any]:
+        """A journal record as it has always been shown here."""
+        execution = json.loads(row["expectation"] or "{}").get("execution") or {}
+        worktree = execution.get("worktree") if row["resource"] else None
+        if worktree and row["origin"] == "external":  # Orca's id, as the selector that names it
+            worktree = f"id:{worktree}"
+        return {**row, "worktree": worktree, "task": execution.get("task"), "run_id": execution.get("run")}
+
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
                  worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None,
-                 runtimes: Mapping[str, Any] | None = None):
+                 runtimes: Mapping[str, Any] | None = None,
+                 capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Agent runtimes whose own records say what a dispatch did, by Orca agent id.
         self.runtimes = {"opencode": OpenCode(), "pi": Pi()} if runtimes is None else dict(runtimes)
+        # What can be executed, by adapter and name. Nothing else is, whatever a domain declares.
+        self.capabilities = {(EXECUTOR, "dispatch_developer"): self._dispatcher, **(capabilities or {})}
         # Hard ceiling authorized on this host; a profile may not exceed it.
         self.worker_limit = worker_limit
 
@@ -285,27 +194,10 @@ class OrcaRuntime:
         return {**profile.config, **parameters}
 
     def _authorize(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
-                   parameters: Mapping[str, Any], effective: Mapping[str, Any]) -> int:
-        for field in _OPERATIONAL:
-            if field in authorization:
-                raise ValueError(f"authorization must not set operational field: {field}")
-        if authorization.get("profile") != profile.name:
-            raise ValueError(f"authorization not bound to profile {profile.name}")
-        target = _target(effective)
-        pattern = authorization.get("target")
-        if not isinstance(pattern, str) or not _target_matches(pattern, target):
-            raise ValueError(f"authorization not bound to target {target}")
-        capabilities = authorization.get("capabilities")
-        if not isinstance(capabilities, list) or name not in capabilities:
-            raise ValueError(f"authorization does not cover capability {name}")
-        digest = authorization.get("parameters_digest")
-        if digest is None:
-            raise ValueError("authorization requires parameters_digest over the effective operation")
-        if digest is not None:
-            relevant = {k: effective[k] for k in ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
-                        if k in effective}
-            if digest != parameters_digest(relevant):
-                raise ValueError("authorization bound to other effective parameters")
+                   effective: Mapping[str, Any]) -> int:
+        material = {k: effective[k] for k in _MATERIAL if k in effective}
+        check_binding(authorization, profile=profile.name, target=_target(effective), capability=name,
+                      material=material, operational=_OPERATIONAL)
         limit = profile.config.get("worker_limit", self.worker_limit)
         if type(limit) is not int or limit <= 0:
             raise ValueError("worker_limit must be a positive integer")
@@ -320,12 +212,19 @@ class OrcaRuntime:
     def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
                    authorization: Mapping[str, Any], parameters: Mapping[str, Any],
                    journal: Journal) -> Capability:
-        if name not in CAPABILITIES:
+        if name not in {known for _, known in self.capabilities}:
             raise ValueError(f"unsupported capability: {name}")
-        if adapter != "orca":
+        if (adapter, name) not in self.capabilities:
             raise ValueError(f"unsupported adapter: {adapter}")
+        attested = sorted(set(self.attestations) & set(profile.config))
+        if attested:
+            raise ValueError(f"profile {profile.name} must not attest: {', '.join(attested)}")
+        return self.capabilities[adapter, name](name, profile, authorization, parameters, journal)
+
+    def _dispatcher(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
+                    parameters: Mapping[str, Any], journal: Journal) -> Capability:
         effective = self._effective(profile, parameters)
-        capacity = self._authorize(name, profile, authorization, parameters, effective)
+        capacity = self._authorize(name, profile, authorization, effective)
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
@@ -381,7 +280,7 @@ class OrcaRuntime:
                 ) -> tuple[Mapping[str, Any], list[Any] | None, list[str], str | None]:
         """(pull, required checks or None, suites awaiting approval, why something is unknown)."""
         branch, head = str(pull.get("baseRefName") or ""), str(pull.get("headRefOid"))
-        configured = [{"name": name, "app": None} for name in _configured_checks(config, branch)]
+        configured = [{"name": name, "app": None} for name in lifecycle.configured_checks(config, branch)]
         if pull.get("state") != "OPEN":
             return pull, configured, [], None  # nothing left to require
         try:
@@ -433,33 +332,33 @@ class OrcaRuntime:
 
         ``target`` is a PR, or the issue of a Work Unit that has none yet.
         """
-        spec = managed.purpose(profile.config, purpose)
+        spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
-        repository, _, number = target.partition("#")
+        repository, number = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
-        known = journal.by_dispatch(dispatch)
+        known = journal.by_dispatch(dispatch, EXECUTOR)
         if known is not None:
             return self._registered(known, asked)
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
         worker = self.orca.worker(dispatch)
-        started_at, running = managed.moment(worker["started_at"]), worker["liveness"] != "exited"
+        started_at, running = moment(worker["started_at"]), worker["liveness"] != "exited"
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
         issue = pr = result = None
-        if self.github.is_pull_request(repository, int(number)):
-            pr = int(number)
+        if self.github.is_pull_request(repository, number):
+            pr = number
         else:
-            issue = int(number)
-            identifier = unit_id(repository, issue=issue)
-            pr = (journal.get_work_unit(identifier) or {}).get("pr")
+            issue = number
+            identifier = units.unit_id(repository, issue=issue)
+            pr = (units.record(journal, identifier) or {}).get("pr")
         if pr is not None:
             result = self.next(journal, profile, pr, repository=repository)
             identifier = result["work_unit"]
-            issue = issue or (journal.get_work_unit(identifier) or {}).get("issue")
+            issue = issue or (units.record(journal, identifier) or {}).get("issue")
         unknown = sorted(set(findings) - {i["key"] for i in result["findings"]["items"]} if result else findings)
         if unknown:
             raise ValueError(f"findings not stated in {target}: {', '.join(unknown)}")
@@ -471,7 +370,7 @@ class OrcaRuntime:
             start = {"head": None, "base": None, "source": "unknown"}
         else:
             start = {"head": result["snapshot"]["head"], "base": result["snapshot"]["base"], "source": "observed"}
-        execution = {key: worker[key] for key in ("run", "task", "dispatch", "worktree", "runtime", "model")}
+        execution = {key: worker[key] for key in ("run", "task", "dispatch", "host", "worktree", "runtime", "model")}
         expectation = {
             **spec, "work_unit": identifier, "issue": issue, "pr": pr, "snapshot": start, "findings": findings,
             "started_at": started_at, "execution": execution,
@@ -479,16 +378,19 @@ class OrcaRuntime:
                               "permissions": self._permissions(execution, spec["profiles"], spec["requires"], [])},
             "authority": self._authority(profile, spec["capability"], repository, issue, pr, execution,
                                          authorization, at=started_at, own="issue" if result is None else
-                                         "pr" if pr == int(number) else "issue",
+                                         "pr" if pr == number else "issue",
                                          association=(result or {}).get("issue_association"))}
         if result is None:
-            journal.upsert_work_unit(identifier, repository, issue=issue, profile=profile.name)
+            units.observe(journal, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
             operation_key=f"external:{dispatch}", capability=spec["capability"], target=target,
-            dispatch_id=dispatch, run_id=worker["run"], task=worker["task"], profile=profile.name,
-            worktree=f'id:{worker["worktree"]}' if spec["writes"] else None,
+            dispatch_id=dispatch, profile=profile.name, executor=EXECUTOR, unit=(DOMAIN, identifier),
+            resource=worktree_ref(worker["host"], directory(worker["worktree"])) if spec["writes"] else None,
             authority_id=expectation["authority"].get("id"), expectation=expectation)
-        return {"created": True, **self._described(record)} if created else self._registered(record, asked)
+        if not created:
+            return self._registered(record, asked)
+        others = journal.contenders(record["operation_id"])
+        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {})}
 
     def _registered(self, record: Mapping[str, Any], asked: Mapping[str, Any]) -> dict[str, Any]:
         """The existing record of a dispatch, if it was registered as it is being asked now."""
@@ -510,7 +412,7 @@ class OrcaRuntime:
         found = {}
         for name in profiles if runtime is not None else ():
             try:
-                answer = runtime.permissions(managed.directory(execution["worktree"]), name, requires)
+                answer = runtime.permissions(directory(execution["worktree"]), name, requires)
                 if answer is not None:
                     found[name] = answer
             except RuntimeEvidenceError as exc:
@@ -529,16 +431,16 @@ class OrcaRuntime:
         if authorization.get("approved") is not True:
             return {"status": "not_provided"}
         known = {"id": authorization.get("authority_id"), "expires_at": authorization.get("expires_at")}
-        expires = managed.moment(known["expires_at"])
-        reasons = [] if expires is not None and at < expires else ["authorization expired"]
+        valid = valid_at(authorization, at)
+        reasons = [] if valid else ["authorization expired, or without a date and timezone"]
         for kind, number in (("issue", issue), ("pr", pr)):
-            if number is None or expires is None or at >= expires:
+            if number is None or not valid:
                 continue
             effective = {"repository": repository, kind: number, "task_id": execution["task"],
                          "worktree": f'id:{execution["worktree"]}', "agent": execution["runtime"]["launched"],
                          "model": execution["model"]["launched"]}
             try:
-                self._authorize(capability, profile, authorization, effective, effective)
+                self._authorize(capability, profile, authorization, effective)
                 return {**known, "status": "covered", "bound_to": kind,
                         **({} if kind == own else {"association": association})}
             except ValueError as exc:
@@ -569,15 +471,15 @@ class OrcaRuntime:
         pull = self.github.pull_request_state(repository, pr)
         closes = any(ref.get("number") == expectation["issue"] and _same_repository(ref, repository)
                      for ref in pull.get("closingIssuesReferences") or ())
-        return journal.associate(operation["operation_id"], expectation["work_unit"], pr,
-                                 "closes_issue" if closes else "declared")
+        return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
+                               "closes_issue" if closes else "declared")
 
     def _created(self, repository: str, session: Session, notes: list[str]) -> int | None:
         """The PR this dispatch created: GitHub dates it while the command that names it ran."""
         created = []
         for number, spans in sorted(session.pulls(repository).items())[:_MENTIONS_READ]:
             try:
-                at = managed.moment(self.github.pull_created_at(repository, number))
+                at = moment(self.github.pull_created_at(repository, number))
             except GitHubError as exc:
                 notes.append(str(exc))
                 continue
@@ -607,7 +509,7 @@ class OrcaRuntime:
             notes.append(f"no evidence is read from the runtime {execution['runtime']['launched']}")
         else:
             try:
-                session = runtime.session(managed.directory(execution["worktree"]), operation["dispatch_id"],
+                session = runtime.session(directory(execution["worktree"]), operation["dispatch_id"],
                                           expectation["started_at"])
             except RuntimeEvidenceError as exc:
                 notes.append(str(exc))
@@ -619,14 +521,14 @@ class OrcaRuntime:
             seen = {**session.summary(), "rules": rules}
         compatibility, configuration = self._compatibility(expectation, before, seen, notes)
 
-        unit = journal.get_work_unit(expectation["work_unit"]) or {}
+        unit = units.record(journal, expectation["work_unit"]) or {}
         pr = expectation["pr"] or unit.get("pr")
         if session is not None and expectation["pr"] is None and unit.get("pr_basis") != "created_by_operation":
             created = self._created(repository, session, notes)
             if created is not None:
                 try:
-                    unit = journal.associate(operation["operation_id"], expectation["work_unit"], created,
-                                             "created_by_operation")
+                    unit = units.associate(journal, operation["operation_id"], expectation["work_unit"], created,
+                                           "created_by_operation")
                     pr = created
                 except JournalError as exc:
                     notes.append(str(exc))
@@ -639,7 +541,7 @@ class OrcaRuntime:
         assessment["delivery"]["evidence"] = produced["evidence"]
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
-        rules = managed.compliance_rules(profile.config, self._names(profile))
+        rules = compliance_rules(profile.config, self._names(profile))
         observation = {
             **assessment, "compliance": compliance, "pr": pr,
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
@@ -656,7 +558,7 @@ class OrcaRuntime:
         config = profile.config
         transitions = config.get("transitions")
         if transitions is None:
-            transitions = acp.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
+            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
         return [t["name"] for t in validate_transitions(transitions)] + list(config.get("lifecycle") or ())
 
     def _compatibility(self, expectation: Mapping[str, Any], before: Mapping[str, Any],
@@ -697,7 +599,7 @@ class OrcaRuntime:
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    located=[acp.publication(a) for a in artifacts])
-        published = managed.deliveries(expectation, accepted)
+        published = deliveries(expectation, accepted)
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         earlier, snapshots = before.get("delivery") or {}, before.get("snapshots") or {}
         confirmed = {r for r in earlier.get("confirmed", ()) if r in published}
@@ -715,7 +617,7 @@ class OrcaRuntime:
                 branch, commits = self.github.pull_commits(repository, pr)
                 heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
                 mine = [h for h in dict.fromkeys(heads)
-                        if session.pushed(h, branch) or (h in commits and session.committed(h, managed.moment(commits[h])))]
+                        if session.pushed(h, branch) or (h in commits and session.committed(h, moment(commits[h])))]
                 head = mine[-1] if mine else head
                 if "head_advanced" in expectation["effects"]:
                     # A report on a HEAD this operation did not deliver is not its delivery.
@@ -731,15 +633,14 @@ class OrcaRuntime:
             delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
         doubtful = any(r.get("unverified") for r in accepted) or any(
-            _published_since(r["artifact"], expectation["started_at"]) for r in rejected)
+            published_since(r["artifact"], expectation["started_at"]) for r in rejected)
         return {
             "confirmed": confirmed, "associated": associated, "consistent": published, "evidence": evidence,
-            "effects": managed.effects(expectation, current=current["head"], delivered=head, published=published,
+            "effects": effects(expectation, current=current["head"], delivered=head, published=published,
                                        proven=confirmed, doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
-                          "applies_to_current": None if delivered is None else
-                          False if delivered["head"] != current["head"] else
-                          None if delivered["base"] is None else delivered["base"] == current["base"]}}
+                          "applies_to_current": None if delivered is None else matches(
+                              {k: delivered[k] for k in ("head", "base")}, current)}}
 
     def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
               authorization: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -765,9 +666,11 @@ class OrcaRuntime:
                              f" {authority.get('reason', authority['status'])}")
         return self._described(journal.abandon(operation["operation_id"], reason, authority=authority))
 
-    def next(self, journal: Journal, profile: ProjectProfile, pr: int,
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:
         """Read-only reconstruction of one PR's logical state and next transition."""
+        if isinstance(pr, str):
+            repository, pr = units.parse(pr)
         repository, pull, artifacts, versions, validation, accepted, rejected = self._read(profile, pr, repository)
         issue = profile.config.get("issue")
         issue = issue if type(issue) is int and issue > 0 else None
@@ -775,16 +678,16 @@ class OrcaRuntime:
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
                    if isinstance(ref, dict) and _same_repository(ref, repository)]
         linked = issue if issue in closing else None
-        unit = journal.work_unit_of(repository, pr)
+        unit = units.of_pull(journal, repository, pr)
         if unit is not None:  # it started from that issue: the PR does not rename it
             linked = unit["issue"]
         observed = "closes_issue" if linked in closing else None
-        basis = max(filter(None, (observed, (unit["pr_basis"] or "declared") if unit is not None else None)),
-                    key=ASSOCIATIONS.index, default=None)
+        basis = max(filter(None, (observed, unit["pr_basis"] if unit is not None else None)),
+                    key=units.ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
-                      unit_id(repository, issue=linked) if linked else unit_id(repository, pr=pr))
-        journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name, pr_basis=observed,
-                                 references=(pull.get("url") or "",))
+                      units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))
+        units.observe(journal, repository, issue=linked, pr=pr, profile=profile.name, basis=observed,
+                      url=pull.get("url"))
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
                           if isinstance(ref, dict) and type(ref.get("number")) is int
@@ -795,74 +698,83 @@ class OrcaRuntime:
         # ``worker_completed`` says the worker ended, not that its objective was met:
         # it frees the writer, and the outcome is judged only by the reports.
         running = [r for r in related if r["state"] in SLOT_STATES]
-        correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in _CORRECTING]
+        correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in CORRECTING]
         if not correcting and issue and not linked and any(
                 r.get("target") == f"{repository}#{issue}" and r["state"] in SLOT_STATES for r in pending):
             correcting = None  # it may belong to this PR: the association is unproven
         report_stages = profile.config.get("report_stages") or {}
         decision_map = profile.config.get("decision_map") or {}
-        work_class = _work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
-        reviewer_concludes = report_stages.get("architectural-review") in work_class["omitted"]
+        work = work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
+        reviewer_concludes = report_stages.get("architectural-review") in work["omitted"]
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    reviewer_concludes=reviewer_concludes,
                                    located=[acp.publication(a) for a in artifacts],
                                    locate=self._locator(profile.config, repository, pr, validation, versions))
-        operations = [_operation(r, accepted, normalized) for r in related]
+        operations = [describe(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
             snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
             correction_operations=correcting,
             unproven_operations=[o["operation_id"] for o in operations if o.get("unresolved", o["objective"] == "unproven")],
         )
-        waived = (_waived(normalized) if reviewer_concludes
-                  and report_stages.get("technical-review") in work_class["omitted"] else ())
+        waived = (lifecycle.waived(normalized) if reviewer_concludes
+                  and report_stages.get("technical-review") in work["omitted"] else ())
         # A delivery reported for an earlier HEAD does not say this one was delivered.
         unproven = ([report_stages["implementation-report"]] if "implementation-report" in report_stages
-                    and not _delivered(accepted, pull.get("headRefOid")) else [])
+                    and not lifecycle.delivered(accepted, pull.get("headRefOid")) else [])
         types = {r["report_id"]: r["report_type"] for r in accepted}
         conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
         pull, required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
         transitions = profile.config.get("transitions")
         if transitions is None:
-            transitions = acp.default_transitions(
+            transitions = lifecycle.default_transitions(
                 report_stages, decision_map,
                 consolidated_before=reviewer_concludes or bool(conclusions),
                 reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),
-            lifecycle=_evidential(profile.config, work_class["lifecycle"], report_stages, normalized),
+            lifecycle=lifecycle.evidential(profile.config, work["lifecycle"], report_stages, normalized),
             report_stages=report_stages, decision_map=decision_map,
             work_unit=identifier,
-            required_checks=required, awaiting_approval=awaiting, undecided=work_class["undecided"],
-            unproven_stages=unproven, impact_stages=work_class.get("held_by_impact", ()),
+            required_checks=required, awaiting_approval=awaiting, undecided=work["undecided"],
+            unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
-            held=self._held(profile, operations, [t["name"] for t in validate_transitions(transitions)]),
+            held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
         )
         result["findings"] = facts
-        result["work_class"] = {**work_class, "waived": list(waived)}
+        result["work_class"] = {**work, "waived": list(waived)}
         result["cited_evidence"] = [dict(item) for item in normalized.cited]
         result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
         result["operations"] = operations
+        result["resource_conflicts"] = {r["operation_id"]: others for r in running
+                                        if (others := journal.contenders(r["operation_id"]))}
+        # They hold nothing any more, but how they ended is not forgotten.
+        result["settled_operations"] = [
+            {k: o[k] for k in ("operation_id", "capability", "purpose", "state", "objective", "compliance") if k in o}
+            for o in (describe(r, accepted, normalized) for r in journal.settled(targets))]
         result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]
         result["profile"] = profile.name
         result["issue_association"] = ({"closes_issue": "verified"}.get(basis, basis) if linked else
                                        "unverified" if issue else "none")
-        result["work_unit_record"] = journal.get_work_unit(identifier)
+        result["work_unit_record"] = units.record(journal, identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
         return result
 
-    def _held(self, profile: ProjectProfile, operations: Sequence[Mapping[str, Any]],
+    @staticmethod
+    def compact(result: Mapping[str, Any]) -> dict[str, Any]:
+        return compact(result)
+
+    def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]],
               transitions: Sequence[str]) -> dict[str, list[str]]:
-        """Ended operations whose compliance the project does not accept, by transition and stage."""
-        followed = [o for o in operations if "purpose" in o and o["worker"] == "finished"]
+        """Followed operations whose compliance the project does not accept, by transition and stage."""
+        followed = [r for r in records if r["origin"] == "external"]
         if not followed:
             return {}
-        rules = managed.compliance_rules(profile.config, self._names(profile))
-        return {name: [o["operation_id"] for o in followed if unaccepted(rules, o["checks"], name)]
-                for name in [*transitions, *(profile.config.get("lifecycle") or ())]}
+        return held(followed, compliance_rules(profile.config, self._names(profile)),
+                    [*transitions, *(profile.config.get("lifecycle") or ())], CHECKS)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}
