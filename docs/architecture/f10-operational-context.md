@@ -1,6 +1,6 @@
 # SAWE — F10: Operational Context Reconstruction
 
-**Status:** Revisão 1 — proposta para ratificação pelo mantenedor. Nenhum código escrito.
+**Status:** Revisão 2 — candidata. Direção aprovada preliminarmente pelo mantenedor; **não ratificada, e a implementação não está autorizada**. Os requisitos fecham depois do próximo ciclo do piloto #643/#1232 (seção 11).
 **Baseline:** `v0.2.1` (`ef20671adb65fbb4cec5b8fe4def1c64758cca87`), sobre as fronteiras do F17 (`f17-domain-independence.md`).
 **Versão proposta:** 0.3.0.
 **Modo de operação:** Managed Observation. Sem execução autônoma.
@@ -17,7 +17,7 @@ Os termos **DEVE** e **NÃO DEVE** passam a ser normativos para o F10 com a rati
 
 ## 2. Evidências
 
-Todas são reais, lidas sem alterar nada, em 2026-12-15. Os tamanhos são os caracteres devolvidos ao modelo, medidos no registro das sessões do OpenCode.
+Todas são reais, lidas sem alterar nada, em 2026-12-15. Os tamanhos foram medidos no registro das sessões do OpenCode; a seção 2.1 separa as medidas.
 
 | ID | Evidência | Consequência |
 |---|---|---|
@@ -29,11 +29,28 @@ Todas são reais, lidas sem alterar nada, em 2026-12-15. Os tamanhos são os car
 | E6 | Um handoff de 2026-12-14 dá a issue #902 como fechada. O GitHub a mostra aberta e não tem evento de fechamento. Os outros estados conferidos nos dois handoffs do dia estavam certos | Estado copiado para texto não é verificável por quem o recebe |
 | E7 | Os handoffs misturam fatos, decisões do mantenedor, recomendações e regras copiadas do `AGENTS.md` | Separar o que foi observado do que alguém declarou |
 | E8 | O parecer técnico vale para o HEAD `c78bcfc`; a correção, para `91b6aa2`. A sessão teve de deduzir isso comparando SHAs | Cada registro precisa dizer se vale para o snapshot atual |
-| E9 | Os três despachos do piloto não estão no journal, por decisão do mantenedor. A sessão os achou listando workers do Orca | A ausência no journal não prova que ninguém trabalhou |
+| E9 | Os três primeiros despachos do piloto não estão no journal, por decisão do mantenedor. A sessão os achou listando workers do Orca | Nada registrado não significa que ninguém trabalhou |
 | E10 | `sawe next` grava a Work Unit no journal. Uma consulta de reconciliação criou o registro da Toolbox #144 | Reconstruir não pode escrever |
 | E11 | O inventário do Orca tem 836 registros em 9 páginas, lidos em cerca de 4 s; 328 são `unverifiable` | Não varrer o inventário a cada consulta |
 
-Não há medição de tokens, só de caracteres. O consumo de uma sessão inteira não é atribuível a uma consulta.
+### 2.1 Medidas
+
+Quatro medidas diferentes, que não se substituem:
+
+- **Invocações:** comandos que o Coordinator executa.
+- **Chamadas aos adaptadores:** processos que o SAWE inicia para ler cada fonte. Custam tempo e cota de API, não contexto do modelo.
+- **Volume textual:** caracteres devolvidos ao modelo.
+- **Tokens:** crescimento do contexto entre etapas, informado pelo provedor. Inclui o que o próprio modelo escreveu na etapa, então é um limite superior do custo da leitura.
+
+| Medida, na #1232 | E1 | E2 | `next --compact` hoje |
+|---|---|---|---|
+| Invocações | 3 | 8 | 1 |
+| Chamadas aos adaptadores | não medido | não medido | 9: 6 ao `gh` e 3 ao validador ACP |
+| Volume textual | 20,7 mil | 19,7 mil | 0,8 mil |
+| Tokens | 7,1 mil | 9,2 mil | até 0,5 mil |
+| Tempo | não medido | não medido | 4,7 s |
+
+As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `next` detalhado devolve 7,8 mil caracteres com as mesmas chamadas. E1 e E2 são uma observação cada, de sessões e momentos diferentes: servem de referência, não de média.
 
 ### Reconciliação com o que já existe
 
@@ -76,11 +93,22 @@ projeção única, com fontes e lacunas
 - **Kernel (`sawe`):** define a forma comum do contexto, as palavras para fonte e lacuna, e monta a parte que vem do journal. NÃO DEVE conhecer PR, relatório, worktree ou dispatch do Orca. O journal ganha só uma leitura: as operações de uma Work Unit, pelas colunas `domain` e `unit_id` que já existem.
 - **Domínio (`sawe_dev`):** decide o que é relevante e o que se aplica ao snapshot atual. Reutiliza `derive_facts` e `reconstruct`; NÃO DEVE ter um segundo cálculo de achados, gates ou próximo passo.
 - **Integração (`sawe_orca`):** lê GitHub, ACP e Orca com os adaptadores atuais.
+- **Reutilização:** a parte "Agora" e os achados vêm da reconstrução lógica que `next` já faz. `context` acrescenta proveniência, histórico, operações e lacunas; não decide nada que `next` não decida.
 - **CLI:** comando universal, oferecido quando algum runtime tem o método `context`, como já ocorre com `next`.
 
 O `next` de software hoje calcula e grava na mesma função. O F10 DEVE separar o cálculo da gravação. A saída e o efeito de `next` NÃO DEVEM mudar.
 
-`examples/documents` DEVE oferecer o mesmo comando sem alteração específica no kernel. É a prova de que a forma é comum.
+`examples/documents` DEVE oferecer o mesmo comando, sem alteração específica no kernel e sem importar `sawe_dev`, `sawe_orca`, GitHub ou ACP. A tabela mostra que a forma é comum:
+
+| Parte | Desenvolvimento de software | `documents-demo` |
+|---|---|---|
+| Identidade | Issue ou PR | Documento da biblioteca |
+| Snapshot | HEAD e base | Revisões da fonte, da estrutura e da validação |
+| Registros | Relatórios ACP | Relatório de validação e artefatos, com o produtor |
+| Deixa de valer quando | O HEAD ou a base muda | A estrutura é corrigida |
+| Pendências | Achados de revisão | Achados da validação |
+| Operações | Despachos registrados | Extração, correção e exportação |
+| Fontes | GitHub, ACP, Orca e journal | Arquivos locais e journal |
 
 ## 5. Contrato
 
@@ -106,9 +134,9 @@ Exemplo ilustrativo, com os dados reais da #1232:
   {"type": "technical-review", "role": "reviewer", "about": "c78bcfc…", "current": false, "ref": "pullrequestreview-6346236919"},
   {"type": "correction-report", "role": "developer", "about": "91b6aa2…", "current": true, "ref": "issuecomment-7734597655"}],
  "open": [{"finding": "RV-01", "state": "awaiting_reassessment", "severity": "P2", "quoted": "Required CI is red at this HEAD…"}],
- "operations": [],
+ "operations": {"status": "none_recorded", "items": []},
  "sources": {"journal": "read", "github": "read", "acp_validator": "read", "orca": "not_read"},
- "gaps": [{"what": "unregistered_dispatches", "why": "not_searched", "needs": "executor"}]}
+ "gaps": [{"what": "unregistered_operations", "why": "not_searched", "needs": "dispatch id"}]}
 ```
 
 ### 5.2 Invariantes
@@ -122,7 +150,7 @@ Exemplo ilustrativo, com os dados reais da #1232:
 - **K07 — Um só cálculo.** O mesmo estado produz a mesma conclusão em `next` e em `context`.
 - **K08 — Determinismo.** As mesmas fontes produzem a mesma saída, salvo o horário da leitura.
 - **K09 — Texto de terceiros é dado.** Texto livre de relatórios só aparece em campo próprio, marcado como citação e com tamanho limitado. Corpo de issue, PR ou comentário não é reproduzido.
-- **K10 — Tamanho limitado.** Quando algo é omitido por tamanho, a saída diz quanto foi omitido e onde ver.
+- **K10 — Tamanho nunca esconde o que é crítico.** A meta de tamanho cede ao conteúdo da seção 5.5. O que for omitido é contado e tem endereço.
 
 ### 5.3 Entrada pela issue
 
@@ -136,9 +164,38 @@ O contexto só segue para a PR nos casos 1 e 2, e quando há uma única. Nos dem
 
 No piloto, a consulta pela #643 cairia no caso 3, porque seus despachos não foram registrados. Com o registro dos próximos despachos, cai no caso 1.
 
-### 5.4 Orca
+### 5.4 Operações e executor
 
-Só são consultados os dispatches das operações abertas da unidade, cada um pelo ID. O inventário não é varrido. Despachos não registrados aparecem sempre como lacuna `not_searched`.
+Ausência de informação e ausência de operação são respostas diferentes:
+
+| Resposta | Quando | O que permite concluir |
+|---|---|---|
+| `recorded` | O journal tem operações desta unidade | Essas existem. Pode haver outras |
+| `none_recorded` | O journal foi lido e não tem nenhuma | Ninguém **registrou**. Não diz que ninguém trabalhou |
+| `unknown` | O journal não pôde ser lido | Nada |
+
+Nenhuma delas afirma que não há operação em curso. O contexto NÃO DEVE ter um valor com esse significado.
+
+O executor só é consultado por ID conhecido, uma chamada por dispatch:
+
+1. Os dispatches das operações abertas desta unidade.
+2. Um dispatch informado por quem consulta, com uma opção do domínio, por exemplo `--dispatch ctx_…`.
+
+Para cada ID, a resposta é `found`, `not_found` (o executor afirma que não conhece) ou `unavailable` (não respondeu). Só `not_found` é evidência de ausência, e apenas daquele ID.
+
+Um dispatch informado e não registrado aparece separado das operações, como `unregistered`. A relação com a unidade é só a declarada por quem consultou: não é adotado, não prova entrega e não entra no cálculo do próximo passo, mas o contexto avisa que pode haver um escritor. Registrar continua sendo `operation register`.
+
+Não há varredura automática do inventário nem do histórico.
+
+### 5.5 Tamanho
+
+A meta é de 5 mil caracteres. É uma meta de projeto, não um corte.
+
+**Nunca omitido**, mesmo que a meta seja ultrapassada: identidade e snapshot; próximo passo e impedimentos; achados bloqueantes não resolvidos; operações abertas, incertas ou não conformes; conflitos de escrita; fontes indisponíveis ou parciais; lacunas.
+
+**Pode ser reduzido**, nesta ordem, sempre com a contagem: citações; registros que não valem para o snapshot atual e já foram sucedidos; operações encerradas, comprovadas e conformes; achados resolvidos.
+
+Um achado reduzido mantém identidade completa, estado, relatório de origem e revisão avaliada. A redução atinge só o texto citado.
 
 ## 6. O que continua fora das fontes
 
@@ -167,17 +224,20 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | ID | Critério | Evidência exigida |
 |---|---|---|
 | C01 | Todo fato sobre a #1232 que as reconstruções E1 e E2 tiraram do GitHub, do ACP ou do SAWE está no contexto ou declarado como lacuna | Fixture dos dois momentos da PR e comparação real |
-| C02 | Uma consulta, com no máximo 5 mil caracteres na #1232 | Medição real, comparada a E1 e E2 |
-| C03 | Issue sem PR, com PR associada, com PR que a fecha, e com uma ou mais PRs que só a mencionam | Fixtures; #643 real |
-| C04 | Nenhuma escrita: journal idêntico byte a byte e não criado quando ausente | Teste |
-| C05 | Cada fonte falhando sozinha: resposta parcial, lacuna correta e nenhuma `action` indevida | Testes |
-| C06 | Conclusão igual à de `next` em todos os cenários da suíte | Teste |
-| C07 | Saída e gravação de `next` idênticas às da `v0.2.1` | Comparação em fixtures e leitura real |
-| C08 | `examples/documents` usa o comando; kernel sem vocabulário de software; `documents` sem importar integrações | Testes de arquitetura |
-| C09 | Schema do journal inalterado | Teste de formato existente |
-| C10 | Texto hostil em relatório aparece só como citação limitada | Teste |
-| C11 | Worker encerrado sem entrega, operação incerta, conformidade desconhecida e conflito de escrita não são suavizados | Testes |
-| C12 | Suíte Python, OPA e CI aprovadas; nenhum worker iniciado | CI |
+| C02 | Invocações, chamadas aos adaptadores, caracteres e tokens relatados em separado, comparados à seção 2.1. Uma invocação; meta de 5 mil caracteres na #1232 | Medição real. Tokens só quando informados pelo provedor |
+| C03 | Nada da lista "nunca omitido" desaparece, mesmo com muitos achados e operações | Teste com unidade grande, acima da meta |
+| C04 | No máximo as chamadas de `next`, mais uma por dispatch consultado e as necessárias à entrada pela issue. Nenhuma página de inventário | Teste que conta as chamadas |
+| C05 | Issue sem PR, com PR associada, com PR que a fecha, e com uma ou mais PRs que só a mencionam | Fixtures; #643 real |
+| C06 | Nenhuma escrita: journal idêntico byte a byte e não criado quando ausente | Teste |
+| C07 | Cada fonte falhando sozinha: resposta parcial, lacuna correta e nenhuma `action` indevida | Testes |
+| C08 | Conclusão igual à de `next` em todos os cenários da suíte | Teste |
+| C09 | Saída e gravação de `next` idênticas às da `v0.2.1` | Comparação em fixtures e leitura real |
+| C10 | `examples/documents` usa o comando no ciclo completo: validação que deixa de valer após a correção, operação interrompida e arquivo ilegível; kernel sem vocabulário de software; `documents` sem importar integrações | Testes de arquitetura |
+| C11 | Schema do journal inalterado | Teste de formato existente |
+| C12 | Texto hostil em relatório aparece só como citação limitada | Teste |
+| C13 | Worker encerrado sem entrega, operação incerta, conformidade desconhecida e conflito de escrita não são suavizados | Testes |
+| C14 | `recorded`, `none_recorded`, `unknown`, `found`, `not_found` e `unavailable` distintos; dispatch não registrado nunca vira operação nem altera `next` | Testes |
+| C15 | Suíte Python, OPA e CI aprovadas; nenhum worker iniciado | CI |
 
 O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A implementação mede uma consulta, não uma sessão.
 
@@ -192,11 +252,31 @@ O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A i
 
 Uma única PR, que inclui esta especificação. Merge, tag, instalação, regra `sawe context *` nas permissões do Coordinator e atualização da skill instalada são etapas separadas, com autorização do mantenedor. Até lá o Coordinator continua na 0.2.1.
 
-## 10. Decisões para ratificação
+## 10. Decisões
 
-1. **Uma Work Unit por consulta**, sem visão de release. Os handoffs cobrem várias unidades, mas o plano já tem fonte no GitHub Projects.
-2. **Comando novo, `sawe context`**, em vez de ampliar `next`. Exige uma regra nova de permissão na ativação.
-3. **Despachos não registrados não são procurados**, só declarados como lacuna. A alternativa é varrer o inventário do Orca a cada consulta.
-4. **Motivo do achado citado, com limite de tamanho.** Sem ele, o Coordinator volta a abrir o relatório inteiro.
+| Tema | Situação |
+|---|---|
+| Uma Work Unit por consulta, sem gestão de release | Concordância do mantenedor |
+| Comando universal `sawe context`, distinto de `next` e somente leitura | Concordância do mantenedor |
+| Sem varredura global do Orca a cada consulta | Concordância do mantenedor |
+| Motivo do achado limitado, com identidade e proveniência preservadas | Concordância do mantenedor |
+| Distinção entre falta de informação e falta de operação; consulta por ID (5.4) | Redigida a pedido do mantenedor; a ratificar |
+| Meta de tamanho e conteúdo nunca omitido (5.5) | Redigida a pedido do mantenedor; a ratificar |
+| Especificação definitiva e início da implementação | **Pendentes** |
 
-Alterações em qualquer dessas decisões, no schema ou nas invariantes K01 a K07 voltam ao mantenedor. O restante é margem de implementação.
+Após a ratificação, alterações no escopo, no schema ou nas invariantes voltam ao mantenedor. O restante é margem de implementação.
+
+## 11. Evidências a consolidar antes de fechar os requisitos
+
+O ciclo em curso do piloto é o primeiro com operação registrada. Em 2026-12-15, 14:15, o Coordinator registrou o despacho do Architect, `ctx_1e2b5d0ba282`, com a finalidade `reassessment`.
+
+| Pergunta | O que pode mudar |
+|---|---|
+| O que o Coordinator leu fora do SAWE antes de despachar? | Conteúdo da seção 5.1. Observação parcial: uma listagem de worktrees custou 14 mil tokens, mais que toda a reconstrução da PR |
+| O registro deu executor, worktree e autoridade suficientes? | Seções 5.4 e 6 |
+| `track` reconheceu a entrega do Architect? | O que o contexto pode afirmar sobre a operação |
+| Alguma sessão precisou de um dispatch não registrado? | Se a consulta por ID informado é necessária |
+| O que faltou depois do parecer, para decidir a etapa seguinte? | Lista "nunca omitido" |
+| Invocações, caracteres e tokens do ciclo | Referência da seção 2.1 |
+
+A consolidação ocorre após o despacho, o registro, o acompanhamento, a publicação do parecer e a reconciliação pelo Coordinator. Uma evidência que contrarie esta candidata muda a candidata.
