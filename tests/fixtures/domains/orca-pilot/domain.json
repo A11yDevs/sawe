@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "orca-pilot",
+  "version": "0.1.0",
+  "description": "Synthetic Orca adapter fixture used by the test suite.",
+  "policy": {
+    "file": "policies/guard.rego",
+    "query": "data.sawe.pilot.decision"
+  },
+  "capabilities": {
+    "dispatch_developer": {
+      "adapter": "orca"
+    }
+  }
+}

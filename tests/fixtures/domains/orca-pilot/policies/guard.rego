@@ -1,8 +1,7 @@
-package sawe.orca
+package sawe.pilot
 import rego.v1
 
-# MVP: one authorized developer launch, not the complete workflow.
-# Workflow v1.6.8 §§ 2, 4.2, 6, 7.1, 7.3.
+# Synthetic Orca adapter fixture. No application-specific rules.
 reasons contains "UNSUPPORTED_ACTION" if { input.action.name != "dispatch_developer" }
 reasons contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
 reasons contains "ISSUE_NOT_OPEN" if { not input.facts.issue_open == true }

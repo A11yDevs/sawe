@@ -26,7 +26,10 @@ def orca_result(response):
 
 
 def load_config(path: Path):
-    cfg = json.loads(path.read_text())
+    return validate_config(json.loads(path.read_text()))
+
+
+def validate_config(cfg):
     for key in ("repository", "task_id", "worktree", "agent", "model", "expires_at"):
         if not isinstance(cfg.get(key), str) or not cfg[key] or cfg[key].startswith("-"):
             raise ValueError(f"invalid {key}")

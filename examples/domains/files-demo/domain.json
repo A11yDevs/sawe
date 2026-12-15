@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "files-demo",
+  "version": "0.1.0",
+  "description": "Synthetic local file domain used by examples and the demo capability.",
+  "policy": {
+    "file": "policies/guard.rego",
+    "query": "data.sawe.demo.decision"
+  },
+  "capabilities": {
+    "validate_file": {
+      "adapter": "local"
+    }
+  }
+}

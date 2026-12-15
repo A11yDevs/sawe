@@ -55,7 +55,7 @@ def test_real_opa(tmp_path,cfg):
         pytest.skip('OPA not installed')
     def runner(args): return {'state':'OPEN'} if args[0]=='gh' else {'ok':True,'result':{}}
     d=OrcaDomain(cfg,Journal(tmp_path),runner); a=Action('dispatch_developer',d.target)
-    policy=OPA(Path(__file__).parents[1]/'src/sawe_orca/policies/guard.rego','data.sawe.orca.decision')
+    policy=OPA(Path(__file__).parents[1]/'tests/fixtures/domains/orca-pilot/policies/guard.rego','data.sawe.pilot.decision')
     facts=d.observe(a)
     assert policy.evaluate(a,facts).allowed
     for key in facts:

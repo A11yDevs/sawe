@@ -1,4 +1,4 @@
-package sawe.orca
+package sawe.pilot
 import rego.v1
 
 valid := {"action": {"name": "dispatch_developer", "target": "demo/repo#1"}, "facts": {"authorized": true, "issue_open": true, "budget_attested": true, "profile_attested": true, "prerequisites_attested": true, "unused": true, "orca_available": true}}

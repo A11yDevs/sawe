@@ -19,9 +19,6 @@ sawe = "sawe_orca.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-sawe_orca = ["policies/*.rego"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
