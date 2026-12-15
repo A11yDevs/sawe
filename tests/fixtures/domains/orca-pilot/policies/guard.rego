@@ -10,6 +10,8 @@ reasons contains "MODEL_OR_ACCOUNT_UNVERIFIED" if { not input.facts.profile_atte
 reasons contains "DEPENDENCIES_OR_WORKTREE_UNVERIFIED" if { not input.facts.prerequisites_attested == true }
 reasons contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
 reasons contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+reasons contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+reasons contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
 
 default allow := false
 allow if {
@@ -21,6 +23,8 @@ allow if {
   input.facts.prerequisites_attested == true
   input.facts.unused == true
   input.facts.orca_available == true
+  input.facts.capacity_available == true
+  input.facts.no_duplicate == true
   count(reasons) == 0
 }
 

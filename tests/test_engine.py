@@ -1,5 +1,5 @@
 from sawe import Action, Capability, Decision, Engine
-from sawe_orca.cli import demo
+from sawe.cli import demo
 
 class Policy:
     def evaluate(self, action, facts):

@@ -1,32 +1,22 @@
-"""Narrow live pilot: launch an existing, operator-approved Orca task.
+"""Orca capability adapter.
 
-No inference from undocumented inventory output. Global capacity and worktree
-exclusivity are human-attested in v0.1, not dynamically enforced.
+Observes facts through the Orca and GitHub CLI adapters, then executes at most
+one durable dispatch per semantic unit. No application-specific rules: the
+authorization policy lives in the external domain definition.
 """
+from __future__ import annotations
+
+import hashlib
 import json
 import re
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from .local import Journal
 
+from sawe.engine import Action, Capability
+from sawe.journal import Journal, JournalError
 
-def command(args):
-    proc = subprocess.run(args, capture_output=True, text=True, check=True, timeout=90)
-    result = json.loads(proc.stdout)
-    if not isinstance(result, dict):
-        raise ValueError("unexpected response")
-    return result
-
-
-def orca_result(response):
-    if response.get("ok") is not True or not isinstance(response.get("result"), dict):
-        raise ValueError("unconfirmed Orca response")
-    return response["result"]
-
-
-def load_config(path: Path):
-    return validate_config(json.loads(path.read_text()))
+from .github import GitHub, GitHubError
+from .orca import Orca, OrcaError
 
 
 def validate_config(cfg):
@@ -45,35 +35,109 @@ def validate_config(cfg):
     return cfg
 
 
+def load_config(path: Path):
+    return validate_config(json.loads(path.read_text()))
+
+
+def operation_key(config, capability: str, parameters) -> str:
+    unit = {
+        "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
+        "capability": capability,
+        "target": f'{config["repository"]}#{config["issue"]}',
+        "agent": config["agent"],
+        "model": config["model"],
+        "parameters": dict(parameters),
+    }
+    return hashlib.sha256(
+        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 class OrcaDomain:
-    def __init__(self, config, journal: Journal, runner=command):
-        self.cfg, self.journal, self.runner = config, journal, runner
+    def __init__(self, config, journal: Journal, orca: Orca | None = None,
+                 github: GitHub | None = None, worker_limit: int = 8):
+        self.cfg, self.journal = config, journal
+        self.orca, self.github = orca or Orca(), github or GitHub()
+        self.worker_limit = worker_limit
         self.target = f'{config["repository"]}#{config["issue"]}'
 
-    def observe(self, action):
-        cfg = self.cfg
-        issue = self.runner(["gh", "issue", "view", str(cfg["issue"]), "--repo", cfg["repository"], "--json", "state,url"])
-        orca_result(self.runner(["orca", "status", "--json"]))
-        # Conservative: any previous submitted/uncertain attempt fences this pilot.
-        unused = not self.journal.read()
-        expires = datetime.fromisoformat(cfg["expires_at"])
-        authorized = (cfg.get("approved") is True and action.target == self.target
-                      and datetime.now(timezone.utc) < expires)
-        return {"authorized": authorized, "issue_open": issue.get("state") == "OPEN",
-                "orca_available": True, "unused": unused,
-                "budget_attested": cfg.get("single_launch_within_global_limit") is True,
-                "profile_attested": cfg.get("model_and_account_verified") is True,
-                "prerequisites_attested": cfg.get("dependencies_and_exclusive_worktree_verified") is True}
+    def capability(self, name: str) -> Capability:
+        return Capability(self.observe, self.execute)
 
-    def execute(self, action):
+    def observe(self, action: Action) -> dict:
         cfg = self.cfg
-        if self.journal.read():
-            raise RuntimeError("pilot already used")
-        record = {"status": "uncertain", "target": action.target, "task_id": cfg["task_id"]}
-        self.journal.write(record)  # durable intention BEFORE side effect
-        receipt = orca_result(self.runner(["orca", "orchestration", "worker-start",
-            "--task", cfg["task_id"], "--worktree", cfg["worktree"], "--agent", cfg["agent"],
-            "--model", cfg["model"], "--full", "--json"]))
-        # Record the raw receipt, do not infer completion, effective model or identity.
-        self.journal.write({**record, "status": "receipt_received", "receipt": receipt})
+        facts = {"authorized": False, "issue_open": False, "orca_available": False,
+                 "unused": False, "capacity_available": False, "no_duplicate": False,
+                 "budget_attested": False, "profile_attested": False, "prerequisites_attested": False}
+        try:
+            issue = self.github.issue(cfg["repository"], cfg["issue"])
+            facts["issue_open"] = issue.get("state") == "OPEN"
+        except GitHubError:
+            return facts
+        try:
+            workers = self.orca.workers()
+            facts["orca_available"] = True
+            active = [w for w in workers if w.get("state") not in ("succeeded", "failed", "stopped", "cancelled")
+                      and w.get("liveness") not in ("exited",)]
+            facts["capacity_available"] = len(active) < self.worker_limit
+        except OrcaError:
+            return facts
+        expires = datetime.fromisoformat(cfg["expires_at"])
+        facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
+                               and datetime.now(timezone.utc) < expires)
+        key = operation_key(cfg, action.name, action.parameters)
+        existing = self.journal.by_key(key)
+        facts["unused"] = existing is None
+        facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
+        facts["budget_attested"] = cfg.get("single_launch_within_global_limit") is True
+        facts["profile_attested"] = cfg.get("model_and_account_verified") is True
+        facts["prerequisites_attested"] = cfg.get("dependencies_and_exclusive_worktree_verified") is True
+        return facts
+
+    def execute(self, action: Action) -> dict:
+        cfg = self.cfg
+        key = operation_key(cfg, action.name, action.parameters)
+        record, created = self.journal.reserve(
+            operation_key=key, capability=action.name, target=action.target,
+            parameters=action.parameters, authority_id=cfg.get("authority_id"),
+        )
+        operation_id = record["operation_id"]
+        if not created:
+            raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
+        try:
+            receipt = self.orca.worker_start(
+                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"],
+            )
+        except BaseException as exc:
+            # A failed side effect can be ambiguous: fence it, never retry blindly.
+            self.journal.mark(operation_id, "uncertain", detail=f"{type(exc).__name__}: {exc}"[:500])
+            raise
+        self.journal.mark(operation_id, "submitted", receipt=receipt, detail="receipt_received")
         return receipt
+
+    def reconcile(self) -> list[dict]:
+        return reconcile_operations(self.journal, self.orca)
+
+
+def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
+    """Compare pending records with Orca's observed state; never infer success."""
+    workers = orca.workers()
+    observations = []
+    for record in journal.pending():
+        receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
+        dispatch, task = receipt.get("dispatchId"), receipt.get("taskId")
+        matches = [w for w in workers
+                   if (dispatch and w.get("dispatchId") == dispatch) or (task and w.get("taskId") == task)]
+        observation = {"operation_id": record["operation_id"], "state": record["state"],
+                       "dispatch_id": dispatch or None, "orca": "not_found"}
+        if matches:
+            worker = matches[0]
+            observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
+            if worker.get("state") == "succeeded":
+                journal.mark(record["operation_id"], "committed", detail="orca reported succeeded")
+                observation["reconciled"] = "committed"
+            elif worker.get("state") in ("failed", "cancelled"):
+                journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
+                observation["reconciled"] = "failed"
+        observations.append(observation)
+    return observations
