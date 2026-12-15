@@ -247,7 +247,7 @@ def test_gate_vocabulary_is_normalized():
 
 def test_issue_pr_association_is_not_presumed(tmp_path):
     pulls = {100: pull([]), 200: pull([])}
-    runtime = OrcaRuntime(github=GitHub(runner=lambda args: pulls[int(args[3])]))
+    runtime = OrcaRuntime(github=GitHub(runner=lambda args: [] if args[1] == 'api' else pulls[int(args[3])]))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')

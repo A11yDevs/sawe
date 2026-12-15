@@ -1,0 +1,43 @@
+"""Compact operational view of a ``next`` result: a deterministic projection.
+
+Nothing is computed or summarized here: every value is copied from the detailed
+result, which remains the source for diagnosis.
+"""
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+_SETTLED = ("resolved", "not_blocking")
+
+
+def _reference(url: Any) -> Any:
+    """The fragment names the publication; the rest repeats the PR address."""
+    return url.rpartition("#")[2] if isinstance(url, str) else None
+
+
+def compact(result: Mapping[str, Any]) -> dict[str, Any]:
+    facts = result.get("findings") or {}
+    checks = result["required_checks"]
+    work_class = result.get("work_class") or {}
+    view: dict[str, Any] = {
+        "work_unit": result["work_unit"], "pr": result["pr_ref"],
+        "snapshot": {k: result["snapshot"][k] for k in ("head", "base", "base_ref")},
+        "next": result["next"], "next_kind": result["next_kind"], "merge_ready": result["merge_ready"],
+        "impediments": result["impediments"],
+        "reports": {_reference(p["url"]): p["type"] for p in result["publication"] if p.get("verified")},
+    }
+    optional = {
+        "class": {k: work_class[k] for k in ("name", "status", "reason") if work_class.get(k)}
+        if work_class.get("status") in ("verified", "unresolved") else None,
+        "pending_stage": result["pending_stage"] if result["pending_stage"] != result["next"] else None,
+        "checks": {name: state for name, state in checks["states"].items() if state != "passed"},
+        # Originating report and id, which name the finding within this PR.
+        "findings": {":".join(item["key"].split(":")[-2:]): item["state"]
+                     for item in facts.get("items") or () if item["state"] not in _SETTLED},
+        "gaps": facts.get("gaps"),
+        "operations": [o["operation_id"] for o in result.get("operations") or ()],
+        "acp_validation": ((result.get("acp_validation") or {}).get("status")
+                           if (result.get("acp_validation") or {}).get("status") != "available" else None),
+    }
+    view.update({k: v for k, v in optional.items() if v})
+    return view

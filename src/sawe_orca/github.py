@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 from typing import Any, Callable, Mapping
+from urllib.parse import quote
 
 
 class GitHubError(RuntimeError):
@@ -49,7 +50,8 @@ class GitHub:
         """PR identity, merge state, comments, reviews and checks."""
         pull = self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
-                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences"])
+                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
+                           "files,changedFiles"])
         reviews = pull.get("reviews") or []
         if any(not review.get("url") for review in reviews):
             # ``gh pr view`` exposes only the node id of a review; reports refer to
@@ -61,6 +63,30 @@ class GitHub:
             pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
                                for review in reviews]
         return pull
+
+    def required_checks(self, repository: str, branch: str) -> list[str]:
+        """Checks GitHub requires now to merge into ``branch``: rulesets and classic protection."""
+        name = quote(branch, safe="")
+        pages = self._json(["api", f"repos/{repository}/rules/branches/{name}?per_page=100",
+                            "--paginate", "--slurp"])
+        protection = self._json(["api", f"repos/{repository}/branches/{name}"])
+        try:
+            contexts = {check["context"] for page in pages for rule in page
+                        if rule["type"] == "required_status_checks"
+                        for check in rule["parameters"]["required_status_checks"]}
+            classic = (protection.get("protection") or {}).get("required_status_checks") or {}
+            contexts |= set(classic.get("contexts") or ())
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid branch rules from gh: {type(exc).__name__}") from None
+        return sorted(contexts)
+
+    def runs_awaiting_approval(self, repository: str, head: str) -> list[str]:
+        """Workflows of ``head`` that GitHub holds until a maintainer approves them."""
+        data = self._json(["api", f"repos/{repository}/actions/runs?head_sha={head}&per_page=100"])
+        runs = data.get("workflow_runs") if isinstance(data, dict) else None
+        if not isinstance(runs, list):
+            raise GitHubError("invalid workflow runs from gh")
+        return sorted({str(run.get("name")) for run in runs if run.get("conclusion") == "action_required"})
 
     @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:

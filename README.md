@@ -103,6 +103,34 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 | `reconciliation` | Evidence or an operation a human must settle. |
 | `terminal` | The PR is merged or closed. |
 
+`impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
+
+`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
+
+### Lifecycle variants
+
+`variants` in the profile says which stages each class of work omits, and which conditions bring one back. The kernel (`sawe.variants`) has one rule and knows no class; see `integration/profiles/` for the Acessilia workflow (section 4.1).
+
+```json
+{"classes": {"feat": {}, "fix": {"omits": ["architectural_review"]},
+             "docs": {"omits": ["technical_review", "architectural_review"], "paths": ["docs/*", "*.md"]}},
+ "conditions": [{"name": "architecture_or_contract", "paths": ["docs/adr/*"], "requires": ["architectural_review"]}]}
+```
+
+- The class is the Conventional Commits prefix of the title, checked against the changed files. `work_class` shows the outcome and why.
+- A path in the scope of another class keeps the stages that class needs (mixed work follows the most restrictive path). A condition applies whatever the class; `!` in the title is the flag `breaking_change`.
+- When the class cannot be verified (not declared, not configured, files not fully known, or files no scoped class explains) the full lifecycle is kept, and `next` is `reconciliation` with `classification_unresolved` only once the answer depends on the class.
+- Classes are read again on every call, so a scope that grows after a review changes the path.
+- Where the class omits the architectural review, the technical review concludes; after any correction the Architect reassesses. Where it omits both reviews, the review conditions are listed in `work_class.waived`, and a published delivery of the current snapshot is required.
+
+### Evidence from another PR
+
+An `implementation-report` may answer findings of another PR. When it responds to nothing published in this PR and no assessment here states the id, the finding is listed in `external_references` and neither blocks nor resolves anything here. References to publications that are not in this PR are listed there too, with their ACP relation. `mentions` are `#N` found in the prose, for tracing only. ACP 1.0 has no field to say that a reference is a dependency, so that is not claimed. A `correction-report` always answers this PR, so an id it cannot trace is still a gap.
+
+### Required checks
+
+The checks required to merge are read from GitHub on every call (rulesets and classic protection of the target branch); `required_checks` in the profile only adds to them, as a list or as `{branch pattern: [names]}`. `required_checks.states` tells `passed`, `failed`, `pending`, `approval_required`, `unknown` and `missing` apart, and only `passed` proves one. If the rules cannot be read, the label is `required_checks_unknown`. Workflows GitHub holds for a maintainer give `checks_approval_required`.
+
 ### Normative validation
 
 ACP is optional for the kernel, not for this adapter: a report proves facts only after the normative validator accepts it. Without `acp_validator`, or when it cannot run, reports still appear in `publication` with `verified: false` and `acp_validation` explains why, but they complete no stage, support no fact and lead to `reconciliation`.
@@ -128,6 +156,8 @@ Optional profile `config` keys:
 | `acp_validator`, `acp_validator_python` | Normative validator, and an interpreter that has its dependencies (`jsonschema`). See Normative validation. |
 | `report_links` | `{report id: {"supersedes"/"considers"/"responds_to": [report ids]}}`: relation confirmed by the maintainer but missing from `references`. |
 | `finding_links` | `{finding key: finding key it duplicates}`: duplicates with different ids. |
+| `variants` | Stages omitted per class of work. See Lifecycle variants. |
+| `required_checks` | Checks added to those GitHub requires. See Required checks. |
 | `human_stages` | Lifecycle stages decided by a human, not by a report (default `["merge"]`). |
 | `transitions` | Replaces the default transitions. Explicit preconditions are mandatory, and `human_only` ones always keep the full readiness set. |
 

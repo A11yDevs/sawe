@@ -13,6 +13,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,8 @@ from sawe.profile import ProjectProfile
 
 from sawe.evidence import collect_reports
 from sawe.findings import Snapshot, derive_facts
-from sawe.observation import reconstruct
+from sawe.observation import reconstruct, required_states
+from sawe.variants import select
 from sawe.work_unit import unit_id
 
 from .adapter import OrcaDomain, reconcile_operations, validate_config
@@ -111,22 +113,70 @@ def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
     return f'{(other.get("owner") or {}).get("login")}/{other.get("name")}' == repository
 
 
-def _evidential(config: Mapping[str, Any], report_stages: Mapping[str, str],
+_TITLE = re.compile(r"([a-z]+)(?:\([^)]*\))?(!)?: ")
+
+
+def _work_class(config: Mapping[str, Any], pull: Mapping[str, Any]) -> dict[str, Any]:
+    """Variant of this PR: class from its title, scope from its changed files."""
+    title = _TITLE.match(str(pull.get("title") or ""))
+    files = pull.get("files")
+    paths = [f["path"] for f in files if isinstance(f, Mapping) and isinstance(f.get("path"), str)
+             ] if isinstance(files, list) else []
+    complete = bool(paths) and len(paths) == pull.get("changedFiles")  # gh lists at most 100
+    return select(config.get("lifecycle") or (), config.get("variants"), name=title[1] if title else None,
+                  paths=paths if complete else None, flags=("breaking_change",) if title and title[2] else ())
+
+
+def _configured_checks(config: Mapping[str, Any], branch: str) -> list[str]:
+    """Checks the profile adds to those GitHub requires, for all or some target branches."""
+    value = config.get("required_checks") or []
+    if isinstance(value, Mapping):
+        value = [name for pattern, names in value.items() if fnmatch.fnmatchcase(branch, pattern)
+                 for name in (names if isinstance(names, list) else [None])]
+    if not isinstance(value, (list, tuple)) or not all(isinstance(name, str) and name for name in value):
+        raise ValueError("required_checks must be a list of names, or map branch patterns to such lists")
+    return list(value)
+
+
+def _delivered(accepted: Sequence[Mapping[str, Any]], at: Snapshot) -> bool:
+    """A verified Developer report says the current snapshot was delivered."""
+    return any(
+        not r.get("unverified") and r["role"] == "developer" and acp.snapshot(r["content"]).matches(at) is True
+        and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED" for r in accepted)
+
+
+def _waived(normalized: acp.Normalized) -> tuple[str, ...]:
+    """Review conditions that cannot exist for a class without any review.
+
+    They are waived, not presumed true, and only while nobody assessed the PR
+    and no evidence is in doubt.
+    """
+    if normalized.assessments or normalized.gaps:
+        return ()
+    return ("all_required_findings_resolved", "correctable_blocking_findings_present",
+            "required_reviews_current", "additional_review_required", "merge_recommended")
+
+
+def _evidential(config: Mapping[str, Any], lifecycle: Sequence[str], report_stages: Mapping[str, str],
                 normalized: acp.Normalized) -> list[str]:
     """Lifecycle stages that a published report has to prove for this PR.
 
     Human stages are decided, not reported; a reassessment only exists once
-    there is a correction to assess.
+    there is a correction to assess. Where the class omits the architectural
+    review, that reassessment is the Architect's first conclusion.
     """
     human = config.get("human_stages", ["merge"])
     skip = set(human)
     if not any(c.answers for c in normalized.corrections):
         skip.add(report_stages.get("architectural-reassessment"))
+    elif report_stages.get("architectural-review") not in lifecycle:
+        if any(a.decisive for a in normalized.assessments):  # under either of its report types
+            skip.add(report_stages.get("architectural-reassessment"))
     elif not any(c.answers and any(a.decisive and a.report_id in c.responds_to for a in normalized.assessments)
                  for c in normalized.corrections):
         # Corrected before the first consolidation: that consolidation assesses it.
         skip.add(report_stages.get("architectural-reassessment"))
-    return [stage for stage in config.get("lifecycle") or () if stage not in skip]
+    return [stage for stage in lifecycle if stage not in skip]
 
 
 def _published_since(artifact: Mapping[str, Any], moment: float) -> bool:
@@ -219,6 +269,25 @@ class OrcaRuntime:
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
 
+    def _checks(self, config: Mapping[str, Any], repository: str,
+                pull: Mapping[str, Any]) -> tuple[list[str] | None, list[str], str | None]:
+        """(required checks or None, suites awaiting approval, why something is unknown)."""
+        branch = str(pull.get("baseRefName") or "")
+        configured = _configured_checks(config, branch)
+        if pull.get("state") != "OPEN":
+            return configured, [], None  # nothing left to require
+        try:
+            required = list(dict.fromkeys([*self.github.required_checks(repository, branch), *configured]))
+        except GitHubError as exc:
+            return None, [], str(exc)
+        rollup = pull.get("statusCheckRollup") or []
+        if rollup and "missing" not in required_states(rollup, required).values():
+            return required, [], None
+        try:  # a held workflow publishes no check at all
+            return required, self.github.runs_awaiting_approval(repository, str(pull.get("headRefOid"))), None
+        except GitHubError as exc:
+            return required, [], str(exc)
+
     def next(self, journal: Journal, profile: ProjectProfile, pr: int,
              repository: str | None = None) -> Mapping[str, Any]:
         """Read-only reconstruction of one PR's logical state and next transition."""
@@ -261,8 +330,14 @@ class OrcaRuntime:
         if not correcting and issue and not linked and any(
                 r.get("target") == f"{repository}#{issue}" and r["state"] in SLOT_STATES for r in pending):
             correcting = None  # it may belong to this PR: the association is unproven
+        report_stages = profile.config.get("report_stages") or {}
+        decision_map = profile.config.get("decision_map") or {}
+        work_class = _work_class(profile.config, pull)
+        reviewer_concludes = report_stages.get("architectural-review") in work_class["omitted"]
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
-                                   finding_links=profile.config.get("finding_links"))
+                                   finding_links=profile.config.get("finding_links"),
+                                   reviewer_concludes=reviewer_concludes,
+                                   located=[acp.publication(a) for a in artifacts])
         operations = [_operation(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
@@ -270,23 +345,35 @@ class OrcaRuntime:
             correction_operations=correcting,
             unproven_operations=[o["operation_id"] for o in operations if o["objective"] == "unproven"],
         )
-        report_stages = profile.config.get("report_stages") or {}
-        decision_map = profile.config.get("decision_map") or {}
+        at = Snapshot(pull.get("headRefOid"), pull.get("baseRefOid"))
+        waived = (_waived(normalized) if reviewer_concludes
+                  and report_stages.get("technical-review") in work_class["omitted"] else ())
+        # With no review to date it, the delivery itself has to be the current one.
+        unproven = ([report_stages["implementation-report"]] if waived and "implementation-report" in report_stages
+                    and not _delivered(accepted, at) else [])
+        types = {r["report_id"]: r["report_type"] for r in accepted}
+        conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
+        required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
         transitions = profile.config.get("transitions")
         if transitions is None:
             transitions = acp.default_transitions(
                 report_stages, decision_map,
-                consolidated_before=any(a.decisive for a in normalized.assessments))
+                consolidated_before=reviewer_concludes or bool(conclusions),
+                reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),
-            lifecycle=_evidential(profile.config, report_stages, normalized),
+            lifecycle=_evidential(profile.config, work_class["lifecycle"], report_stages, normalized),
             report_stages=report_stages, decision_map=decision_map,
             work_unit=identifier,
-            required_checks=profile.config.get("required_checks") or (),
-            pending_operations=len(running), facts=facts, transitions=transitions,
+            required_checks=required, awaiting_approval=awaiting, undecided=work_class["undecided"],
+            unproven_stages=unproven,
+            pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
         )
         result["findings"] = facts
+        result["work_class"] = {**work_class, "waived": list(waived)}
+        result["external_references"] = [dict(item) for item in normalized.external]
+        result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
         result["operations"] = operations
         result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]

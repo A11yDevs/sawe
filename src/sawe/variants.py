@@ -1,0 +1,81 @@
+"""Declarative lifecycle variants.
+
+A profile states which stages each class of work omits from its lifecycle and
+which conditions bring a stage back. There is one rule and no class is known
+here. A variant only shortens the strictest path, so it applies on positive
+evidence: the declared class is configured, every changed path is known and
+each one is within what the class may touch. Work that mixes classes follows the
+most restrictive path, so a path in the scope of another class keeps every stage
+that class needs. Otherwise the strictest path is
+kept and the stages some class could omit are ``undecided``: whether they are
+needed is for a human to settle.
+"""
+from __future__ import annotations
+
+import fnmatch
+from typing import Any, Iterable, Mapping, Sequence
+
+
+def _strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) and v for v in value)
+
+
+def validate_variants(variants: Any, lifecycle: Sequence[str]) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
+    """Reject configurations that would shorten a lifecycle by mistake."""
+    if not isinstance(variants, Mapping) or set(variants) - {"classes", "conditions"}:
+        raise ValueError("variants must have only classes and conditions")
+    classes, conditions = variants.get("classes"), variants.get("conditions", [])
+    if not isinstance(classes, Mapping) or not classes or not isinstance(conditions, list):
+        raise ValueError("variants need an object of classes and a list of conditions")
+    for name, rule in classes.items():
+        if (not isinstance(rule, Mapping) or set(rule) - {"omits", "paths"}
+                or not _strings(rule.get("omits", [])) or not set(rule.get("omits", [])) <= set(lifecycle)
+                or ("paths" in rule and not (_strings(rule["paths"]) and rule["paths"]))):
+            raise ValueError(f"variant class {name}: omits must list lifecycle stages, and paths patterns")
+    for rule in conditions:
+        if (not isinstance(rule, Mapping) or set(rule) - {"name", "paths", "flags", "requires"}
+                or not isinstance(rule.get("name"), str) or not (rule.get("paths") or rule.get("flags"))
+                or not _strings(rule.get("paths", [])) or not _strings(rule.get("flags", []))
+                or not rule.get("requires") or not _strings(rule["requires"])
+                or not set(rule["requires"]) <= set(lifecycle)):
+            raise ValueError("a variant condition needs a name, paths or flags, and lifecycle stages it requires")
+    return classes, conditions
+
+
+def _matching(paths: Iterable[str], patterns: Sequence[str]) -> list[str]:
+    return sorted(p for p in paths if any(fnmatch.fnmatchcase(p, pattern) for pattern in patterns))
+
+
+def select(lifecycle: Sequence[str], variants: Any, *, name: str | None, paths: Sequence[str] | None,
+           flags: Iterable[str] = ()) -> dict[str, Any]:
+    """Lifecycle of one unit of work; ``paths`` is None when not fully known."""
+    lifecycle = list(lifecycle)
+    if variants is None:
+        return {"name": name, "status": "not_configured", "reason": None, "lifecycle": lifecycle,
+                "omitted": [], "undecided": [], "conditions": []}
+    classes, conditions = validate_variants(variants, lifecycle)
+    flags = set(flags)
+    applied = []
+    for rule in conditions:
+        touched = _matching(paths or (), rule.get("paths", []))
+        if touched or flags & set(rule.get("flags", [])):
+            applied.append({"name": rule["name"], "requires": list(rule["requires"]), "paths": touched[:5]})
+    required = {stage for rule in applied for stage in rule["requires"]}
+    rule = classes.get(name) if name is not None else None
+    outside, mixed = [], {}
+    if rule is not None and paths is not None and "paths" in rule:
+        foreign = set(paths) - set(_matching(paths, rule["paths"]))
+        mixed = {other: r for other, r in classes.items() if "paths" in r and _matching(foreign, r["paths"])}
+        outside = sorted(foreign.difference(*(_matching(foreign, r["paths"]) for r in mixed.values())))
+    reason = ("class_not_declared" if name is None else "class_not_configured" if rule is None else
+              "paths_unknown" if paths is None else "paths_outside_class" if outside else None)
+    if reason:
+        optional = {stage for other in classes.values() for stage in other.get("omits", [])} - required
+        return {"name": name, "status": "unresolved", "reason": reason, "lifecycle": lifecycle, "omitted": [],
+                "undecided": [s for s in lifecycle if s in optional], "conditions": applied,
+                **({"outside": outside[:5]} if outside else {})}
+    omitted = set(rule.get("omits", [])).intersection(*(r.get("omits", []) for r in mixed.values())) - required
+    return {"name": name, "status": "verified", "reason": None,
+            "lifecycle": [s for s in lifecycle if s not in omitted],
+            "omitted": [s for s in lifecycle if s in omitted], "undecided": [], "conditions": applied,
+            **({"mixed_with": sorted(mixed)} if mixed else {})}

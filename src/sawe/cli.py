@@ -18,6 +18,7 @@ from .engine import Action, Capability, Decision, Engine
 from .journal import Journal
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
+from .projection import compact
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
 
@@ -134,6 +135,8 @@ def _parser() -> argparse.ArgumentParser:
 
     nxt = sub.add_parser("next", parents=[common], help="read-only next transition for one PR")
     nxt.add_argument("target", help="owner/repo#pr")
+    nxt.add_argument("--compact", action="store_true",
+                     help="only the decision, its impediments and evidence references")
     nxt.add_argument("--profile", required=True, help="project profile name")
     sub.add_parser("status", parents=[common], help="operations in the journal")
     sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
@@ -192,6 +195,8 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                 layout_local = _layout(args)
                 profile = load_profile(layout_local.profile(args.profile))
                 result = runtime.next(journal, profile, int(match.group(2)), repository=match.group(1))
+                if args.compact:
+                    result = compact(result)
             elif args.cmd == "reconcile":
                 if runtime is None:
                     raise ValueError("reconcile requires an integration runtime")

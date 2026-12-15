@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sawe.journal import Journal
 from sawe.profile import ProjectProfile
-from sawe_orca.github import GitHub
+from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.runtime import OrcaRuntime
 
 REPO, PR = 'A11yDevs/acessilia', 999999
@@ -68,6 +68,8 @@ class PullRequest:
         self.draft, self.mergeable, self.state = False, 'MERGEABLE', 'OPEN'
         self.closing, self.comments, self.reviews, self.reports = [], [], [], []
         self.calls = []
+        self.title, self.files, self.changed = 't', ['src/a.py'], None
+        self.ruleset, self.held = ['tests'], []  # None: the rules cannot be read
         self._number = 100
 
     def post(self, body, channel='comment'):
@@ -109,6 +111,16 @@ class PullRequest:
 
     def gh(self, args):
         self.calls.append(args[1:])
+        if args[1] == 'api' and '/rules/branches/' in args[2]:
+            if self.ruleset is None:
+                raise GitHubError('HTTP 403')
+            return json.dumps([[{'type': 'deletion'}, {'type': 'required_status_checks', 'parameters': {
+                'required_status_checks': [{'context': name} for name in self.ruleset]}}]])
+        if args[1] == 'api' and '/branches/' in args[2]:
+            return json.dumps({'name': 'develop', 'protected': True, 'protection': {
+                'required_status_checks': {'contexts': []}}})
+        if args[1] == 'api' and '/actions/runs?' in args[2]:
+            return json.dumps({'workflow_runs': [{'name': n, 'conclusion': 'action_required'} for n in self.held]})
         if args[1] == 'api':
             assert args[2].startswith(f'repos/{REPO}/pulls/{PR}/reviews')
             return json.dumps([[{'id': int(r['id'][4:]), 'node_id': r['id'],
@@ -116,10 +128,11 @@ class PullRequest:
                                 for r in self.reviews]])
         assert args[1:3] == ['pr', 'view']
         return json.dumps({
-            'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': 't',
+            'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title,
             'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,
             'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
             'reviews': self.reviews, 'statusCheckRollup': self.checks,
+            'files': [{'path': p} for p in self.files], 'changedFiles': self.changed or len(self.files),
             'closingIssuesReferences': [{'number': n} for n in self.closing]})
 
 
@@ -151,8 +164,12 @@ def assert_coherent(result):
     facts = result['findings']
     eligible = [t for t in result['transitions'] if t['eligible']]
     if result['merge_ready']:
-        assert facts['all_required_findings_resolved'] is True
-        assert facts['correctable_blocking_findings_present'] is False
+        if result['work_class']['waived']:  # a class without reviews: nobody assessed anything
+            assert facts['items'] == facts['assessments'] == facts['gaps'] == []
+            assert result['work_class']['status'] == 'verified'
+        else:
+            assert facts['all_required_findings_resolved'] is True
+            assert facts['correctable_blocking_findings_present'] is False
         assert result['blocked'] == []
         assert [t['name'] for t in eligible] == ['request_merge_decision']
     else:
