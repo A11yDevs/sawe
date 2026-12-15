@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install '.[dev]'
       - uses: open-policy-agent/setup-opa@v2
         with:
-          version: '1.4.2'
+          version: '1.23.2'
       - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies
       - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies -v
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
