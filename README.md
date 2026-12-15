@@ -243,7 +243,7 @@ What was proven stays proven after a later edit or an incomplete reading, marked
 | `divergences` | Requested, launched and observed runtime, model and profile that differ. |
 | `worker` | `running`, `ended` or `unknown`. `claimed` is its own outcome, kept as a claim. |
 | `delivery` | `confirmed`: every item of its `evidence` is true (below). `associated`: something links the report to this dispatch, but an item is false or unknown, or the report is about a HEAD it did not deliver. `consistent`: only type and date fit. |
-| `snapshots` | `initial`, `delivered` (by this operation) and `current`. `delivered.source` says who names that HEAD: `git`, `github` (the commit of a review) or only the `report`. `applies_to_current` says whether the proof is about today's HEAD and base. |
+| `snapshots` | `initial`, `delivered` (by this operation) and `current`. `delivered.source` says who names that HEAD: `git`, `github` (the commit of a review) or only the `report`. Under a contract it changes only to a delivery shown to be later; a session that tells less leaves it as it was. `applies_to_current` says whether the proof is about today's HEAD and base. |
 | `objective` | `proven`: every effect comes from this operation, with a confirmed delivery. `unmet`, `unproven` (evidence cannot tell) or `pending`. `missing` says what is not proven. Who acted is not part of it. Under a contract it follows its expression instead, and no general delivery is asked for. |
 | `compliance` | Whether it was done as asked: `profile`, `permissions`, `runtime`, `model` and `authorization`, each `satisfied`, `violated`, `conditional` or `unknown`. `compliant` needs all of them satisfied; one violated is `non_compliant`; anything else is `unknown`. |
 

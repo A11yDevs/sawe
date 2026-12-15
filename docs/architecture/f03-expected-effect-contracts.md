@@ -318,7 +318,7 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
 2. O relatório de avaliação precisa ser sobre HEAD **e base** de partida (15.2). O legado não verificava isso para revisões.
 3. `delivery` passa a dizer só de quem é a publicação. Um relatório próprio sobre HEAD de terceiro é entrega `confirmed` com objetivo não provado; no legado era `associated`.
 4. `failed` exige alegação explícita `failed` e ausência demonstrada de **todos** os efeitos (`absent`): leitura completa, sem nenhuma testemunha que possa ser desta operação. Efeito realizado de outro modo (outro tipo, outra referência, entrega `BLOCKED`, revisão que não avançou) não satisfaz, mas não é ausência: fica `worker_completed` e retém o trabalho para reconciliação. Alegação ausente ou `ready` mantém `worker_completed`.
-5. Publicação já provada como de outra operação refuta a testemunha. Com recibo inteiro em duas, não é de nenhuma, e `conflicts` nomeia as concorrentes. O conflito se deriva dos recibos registrados, não da conclusão de cada operação: a ordem de `track`, uma edição, a remoção da publicação ou a perda da sessão não o resolvem. Vale entre todas as Work Units que conhecem a mesma PR.
+5. Publicação já provada como de outra operação refuta a testemunha. Com recibo inteiro em duas, não é de nenhuma, e `conflicts` nomeia as concorrentes. O conflito se deriva dos recibos registrados, não da conclusão de cada operação: a ordem de `track`, uma edição, a remoção da publicação ou a perda da sessão não o resolvem. No kernel, o conflito acompanha a testemunha mesmo quando ela é vista de novo sem ele; só outra testemunha suficiente, ou outro conjunto de partes, satisfaz o requisito, e `conflicts` continua a registrá-lo. Vale entre todas as Work Units que conhecem a mesma PR.
    Conflito descoberto depois que uma operação já terminou **não** reabre nem reescreve o registro dela; a posterior fica `unproven`, nomeia a outra e retém o trabalho.
 6. Uma revisão que a operação criou é avanço mesmo que o registro, tardio, já a tenha encontrado como HEAD de partida.
 7. `objective.effects` e `missing` usam a identidade da folha (`report_published@1`), não os nomes antigos.
@@ -331,6 +331,8 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
    - Numa resposta reunida de várias publicações, cada parte registra versão, data, vínculo, findings que sustenta e o que estava à vista. A dúvida recai sobre a parte e o finding (`of` em `against`, `affects` nos compactos) e fica com a publicação (`doubts`), de modo que outro conjunto com a mesma parte também a herda. A cobertura é refeita só com as partes sem dúvida e sem autoria concorrente: se ainda bastam, nada muda. O conjunto não tem `seen_at`; cada parte conserva o seu.
 
    O domínio diz qual premissa, por qual publicação e se é conclusivo (`refuted` em `effects.py`); o kernel só aplica. `basis`, na testemunha, lista as publicações à vista quando ela foi provada: é o que distingue descoberta de edição posterior ou de perda de leitura. Operações terminais não são reavaliadas.
+
+9. `snapshots.delivered` guarda a última entrega conhecida. Ela só avança para uma revisão atribuída à operação e comprovadamente posterior: pela ordem dos commits da PR, se ela contém as duas; senão, por push ou criação ocorridos depois do push da anterior ou de quando esta já era conhecida. Em avaliações, pela data da publicação. A ordem no journal, o texto do SHA e a ponta da PR não contam, e na falta de ordem a referência permanece.
 
 Nas demais operações, a única diferença de saída é o campo aditivo `judged_by: legacy`.
 
@@ -360,7 +362,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C18 | E: piloto legado e contrafactual; leitura de cópia do journal real (15.6) |
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
-| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*` |
+| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*`; AR-10: K e E `test_AR10_*`; AR-11: E `test_AR11_*` |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
