@@ -1,0 +1,61 @@
+"""Authorizations: a delimited grant given by somebody, checked and never inferred.
+
+A grant names a profile, a target, capabilities and the digest of the material
+parameters, and it expires. Which parameters are material belongs to the domain;
+that they match exactly is checked here. Eligibility, configuration or a past
+approval grant nothing.
+"""
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+from datetime import datetime
+from typing import Any, Iterable, Mapping
+
+# What only an authorization may say, besides what the host attests in its own words.
+GRANTS = frozenset({"approved", "expires_at"})
+
+
+class AuthorizationError(ValueError):
+    """The authorization does not cover what is being asked."""
+
+
+def parameters_digest(parameters: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(dict(parameters), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def check_binding(authorization: Mapping[str, Any], *, profile: str, target: str, capability: str,
+                  material: Mapping[str, Any], operational: Iterable[str] = ()) -> None:
+    """Refuse an authorization that is not for exactly this operation.
+
+    ``operational`` are the fields that describe the operation: an authorization
+    that set one would change what it is supposed to limit.
+    """
+    for name in operational:
+        if name in authorization:
+            raise AuthorizationError(f"authorization must not set operational field: {name}")
+    if authorization.get("profile") != profile:
+        raise AuthorizationError(f"authorization not bound to profile {profile}")
+    pattern = authorization.get("target")
+    if not isinstance(pattern, str) or not (pattern == target or fnmatch.fnmatchcase(target, pattern)):
+        raise AuthorizationError(f"authorization not bound to target {target}")
+    capabilities = authorization.get("capabilities")
+    if not isinstance(capabilities, list) or capability not in capabilities:
+        raise AuthorizationError(f"authorization does not cover capability {capability}")
+    digest = authorization.get("parameters_digest")
+    if digest is None:
+        raise AuthorizationError("authorization requires parameters_digest over the effective operation")
+    if digest != parameters_digest(material):
+        raise AuthorizationError("authorization bound to other effective parameters")
+
+
+def valid_at(authorization: Mapping[str, Any], at: float) -> bool:
+    """Approved by a human and not expired. A date without a timezone has no moment."""
+    try:
+        expires = datetime.fromisoformat(str(authorization.get("expires_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return authorization.get("approved") is True and expires.tzinfo is not None and at < expires.timestamp()

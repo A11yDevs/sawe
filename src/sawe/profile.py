@@ -9,21 +9,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
+from .authorization import GRANTS
 from .domain import Domain, DomainError, load_domain
 
 SCHEMA_VERSION = 1
-
-# Fields that would blur configuration with authorization.
-_AUTHORIZATION = frozenset({
-    "approved",
-    "expires_at",
-    "single_launch_within_global_limit",
-    "model_and_account_verified",
-    "dependencies_and_exclusive_worktree_verified",
-})
-
 
 class ProfileError(ValueError):
     """Invalid project profile."""
@@ -37,7 +28,8 @@ class ProjectProfile:
     config: Mapping[str, Any]
 
 
-def load_profile(path: Path) -> ProjectProfile:
+def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile:
+    """``attestations``: what the host only accepts from the authorization file."""
     path = Path(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -60,7 +52,7 @@ def load_profile(path: Path) -> ProjectProfile:
     config = data.get("config", {})
     if not isinstance(config, dict):
         raise ProfileError("profile: config must be an object")
-    overlap = sorted(_AUTHORIZATION & set(config))
+    overlap = sorted((GRANTS | set(attestations)) & set(config))
     if overlap:
         raise ProfileError(
             "profile: authorization fields belong to the authorization file: " + ", ".join(overlap)

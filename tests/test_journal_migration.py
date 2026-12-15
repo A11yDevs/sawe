@@ -196,6 +196,20 @@ def test_a_newer_journal_is_refused(tmp_path):
             attempt()
 
 
+def test_a_journal_being_created_is_never_taken_for_an_old_one(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    for n in range(25):
+        barrier = Barrier(4)
+
+        def create(_):
+            barrier.wait(timeout=5)
+            return Journal(tmp_path / str(n) / 'j.db').summary()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(create, range(4))) == [{}] * 4
+
+
 # --- the generic contract -------------------------------------------------
 
 def test_resources_with_the_same_id_do_not_collide(tmp_path):
@@ -217,3 +231,28 @@ def test_dispatch_identities_belong_to_their_executor(tmp_path):
     with pytest.raises(JournalError, match='more than one executor'):
         journal.by_dispatch('d1')
     assert journal.occupied_slots(('d1',), 'one') == 1
+
+
+# --- the command ----------------------------------------------------------
+
+def sawe(capsys, path, *args, code=0):
+    from sawe_orca.cli import main
+    assert main(['--state-dir', str(path.parent), '--config-dir', str(path.parent), *args]) == code
+    return json.loads(capsys.readouterr().out)
+
+
+def test_only_the_explicit_command_migrates(old, capsys):
+    refused = sawe(capsys, old, 'reconcile', code=1)
+    assert refused['type'] == 'MigrationRequired' and 'sawe journal migrate' in refused['message']
+    assert sawe(capsys, old, 'journal', 'migrate', '--check')['status'] == 'checked'
+    assert Journal.version(old) == 0
+    assert sawe(capsys, old, 'journal', 'migrate')['status'] == 'migrated'
+    shown = sawe(capsys, old, 'operation', 'show', 'op_active')
+    assert shown['worktree'] == 'id:a' and shown['state'] == 'submitted'
+    assert sawe(capsys, old, 'journal', 'migrate')['status'] == 'current'
+
+
+def test_a_host_that_does_not_know_the_old_format_does_not_migrate(old, capsys):
+    from sawe.cli import main
+    assert main(['--state-dir', str(old.parent), 'journal', 'migrate']) == 1
+    assert 'nothing here translates' in json.loads(capsys.readouterr().out)['message']

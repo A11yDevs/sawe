@@ -177,11 +177,14 @@ def _name(resource: ResourceRef | str | None) -> str | None:
 
 def _version(connection: sqlite3.Connection) -> int | None:
     """None for a file without a journal."""
+    alone = not connection.in_transaction
+    if alone:  # both answers from one moment, or a journal being created would look old
+        connection.execute("begin")
     version = connection.execute("pragma user_version").fetchone()[0]
-    if version == 0 and connection.execute(
-            "select 1 from sqlite_master where type='table' and name='operations'").fetchone() is None:
-        return None
-    return version
+    tables = connection.execute("select 1 from sqlite_master where type='table' and name='operations'").fetchone()
+    if alone:
+        connection.execute("commit")
+    return None if version == 0 and tables is None else version
 
 
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:

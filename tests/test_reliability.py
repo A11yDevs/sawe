@@ -76,7 +76,7 @@ def test_cross_authorization_is_rejected(tmp_path):
 
 
 def test_parameters_digest_binding(tmp_path):
-    from sawe_orca.runtime import parameters_digest
+    from sawe.authorization import parameters_digest
     runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
     profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 1})
@@ -394,7 +394,7 @@ def test_executor_blocks_even_if_policy_allows(tmp_path):
 
 
 def test_digest_covers_effective_profile_values(tmp_path):
-    from sawe_orca.runtime import parameters_digest
+    from sawe.authorization import parameters_digest
     runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
     authorization = {'profile': 'alpha', 'target': 'demo/repo#10', 'capabilities': ['dispatch_developer'],
                      'parameters_digest': parameters_digest({'repository': 'demo/repo', 'issue': 10}),
@@ -402,15 +402,15 @@ def test_digest_covers_effective_profile_values(tmp_path):
                      'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
     profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 10})
-    runtime._authorize('dispatch_developer', profile, authorization, {}, runtime._effective(profile, {}))
+    runtime._authorize('dispatch_developer', profile, authorization, runtime._effective(profile, {}))
     changed = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 11})
     with pytest.raises(ValueError, match='target'):
-        runtime._authorize('dispatch_developer', changed, authorization, {}, runtime._effective(changed, {}))
+        runtime._authorize('dispatch_developer', changed, authorization, runtime._effective(changed, {}))
     same_target = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                                  config={'repository': 'demo/repo', 'issue': 10, 'agent': 'other'})
     with pytest.raises(ValueError, match='effective parameters'):
-        runtime._authorize('dispatch_developer', same_target, authorization, {}, runtime._effective(same_target, {}))
+        runtime._authorize('dispatch_developer', same_target, authorization, runtime._effective(same_target, {}))
 
 
 def test_authority_renewal_keeps_identity():
@@ -503,3 +503,34 @@ def test_no_attempt_after_submitted(tmp_path):
     journal.record_receipt(record['operation_id'], attempt, {'dispatchId': 'd1'}, dispatch_id='d1')
     with pytest.raises(JournalError, match='reconcile the previous dispatch'):
         journal.begin_attempt(record['operation_id'])
+
+
+# --- the host and the kernel ----------------------------------------------
+
+def test_reconcile_leaves_the_operations_of_another_executor(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    journal.adopt(operation_key='k', capability='c', target='t', dispatch_id='d1', expectation={}, executor='local')
+    workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
+    assert reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}})) == []
+    assert journal.pending()[0]['state'] == 'submitted'
+
+
+def test_a_profile_never_attests_even_if_it_was_not_loaded_from_a_file(tmp_path):
+    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
+    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                             config={'model_and_account_verified': True})
+    with pytest.raises(ValueError, match='must not attest'):
+        runtime.capability('orca', 'dispatch_developer', {}, profile=profile, authorization={}, parameters={},
+                           journal=Journal(tmp_path / 'j.db'))
+
+
+def test_capabilities_are_registered_by_the_host(tmp_path):
+    made = []
+    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner),
+                          capabilities={('local', 'notify'): lambda name, *_: made.append(name)})
+    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo', config={})
+    common = dict(profile=profile, authorization={}, parameters={}, journal=Journal(tmp_path / 'j.db'))
+    runtime.capability('local', 'notify', {}, **common)
+    assert made == ['notify']
+    with pytest.raises(ValueError, match='unsupported adapter'):
+        runtime.capability('orca', 'notify', {}, **common)

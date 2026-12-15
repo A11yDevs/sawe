@@ -12,8 +12,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sawe import coordination
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
+from sawe_dev import DOMAIN, units
 
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
@@ -39,6 +41,9 @@ def load_config(path: Path):
     return validate_config(json.loads(path.read_text()))
 
 
+# What a human attests in the authorization, because SAWE cannot observe it.
+ATTESTATIONS = ("single_launch_within_global_limit", "model_and_account_verified",
+                "dependencies_and_exclusive_worktree_verified")
 # Whose dispatch identities these are.
 EXECUTOR = "orca"
 
@@ -52,15 +57,9 @@ def operation_key(config, capability: str, parameters) -> str:
     the same work, never a second activity. Materially different work (another
     HEAD, target or parameters) keeps a distinct identity.
     """
-    unit = {
-        # Renewing authority_id must not create a new semantic identity.
-        "capability": capability,
-        "target": f'{config["repository"]}#{config["issue"]}',
-        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
-    }
-    return hashlib.sha256(
-        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    # Renewing authority_id must not create a new semantic identity.
+    return coordination.operation_key(capability, f'{config["repository"]}#{config["issue"]}',
+                                      {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES})
 
 
 def legacy_operation_key(config, capability: str, parameters) -> str:
@@ -121,8 +120,8 @@ class OrcaDomain:
         facts["prerequisites_attested"] = cfg.get("dependencies_and_exclusive_worktree_verified") is True
         return facts
 
-    def _revalidate(self, action: Action, record: dict) -> None:
-        """Recheck critical preconditions immediately before the side effect."""
+    def _recheck(self, action: Action) -> list[str]:
+        """Critical preconditions, again, immediately before the side effect."""
         problems = []
         if self.cfg.get("approved") is not True:
             problems.append("not approved")
@@ -143,9 +142,7 @@ class OrcaDomain:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
         except OrcaError as exc:
             problems.append(f"orca unavailable: {exc}")
-        if problems:
-            self.journal.mark(record["operation_id"], "not_committed", detail="; ".join(problems)[:500])
-            raise JournalError("preconditions failed: " + "; ".join(problems))
+        return problems
 
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
@@ -153,41 +150,18 @@ class OrcaDomain:
             workers = self.orca.workers()
         except OrcaError as exc:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
-        active = self.orca.active_workers(workers)
-        observed = tuple(w["dispatchId"] for w in active if w.get("dispatchId"))
-        prior = self.journal.find_active(action.target, action.name, action.parameters)
-        if prior is not None and prior["operation_key"] != operation_key(cfg, action.name, action.parameters):
-            raise JournalError(
-                f"operation already recorded under another identity: {prior['operation_id']} ({prior['state']})"
-            )
-        record, created = self.journal.reserve(
-            operation_key=operation_key(cfg, action.name, action.parameters),
+        observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
+        unit = units.observe(self.journal, cfg["repository"], issue=cfg["issue"], profile=self.profile)
+        return coordination.submit(
+            self.journal, key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
+            recheck=lambda: self._recheck(action),
+            start=lambda _: self.orca.worker_start(
+                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+            identify=lambda receipt: receipt.get("dispatchId"),
             profile=self.profile, resource=cfg["worktree"], task=cfg["task_id"], executor=EXECUTOR,
-            authority_id=cfg.get("authority_id"), capacity_limit=self.worker_limit,
-            observed_dispatch_ids=observed,
-        )
-        operation_id = record["operation_id"]
-        if not created:
-            if record["state"] in ("failed", "not_committed"):
-                raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
-            raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
-        self._revalidate(action, record)
-        attempt_id = self.journal.begin_attempt(operation_id)
-        try:
-            receipt = self.orca.worker_start(
-                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"],
-            )
-        except BaseException as exc:
-            self.journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
-            raise
-        dispatch_id = receipt.get("dispatchId") if isinstance(receipt, dict) else None
-        if not isinstance(dispatch_id, str) or not dispatch_id:
-            detail = "invalid dispatch receipt: dispatchId missing"
-            self.journal.record_failure(operation_id, attempt_id, detail)
-            raise JournalError(detail)
-        self.journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=dispatch_id)
-        return receipt
+            unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
+            capacity_limit=self.worker_limit, observed_dispatch_ids=observed)
 
     def reconcile(self) -> list[dict]:
         return reconcile_operations(self.journal, self.orca)
@@ -203,6 +177,8 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
     workers = orca.workers()
     observations = []
     for record in journal.pending():
+        if record["executor"] not in (None, "", EXECUTOR):
+            continue  # somebody else's: Orca knows nothing about it
         receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
         dispatch = receipt.get("dispatchId") or record.get("dispatch_id")
         if not dispatch:

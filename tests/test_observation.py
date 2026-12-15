@@ -104,7 +104,7 @@ def test_next_rejects_repository_mismatch(tmp_path):
         runtime.next(Journal(tmp_path / 'j.db'), profile, 7, repository='other/repo')
 
 
-def test_cli_forwards_target_repository(tmp_path):
+def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
     from sawe.cli import main
     import json as _json
     profile = {'schema_version': 1, 'name': 'p', 'domain': 'd', 'config': {'repository': 'demo/repo'}}
@@ -113,12 +113,17 @@ def test_cli_forwards_target_repository(tmp_path):
     seen = {}
 
     class Runtime:
-        def next(self, journal, profile, pr, repository=None):
-            seen.update(pr=pr, repository=repository)
+        def next(self, journal, profile, target):
+            seen.update(target=target)
             return {'ok': True}
 
     assert main(['--config-dir', str(tmp_path), 'next', 'other/repo#7', '--profile', 'p'], runtime=Runtime()) == 0
-    assert seen == {'pr': 7, 'repository': 'other/repo'}
+    assert seen == {'target': 'other/repo#7'}
+    for target, message in (('other/repo#7', 'does not match profile'), ('demo/repo', 'owner/repo#number')):
+        capsys.readouterr()
+        assert main(['--config-dir', str(tmp_path), 'next', target, '--profile', 'p'],
+                    runtime=OrcaRuntime(github=GitHub(runner=lambda _: 1 / 0))) == 1
+        assert message in _json.loads(capsys.readouterr().out)['message']
 
 
 def test_review_channel_is_recognized(tmp_path):

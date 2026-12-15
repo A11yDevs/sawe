@@ -11,6 +11,7 @@ import pytest
 
 from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, finding, proposal,
                           responds_to)
+from sawe.authorization import parameters_digest
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted
@@ -19,7 +20,7 @@ from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
 from sawe_orca.pi import Pi
-from sawe_orca.runtime import OrcaRuntime, parameters_digest
+from sawe_orca.runtime import OrcaRuntime
 from sawe_orca.transcript import RuntimeEvidenceError
 
 ISSUE, BRANCH = 643, 'topic'
@@ -343,6 +344,9 @@ def test_proven_delivery_under_another_profile_stays_non_compliant_and_holds(des
     assert held['next_kind'] == 'reconciliation' and held['impediments']['operation_not_accepted'] == 'human'
     assert 'operation_outcome_unproven' not in held['impediments']
     assert desk.close(dispatch, bound=('pr', PR))['observation']['objective']['status'] == 'proven'
+    # Given up, it holds nothing; that it was not done as asked stays in sight.
+    settled, = desk.next()['settled_operations']
+    assert (settled['state'], settled['objective'], settled['compliance']) == ('abandoned', 'proven', 'non_compliant')
     assert desk.next()['next'] == 'technical_review'
 
 

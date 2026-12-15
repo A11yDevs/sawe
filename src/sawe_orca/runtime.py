@@ -9,8 +9,7 @@ change. Bindings are mandatory for real operations.
 """
 from __future__ import annotations
 
-import fnmatch
-import hashlib
+import argparse
 import json
 import os
 import re
@@ -20,6 +19,7 @@ import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe.authorization import check_binding, valid_at
 from sawe.engine import Capability
 from sawe.journal import SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
@@ -28,7 +28,7 @@ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, c
                           next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
-from sawe_dev import DOMAIN, lifecycle, units
+from sawe_dev import DOMAIN, legacy, lifecycle, units
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CORRECTING, compliance_rules, deliveries, describe, effects, moment,
@@ -37,7 +37,7 @@ from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.variants import work_class
 
-from .adapter import EXECUTOR, OrcaDomain, reconcile_operations, validate_config
+from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config
 from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError
@@ -46,16 +46,11 @@ from .orca import Orca, OrcaError
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
-CAPABILITIES = frozenset({"dispatch_developer"})
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = "abandon_operation"
-_OPERATIONAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model", "worker_limit")
-
-
-def parameters_digest(parameters: Mapping[str, Any]) -> str:
-    return hashlib.sha256(
-        json.dumps(dict(parameters), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+# What an authorization is given for, and what it may not set by itself.
+_MATERIAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
+_OPERATIONAL = (*_MATERIAL, "worker_limit")
 
 
 class ValidatorUnavailable(RuntimeError):
@@ -111,10 +106,6 @@ def _target(config: Mapping[str, Any]) -> str:
     return f'{config.get("repository")}#{config.get("issue", config.get("pr"))}'
 
 
-def _target_matches(pattern: str, target: str) -> bool:
-    return pattern == target or fnmatch.fnmatchcase(target, pattern)
-
-
 def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
     """Closing references may point to another repository; absent means this one."""
     other = reference.get("repository")
@@ -134,14 +125,63 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
 
 
 class OrcaRuntime:
+    """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
+
+    attestations = ATTESTATIONS
+    upgrades = {0: legacy.upgrade}
+
+    @staticmethod
+    def options(command: str, parser: argparse.ArgumentParser) -> None:
+        """Options of this domain for a generic command."""
+        if command == "operation register":
+            parser.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
+            parser.add_argument("--head", help="HEAD when it was dispatched, if it is not the current one")
+            parser.add_argument("--base", help="base when it was dispatched")
+        elif command == "operation associate":
+            parser.add_argument("--pr", type=int, required=True)
+        elif command in ("check", "dispatch"):
+            parser.add_argument("--issue", type=int, help="override the profile issue")
+            parser.add_argument("--task", help="override the profile task id")
+            parser.add_argument("--worktree", help="override the profile worktree identity")
+            parser.add_argument("--agent", help="override the profile agent")
+            parser.add_argument("--model", help="override the profile model")
+
+    @staticmethod
+    def parameters(command: str, args: argparse.Namespace) -> dict[str, Any]:
+        if command == "operation register":
+            if (args.base or args.head) and not re.fullmatch(r"[0-9a-f]{40}", args.head or ""):
+                raise ValueError("--head must be a full commit SHA")
+            return {"findings": args.finding, "snapshot": {"head": args.head, "base": args.base} if args.head else None}
+        if command == "operation associate":
+            return {"pr": args.pr}
+        if command not in ("check", "dispatch"):
+            return {}
+        # Per-operation parameters, keeping stable project configuration in the profile.
+        found: dict[str, Any] = {}
+        try:
+            found["repository"], found["issue"] = units.parse(args.target)
+        except ValueError:
+            pass  # the profile may say it; the policy and the authorization are checked against the target
+        given = {"issue": args.issue, "task_id": args.task, "worktree": args.worktree, "agent": args.agent,
+                 "model": args.model}
+        return {**found, **{k: v for k, v in given.items() if v is not None}}
+
+    @staticmethod
+    def record(row: Mapping[str, Any]) -> dict[str, Any]:
+        """A journal record as it has always been shown here."""
+        return {**row, "worktree": row["resource"]}
+
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
                  worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None,
-                 runtimes: Mapping[str, Any] | None = None):
+                 runtimes: Mapping[str, Any] | None = None,
+                 capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Agent runtimes whose own records say what a dispatch did, by Orca agent id.
         self.runtimes = {"opencode": OpenCode(), "pi": Pi()} if runtimes is None else dict(runtimes)
+        # What can be executed, by adapter and name. Nothing else is, whatever a domain declares.
+        self.capabilities = {(EXECUTOR, "dispatch_developer"): self._dispatcher, **(capabilities or {})}
         # Hard ceiling authorized on this host; a profile may not exceed it.
         self.worker_limit = worker_limit
 
@@ -149,27 +189,10 @@ class OrcaRuntime:
         return {**profile.config, **parameters}
 
     def _authorize(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
-                   parameters: Mapping[str, Any], effective: Mapping[str, Any]) -> int:
-        for field in _OPERATIONAL:
-            if field in authorization:
-                raise ValueError(f"authorization must not set operational field: {field}")
-        if authorization.get("profile") != profile.name:
-            raise ValueError(f"authorization not bound to profile {profile.name}")
-        target = _target(effective)
-        pattern = authorization.get("target")
-        if not isinstance(pattern, str) or not _target_matches(pattern, target):
-            raise ValueError(f"authorization not bound to target {target}")
-        capabilities = authorization.get("capabilities")
-        if not isinstance(capabilities, list) or name not in capabilities:
-            raise ValueError(f"authorization does not cover capability {name}")
-        digest = authorization.get("parameters_digest")
-        if digest is None:
-            raise ValueError("authorization requires parameters_digest over the effective operation")
-        if digest is not None:
-            relevant = {k: effective[k] for k in ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
-                        if k in effective}
-            if digest != parameters_digest(relevant):
-                raise ValueError("authorization bound to other effective parameters")
+                   effective: Mapping[str, Any]) -> int:
+        material = {k: effective[k] for k in _MATERIAL if k in effective}
+        check_binding(authorization, profile=profile.name, target=_target(effective), capability=name,
+                      material=material, operational=_OPERATIONAL)
         limit = profile.config.get("worker_limit", self.worker_limit)
         if type(limit) is not int or limit <= 0:
             raise ValueError("worker_limit must be a positive integer")
@@ -184,12 +207,19 @@ class OrcaRuntime:
     def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
                    authorization: Mapping[str, Any], parameters: Mapping[str, Any],
                    journal: Journal) -> Capability:
-        if name not in CAPABILITIES:
+        if name not in {known for _, known in self.capabilities}:
             raise ValueError(f"unsupported capability: {name}")
-        if adapter != "orca":
+        if (adapter, name) not in self.capabilities:
             raise ValueError(f"unsupported adapter: {adapter}")
+        attested = sorted(set(self.attestations) & set(profile.config))
+        if attested:
+            raise ValueError(f"profile {profile.name} must not attest: {', '.join(attested)}")
+        return self.capabilities[adapter, name](name, profile, authorization, parameters, journal)
+
+    def _dispatcher(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
+                    parameters: Mapping[str, Any], journal: Journal) -> Capability:
         effective = self._effective(profile, parameters)
-        capacity = self._authorize(name, profile, authorization, parameters, effective)
+        capacity = self._authorize(name, profile, authorization, effective)
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
@@ -299,7 +329,7 @@ class OrcaRuntime:
         """
         spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
-        repository, _, number = target.partition("#")
+        repository, number = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
@@ -314,10 +344,10 @@ class OrcaRuntime:
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
         issue = pr = result = None
-        if self.github.is_pull_request(repository, int(number)):
-            pr = int(number)
+        if self.github.is_pull_request(repository, number):
+            pr = number
         else:
-            issue = int(number)
+            issue = number
             identifier = units.unit_id(repository, issue=issue)
             pr = (units.record(journal, identifier) or {}).get("pr")
         if pr is not None:
@@ -343,7 +373,7 @@ class OrcaRuntime:
                               "permissions": self._permissions(execution, spec["profiles"], spec["requires"], [])},
             "authority": self._authority(profile, spec["capability"], repository, issue, pr, execution,
                                          authorization, at=started_at, own="issue" if result is None else
-                                         "pr" if pr == int(number) else "issue",
+                                         "pr" if pr == number else "issue",
                                          association=(result or {}).get("issue_association"))}
         if result is None:
             units.observe(journal, repository, issue=issue, profile=profile.name)
@@ -394,16 +424,16 @@ class OrcaRuntime:
         if authorization.get("approved") is not True:
             return {"status": "not_provided"}
         known = {"id": authorization.get("authority_id"), "expires_at": authorization.get("expires_at")}
-        expires = moment(known["expires_at"])
-        reasons = [] if expires is not None and at < expires else ["authorization expired"]
+        valid = valid_at(authorization, at)
+        reasons = [] if valid else ["authorization expired, or without a date and timezone"]
         for kind, number in (("issue", issue), ("pr", pr)):
-            if number is None or expires is None or at >= expires:
+            if number is None or not valid:
                 continue
             effective = {"repository": repository, kind: number, "task_id": execution["task"],
                          "worktree": f'id:{execution["worktree"]}', "agent": execution["runtime"]["launched"],
                          "model": execution["model"]["launched"]}
             try:
-                self._authorize(capability, profile, authorization, effective, effective)
+                self._authorize(capability, profile, authorization, effective)
                 return {**known, "status": "covered", "bound_to": kind,
                         **({} if kind == own else {"association": association})}
             except ValueError as exc:
@@ -629,9 +659,11 @@ class OrcaRuntime:
                              f" {authority.get('reason', authority['status'])}")
         return self._described(journal.abandon(operation["operation_id"], reason, authority=authority))
 
-    def next(self, journal: Journal, profile: ProjectProfile, pr: int,
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:
         """Read-only reconstruction of one PR's logical state and next transition."""
+        if isinstance(pr, str):
+            repository, pr = units.parse(pr)
         repository, pull, artifacts, versions, validation, accepted, rejected = self._read(profile, pr, repository)
         issue = profile.config.get("issue")
         issue = issue if type(issue) is int and issue > 0 else None
@@ -710,6 +742,10 @@ class OrcaRuntime:
         result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
         result["operations"] = operations
+        # They hold nothing any more, but how they ended is not forgotten.
+        result["settled_operations"] = [
+            {k: o[k] for k in ("operation_id", "capability", "purpose", "state", "objective", "compliance") if k in o}
+            for o in (describe(r, accepted, normalized) for r in journal.settled(targets))]
         result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]
         result["profile"] = profile.name
         result["issue_association"] = ({"closes_issue": "verified"}.get(basis, basis) if linked else
