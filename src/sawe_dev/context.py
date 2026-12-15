@@ -172,9 +172,13 @@ def operation(view: Mapping[str, Any], row: Mapping[str, Any], reports: Reports 
         # Published by the same role since it started: whose they are is what ``delivery`` says.
         **({"published_since": since} if since is not None else {}),
         "started_from": start.get("head"),
-        "runtime": {**execution["runtime"], "observed": execution["runtime"]["launched"] if session else None},
-        "model": {**execution["model"], "observed": session.get("models")},
-        "acts_as": {"expected": expected["profiles"], "observed": session.get("profiles"),
+        # The session is looked for where the launched runtime keeps its own. That it is there says which
+        # reader found it, not which runtime ran: no reader attests that. Models and profiles are in its messages.
+        "runtime": {**execution["runtime"], "observed": None,
+                    **({"session_read_as": execution["runtime"]["launched"]} if session else {})},
+        "model": {**execution["model"], "observed": session.get("models") or None,
+                  **({"observed_in": "session"} if session.get("models") else {})},
+        "acts_as": {"expected": expected["profiles"], "observed": session.get("profiles") or None,
                     "status": (seen.get("compatibility") or {}).get("status", NOT_OBSERVED)},
         "authority": {k: v for k, v in (expected.get("authority") or {}).items() if k in ("status", "id", "expires_at")},
         "detail": {"effects": expected["effects"], "missing": (seen.get("objective") or {}).get("missing"),

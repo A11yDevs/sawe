@@ -24,7 +24,7 @@ from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca, OrcaError, OrcaUnreachable
 from sawe_orca.pi import Pi
 from sawe_orca.runtime import OrcaRuntime, ValidatorUnavailable
-from test_managed import ISSUE, TARGET, TREE, Desk
+from test_managed import ISSUE, MODEL, TARGET, TREE, Desk
 
 BRANCH = 'me/topic'
 TREE_ID = f'repo::{TREE}'
@@ -716,6 +716,37 @@ def test_a_settled_finding_that_a_current_report_still_declares_open_is_divergen
     item = only(room.context('--compact')['findings']['items'])
     assert (item['state'], item['divergent']) == ('resolved', True)
     assert {d['status'] for d in item['declared']} == {'OPEN', 'RESOLVED'}
+
+
+@pytest.mark.parametrize('runtime', ['opencode', 'pi', 'claude'])
+def test_a_session_does_not_attest_which_runtime_ran(room, runtime):
+    dispatch = room.host.dispatch(1, 'architect', runtime=runtime)
+    room.register(dispatch, 'architectural_review')
+    before = only(room.context()['operations']['items'])
+    assert before['runtime'] == {'requested': runtime, 'launched': runtime, 'observed': None}
+    assert before['model']['observed'] is None and before['acts_as']['observed'] is None
+    room.track(dispatch)
+    found = room.context('--compact')
+    view = only(found['operations']['items'])
+    assert view['runtime']['observed'] is None and view['runtime'].get('session_read_as') == (
+        None if runtime == 'claude' else runtime)
+    # Models and profiles are in the messages of the session, when there is one to read.
+    assert (view['model']['observed'], view['model'].get('observed_in')) == (
+        (None, None) if runtime == 'claude' else ([MODEL], 'session'))
+    assert view['acts_as']['observed'] == (['architect'] if runtime == 'opencode' else None)
+    assert (('delivery_attribution', 'runtime_not_supported') in gaps(found)) is (runtime == 'claude')
+
+
+def test_what_was_asked_launched_and_observed_may_all_differ(room):
+    dispatch = room.host.dispatch(1, 'architect', asked='a/one', model='a/two')
+    room.host.workers[dispatch]['worker']['startOptions']['launch']['requested']['agent'] = 'claude'
+    room.host.sessions[dispatch]['model'] = 'a/three'
+    room.host.say(dispatch, 'Another model answers.')
+    room.register(dispatch, 'architectural_review')
+    room.track(dispatch)
+    view = only(room.context()['operations']['items'])
+    assert view['model'] == {'requested': 'a/one', 'launched': 'a/two', 'observed': ['a/three', 'a/two'], 'observed_in': 'session'}
+    assert view['runtime'] == {'requested': 'claude', 'launched': 'opencode', 'observed': None, 'session_read_as': 'opencode'}
 
 
 # --- the form the kernel gives to any domain ---
