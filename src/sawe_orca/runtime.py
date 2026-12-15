@@ -24,10 +24,12 @@ from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 
 from sawe.evidence import acp_reports, invalid_envelopes
+from sawe.findings import Snapshot, derive_facts
 from sawe.observation import reconstruct
 from sawe.work_unit import unit_id
 
 from .adapter import OrcaDomain, reconcile_operations, validate_config
+from . import acp
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
 
@@ -157,6 +159,17 @@ class OrcaRuntime:
             required_checks=profile.config.get("required_checks") or (),
             pending_operations=len(operations),
         )
+        normalized = acp.normalize_reports(artifacts, validator=validator)
+        finding_links = profile.config.get("finding_links") or {}
+        report_links = profile.config.get("report_links") or {}
+        facts = derive_facts(
+            findings=[f for report in normalized for f in report["findings"]],
+            corrections=acp.corrections(normalized, report_links),
+            reassessments=acp.reassessments(normalized, report_links),
+            snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
+            active_operations=len(operations),
+        )
+        result["findings"] = facts
         result["profile"] = profile.name
         result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")
         result["work_unit_record"] = journal.get_work_unit(identifier)

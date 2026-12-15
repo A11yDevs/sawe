@@ -24,6 +24,13 @@ _VERSION = re.compile(r"^\d+\.\d+$")
 Validator = Callable[[Mapping[str, Any]], bool]
 
 
+def envelopes(body: str) -> Iterable[Mapping[str, Any]]:
+    """Raw JSON envelopes found in a body (extraction only, no validation)."""
+    for data, problem in _envelopes(body):
+        if data is not None:
+            yield data
+
+
 def known_versions() -> frozenset[str]:
     return frozenset({"1.0"})
 
