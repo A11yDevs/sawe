@@ -328,6 +328,7 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
    - Evidência que **já existia** e não estava à vista, e que contradiz uma premissa, refuta a testemunha (`against`, `conclusive: true`). Ela fica no registro com `proven`, e não decide mais nada. Vale também se a publicação provada foi editada ou apagada antes da descoberta, e deixar de ver a refutação não a desfaz.
    - Se a contradição não é conclusiva (empate de data, publicação ilegível que possa ser o parecer anterior, finding que passou a ser ambíguo), a testemunha fica desconhecida até que o que gerou a dúvida possa ser lido e a mesma testemunha seja demonstrada de novo.
    - Outra testemunha, ou outro ramo, é julgada por si.
+   - Numa resposta reunida de várias publicações, cada parte registra versão, data, vínculo, findings que sustenta e o que estava à vista. A dúvida recai sobre a parte e o finding (`of` em `against`, `affects` nos compactos) e fica com a publicação (`doubts`), de modo que outro conjunto com a mesma parte também a herda. A cobertura é refeita só com as partes sem dúvida e sem autoria concorrente: se ainda bastam, nada muda. O conjunto não tem `seen_at`; cada parte conserva o seu.
 
    O domínio diz qual premissa, por qual publicação e se é conclusivo (`refuted` em `effects.py`); o kernel só aplica. `basis`, na testemunha, lista as publicações à vista quando ela foi provada: é o que distingue descoberta de edição posterior ou de perda de leitura. Operações terminais não são reavaliadas.
 
@@ -359,7 +360,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C18 | E: piloto legado e contrafactual; leitura de cópia do journal real (15.6) |
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
-| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4 |
+| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*` |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
@@ -378,7 +379,8 @@ Medições únicas, na mesma PR e máquina, em caracteres: `context --compact` 5
 - Uma revisão criada por uma operação e enviada por outra pode ser atribuída às duas: são atos distintos, e `how` registra qual.
 - Parecer antigo ilegível mantém a alternativa do R19 desconhecida até alguém resolvê-lo.
 - Evidência descoberta depois do `committed` não reabre a operação (R14).
-- A refutação por evidência nova cobre as premissas das avaliações e das respostas a findings numa só publicação. Respostas reunidas de várias publicações mantêm a prova se a identidade de um finding mudar depois.
+- A identidade de um finding é relida em cada publicação, isolada ou parte de um conjunto, e a mudança gera dúvida, nunca refutação. Se a versão provada não pode mais ser lida, ou falta algo de que ela partiu, só conta a publicação que ela (ou um relatório a que se refere) citava, sem que fosse encontrada, e que declara outro finding com o mesmo id.
+- Depois de uma dúvida, uma parte que não está mais no GitHub não se soma a uma resposta nova: o resultado fica `unproven`.
 - Publicação apagada do GitHub é indistinguível de nunca publicada, salvo se já estava provada.
 - A ausência de parecer anterior é demonstrada sobre envelopes ACP. Parecer textual sem envelope não é visto, como em todo o SAWE.
 - GitHub data em segundos: publicações do mesmo segundo não são ordenadas e resultam em desconhecido.

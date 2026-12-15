@@ -228,7 +228,7 @@ A purpose may also name a `contract`, as `{"id": "dev.reassessment", "version": 
 | `attribution` | `confirmed`, `associated`, `consistent` or `none`: how surely this operation did it. `none` does not say that another one did. |
 | `applicability` | `current`, `historical`, `unknown` or `not_applicable`: that evidence next to today's HEAD and base, also when it is not about the state asked. |
 | `satisfaction` | Whether one single piece of evidence shows all that the contract asks: the effect, the reference state and the attribution. `reasons` says what is missing; `another_reference:head`, `:base` or `:base+head`, what differs from the state asked. |
-| `against` | What says that a premise of that evidence does not hold, `by` which publications. `conclusive`: it proves nothing any more, for good. Otherwise it is in doubt until what raised the doubt can be read and the same evidence is shown again. |
+| `against` | What says that a premise of that evidence does not hold, `by` which publications. `conclusive`: it proves nothing any more, for good. Otherwise it is in doubt until what raised the doubt can be read and the same evidence is shown again. `of`, when it was put together from several publications: which of them, and which findings. |
 | `absent` | Whether it is shown that nothing this operation may have done is there. Not satisfied is not absent. |
 | `conflicts` | Of the whole evaluation: effects whose evidence other operations also have proof of, and which ones. Neither has it then, whatever the order of tracking; one that was already settled is not rewritten. |
 
