@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe.findings import Assessment, Correction, EvidenceGap, Finding, Observation, Snapshot
 
@@ -63,8 +63,8 @@ class Normalized:
     assessments: tuple[Assessment, ...]
     corrections: tuple[Correction, ...]
     gaps: tuple[EvidenceGap, ...]
-    # Relations to evidence published elsewhere: traceable, never facts of this PR.
-    external: tuple[Mapping[str, Any], ...] = ()
+    # What reports cite and no publication of this PR explains: traceable, never facts.
+    cited: tuple[Mapping[str, Any], ...] = ()
 
 
 def snapshot(data: Mapping[str, Any]) -> Snapshot:
@@ -110,7 +110,9 @@ def _links(value: Any, name: str) -> Mapping[str, Any]:
 def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[str, Any]] = (), *,
               report_links: Any = None, finding_links: Any = None,
               reviewer_concludes: bool = False,
-              located: Iterable[Publication | None] = ()) -> Normalized:
+              located: Iterable[Publication | None] = (),
+              locate: Callable[[str, Sequence[str], set[Publication]], Mapping[str, Any] | None] | None = None,
+              ) -> Normalized:
     """Assessments, corrections and gaps of one PR.
 
     Two explicit reconciliations are accepted from the maintainer, for relations
@@ -123,8 +125,9 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     finding was corrected, blocking or not (workflow W07 leads to W08, which is
     the Architect's).
 
-    ``located``: every publication of this PR, conforming report or not, so that
-    a reference to any other one is known to lead elsewhere.
+    ``located``: every publication of this PR, conforming report or not.
+    ``locate(id, mentions, publications)``: where another PR verifiably states a
+    finding, or None.
     """
     report_links = _links(report_links, "report_links")
     finding_links = _links(finding_links, "finding_links")
@@ -218,25 +221,35 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
             result.add(finding)
         return result
 
-    def _from_elsewhere(report_id: str, local_id: str) -> bool:
-        """A follow-up delivery may answer findings of another PR.
+    def untraced(report_id: str, item: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        """(record, whether it leaves a gap) of an answered id no assessment here explains.
 
-        That is so when it responds to nothing published here and no assessment
-        that could precede it states that id. A correction-report always answers
-        this PR, so an id it cannot trace stays a gap.
+        ACP references always name this PR. So a delivery that responds to a
+        publication we cannot find may answer a finding we do not see: a gap. One
+        that responds to nothing claims no relation to this PR, and only informs.
+        Another PR is its origin only when ``locate`` finds the finding there.
         """
         content = contents[report_id]
-        return (content["report_type"] == "implementation-report"
-                and not any(p in here or p[0] not in _KINDS.values() for p in _references(content, "responds_to"))
-                and not targets(report_id, "responds_to")
-                and not any(i.get("id") == local_id and report_id not in lineage[r]
-                            for r, items in stated.items() for i in items))
+        answered = _references(content, "responds_to")
+        mentions = sorted(set(_MENTION.findall(str(item.get("reason") or ""))))
+        record = {"kind": "finding", "report": report_id, "id": item["id"], "proposal": item["proposal"],
+                  "mentions": mentions}
+        stated_later = any(i.get("id") == item["id"] and report_id not in lineage[r]
+                           for r, items in stated.items() for i in items)
+        if (content["report_type"] != "implementation-report" or answered & here or stated_later
+                or targets(report_id, "responds_to")):
+            return {**record, "status": "unknown"}, True
+        source = locate(item["id"], mentions, answered) if locate and mentions else None
+        if source:
+            return {**record, "status": "external", "source": dict(source)}, False
+        return {**record, "status": "unknown" if answered else "informative"}, bool(answered)
 
     assessments, corrections = [], []
-    external: list[dict[str, Any]] = []
+    cited: list[dict[str, Any]] = []
     if here:
         for report_id, content in contents.items():
-            external += [{"kind": "publication", "report": report_id, "relation": r["relation"],
+            # Not found is not foreign: it may have been deleted or be mistyped.
+            cited += [{"kind": "publication", "status": "unknown", "report": report_id, "relation": r["relation"],
                           "target": f'{r["kind"]}:{r["id"]}'}
                          for r in content.get("references") or () if isinstance(r, Mapping)
                          and r.get("kind") in _KINDS.values() and (r["kind"], r.get("id")) not in here]
@@ -276,11 +289,12 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                 findings = canonical(report_id, item["id"])
                 if len(findings) == 1:
                     answered[item["proposal"]].add(findings.pop().key)
-                elif not findings and _from_elsewhere(report_id, item["id"]):
-                    external.append({"kind": "finding", "report": report_id, "id": item["id"],
-                                     "proposal": item["proposal"],
-                                     "mentions": sorted(set(_MENTION.findall(str(item.get("reason") or ""))))})
-                else:
+                    continue
+                gap = True
+                if not findings:
+                    record, gap = untraced(report_id, item)
+                    cited.append(record)
+                if gap:
                     gaps.append(EvidenceGap(
                         "correction_finding_not_linked", f"{report_id}:{item['id']}", at,
                         frozenset(r for r in contents if report_id in considered[r])))
@@ -289,7 +303,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     if reviewer_concludes and not any(a.decisive for a in assessments) and not any(c.answers for c in corrections):
         assessments = [replace(a, decisive=True, additional_review=False,
                                recommends=_reviewer_recommends(contents[a.report_id])) for a in assessments]
-    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(external))
+    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited))
 
 
 def _reviewer_recommends(content: Mapping[str, Any]) -> bool | None:

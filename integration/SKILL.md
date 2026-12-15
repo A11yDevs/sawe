@@ -19,11 +19,13 @@ Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in t
    - `terminal`: the PR is merged or closed.
 3. `impediments`: what still prevents readiness and what removes it: `human`, `correction`, `report`, `wait` or `evidence` (unknown). `checks_approval_required` means the maintainer has to allow the CI run.
 4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
-5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `external_references` lists findings of other PRs, which do not block this one.
+5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
 
 If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `next`/`next_kind`, what was done and why. Do not edit reports or configuration to make SAWE agree.
 
-`class` is the class of work read from the title and the changed files; it decides which reviews are expected. `merge_ready` without an Architect report is normal for classes whose path has none. It still only means that the maintainer can be asked.
+`transition` identifies the recommended transition; use it, not the stage label, when recording a decision. `required_checks: not_required` means the branch requires none; look at `optional_checks` before asking for a merge decision.
+
+`class` is the class of work read from the title and the changed files; it decides which reviews are expected. The Architect is dispensed only if the PR description has the line `Architectural impact: none` and the files do not contradict it. With `impact_unknown`, request the architectural review or ask the maintainer; never add that line yourself. `merge_ready` without an Architect report is normal for classes whose path has none. It still only means that the maintainer can be asked.
 
 ## Operations
 

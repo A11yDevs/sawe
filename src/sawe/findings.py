@@ -275,6 +275,15 @@ MERGE_READINESS: Mapping[str, bool] = {
     "required_checks_passed": True,
     "administrative_ready": True,
     "conflicting_operation_pending": False,
+    "operation_outcome_unproven": False,
+}
+
+# A correction that may still be written, or whose result nobody proved, comes
+# first: no transition is recommended over it unless its configuration says so.
+# Other pending operations hold only readiness: they need not conflict.
+GUARDS: Mapping[str, bool] = {
+    "correction_in_progress": False,
+    "operation_outcome_unproven": False,
 }
 
 
@@ -308,6 +317,7 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
                          waived: Iterable[str] = ()) -> list[dict]:
     """Declarative preconditions: each one must be positively proven.
 
+    ``GUARDS`` apply to every transition that does not state them itself.
     ``human_only`` transitions ask for the merge decision, so they always carry
     the readiness preconditions; configuration can add to them, not remove. Only
     the caller may waive some, for work that has no review to prove them.
@@ -315,7 +325,7 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
     evaluated = []
     for transition in validate_transitions(list(transitions)):
         human = transition.get("human_only", False)
-        requires = dict(transition["requires"])
+        requires = {**{k: v for k, v in GUARDS.items() if k in facts}, **transition["requires"]}
         if human:
             if any(requires.get(name, expected) is not expected for name, expected in MERGE_READINESS.items()):
                 raise ValueError(f"transition {transition['name']} contradicts merge readiness")

@@ -9,6 +9,10 @@ most restrictive path, so a path in the scope of another class keeps every stage
 that class needs. Otherwise the strictest path is
 kept and the stages some class could omit are ``undecided``: whether they are
 needed is for a human to settle.
+
+What was touched can prove an impact, never its absence. So the stages listed in
+``impact`` are omitted only when the work itself states that it has none, and
+nothing observed contradicts it. An unstated impact keeps them.
 """
 from __future__ import annotations
 
@@ -22,8 +26,8 @@ def _strings(value: Any) -> bool:
 
 def validate_variants(variants: Any, lifecycle: Sequence[str]) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
     """Reject configurations that would shorten a lifecycle by mistake."""
-    if not isinstance(variants, Mapping) or set(variants) - {"classes", "conditions"}:
-        raise ValueError("variants must have only classes and conditions")
+    if not isinstance(variants, Mapping) or set(variants) - {"classes", "conditions", "impact"}:
+        raise ValueError("variants must have only classes, conditions and impact")
     classes, conditions = variants.get("classes"), variants.get("conditions", [])
     if not isinstance(classes, Mapping) or not classes or not isinstance(conditions, list):
         raise ValueError("variants need an object of classes and a list of conditions")
@@ -39,6 +43,12 @@ def validate_variants(variants: Any, lifecycle: Sequence[str]) -> tuple[Mapping[
                 or not rule.get("requires") or not _strings(rule["requires"])
                 or not set(rule["requires"]) <= set(lifecycle)):
             raise ValueError("a variant condition needs a name, paths or flags, and lifecycle stages it requires")
+    impact = variants.get("impact")
+    if impact is not None and (
+            not isinstance(impact, Mapping) or set(impact) != {"declaration", "stages"}
+            or not isinstance(impact["declaration"], str) or not impact["declaration"].strip()
+            or not _strings(impact["stages"]) or not impact["stages"] or not set(impact["stages"]) <= set(lifecycle)):
+        raise ValueError("variants impact needs a declaration name and the lifecycle stages that depend on it")
     return classes, conditions
 
 
@@ -47,12 +57,15 @@ def _matching(paths: Iterable[str], patterns: Sequence[str]) -> list[str]:
 
 
 def select(lifecycle: Sequence[str], variants: Any, *, name: str | None, paths: Sequence[str] | None,
-           flags: Iterable[str] = ()) -> dict[str, Any]:
-    """Lifecycle of one unit of work; ``paths`` is None when not fully known."""
+           flags: Iterable[str] = (), impact: bool | None = None) -> dict[str, Any]:
+    """Lifecycle of one unit of work.
+
+    ``paths`` is None when not fully known, and ``impact`` when not stated.
+    """
     lifecycle = list(lifecycle)
     if variants is None:
         return {"name": name, "status": "not_configured", "reason": None, "lifecycle": lifecycle,
-                "omitted": [], "undecided": [], "conditions": []}
+                "omitted": [], "undecided": [], "conditions": [], "impact": None}
     classes, conditions = validate_variants(variants, lifecycle)
     flags = set(flags)
     applied = []
@@ -61,6 +74,12 @@ def select(lifecycle: Sequence[str], variants: Any, *, name: str | None, paths: 
         if touched or flags & set(rule.get("flags", [])):
             applied.append({"name": rule["name"], "requires": list(rule["requires"]), "paths": touched[:5]})
     required = {stage for rule in applied for stage in rule["requires"]}
+    sensitive = set((variants.get("impact") or {}).get("stages", []))
+    shown = None
+    if sensitive:
+        shown = "present" if impact is True or sensitive & required else "absent" if impact is False else "unknown"
+        if shown != "absent":
+            required |= sensitive
     rule = classes.get(name) if name is not None else None
     outside, mixed = [], {}
     if rule is not None and paths is not None and "paths" in rule:
@@ -72,10 +91,13 @@ def select(lifecycle: Sequence[str], variants: Any, *, name: str | None, paths: 
     if reason:
         optional = {stage for other in classes.values() for stage in other.get("omits", [])} - required
         return {"name": name, "status": "unresolved", "reason": reason, "lifecycle": lifecycle, "omitted": [],
-                "undecided": [s for s in lifecycle if s in optional], "conditions": applied,
+                "undecided": [s for s in lifecycle if s in optional], "conditions": applied, "impact": shown,
                 **({"outside": outside[:5]} if outside else {})}
     omitted = set(rule.get("omits", [])).intersection(*(r.get("omits", []) for r in mixed.values())) - required
     return {"name": name, "status": "verified", "reason": None,
             "lifecycle": [s for s in lifecycle if s not in omitted],
-            "omitted": [s for s in lifecycle if s in omitted], "undecided": [], "conditions": applied,
+            "omitted": [s for s in lifecycle if s in omitted], "undecided": [], "conditions": applied, "impact": shown,
+            # Stages this class would omit if the work stated that it has no impact.
+            "held_by_impact": [s for s in lifecycle if shown == "unknown" and s in sensitive
+                               and s in rule.get("omits", [])],
             **({"mixed_with": sorted(mixed)} if mixed else {})}

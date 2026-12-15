@@ -36,33 +36,79 @@ _BLOCKING = ("MERGE_NOT_RECOMMENDED", "BLOCKERS_FOUND", "NOT_READY", "NOT_VERIFI
 _POSITIVE = ("MERGE_RECOMMENDED", "READY", "NO_BLOCKERS")
 
 
-_WORST_FIRST = ("failed", "approval_required", "pending", "unknown", "passed")
+_WORST_FIRST = ("failed", "action_required", "pending", "unknown", "passed")
 
 
 def _check_state(check: Mapping[str, Any]) -> str:
     # A commit status publishes a single ``state`` instead of status + conclusion.
     conclusion = str(check.get("conclusion") or check.get("state") or "").upper()
     status = str(check.get("status") or check.get("state") or "").upper()
+    if status in _PENDING_STATUS | {"EXPECTED"}:
+        return "pending"  # a conclusion left from a previous attempt does not count
     if conclusion in _FAILED:
         return "failed"
     if conclusion == "ACTION_REQUIRED":
-        return "approval_required"
-    if status in _PENDING_STATUS | {"EXPECTED"}:
-        return "pending"
+        return "action_required"  # the check ran, and asks a human to act on its result
     return "passed" if conclusion in _PASSED else "unknown"
 
 
+def _name(check: Mapping[str, Any]) -> str:
+    return str(check.get("name") or check.get("context") or "").lower()
+
+
+def current_checks(rollup: Sequence[Mapping[str, Any]] | None) -> list[Mapping[str, Any]]:
+    """Runs still in force: a finished one gives way to a later run of the same check.
+
+    The same check means the same name, workflow and application. Runs that only
+    share a name are all kept, and so is any run without a date.
+    """
+    def key(check: Mapping[str, Any]) -> tuple:
+        return _name(check), check.get("workflowName"), check.get("app")
+
+    checks = list(rollup or ())
+    started: dict[tuple, str] = {}
+    for check in checks:
+        started[key(check)] = max(started.get(key(check), ""), str(check.get("startedAt") or ""))
+    return [c for c in checks if _check_state(c) == "pending" or not c.get("startedAt")
+            or str(c["startedAt"]) == started[key(c)]]
+
+
 def checks_state(rollup: Sequence[Mapping[str, Any]] | None) -> str:
-    """failed | approval_required | pending | unknown | passed: the worst of all."""
-    states = {_check_state(check) for check in rollup or ()} or {"unknown"}
+    """failed | action_required | pending | unknown | passed: the worst of all."""
+    states = {_check_state(check) for check in current_checks(rollup)} or {"unknown"}
     return next(state for state in _WORST_FIRST if state in states)
 
 
-def required_states(rollup: Sequence[Mapping[str, Any]] | None, required: Sequence[str]) -> dict[str, str]:
-    """State of each required check; one that did not report is ``missing``."""
-    return {name: checks_state(found) if found else "missing" for name in required
-            for found in [[c for c in rollup or ()
-                           if str(c.get("name") or c.get("context") or "").lower() == name.lower()]]}
+def required_states(rollup: Sequence[Mapping[str, Any]] | None, required: Sequence[Any]) -> dict[str, str]:
+    """State of each required check; one that did not report is ``missing``.
+
+    A requirement is a name, or {name, app} when only that application may
+    satisfy it. A run by another application does not count, and one whose
+    application is not known proves nothing.
+    """
+    states = {}
+    for item in required:
+        name, app = (item, None) if isinstance(item, str) else (item["name"], item.get("app"))
+        found = [c for c in rollup or () if _name(c) == name.lower()]
+        if app is not None:
+            unknown = [c for c in found if c.get("app") is None]
+            found = [c for c in found if c.get("app") == app]
+            if unknown and not found:
+                states[name] = "unknown"
+                continue
+        state = checks_state(found) if found else "missing"
+        states[name] = min(state, states.get(name, state), key=("missing", *_WORST_FIRST).index)
+    return states
+
+
+def requirement_status(known: bool, states: Mapping[str, str]) -> str:
+    """One answer for the whole requirement; an empty one is proven, not presumed."""
+    if not known:
+        return "unknown"
+    if not states:
+        return "not_required"
+    return next(s for s in ("failed", "action_required", "missing", "pending", "unknown", "passed")
+                if s in states.values())
 
 
 def mergeable_state(value: Any) -> str:
@@ -116,6 +162,7 @@ def _next(pending_stage: str | None, mapped: str | None, primary: str | None, ba
 # fact is unknown and nobody is known to owe an action.
 _NEEDS = {
     "draft": "human", "closed_unmerged": "human", "checks_approval_required": "human",
+    "checks_action_required": "human", "impact_unknown": "human", "operation_outcome_unproven": "human",
     "classification_unresolved": "human", "reconciliation_required": "human", "conflicting_decisions": "human",
     "checks_failed": "correction", "merge_conflict": "correction", "findings_unresolved": "correction",
     "checks_pending": "wait", "pending_operations": "wait",
@@ -141,6 +188,7 @@ def _pending_labels(base: Mapping[str, Any], waived: Sequence[str]) -> list[str]
         "additional_review_required": base["additional_review_required"] is True,
         "stages_missing": base["required_stages_reported"] is not True,
         "merge_not_recommended": base["merge_recommended"] is not True,
+        "operation_outcome_unproven": base["operation_outcome_unproven"] is not False,
         "administrative_not_ready": base["administrative_ready"] is not True,
         "reconciliation_required": base["reconciliation_required"] is True,
     }
@@ -152,16 +200,21 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 reports: Sequence[Mapping[str, Any]], invalid_envelopes: int = 0,
                 lifecycle: Sequence[str] = (), report_stages: Mapping[str, str] | None = None,
                 decision_map: Mapping[str, str] | None = None,
-                work_unit: str | None = None, required_checks: Sequence[str] | None = (),
+                work_unit: str | None = None, required_checks: Sequence[Any] | None = (),
                 pending_operations: int = 0, facts: Mapping[str, Any] | None = None,
                 transitions: Sequence[Mapping[str, Any]] = (), waived: Sequence[str] = (),
                 undecided: Sequence[str] = (), awaiting_approval: Sequence[str] = (),
-                unproven_stages: Sequence[str] = ()) -> dict:
+                unproven_stages: Sequence[str] = (),
+                impact_stages: Sequence[str] = ()) -> dict:
     """``required_checks`` is None when the requirement itself could not be read.
 
     ``undecided`` are stages whose need depends on an unresolved classification;
     ``unproven_stages`` were at most reported for something other than the current
-    delivery; ``awaiting_approval`` are check suites that only start once a human allows it.
+    delivery; ``impact_stages`` are kept only because the impact was not stated;
+    ``awaiting_approval`` are check suites that only start once a human allows it.
+
+    ``gates.ci`` is the general state of every check. With finding ``facts``, only
+    the required ones decide; the others are listed as ``optional``.
     """
     report_stages = dict(report_stages or {})
     decision_map = dict(decision_map or {})
@@ -175,8 +228,15 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     draft = bool(pull.get("isDraft"))
     mergeable = mergeable_state(pull.get("mergeable"))
     checks = checks_state(pull.get("statusCheckRollup"))
-    if awaiting_approval and checks != "failed":
-        checks = "approval_required"
+    required = list(required_checks or ())
+    states = required_states(pull.get("statusCheckRollup"), required)
+    requirement = requirement_status(required_checks is not None, states)
+    missing_required = [name for name, state in states.items() if state != "passed"]
+    optional: dict[str, str] = {}
+    for check in current_checks(pull.get("statusCheckRollup")):
+        name = str(check.get("name") or check.get("context") or "")
+        if name.lower() not in {n.lower() for n in states}:
+            optional[name] = min(_check_state(check), optional.get(name, "passed"), key=_WORST_FIRST.index)
     snapshot_known = isinstance(head, str) and bool(head)
     base_known = isinstance(base_sha, str) and bool(base_sha)
 
@@ -237,14 +297,16 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         blocked.append("draft")
     if closed:
         blocked.append("closed_unmerged")
-    if checks == "failed":
-        blocked.append("checks_failed")
-    elif checks == "approval_required":
-        blocked.append("checks_approval_required")
-    elif checks == "pending":
-        blocked.append("checks_pending")
-    elif checks == "unknown":
-        blocked.append("checks_unknown")
+    if facts is None:
+        if checks != "passed":
+            blocked.append(f"checks_{checks}")
+    elif not merged and not closed:
+        if requirement == "unknown" and required_checks is None:
+            blocked.append("required_checks_unknown")
+        blocked += [f"checks_{state}" for state in ("failed", "action_required", "pending", "unknown")
+                    if state in states.values()]
+        if "missing" in states.values():  # a held workflow publishes nothing until it is allowed to run
+            blocked.append("checks_approval_required" if awaiting_approval else "checks_missing")
     if mergeable == "conflicting":
         blocked.append("merge_conflict")
     elif mergeable == "unknown" and not merged:
@@ -258,12 +320,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             blocked.append("revalidation_required")
     if pending_operations:
         blocked.append("pending_operations")
-    required = list(required_checks or ())
-    states = required_states(pull.get("statusCheckRollup"), required)
-    missing_required = [name for name, state in states.items() if state != "passed"]
-    if required_checks is None and not merged and not closed:
-        blocked.append("required_checks_unknown")
-    if missing_required:
+    if missing_required and facts is None:
         blocked.append("required_checks_unproven")
 
     if merged:
@@ -300,9 +357,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     if facts is not None:
         conditions = {
             "required_stages_reported": bool(lifecycle) and all(stage in progress for stage in lifecycle),
-            "required_checks_passed": (False if checks == "failed" else
-                                       True if checks == "passed" and not missing_required
-                                       and required_checks is not None else None),
+            "required_checks_passed": (False if requirement == "failed" else
+                                       True if requirement in ("passed", "not_required") else None),
             "administrative_ready": _administrative(pull, mergeable, closed or merged),
             "conflicting_operation_pending": pending_operations > 0,
         }
@@ -319,6 +375,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 blocked += _pending_labels(base, waived)
                 if pending_stage in undecided:
                     blocked.append("classification_unresolved")
+                if any(stage not in progress for stage in impact_stages):
+                    blocked.append("impact_unknown")
         else:
             evaluated = []  # nothing to advance: no transition applies
             next_kind = next_kind or "reconciliation"
@@ -351,11 +409,12 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "gates": gates,
         "merge_ready": merge_ready,
         "transitions": evaluated,
+        "selected_transition": next((t["name"] for t in evaluated if t["eligible"]), None),
         "blocked": blocked,
         "impediments": {label: _NEEDS.get(label, "evidence") for label in blocked},
         "stale_reports": len(stale),
         "unverifiable_reports": len(unverifiable),
         "invalid_envelopes": invalid_envelopes,
-        "required_checks": {"configured": required, "unproven": missing_required, "states": states,
-                            "known": required_checks is not None, "awaiting_approval": list(awaiting_approval)},
+        "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
+                            "optional": optional, "awaiting_approval": list(awaiting_approval)},
     }

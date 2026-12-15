@@ -113,18 +113,39 @@ def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
     return f'{(other.get("owner") or {}).get("login")}/{other.get("name")}' == repository
 
 
+# PRs read to trace findings a delivery attributes to another one.
+_MENTIONS_READ = 5
+
+
+def _run_id(check: Mapping[str, Any]) -> int | None:
+    """Check run id of a GitHub Actions job, the last part of its address."""
+    match = re.search(r"/(?:job|runs)/(\d+)(?:\?.*)?$", str(check.get("detailsUrl") or ""))
+    return int(match[1]) if match else None
+
+
 _TITLE = re.compile(r"([a-z]+)(?:\([^)]*\))?(!)?: ")
 
 
-def _work_class(config: Mapping[str, Any], pull: Mapping[str, Any]) -> dict[str, Any]:
-    """Variant of this PR: class from its title, scope from its changed files."""
+def _declared_impact(body: Any, declaration: str) -> bool | None:
+    """``<declaration>: none`` or ``: present`` on a line of the PR description.
+
+    Template comments are not statements, and contradicting lines state nothing.
+    """
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", str(body or ""), flags=re.S)
+    pattern = rf"^[ \t>*_-]*{re.escape(declaration)}[ \t*_]*:[ \t*_]*(none|present)\b[ \t.*_]*$"
+    stated = {value.lower() for value in re.findall(pattern, text, flags=re.I | re.M)}
+    return stated == {"present"} if len(stated) == 1 else None
+
+
+def _work_class(config: Mapping[str, Any], pull: Mapping[str, Any], paths: Sequence[str] | None) -> dict[str, Any]:
+    """Variant of this PR: class from its title, scope from its files, impact from its description."""
     title = _TITLE.match(str(pull.get("title") or ""))
-    files = pull.get("files")
-    paths = [f["path"] for f in files if isinstance(f, Mapping) and isinstance(f.get("path"), str)
-             ] if isinstance(files, list) else []
-    complete = bool(paths) and len(paths) == pull.get("changedFiles")  # gh lists at most 100
-    return select(config.get("lifecycle") or (), config.get("variants"), name=title[1] if title else None,
-                  paths=paths if complete else None, flags=("breaking_change",) if title and title[2] else ())
+    variants = config.get("variants")
+    impact = variants.get("impact") if isinstance(variants, Mapping) else None
+    stated = (_declared_impact(pull.get("body"), str(impact.get("declaration")))
+              if isinstance(impact, Mapping) else None)
+    return select(config.get("lifecycle") or (), variants, name=title[1] if title else None, paths=paths,
+                  flags=("breaking_change",) if title and title[2] else (), impact=stated)
 
 
 def _configured_checks(config: Mapping[str, Any], branch: str) -> list[str]:
@@ -138,11 +159,22 @@ def _configured_checks(config: Mapping[str, Any], branch: str) -> list[str]:
     return list(value)
 
 
-def _delivered(accepted: Sequence[Mapping[str, Any]], at: Snapshot) -> bool:
-    """A verified Developer report says the current snapshot was delivered."""
-    return any(
-        not r.get("unverified") and r["role"] == "developer" and acp.snapshot(r["content"]).matches(at) is True
-        and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED" for r in accepted)
+def _delivered(accepted: Sequence[Mapping[str, Any]], head: Any) -> bool:
+    """The Developer's deliveries lead from an implementation-report to the current HEAD.
+
+    Each correction-report continues the delivery of its ``previous_head_sha``. The
+    base is not part of it: when only the base moves, nothing new was delivered.
+    """
+    deliveries = [r["content"] for r in accepted if not r.get("unverified") and r["role"] == "developer"
+                  and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"]
+    seen, reached = set(), {head}
+    while reached - seen:
+        seen |= reached
+        here = [d for d in deliveries if d["head_sha"] in reached]
+        if any(d["report_type"] == "implementation-report" for d in here):
+            return True
+        reached = {d.get("previous_head_sha") for d in here} - {None}
+    return False
 
 
 def _waived(normalized: acp.Normalized) -> tuple[str, ...]:
@@ -269,24 +301,81 @@ class OrcaRuntime:
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
 
-    def _checks(self, config: Mapping[str, Any], repository: str,
-                pull: Mapping[str, Any]) -> tuple[list[str] | None, list[str], str | None]:
-        """(required checks or None, suites awaiting approval, why something is unknown)."""
-        branch = str(pull.get("baseRefName") or "")
-        configured = _configured_checks(config, branch)
-        if pull.get("state") != "OPEN":
-            return configured, [], None  # nothing left to require
+    def _paths(self, config: Mapping[str, Any], repository: str, pr: int,
+               pull: Mapping[str, Any]) -> list[str] | None:
+        if config.get("variants") is None:
+            return None
         try:
-            required = list(dict.fromkeys([*self.github.required_checks(repository, branch), *configured]))
+            return self.github.pull_request_paths(repository, pr, pull.get("changedFiles"))
+        except GitHubError:
+            return None  # the class cannot be verified
+
+    def _locator(self, config: Mapping[str, Any], repository: str, pr: int, validation: NormativeValidation,
+                 versions: frozenset[str]) -> Callable[..., Mapping[str, Any] | None]:
+        """Looks for a finding in the PRs that a delivery mentions, only when one needs it."""
+        statements: dict[tuple[str, int], tuple[set, dict[str, list[str]]]] = {}
+
+        def read(target: tuple[str, int]) -> tuple[set, dict[str, list[str]]]:
+            if target not in statements:
+                statements[target] = (set(), {})
+                if len(statements) > _MENTIONS_READ:
+                    return statements[target]
+                try:
+                    artifacts = self.github.pull_artifacts(self.github.pull_request_state(*target))
+                except GitHubError:
+                    return statements[target]  # an issue, or not readable: nothing is verified
+                reports, _ = collect_reports(
+                    artifacts, repository=target[0], pr=target[1], validator=validation, versions=versions,
+                    role_types=config.get("acp_role_types") or acp.ROLE_TYPES)
+                found: dict[str, list[str]] = {}
+                for report in reports:
+                    if not report.get("unverified") and report["report_type"] in acp.ASSESSMENT_TYPES:
+                        for item in report["content"].get("findings") or ():
+                            found.setdefault(item.get("id"), []).append(report["report_id"])
+                statements[target] = ({acp.publication(a) for a in artifacts}, found)
+            return statements[target]
+
+        def locate(local_id: str, mentions: Sequence[str], answered: set) -> Mapping[str, Any] | None:
+            sources = []
+            for mention in mentions:
+                name, _, number = mention.rpartition("#")
+                target = (name or repository, int(number))
+                if target == (repository, pr) or (name and "/" not in name):
+                    continue
+                publications, found = read(target)
+                if local_id in found and answered <= publications:
+                    sources.append({"repository": target[0], "pr": target[1], "reports": found[local_id]})
+            return sources[0] if len(sources) == 1 else None
+        return locate
+
+    def _checks(self, config: Mapping[str, Any], repository: str, pull: Mapping[str, Any],
+                ) -> tuple[Mapping[str, Any], list[Any] | None, list[str], str | None]:
+        """(pull, required checks or None, suites awaiting approval, why something is unknown)."""
+        branch, head = str(pull.get("baseRefName") or ""), str(pull.get("headRefOid"))
+        configured = [{"name": name, "app": None} for name in _configured_checks(config, branch)]
+        if pull.get("state") != "OPEN":
+            return pull, configured, [], None  # nothing left to require
+        try:
+            required = self.github.required_checks(repository, branch)
         except GitHubError as exc:
-            return None, [], str(exc)
-        rollup = pull.get("statusCheckRollup") or []
-        if rollup and "missing" not in required_states(rollup, required).values():
-            return required, [], None
-        try:  # a held workflow publishes no check at all
-            return required, self.github.runs_awaiting_approval(repository, str(pull.get("headRefOid"))), None
-        except GitHubError as exc:
-            return required, [], str(exc)
+            return pull, None, [], str(exc)
+        names = {item["name"].lower() for item in required}
+        required += [item for item in configured if item["name"].lower() not in names]
+        rollup, detail = pull.get("statusCheckRollup") or [], None
+        if rollup and any(item["app"] is not None for item in required):
+            try:
+                applications = self.github.check_applications(repository, head)
+                rollup = [{**check, "app": applications.get(_run_id(check))} for check in rollup]
+                pull = {**pull, "statusCheckRollup": rollup}
+            except GitHubError as exc:
+                detail = str(exc)  # without the application, a pinned check stays unknown
+        awaiting: list[str] = []
+        if "missing" in required_states(rollup, required).values():
+            try:
+                awaiting = self.github.runs_awaiting_approval(repository, head)
+            except GitHubError as exc:
+                detail = str(exc)
+        return pull, required, awaiting, detail
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int,
              repository: str | None = None) -> Mapping[str, Any]:
@@ -332,12 +421,13 @@ class OrcaRuntime:
             correcting = None  # it may belong to this PR: the association is unproven
         report_stages = profile.config.get("report_stages") or {}
         decision_map = profile.config.get("decision_map") or {}
-        work_class = _work_class(profile.config, pull)
+        work_class = _work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
         reviewer_concludes = report_stages.get("architectural-review") in work_class["omitted"]
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    reviewer_concludes=reviewer_concludes,
-                                   located=[acp.publication(a) for a in artifacts])
+                                   located=[acp.publication(a) for a in artifacts],
+                                   locate=self._locator(profile.config, repository, pr, validation, versions))
         operations = [_operation(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
@@ -345,15 +435,14 @@ class OrcaRuntime:
             correction_operations=correcting,
             unproven_operations=[o["operation_id"] for o in operations if o["objective"] == "unproven"],
         )
-        at = Snapshot(pull.get("headRefOid"), pull.get("baseRefOid"))
         waived = (_waived(normalized) if reviewer_concludes
                   and report_stages.get("technical-review") in work_class["omitted"] else ())
-        # With no review to date it, the delivery itself has to be the current one.
-        unproven = ([report_stages["implementation-report"]] if waived and "implementation-report" in report_stages
-                    and not _delivered(accepted, at) else [])
+        # A delivery reported for an earlier HEAD does not say this one was delivered.
+        unproven = ([report_stages["implementation-report"]] if "implementation-report" in report_stages
+                    and not _delivered(accepted, pull.get("headRefOid")) else [])
         types = {r["report_id"]: r["report_type"] for r in accepted}
         conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
-        required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
+        pull, required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
         transitions = profile.config.get("transitions")
         if transitions is None:
             transitions = acp.default_transitions(
@@ -367,12 +456,12 @@ class OrcaRuntime:
             report_stages=report_stages, decision_map=decision_map,
             work_unit=identifier,
             required_checks=required, awaiting_approval=awaiting, undecided=work_class["undecided"],
-            unproven_stages=unproven,
+            unproven_stages=unproven, impact_stages=work_class.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
         )
         result["findings"] = facts
         result["work_class"] = {**work_class, "waived": list(waived)}
-        result["external_references"] = [dict(item) for item in normalized.external]
+        result["cited_evidence"] = [dict(item) for item in normalized.cited]
         result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
         result["operations"] = operations

@@ -23,14 +23,17 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "work_unit": result["work_unit"], "pr": result["pr_ref"],
         "snapshot": {k: result["snapshot"][k] for k in ("head", "base", "base_ref")},
         "next": result["next"], "next_kind": result["next_kind"], "merge_ready": result["merge_ready"],
+        "transition": result["selected_transition"],
         "impediments": result["impediments"],
         "reports": {_reference(p["url"]): p["type"] for p in result["publication"] if p.get("verified")},
     }
     optional = {
-        "class": {k: work_class[k] for k in ("name", "status", "reason") if work_class.get(k)}
+        "class": {k: work_class[k] for k in ("name", "status", "reason", "impact") if work_class.get(k)}
         if work_class.get("status") in ("verified", "unresolved") else None,
         "pending_stage": result["pending_stage"] if result["pending_stage"] != result["next"] else None,
+        "required_checks": checks["status"],
         "checks": {name: state for name, state in checks["states"].items() if state != "passed"},
+        "optional_checks": {name: state for name, state in checks["optional"].items() if state != "passed"},
         # Originating report and id, which name the finding within this PR.
         "findings": {":".join(item["key"].split(":")[-2:]): item["state"]
                      for item in facts.get("items") or () if item["state"] not in _SETTLED},

@@ -68,8 +68,10 @@ class PullRequest:
         self.draft, self.mergeable, self.state = False, 'MERGEABLE', 'OPEN'
         self.closing, self.comments, self.reviews, self.reports = [], [], [], []
         self.calls = []
-        self.title, self.files, self.changed = 't', ['src/a.py'], None
-        self.ruleset, self.held = ['tests'], []  # None: the rules cannot be read
+        self.title, self.body, self.files, self.changed = 't', '', ['src/a.py'], None
+        self.renamed = {}  # new name: old name
+        # Names, or (name, application id); None: the rules cannot be read.
+        self.ruleset, self.held, self.applications, self.others = ['tests'], [], {}, {}
         self._number = 100
 
     def post(self, body, channel='comment'):
@@ -115,24 +117,40 @@ class PullRequest:
             if self.ruleset is None:
                 raise GitHubError('HTTP 403')
             return json.dumps([[{'type': 'deletion'}, {'type': 'required_status_checks', 'parameters': {
-                'required_status_checks': [{'context': name} for name in self.ruleset]}}]])
+                'required_status_checks': [
+                    {'context': r} if isinstance(r, str) else {'context': r[0], 'integration_id': r[1]}
+                    for r in self.ruleset]}}]])
+        if args[1] == 'api' and '/files?' in args[2]:
+            return json.dumps([[{'filename': p, 'status': 'modified',
+                                 **({'previous_filename': self.renamed[p]} if p in self.renamed else {})}
+                                for p in self.files]])
+        if args[1] == 'api' and '/check-runs?' in args[2]:
+            return json.dumps([{'check_runs': [{'id': i, 'app': {'id': app}} for i, app in self.applications.items()]}])
         if args[1] == 'api' and '/branches/' in args[2]:
             return json.dumps({'name': 'develop', 'protected': True, 'protection': {
                 'required_status_checks': {'contexts': []}}})
         if args[1] == 'api' and '/actions/runs?' in args[2]:
-            return json.dumps({'workflow_runs': [{'name': n, 'conclusion': 'action_required'} for n in self.held]})
+            return json.dumps({'workflow_runs': [
+                {'name': n, 'conclusion': 'action_required'} if isinstance(n, str) else n for n in self.held]})
+        for number, other in self.others.items():
+            if args[1] == 'api' and f'/pulls/{number}/' in args[2]:
+                return other.gh([*args[:2], args[2].replace(f'/pulls/{number}/', f'/pulls/{PR}/'), *args[3:]])
         if args[1] == 'api':
             assert args[2].startswith(f'repos/{REPO}/pulls/{PR}/reviews')
             return json.dumps([[{'id': int(r['id'][4:]), 'node_id': r['id'],
                                  'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{r["id"][4:]}'}
                                 for r in self.reviews]])
         assert args[1:3] == ['pr', 'view']
+        if args[3] != str(PR):
+            if int(args[3]) not in self.others:
+                raise GitHubError('not a pull request')
+            return self.others[int(args[3])].gh([*args[:3], str(PR), *args[4:]])
         return json.dumps({
-            'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title,
+            'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title, 'body': self.body,
             'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,
             'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
             'reviews': self.reviews, 'statusCheckRollup': self.checks,
-            'files': [{'path': p} for p in self.files], 'changedFiles': self.changed or len(self.files),
+            'changedFiles': self.changed or len(self.files),
             'closingIssuesReferences': [{'number': n} for n in self.closing]})
 
 

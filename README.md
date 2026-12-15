@@ -93,6 +93,8 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 3. **Facts** (`sawe.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
 4. **Decision** (`sawe.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
 
+A correction that may still be running, or that ended without a proven delivery, holds every transition and readiness (`operation_outcome_unproven`) until a human settles it. `selected_transition` names the eligible transition behind `next`.
+
 `next_kind` says how to read `next`. Only `action` is a recommendation:
 
 | `next_kind` | Meaning |
@@ -120,16 +122,34 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 - The class is the Conventional Commits prefix of the title, checked against the changed files. `work_class` shows the outcome and why.
 - A path in the scope of another class keeps the stages that class needs (mixed work follows the most restrictive path). A condition applies whatever the class; `!` in the title is the flag `breaking_change`.
 - When the class cannot be verified (not declared, not configured, files not fully known, or files no scoped class explains) the full lifecycle is kept, and `next` is `reconciliation` with `classification_unresolved` only once the answer depends on the class.
-- Classes are read again on every call, so a scope that grows after a review changes the path.
-- Where the class omits the architectural review, the technical review concludes; after any correction the Architect reassesses. Where it omits both reviews, the review conditions are listed in `work_class.waived`, and a published delivery of the current snapshot is required.
+- Title and paths can prove an architectural impact, never its absence. With `variants.impact` (`{"declaration": "Architectural impact", "stages": ["architectural_review"]}`) those stages are omitted only when one line of the PR description says `Architectural impact: none` and no condition contradicts it. Otherwise they stay pending, with `impact_unknown` when nothing was stated. The statement is the author's; SAWE does not judge it.
+- Class, files (old names of renamed files included) and statement are read again on every call, so a scope that grows after a review changes the path.
+- Where the class omits the architectural review, the technical review concludes; after any correction the Architect reassesses. Where it omits both reviews, the review conditions are listed in `work_class.waived`.
 
-### Evidence from another PR
+### Delivery of the current HEAD
 
-An `implementation-report` may answer findings of another PR. When it responds to nothing published in this PR and no assessment here states the id, the finding is listed in `external_references` and neither blocks nor resolves anything here. References to publications that are not in this PR are listed there too, with their ACP relation. `mentions` are `#N` found in the prose, for tracing only. ACP 1.0 has no field to say that a reference is a dependency, so that is not claimed. A `correction-report` always answers this PR, so an id it cannot trace is still a gap.
+The stage of the `implementation-report` is proven only when published deliveries lead to the current HEAD: an `implementation-report` for it, or `correction-report`s that continue one another through `previous_head_sha` back to an `implementation-report`. An older report alone does not count. When only the base moves, no new delivery is asked.
+
+### Cited evidence
+
+`cited_evidence` lists what reports cite and no publication of this PR explains. None of it blocks or resolves a finding here.
+
+| `status` | Meaning |
+|---|---|
+| `external` | The delivery answers a finding that a verified report of another PR states; `source` names it. SAWE reads only the PRs the answer mentions, at most five. |
+| `informative` | The delivery answers an id nobody stated here, and responds to nothing: it only informs. |
+| `unknown` | A typed ACP reference, or an answer tied to one, that was not found. ACP references always name the same PR, so this is not proof of another origin. |
+
+Only an answer that claims a relation to this PR and cannot be traced is a gap (`correction_finding_not_linked`).
 
 ### Required checks
 
-The checks required to merge are read from GitHub on every call (rulesets and classic protection of the target branch); `required_checks` in the profile only adds to them, as a list or as `{branch pattern: [names]}`. `required_checks.states` tells `passed`, `failed`, `pending`, `approval_required`, `unknown` and `missing` apart, and only `passed` proves one. If the rules cannot be read, the label is `required_checks_unknown`. Workflows GitHub holds for a maintainer give `checks_approval_required`.
+The checks required to merge are read from GitHub on every call (rulesets and classic protection of the target branch), with the application each one is pinned to. `required_checks` in the profile only adds to them, as a list or as `{branch pattern: [names]}`, and should hold only what the maintainer ratified.
+
+- `required_checks.status` is one answer: `passed`, `not_required` (the rules were read and require nothing), `failed`, `action_required`, `missing`, `pending` or `unknown`. Only the first two satisfy the gate. Rules that cannot be read give `required_checks_unknown`.
+- Other checks are `optional`: shown, never a gate. `gates.ci` is the general state of all of them.
+- Of several runs of the same check (name, workflow and application), the latest finished one counts, and any unfinished one keeps it pending. A run by another application does not satisfy a pinned check.
+- `action_required` is a check that ran and asks a human to act. A workflow GitHub holds until a maintainer allows it publishes no check, and gives `checks_approval_required`.
 
 ### Normative validation
 

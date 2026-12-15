@@ -12,6 +12,12 @@
       "merge"
     ],
     "variants": {
+      "impact": {
+        "declaration": "Architectural impact",
+        "stages": [
+          "architectural_review"
+        ]
+      },
       "classes": {
         "feat": {},
         "security": {},
@@ -129,9 +135,6 @@
       "AWAITING_VALIDATION": "validation",
       "MERGE_RECOMMENDED": "maintainer_review"
     },
-    "required_checks": [
-      "tests (Python 3.12)"
-    ],
     "acp_versions": [
       "1.0"
     ]
