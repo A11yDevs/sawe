@@ -18,6 +18,7 @@ from typing import Any, Iterable, Mapping
 
 from . import context
 from .composition import Composition, CompositionError, Extension, Runtime
+from .contracts import semantics
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
 from .journal import VERSION, Journal, JournalReading
@@ -180,7 +181,8 @@ def _record(ctx: Context) -> dict[str, Any]:
 
 def _show(ctx: Context) -> Mapping[str, Any]:
     record = _record(ctx)
-    return {**ctx.shown(record), "expectation": json.loads(record["expectation"] or "null"),
+    expectation = json.loads(record["expectation"] or "null")
+    return {**ctx.shown(record), **({"judged_by": semantics(expectation)} if expectation else {}), "expectation": expectation,
             "observation": json.loads(record["observation"] or "null"),
             "events": ctx.journal.events(record["operation_id"])}
 

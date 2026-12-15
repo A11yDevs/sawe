@@ -1,0 +1,740 @@
+"""Versioned contracts of the development domain, followed through the real CLI over simulated hosts.
+
+Nothing here is the real pilot. ``test_the_pilot_*`` rebuild its public facts (types, relations,
+coverage and runtime of #1232) to tell the preserved history from a counterfactual evaluation.
+"""
+import copy
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from acp_fixtures import BASE, H1, H2, H3, PR, REPO, considers, finding, proposal, responds_to, supersedes
+from sawe.contracts import ContractError, bind, digest, requirements
+from sawe.journal import Journal
+from sawe_dev import effects as catalogue
+from sawe_dev.operations import explained, purpose
+from test_context import Room, files, gaps, only
+from test_managed import ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
+
+ALTERNATIVE, LITERAL = 'findings_assessed@1', 'findings_assessed@0'
+
+
+@pytest.fixture
+def desk(tmp_path, capsys):
+    return Desk(tmp_path, capsys, operations=VERSIONED)
+
+
+@pytest.fixture
+def room(tmp_path, capsys):
+    return Room(tmp_path, capsys, operations=VERSIONED)
+
+
+def evaluation(result):
+    return result['observation']['evaluation']
+
+
+def leaf(result, name):
+    return next(r for r in evaluation(result)['requirements'] if r['id'] == name)
+
+
+def dims(result, name):
+    return tuple(leaf(result, name)[k] for k in ('realization', 'attribution', 'applicability', 'satisfaction'))
+
+
+def raw(desk, dispatch):
+    return Journal(desk.path / 'state/journal.db').by_dispatch(dispatch, 'orca')
+
+
+def use(desk, operations):
+    """The profile changes while operations are open."""
+    file = desk.path / 'profiles/p.json'
+    profile = json.loads(file.read_text())
+    profile['config']['operations'] = operations
+    file.write_text(json.dumps(profile))
+
+
+def corrected(desk, findings=('RV-01', 'RV-02')):
+    """A review and its correction at H2: what an Architect is asked to assess."""
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding(f) for f in findings])
+    desk.pull.head = H2
+    fix = desk.pull.report('correction-report', [proposal(f) for f in findings], [responds_to(review)])
+    keys = {i['key'].rpartition(':')[2]: i['key'] for i in desk.next()['findings']['items']}
+    age(desk)
+    return review, fix, keys
+
+
+def age(desk):
+    """What is already published was published an hour ago: GitHub only tells seconds."""
+    then = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    for item in desk.pull.comments:
+        item['createdAt'] = min(item['createdAt'], then)
+    for item in desk.pull.reviews:
+        item['submittedAt'] = min(item['submittedAt'], then)
+
+
+def reassess(desk, keys, number=1, **host):
+    dispatch = desk.host.dispatch(number, 'architect', **host)
+    desk.register(dispatch, 'reassessment', *(x for k in keys for x in ('--finding', k)))
+    return dispatch
+
+
+def reviewed(desk, dispatch, kind='architectural-review', findings=('RV-01', 'RV-02'), references=(), *, by=True, **changes):
+    """The Architect publishes, through the runtime of ``dispatch`` if ``by``."""
+    got = desk.pull.report(kind, [finding(f, 'RESOLVED') for f in findings], references, **changes)
+    if by:
+        desk.host.publish(dispatch, desk.pull)
+    return got
+
+
+# --- the contracts and the two profiles ----------------------------------------------
+
+@pytest.mark.parametrize('name', ['acessilia-observe', 'acessilia-toolbox-observe'])
+def test_both_profiles_name_contracts_that_fit_their_purposes(name):
+    config = json.loads((Path(__file__).parents[1] / f'integration/profiles/{name}.json').read_text())['config']
+    assert config['operations']['purposes'] == VERSIONED['purposes']
+    for each in config['operations']['purposes']:
+        spec = purpose(config, each)
+        definition = catalogue.contract(spec['contract'], role=spec['role'], reports=spec['reports'])
+        bound = bind(definition, catalogue.EFFECTS, {'domain': 'd', 'work_unit': 'u', 'target': 't', 'snapshot': {'head': None}})
+        asked = {r['effect'] for r in requirements(bound['requires'])}
+        # No requirement the purpose already had is lost; the assessment is a report, and more.
+        assert set(spec['effects']) <= asked | ({'report_published'} if 'findings_assessed' in asked else set())
+        assert all(r['attribution'] == 'confirmed' for r in requirements(bound['requires']))
+
+
+@pytest.mark.parametrize('change, message', [
+    ({'id': 'dev.other', 'version': 1}, 'unknown contract'), ({'id': 'dev.reassessment', 'version': 2}, 'unknown contract'),
+    ({'id': 'dev.correction', 'version': 1}, 'role developer'), ({'id': 'dev.architectural-review', 'version': 1}, 'does not expect'),
+    ({'id': 'dev.reassessment'}, '{id, version}'), ({'id': 'dev.reassessment', 'version': True}, '{id, version}'),
+    ('dev.reassessment', '{id, version}'), (None, '{id, version}'), ({'id': ['x'], 'version': 1}, 'unknown contract')])
+def test_R04_a_wrong_contract_refuses_the_registration_and_records_nothing(desk, change, message):
+    operations = copy.deepcopy(VERSIONED)
+    operations['purposes']['reassessment']['contract'] = change
+    use(desk, operations)
+    dispatch = desk.host.dispatch(1, 'architect')
+    assert message in desk.register(dispatch, 'reassessment', code=1)['message']
+    assert raw(desk, dispatch) is None
+
+
+def test_C02_the_contract_is_frozen_whole_at_registration(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    record = desk.register(dispatch)
+    contract = record['expectation']['contract']
+    assert record['judged_by'] == 'dev.implementation@1' and contract['digest'] == digest(contract)
+    binding = contract['binding']
+    assert (binding['work_unit'], binding['target'], binding['attempt'], binding['role'], binding['findings']) == (
+        f'{REPO}#pr{PR}', TARGET, dispatch, 'developer', [])
+    assert binding['snapshot'] == {'head': H1, 'base': BASE, 'source': 'observed'} and binding['resource'] == '/w/pr-1'
+    frozen = raw(desk, dispatch)['expectation']
+    # The profile goes back to no contract, and then to one nobody knows: the operation keeps its own.
+    unknown = copy.deepcopy(VERSIONED)
+    unknown['purposes']['implementation']['contract'] = {'id': 'x', 'version': 9}
+    for operations in (OPERATIONS, unknown):
+        use(desk, operations)
+        again = desk.register(dispatch)
+        assert again['created'] is False and again['judged_by'] == 'dev.implementation@1'
+        assert raw(desk, dispatch)['expectation'] == frozen
+    assert 'purpose' in desk.register(dispatch, 'technical_review', code=1)['message']
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'committed' and evaluation(result)['digest'] == contract['digest']
+    assert raw(desk, dispatch)['expectation'] == frozen
+
+
+@pytest.mark.parametrize('break_it', ['version', 'content'])
+def test_C02_a_contract_this_version_cannot_judge_settles_nothing(desk, monkeypatch, break_it):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch, 'failed')
+    if break_it == 'version':
+        monkeypatch.setattr(catalogue, 'EFFECTS', {**catalogue.EFFECTS, 'head_advanced': {2: {}}})
+    else:
+        row = raw(desk, dispatch)
+        changed = json.loads(row['expectation'])
+        changed['contract']['binding']['snapshot']['head'] = H3
+        with Journal(desk.path / 'state/journal.db').transaction() as connection:
+            connection.execute('update operations set expectation=? where operation_id=?', (json.dumps(changed), row['operation_id']))
+    result = desk.track(dispatch)
+    assert status(result)[:4] == ('worker_completed', 'ended', 'none', 'unproven')
+    why = 'effect_not_supported' if break_it == 'version' else 'contract_altered'
+    assert evaluation(result)['unsupported'] == why
+    followed = only(desk.next()['operations'])
+    assert followed['not_judged'] == why and followed['unresolved'] is True
+    assert desk.next('--compact')['followed'][followed['operation_id']]['not_judged'] == why
+
+
+# --- one effect at a time ---------------------------------------------------------------
+
+def test_C03_each_effect_has_its_own_evidence(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[:4] == ('committed', 'ended', 'confirmed', 'proven')
+    advanced, published = leaf(result, 'head_advanced@0'), leaf(result, 'report_published@1')
+    assert advanced['evidence'] == [f'revision:{H2}'] and advanced['evidence'] != published['evidence']
+    record = evaluation(result)['evidence'][published['evidence'][0]]
+    assert (record['report'], record['type'], record['head'], record['base'], record['target']) == (
+        desk.pull.reports[0]['report_id'], 'implementation-report', H2, BASE, TARGET)
+    assert (record['modality'], record['validated'], record['edited'], record['origin']) == ('observed', True, False, 'comment')
+    assert record['link']['strength'] == 'confirmed' and record['link']['how'] == 'receipt' and record['published_at']
+    assert 'Synthetic' not in json.dumps(evaluation(result))  # the report itself is not copied
+
+
+def test_C13_one_proven_effect_does_not_prove_the_other(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.pull.report('implementation-report')  # at the HEAD it started from
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[:4] == ('worker_completed', 'ended', 'confirmed', 'unmet')
+    assert dims(result, 'head_advanced@0') == (False, 'none', 'not_applicable', False)
+    assert leaf(result, 'report_published@1')['reasons'] == ['another_reference']
+
+
+def test_C13_an_advance_of_somebody_else_is_realized_and_proves_nothing(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.pull.head, desk.commits = H2, [H2]
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    # It published the report; who delivered the revision it is about is not known.
+    assert status(result)[:4] == ('worker_completed', 'ended', 'confirmed', 'unproven')
+    assert dims(result, 'head_advanced@0') == (True, 'none', 'current', None)
+    assert dims(result, 'report_published@1') == (True, 'confirmed', 'current', None)
+    assert leaf(result, 'report_published@1')['reasons'] == ['reference_not_known']
+    assert result['observation']['snapshots']['delivered'] is None
+
+
+def test_a_revision_registered_after_it_was_pushed_is_an_advance_only_if_the_operation_created_it(desk):
+    for number, head, command, answer, expected in (
+            (1, H2, 'git commit -m x', f'[topic {H2[:7]}] x\n', 'proven'), (2, H3, None, None, 'unmet')):
+        dispatch = desk.host.dispatch(number, 'developer', directory=f'/w/{number}')
+        if command:
+            desk.host.say(dispatch, command=command, answer=answer)
+        desk.host.push(dispatch, head)
+        desk.pull.head = head
+        desk.commits.append(head)
+        assert desk.register(dispatch)['expectation']['snapshot']['head'] == head  # registered late
+        desk.pull.report('implementation-report')
+        desk.host.publish(dispatch, desk.pull)
+        desk.host.finish(dispatch)
+        assert status(desk.track(dispatch))[3] == expected
+
+
+def test_C08_success_without_evidence_is_not_success_and_silence_is_not_failure(desk):
+    for number, claimed, state in ((1, 'succeeded', 'worker_completed'), (2, 'ready', 'worker_completed'),
+                                   (3, 'failed', 'failed')):
+        dispatch = desk.host.dispatch(number, 'reviewer')
+        desk.register(dispatch, 'technical_review')
+        desk.host.finish(dispatch, claimed)
+        result = desk.track(dispatch)
+        # GitHub was read whole and there is no such report: its absence is demonstrated.
+        assert (result['state'], status(result)[3]) == (state, 'unmet'), claimed
+        if result['state'] == 'worker_completed':
+            desk.close(dispatch, bound=('pr', PR), target=TARGET)
+
+
+@pytest.mark.parametrize('hide', ['unreadable', 'unvalidated', 'runtime'])
+def test_C06_what_could_not_be_observed_is_not_absent(desk, hide):
+    dispatch = desk.host.dispatch(1, 'reviewer', runtime='claude' if hide == 'runtime' else 'opencode')
+    desk.register(dispatch, 'technical_review')
+    if hide == 'unreadable':
+        desk.pull.post('<!-- acessilia-agent-report: json\n{broken\n-->\nx', 'review')
+    elif hide == 'unvalidated':
+        desk.run = unvalidated(desk)
+        desk.pull.report('technical-review')
+        desk.host.publish(dispatch, desk.pull)
+    else:
+        desk.pull.report('technical-review')
+        desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'worker_completed' and status(result)[3] == 'unproven'
+    only_leaf = leaf(result, 'report_published@0')
+    assert only_leaf['satisfaction'] is None and only_leaf['reasons'] == {
+        'unreadable': ['unreadable_publication'], 'unvalidated': ['not_validated'], 'runtime': ['attribution_consistent']}[hide]
+    assert only_leaf['realization'] is (True if hide == 'runtime' else None)
+
+
+def unvalidated(desk):
+    """The same ``sawe``, with a normative validator that cannot run (C11)."""
+    from sawe.cli import main
+    from sawe_orca.github import GitHub
+    from sawe_orca.opencode import OpenCode
+    from sawe_orca.orca import Orca
+    from sawe_orca.runtime import OrcaRuntime, ValidatorUnavailable
+
+    def broken(report):
+        raise ValidatorUnavailable('no jsonschema')
+
+    def run(*args, code=0):
+        runtime = OrcaRuntime(orca=Orca(runner=desk.host.orca), github=GitHub(runner=desk.gh), validator=broken,
+                              runtimes={'opencode': OpenCode(runner=desk.host.opencode)})
+        got = main(['--config-dir', str(desk.path), '--state-dir', str(desk.path / 'state'), *args], runtimes=[runtime])
+        out = json.loads(desk.capsys.readouterr().out)
+        assert got == code, out
+        return out
+    return run
+
+
+def test_C06_a_source_that_fails_changes_nothing_that_was_recorded(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    desk.track(dispatch)
+    before, gh = raw(desk, dispatch), desk.pull.gh
+
+    def down(args):
+        from sawe_orca.github import GitHubError
+        raise GitHubError('HTTP 502')
+    desk.pull.gh = down
+    desk.host.finish(dispatch)
+    assert 'HTTP 502' in desk.run('operation', 'track', dispatch, '--profile', 'p', code=1)['message']
+    assert raw(desk, dispatch) == before
+    desk.pull.gh = gh
+    assert status(desk.track(dispatch))[0] == 'committed'
+
+
+# --- whose it is ---------------------------------------------------------------------------
+
+def test_C07_two_attempts_on_the_same_snapshot(desk):
+    first, second = desk.host.dispatch(1, 'reviewer'), desk.host.dispatch(2, 'reviewer')
+    for dispatch in (first, second):
+        desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(first, desk.pull)
+    for dispatch in (first, second):
+        desk.host.finish(dispatch)
+    # Before anybody proves whose it is, it may be of either.
+    assert dims(desk.track(second), 'report_published@0') == (True, 'consistent', 'current', None)
+    assert status(desk.track(first))[0] == 'committed'
+    result = desk.track(second)
+    assert dims(result, 'report_published@0') == (True, 'consistent', 'current', False)
+    assert leaf(result, 'report_published@0')['reasons'] == ['made_by_another_operation']
+    assert leaf(result, 'report_published@0')['witnesses'][0]['elsewhere'] == raw(desk, first)['operation_id']
+    assert status(result)[:4] == ('worker_completed', 'ended', 'none', 'unmet')
+
+
+def test_C07_a_receipt_in_two_sessions_confirms_neither_by_coincidence(desk):
+    first, second = desk.host.dispatch(1, 'reviewer'), desk.host.dispatch(2, 'reviewer')
+    for dispatch in (first, second):
+        desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    for dispatch in (first, second):
+        desk.host.publish(dispatch, desk.pull)
+        desk.host.finish(dispatch)
+    assert status(desk.track(first))[0] == 'committed'
+    result = desk.track(second)
+    assert status(result)[:4] == ('worker_completed', 'ended', 'associated', 'unproven')
+    assert evaluation(result)['conflicts'] == ['report_published@0']
+    assert leaf(result, 'report_published@0')['reasons'] == ['conflicting_evidence']
+
+
+def test_C09_history_stays_proven_and_is_not_the_present(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    assert dims(desk.track(dispatch), 'report_published@0') == (True, 'confirmed', 'current', True)
+    desk.pull.head = H2
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert dims(result, 'report_published@0') == (True, 'confirmed', 'historical', True) and result['state'] == 'committed'
+    assert result['observation']['snapshots']['applies_to_current'] is False
+    assert desk.next()['merge_ready'] is False
+
+
+@pytest.mark.parametrize('break_it, reference', [('head', False), ('base', False), ('no_base', None), ('not_known', None)])
+def test_C09_a_report_about_another_state_is_not_the_one_asked(desk, break_it, reference):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    if break_it == 'not_known':
+        desk.host.finish(dispatch)  # registered when its start could no longer be observed
+    desk.register(dispatch, 'technical_review')
+    if break_it == 'head':
+        desk.pull.head = H2
+    desk.pull.report('technical-review', **{'base': {'ref': 'develop', 'sha': {'base': H3, 'no_base': None}[break_it]}}
+                     if break_it in ('base', 'no_base') else {})
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    witness = only(leaf(result, 'report_published@0')['witnesses'])
+    assert witness['realization'] is True and witness['reference'] is reference and witness['attribution'] == 'confirmed'
+    assert status(result)[2:4] == ('confirmed', 'unmet' if reference is False else 'unproven')
+
+
+def test_an_edit_after_the_proof_keeps_the_history_and_inherits_nothing(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    proven = leaf(desk.track(dispatch), 'report_published@0')
+    desk.pull.reviews[-1]['includesCreatedEdit'] = True
+    result = desk.track(dispatch)
+    now = leaf(result, 'report_published@0')
+    assert now['satisfaction'] is True and now['evidence'] == proven['evidence'] and now['applicability'] == 'historical'
+    assert now['later']['reasons'] == ['attribution_associated'] and now['later']['evidence'] != proven['evidence']
+    assert status(result)[2] == 'associated'  # what is published now is not what was confirmed
+    records = evaluation(result)['evidence']
+    assert [records[r]['edited'] for r in (*now['evidence'], *now['later']['evidence'])] == [False, True]
+    # An edited publication nobody had proven stays an association, whatever session reads it.
+    other = desk.host.dispatch(2, 'reviewer')
+    desk.register(other, 'technical_review')
+    desk.host.publish(other, desk.pull)
+    desk.host.finish(other)
+    assert status(desk.track(other))[2:4] == ('associated', 'unproven')
+
+
+def test_a_proof_holds_without_the_session_that_gave_it(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    first = desk.track(dispatch)
+    del desk.host.sessions[dispatch]
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[:4] == ('committed', 'ended', 'confirmed', 'proven')
+    assert evaluation(result) == evaluation(first)  # the evidence was acquired once, and then
+
+
+# --- findings ------------------------------------------------------------------------------
+
+def test_C12_a_partial_answer_is_not_the_answer_and_an_answer_resolves_nothing(desk):
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01'), finding('RV-02')])
+    keys = [i['key'] for i in desk.next()['findings']['items']]
+    dispatch = desk.host.dispatch(1, 'developer')
+    assert 'finding keys' in desk.register(dispatch, 'correction', code=1)['message']
+    desk.register(dispatch, 'correction', *(x for k in keys for x in ('--finding', k)))
+    desk.deliver(dispatch, H2, 'correction-report', [proposal('RV-01')], [responds_to(review)])
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[2:4] == ('confirmed', 'unmet')
+    assert leaf(result, 'report_published@0')['satisfaction'] is True
+    assert leaf(result, 'findings_answered@1')['reasons'] == ['findings_not_answered:1_of_2']
+    desk.pull.report('correction-report', [proposal('RV-02')], [responds_to(review)])
+    result = desk.track(dispatch)  # the rest may be its own, and nothing says so
+    assert (dims(result, 'findings_answered@1'), status(result)[3]) == ((True, 'consistent', 'current', None), 'unproven')
+    desk.host.publish(dispatch, desk.pull)
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'committed' and '+' in only(leaf(result, 'findings_answered@1')['evidence'])
+    assert all(i['state'] == 'awaiting_reassessment' for i in desk.next()['findings']['items'])
+
+
+def test_C07_answers_of_two_operations_are_not_added_up(desk):
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01'), finding('RV-02')])
+    age(desk)
+    keys = [i['key'] for i in desk.next()['findings']['items']]
+    first, second = (desk.host.dispatch(n, 'developer', directory=f'/w/{n}') for n in (1, 2))
+    for dispatch, local in ((first, 'RV-01'), (second, 'RV-02')):
+        desk.register(dispatch, 'correction', *(x for k in keys for x in ('--finding', k)))
+        desk.pull.report('correction-report', [proposal(local, 'DISPUTED')], [responds_to(review)])
+        desk.host.publish(dispatch, desk.pull)
+        desk.host.finish(dispatch)
+    desk.track(first)
+    result = desk.track(second)
+    assert status(result)[2:4] == ('confirmed', 'unmet')
+    assert [w['satisfaction'] for w in leaf(result, 'findings_answered@1')['witnesses']] == [False, False]
+
+
+def test_a_whole_answer_needs_no_other(desk):
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01'), finding('RV-02')])
+    age(desk)
+    keys = [i['key'] for i in desk.next()['findings']['items']]
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', *(x for k in keys for x in ('--finding', k)))
+    for answered in (['RV-01'], ['RV-01', 'RV-02']):
+        desk.pull.report('correction-report', [proposal(f, 'DISPUTED') for f in answered], [responds_to(review)])
+        desk.host.publish(dispatch, desk.pull)
+    assert [w['satisfaction'] for w in leaf(desk.track(dispatch), 'findings_answered@1')['witnesses']] == [False, True]
+
+
+def test_a_conflict_is_told_even_of_a_proven_objective():
+    told = {'contract': 'c@1', 'satisfied_by': ['a@0'], 'impeded_by': [], 'requirements': [], 'evidence': {}}
+    proven = {'objective': {'status': 'proven'}}
+    assert explained({**proven, 'evaluation': told}) == {}
+    assert explained({**proven, 'evaluation': {**told, 'conflicts': ['a@1']}}) == {'conflicts': ['a@1']}
+
+
+def test_a_correction_that_only_disputes_needs_no_revision(desk):
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01')])
+    key = only(desk.next()['findings']['items'])['key']
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', '--finding', key)
+    desk.pull.report('correction-report', [proposal('RV-01', 'DISPUTED')], [responds_to(review)])
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0] == 'committed'
+
+
+# --- the two ways to reassess (R19) ------------------------------------------------------------
+
+def test_C10_without_a_previous_assessment_the_initial_review_is_the_assessment(desk):
+    review, fix, keys = corrected(desk)
+    dispatch = reassess(desk, keys.values())
+    reviewed(desk, dispatch, references=[considers(review), considers(fix)])
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[:4] == ('committed', 'ended', 'confirmed', 'proven')
+    assert evaluation(result)['satisfied_by'] == [ALTERNATIVE]
+    assert leaf(result, LITERAL)['reasons'] == ['another_type:architectural-review']
+    assert 'impeded_by' not in json.dumps(desk.next())
+
+
+@pytest.mark.parametrize('break_it, value, reason', [
+    ('previous', False, 'previous_assessment_exists'), ('hidden', None, 'previous_assessment_not_known'),
+    ('coverage', False, 'findings_not_assessed:1_of_2'), ('untraced', None, 'findings_not_assessed:1_of_2'),
+    ('same_second', None, 'previous_assessment_not_known'), ('considers', False, 'correction_not_considered'),
+    ('head', False, 'another_reference'), ('base', False, 'another_reference'), ('no_findings', None, 'no_findings_asked'),
+    ('unresolved', None, 'correction_not_considered'), ('type', False, 'another_type:architectural-review')])
+def test_C10_the_alternative_holds_only_with_every_condition(desk, break_it, value, reason):
+    if break_it == 'hidden':
+        desk.pull.post('<!-- acessilia-agent-report: json\n{broken\n-->\nan older report nobody can read')
+        desk.pull.comments[-1]['createdAt'] = '2026-01-01T00:00:00Z'
+    review, fix, keys = corrected(desk)
+    if break_it == 'previous':
+        desk.pull.report('architectural-review', [finding('RV-01'), finding('RV-02')], [considers(review), considers(fix)])
+        age(desk)
+    if break_it == 'type':  # a contract that only knows the literal type
+        operations = copy.deepcopy(VERSIONED)
+        operations['purposes']['reassessment']['contract'] = {'id': 'dev.strict', 'version': 1}
+        strict = {'role': 'architect', 'requires': {'all_of': catalogue.CONTRACTS['dev.reassessment', 1]['requires']['any_of'][:1]}}
+        use(desk, operations)
+        monkey = {**catalogue.CONTRACTS, ('dev.strict', 1): strict}
+        original, catalogue.CONTRACTS = catalogue.CONTRACTS, monkey
+    try:
+        dispatch = reassess(desk, () if break_it == 'no_findings' else keys.values())
+    finally:
+        if break_it == 'type':
+            catalogue.CONTRACTS = original
+    if break_it == 'same_second':
+        desk.pull.report('architectural-review', [finding('RV-01')], [considers(review), considers(fix)])
+    references = {'untraced': [considers(review), considers(fix), considers(('issue_comment', 999999))], 'considers': [considers(review)], 'unresolved': [considers(review), considers(('issue_comment', 999999))]}.get(
+        break_it, [considers(review), considers(fix)])
+    if break_it == 'head':
+        desk.pull.head = H3
+    reviewed(desk, dispatch, findings=('RV-01',) if break_it in ('coverage', 'untraced') else ('RV-01', 'RV-02'), references=references,
+             **({'base': {'ref': 'develop', 'sha': H3}} if break_it == 'base' else {}))
+    if break_it == 'same_second':  # GitHub dates both alike
+        desk.pull.comments[-2]['createdAt'] = desk.pull.comments[-1]['createdAt']
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    found = leaf(result, LITERAL if break_it == 'type' else ALTERNATIVE)
+    assert found['satisfaction'] is value and reason in found['reasons'], found
+    assert found['attribution'] == 'confirmed'  # it was published by this operation, and that is not enough
+    assert status(result)[0] == 'worker_completed'
+    assert status(result)[3] == ('unmet' if value is False and break_it != 'hidden' else 'unproven')
+
+
+def test_C10_a_reassessment_supersedes_the_previous_one(desk):
+    review, fix, keys = corrected(desk)
+    old = desk.pull.report('architectural-review', [finding('RV-01'), finding('RV-02')], [considers(review), considers(fix)])
+    age(desk)
+    for references, expected in (([considers(fix)], 'unmet'), ([supersedes(old), considers(fix)], 'proven')):
+        dispatch = reassess(desk, keys.values(), number=len(desk.host.workers) + 1)
+        reviewed(desk, dispatch, 'architectural-reassessment', references=references)
+        desk.host.finish(dispatch)
+        result = desk.track(dispatch)
+        assert status(result)[3] == expected, evaluation(result)['requirements'][0]
+        if expected == 'unmet':
+            assert 'previous_assessment_not_superseded' in leaf(result, LITERAL)['reasons']
+            desk.close(dispatch, bound=('pr', PR), target=TARGET)
+            age(desk)
+        else:
+            assert evaluation(result)['satisfied_by'] == [LITERAL]
+
+
+def test_an_assessment_that_leaves_findings_open_is_an_assessment(desk):
+    review, fix, keys = corrected(desk)
+    dispatch = reassess(desk, keys.values())
+    desk.pull.report('architectural-review', [finding('RV-01'), finding('RV-02')], [considers(review), considers(fix)])
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[3] == 'proven'
+    assert desk.next()['next'] == 'corrections'  # the work goes by its evidence (R17)
+
+
+def test_a_review_of_another_role_is_never_the_assessment_of_the_architect(desk):
+    review, fix, keys = corrected(desk)
+    dispatch = reassess(desk, keys.values())
+    desk.pull.report('technical-review', [finding('RV-01', 'RESOLVED'), finding('RV-02', 'RESOLVED')], [supersedes(review), considers(fix)])
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[2:4] == ('none', 'unmet')
+    assert [leaf(result, name)['reasons'] for name in (LITERAL, ALTERNATIVE)] == [['no_publication_of_this_role']] * 2
+
+
+# --- states, guards and closing --------------------------------------------------------------------
+
+def test_C15_a_proven_objective_is_not_a_settled_operation(desk):
+    for number, profile, live, state in ((1, 'reviewer', True, 'submitted'), (2, 'developer', False, 'worker_completed')):
+        dispatch = desk.host.dispatch(number, profile)
+        desk.register(dispatch, 'technical_review')
+        desk.pull.report('technical-review')
+        desk.host.publish(dispatch, desk.pull)
+        if not live:
+            desk.host.finish(dispatch)
+        result = desk.track(dispatch)
+        assert (result['state'], status(result)[3]) == (state, 'proven')
+    assert result['observation']['compliance']['status'] == 'non_compliant'
+
+
+def test_C16_giving_up_keeps_the_evaluation_and_is_never_a_success(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer', runtime='claude')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.finish(dispatch)
+    tracked = desk.track(dispatch)
+    desk.run('operation', 'close', dispatch, '--profile', 'p', '--reason', 'x', code=1)  # nobody authorized it
+    execution = tracked['expectation']['execution']
+    effective = {'agent': 'claude'}
+    from sawe.authorization import parameters_digest
+    desk.authorize(execution, capabilities=['abandon_operation'], parameters_digest=parameters_digest({
+        'repository': REPO, 'issue': ISSUE, 'task_id': execution['task'], 'worktree': f'id:{execution["worktree"]}',
+        **effective, 'model': execution['model']['launched']}))
+    out = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'close', dispatch, '--profile', 'p',
+                   '--reason', 'superseded', code=1)
+    assert out  # its PR is not bound to that issue: the guard of 0.2 is still there
+    desk.authorize(execution, bound=('pr', PR), target=TARGET, capabilities=['abandon_operation'], parameters_digest=parameters_digest({
+        'repository': REPO, 'pr': PR, 'task_id': execution['task'], 'worktree': f'id:{execution["worktree"]}',
+        **effective, 'model': execution['model']['launched']}))
+    closed = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'close', dispatch, '--profile', 'p',
+                      '--reason', 'superseded')
+    assert closed['state'] == 'abandoned' and status(closed)[3] == 'unproven'
+    assert closed['expectation'] == tracked['expectation'] and evaluation(closed)['requirements'] == evaluation(tracked)['requirements']
+    # Over, it is not judged again, not even when the proof appears.
+    desk.host.workers[dispatch]['worker']['startOptions']['launch']['effective']['agent'] = 'opencode'
+    frozen = raw(desk, dispatch)
+    assert desk.track(dispatch)['state'] == 'abandoned' and raw(desk, dispatch) == frozen
+    events = desk.run('operation', 'show', dispatch)['events']
+    assert any('superseded' in json.dumps(e) for e in events)
+
+
+# --- the pilot: its history, and a labelled counterfactual ----------------------------------------------
+
+def pilot(room):
+    """The public facts of #1232: no earlier Architect, three findings, one correction, and a review by the Architect."""
+    review, fix, keys = corrected(room, ('RV-01', 'RV-02', 'RV-03'))
+    dispatch = reassess(room, keys.values(), runtime='claude')
+    room.pull.report('architectural-review', [*(finding(f, 'RESOLVED') for f in keys), finding('AR-01', blocking=False)],
+                     [considers(review), considers(fix)], channel='review')
+    room.host.finish(dispatch)
+    return dispatch
+
+
+def test_C18_the_pilot_under_its_legacy_contract_stays_as_it_was(tmp_path, capsys):
+    room = Room(tmp_path, capsys)
+    dispatch = pilot(room)
+    result = room.track(dispatch)
+    assert result['judged_by'] == 'legacy' and 'contract' not in result['expectation'] and 'evaluation' not in result['observation']
+    assert status(result)[:4] == ('worker_completed', 'ended', 'none', 'unmet')
+    assert result['observation']['objective'] == {
+        'status': 'unmet', 'effects': {'report_published': False}, 'missing': ['report_published', 'confirmed_delivery']}
+    assert result['observation']['compliance']['status'] == 'unknown'
+    journal = Journal(room.path / 'state/journal.db')
+    journal.abandon(result['operation_id'], 'closed by the maintainer', authority={'id': 'fixture'})
+    before = raw(room, dispatch)
+    use(room, VERSIONED)  # the new contracts reach the profile
+    assert room.track(dispatch)['state'] == 'abandoned' and raw(room, dispatch) == before
+    operation = only(room.context()['operations']['items'])
+    assert (operation['recorded_state'], operation['recorded']['objective'], operation['recorded']['compliance']) == (
+        'abandoned', 'unmet', 'unknown')
+    assert operation['detail']['judged_by'] == 'legacy' and 'impeded_by' not in operation
+
+
+def test_C18_the_counterfactual_contract_explains_the_pilot_and_proves_nothing(room):
+    dispatch = pilot(room)
+    result = room.track(dispatch)
+    assert status(result)[:4] == ('worker_completed', 'ended', 'consistent', 'unproven')
+    assert leaf(result, LITERAL)['satisfaction'] is False
+    assert leaf(result, LITERAL)['reasons'] == ['another_type:architectural-review']
+    assert dims(result, ALTERNATIVE) == (True, 'consistent', 'current', None)  # only who did it is missing
+    assert leaf(result, ALTERNATIVE)['reasons'] == ['attribution_consistent']
+    # ``next`` and ``context`` say the same, also compact.
+    url = room.pull.reviews[-1]['id'].split('_')[1]
+    expected = {'satisfaction': None, 'reasons': ['attribution_consistent'], 'realization': True, 'applicability': 'current',
+                'evidence': [f'pullrequestreview-{url}']}
+    followed = only(room.next()['operations'])
+    assert followed['impeded_by'][ALTERNATIVE] == expected
+    assert room.next('--compact')['followed'][followed['operation_id']]['impeded_by'] == followed['impeded_by']
+    for options in ((), ('--compact',)):
+        found = room.context(*options)
+        assert only(found['operations']['items'])['impeded_by'] == followed['impeded_by']
+        assert found['now']['next_kind'] != 'action' and found['now']['merge_ready'] is False
+    assert ('delivery_attribution', 'runtime_not_supported') in gaps(found)
+    assert any(d['decision'] == 'abandon_operation' for d in found['decisions'])
+
+
+# --- compatibility -------------------------------------------------------------------------------------
+
+def test_C17_legacy_and_versioned_operations_share_a_journal(desk):
+    use(desk, OPERATIONS)
+    old = desk.host.dispatch(1, 'reviewer')
+    desk.register(old, 'technical_review')
+    use(desk, VERSIONED)
+    new = desk.host.dispatch(2, 'reviewer')
+    desk.register(new, 'technical_review')
+    assert [desk.run('operation', 'show', d)['judged_by'] for d in (old, new)] == ['legacy', 'dev.technical-review@1']
+    desk.pull.report('technical-review')
+    desk.host.publish(old, desk.pull)
+    for dispatch in (old, new):
+        desk.host.finish(dispatch)
+    result = desk.track(old)
+    assert result['state'] == 'committed' and 'evaluation' not in result['observation']
+    assert result['observation']['objective']['effects'] == {'report_published': True}
+    # The proof of the old one is evidence about the new one.
+    assert leaf(desk.track(new), 'report_published@0')['reasons'] == ['made_by_another_operation']
+
+
+def test_R26_the_names_an_older_version_knows_are_not_in_a_versioned_expectation(desk):
+    """0.3.0 fails on them instead of judging by its own rules; what it reads for ``next`` and ``context`` is there."""
+    expected = desk.register(desk.host.dispatch(1, 'developer'))['expectation']
+    assert expected['effects'] == ['head_advanced@0', 'report_published@1'] and expected['reports'] == ['implementation-report']
+    assert not set(expected['effects']) & {'head_advanced', 'report_published', 'findings_answered'}
+
+
+# --- the projections --------------------------------------------------------------------------------------
+
+def test_C20_compact_never_drops_why_an_objective_is_not_proven(room):
+    """Above the target size, with many settled findings, the reasons and the references stay."""
+    names = [f'RV-{n:02}' for n in range(1, 31)]
+    review, fix, keys = corrected(room, names)
+    dispatch = reassess(room, keys.values(), runtime='claude')
+    room.pull.report('architectural-review', [finding(f, 'RESOLVED') for f in names], [considers(review), considers(fix)],
+                     channel='review')
+    room.host.finish(dispatch)
+    room.track(dispatch)
+    found = room.context('--compact')
+    assert found['reduced'] and len(json.dumps(found, ensure_ascii=False)) > 5000
+    operation = only(found['operations']['items'])
+    assert set(operation['impeded_by']) == {LITERAL, ALTERNATIVE} and operation['impeded_by'][ALTERNATIVE]['evidence']
+    assert found['gaps'] and 'detail' not in operation
+
+
+def test_C21_context_reads_a_versioned_operation_without_writing(room):
+    pilot(room)
+    before = files(room.path)
+    room.context(), room.context('--compact')  # the fixture also checks it, and that nothing is asked twice
+    assert files(room.path) == before
+
+
+def test_C25_the_alternative_does_not_loosen_what_holds_a_duplicate(room):
+    review, fix, keys = corrected(room)
+    reassess(room, keys.values(), runtime='claude')
+    result = room.next()
+    assert result['next_kind'] == 'waiting' and result['next'] == 'await_operation'
+    assert result['engaged'] and not any(t['eligible'] for t in result['transitions'])

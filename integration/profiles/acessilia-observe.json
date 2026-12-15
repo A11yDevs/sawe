@@ -203,7 +203,11 @@
           "effects": [
             "head_advanced",
             "report_published"
-          ]
+          ],
+          "contract": {
+            "id": "dev.implementation",
+            "version": 1
+          }
         },
         "correction": {
           "role": "developer",
@@ -213,7 +217,11 @@
           "effects": [
             "report_published",
             "findings_answered"
-          ]
+          ],
+          "contract": {
+            "id": "dev.correction",
+            "version": 1
+          }
         },
         "technical_review": {
           "role": "reviewer",
@@ -222,7 +230,11 @@
           ],
           "effects": [
             "report_published"
-          ]
+          ],
+          "contract": {
+            "id": "dev.technical-review",
+            "version": 1
+          }
         },
         "architectural_review": {
           "role": "architect",
@@ -231,7 +243,11 @@
           ],
           "effects": [
             "report_published"
-          ]
+          ],
+          "contract": {
+            "id": "dev.architectural-review",
+            "version": 1
+          }
         },
         "reassessment": {
           "role": "architect",
@@ -240,7 +256,11 @@
           ],
           "effects": [
             "report_published"
-          ]
+          ],
+          "contract": {
+            "id": "dev.reassessment",
+            "version": 1
+          }
         }
       },
       "compliance": {

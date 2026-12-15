@@ -27,8 +27,11 @@ from sawe_orca.transcript import RuntimeEvidenceError
 
 ISSUE, BRANCH = 643, 'topic'
 TARGET, TREE, MODEL = f'{REPO}#{PR}', '/w/pr-1', 'provider/model-a'
-OPERATIONS = json.loads((Path(__file__).parents[1] / 'integration/profiles/acessilia-observe.json')
-                        .read_text())['config']['operations']
+VERSIONED = json.loads((Path(__file__).parents[1] / 'integration/profiles/acessilia-observe.json')
+                       .read_text())['config']['operations']
+# As the profiles were before any contract, and still may be. What the contracts change is in test_effects.
+OPERATIONS = {**VERSIONED, 'purposes': {name: {k: v for k, v in purpose.items() if k != 'contract'}
+                                        for name, purpose in VERSIONED['purposes'].items()}}
 ALLOW = {'action': '*', 'resource': '*', 'effect': 'allow'}
 AGENTS = [{'id': 'developer', 'permissions': [ALLOW]},
           {'id': 'architect', 'permissions': [ALLOW]},

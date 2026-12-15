@@ -21,6 +21,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
 from sawe.authorization import check_binding, valid_at
+from sawe.contracts import bind, requirements, semantics, unsupported
+from sawe.contracts import evaluate as judge
 from sawe.coordination import held
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading
@@ -32,6 +34,7 @@ from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev import context as projected
+from sawe_dev import effects as catalogue
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, engaged, moment,
@@ -349,7 +352,8 @@ class OrcaRuntime:
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
         known = journal.by_dispatch(dispatch, EXECUTOR)
         if known is not None:
-            return self._registered(known, asked)
+            return self._registered(known, asked)  # with the contract it has, whatever the profile names now
+        contract = catalogue.contract(spec["contract"], role=spec["role"], reports=spec["reports"]) if "contract" in spec else None
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
         worker = self.orca.worker(dispatch)
@@ -388,6 +392,14 @@ class OrcaRuntime:
                                          authorization, at=started_at, own="issue" if result is None else
                                          "pr" if pr == number else "issue",
                                          association=(result or {}).get("issue_association"))}
+        if contract is not None:
+            # What it has to achieve is fixed here, whole: the profile and the catalogue may change later.
+            expectation["contract"] = bind(contract, catalogue.EFFECTS, {
+                "domain": DOMAIN, "work_unit": identifier, "target": target, "profile": profile.name, "purpose": purpose,
+                "role": spec["role"], "attempt": dispatch, "snapshot": start, "findings": findings, "since": started_at,
+                "resource": directory(worker["worktree"]) if spec["writes"] else None})
+            # The names 0.3.0 knows would let it judge this operation by other rules.
+            expectation["effects"] = [leaf["id"] for leaf in requirements(expectation["contract"]["requires"])]
         if result is None:
             units.observe(journal, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
@@ -459,8 +471,9 @@ class OrcaRuntime:
 
     @staticmethod
     def _described(record: Mapping[str, Any]) -> dict[str, Any]:
+        expectation = json.loads(record["expectation"] or "null")
         return {"operation_id": record["operation_id"], "state": record["state"], "target": record["target"],
-                "expectation": json.loads(record["expectation"] or "null"),
+                "judged_by": semantics(expectation or {}), "expectation": expectation,
                 "observation": json.loads(record["observation"] or "null")}
 
     @staticmethod
@@ -544,10 +557,12 @@ class OrcaRuntime:
                     notes.append(str(exc))
         if pr is None:
             notes.append("the Work Unit has no PR yet")
-        produced = self._produced(profile, repository, pr, expectation, before, session)
-        assessment = assess(ended=ended, claimed=claimed, effects=produced["effects"],
+        produced = (self._judged_by_contract(journal, profile, operation, pr, expectation, before, session)
+                    if "contract" in expectation else
+                    self._produced(profile, repository, pr, expectation, before, session))
+        assessment = assess(ended=ended, claimed=claimed, effects=produced.get("effects"),
                             confirmed=produced["confirmed"], associated=produced["associated"],
-                            consistent=produced["consistent"])
+                            consistent=produced["consistent"], evaluation=produced.get("evaluation"))
         assessment["delivery"]["evidence"] = produced["evidence"]
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
@@ -651,6 +666,81 @@ class OrcaRuntime:
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
                           "applies_to_current": None if delivered is None else matches(
                               {k: delivered[k] for k in ("head", "base")}, current)}}
+
+    def _judged_by_contract(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], pr: int | None,
+                            expectation: Mapping[str, Any], before: Mapping[str, Any], session: Session | None) -> dict[str, Any]:
+        """The same, for an operation with a versioned contract: each effect has its own witnesses and its own link.
+
+        What linked a publication or a revision to this dispatch is recorded with the
+        version it was seen in, so it holds without the session and never for an edited one.
+        """
+        contract, earlier = expectation["contract"], before.get("evaluation") or {}
+        start, snapshots = expectation["snapshot"], before.get("snapshots") or {}
+        nothing = {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
+                   "snapshots": {"initial": start, "delivered": snapshots.get("delivered"), "current": None, "applies_to_current": None}}
+        if unsupported(contract, catalogue.EFFECTS) is not None or pr is None:
+            seen = catalogue.Seen()
+            return {**nothing, "evaluation": judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(
+                contract["binding"], leaf, seen), earlier)}
+        binding, repository, at = contract["binding"], operation["target"].partition("#")[0], time.time()
+        _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
+        found = catalogue.candidates(binding, accepted)
+        known = {**((earlier.get("last") or {}).get("evidence") or {}), **(earlier.get("evidence") or {})}
+        links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
+        revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
+                     if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
+        if session is not None:
+            for ref, publication in found.items():
+                if publication["at"] is None or (links.get(ref) or {}).get("strength") == "confirmed":
+                    continue
+                receipt = managed.evidence(publication, session, repository, pr)
+                if receipt is not None:  # anything unknown or contrary leaves it an association
+                    links[ref] = {"strength": "confirmed" if all(v is True for v in receipt.values()) else "associated",
+                                  "how": "receipt", "receipt": receipt}
+                elif session.mentions(publication["report"]["report_id"], publication["at"]):
+                    links[ref] = {"strength": "associated", "how": "mentioned"}
+            if expectation["writes"]:
+                branch, commits = self.github.pull_commits(repository, pr)
+                for head in dict.fromkeys([*(p["head"] for p in found.values() if p["head"] not in commits), *commits]):
+                    created = head in commits and session.committed(head, moment(commits[head]))
+                    if created or session.pushed(head, branch):
+                        revisions[head] = revisions.pop(head, False) or created
+        others = {report: row["operation_id"] for row in journal.of_unit(DOMAIN, expectation["work_unit"])
+                  if row["operation_id"] != operation["operation_id"]
+                  for report in (json.loads(row["observation"] or "{}").get("delivery") or {}).get("confirmed", ())}
+        current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
+        seen = catalogue.Seen(
+            target=f"{repository}#{pr}", current=current, accepted=accepted,
+            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, links=links, others=others, at=at,
+            normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
+                                     finding_links=profile.config.get("finding_links"),
+                                     located=[acp.publication(a) for a in artifacts]))
+        evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier)
+        for ref, record in evaluation["evidence"].items():  # seen again, it was acquired when it was first seen
+            was = known.get(ref)
+            if was and {**was, "seen_at": None} == {**record, "seen_at": None}:
+                record["seen_at"] = was["seen_at"]
+        delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
+        for ref, publication in catalogue.deliveries(contract, found).items():
+            report, strength = publication["report"]["report_id"], (links.get(ref) or {}).get("strength", "consistent")
+            if report not in others:
+                delivery[strength].append(report)
+            elif strength == "confirmed":  # two operations have proof of it: it is neither's
+                delivery["associated"].append(report)
+        # A report may be its own and be about a revision that somebody else delivered.
+        last = max((p for p in found.values() if p["report"]["report_id"] in delivery["confirmed"] and (
+            not expectation["writes"] or p["head"] in (*revisions, start.get("head")))), key=lambda p: p["at"], default=None)
+        head = next((h for h in reversed(revisions) if revisions[h] or h != start.get("head")), None)
+        delivered = snapshots.get("delivered")
+        if head or last:
+            same = last is not None and (head is None or last["head"] == head)
+            source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
+            delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
+        return {**delivery, "evaluation": evaluation, "evidence": {
+                    found[ref]["report"]["report_id"]: link["receipt"] for ref, link in links.items() if "receipt" in link},
+                "snapshots": {"initial": start, "delivered": delivered, "current": current,
+                              "applies_to_current": None if delivered is None else matches(
+                                  {k: delivered[k] for k in ("head", "base")}, current)}}
 
     def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
               authorization: Mapping[str, Any]) -> Mapping[str, Any]:

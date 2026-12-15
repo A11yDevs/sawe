@@ -65,6 +65,11 @@ def snapshot(data: Mapping[str, Any]) -> Snapshot:
     return Snapshot(head if isinstance(head, str) else None, sha if isinstance(sha, str) else None)
 
 
+def foreign(rejected: Mapping[str, Any]) -> bool:
+    """It was not accepted because it is about another PR, so nothing of this one is hidden in it."""
+    return bool(_FOREIGN & set(rejected["reasons"]))
+
+
 def publication(artifact: Mapping[str, Any]) -> Publication | None:
     """(kind, numeric id) as ACP references name a GitHub publication."""
     match = _PUBLICATION.search(str(artifact.get("url") or ""))
@@ -175,7 +180,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         return frozenset(r for r in contents if r in direct or direct & superseded[r])
 
     for item in rejected:
-        if not _FOREIGN & set(item["reasons"]):
+        if not foreign(item):
             gaps.append(EvidenceGap(",".join(item["reasons"]), item.get("url"), snapshot(item),
                                     considered_by(publication(item["artifact"]))))
 
