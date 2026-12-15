@@ -302,19 +302,24 @@ O perfil **nomeia** um contrato do domínio (`{"id", "version"}`); não o escrev
 | `architectural_review` | `dev.architectural-review@1` | idem |
 | `reassessment` | `dev.reassessment@1` | `any_of`: `architectural-reassessment` que substitui o parecer anterior; ou `architectural-review` quando não há anterior |
 
-### 15.2 R19: a alternativa é sustentada, sob condição
+### 15.2 Decisões ratificadas
 
-O ACP inspecionado (seção 3 e schema) exige que `architectural-reassessment` tenha `previous_head_sha` e `supersedes` ao parecer anterior do Architect, e proíbe `previous_head_sha` em `architectural-review`. Sem parecer anterior, uma reavaliação não pode ser publicada sem inventar referência; a skill do Architect também reserva `architectural-review` ao parecer inicial. Havendo parecer anterior, só a reavaliação é conforme. A etapa W08 do workflow cita apenas `architectural-reassessment`, porque pressupõe o W05.
+**R19, ratificada pelo mantenedor: aceitação condicional.** `architectural-review` satisfaz `dev.reassessment@1` somente quando não existe parecer arquitetural anterior reconhecido pelo ACP. Os dois tipos não se tornam equivalentes.
 
-Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publicação: papel Architect; validação normativa; HEAD e base de partida; todos os findings pedidos avaliados pela chave canônica; toda correção anterior desses findings considerada (`considers`); e **nenhuma** avaliação anterior do mesmo papel. Parecer anterior existente refuta a alternativa; publicação ilegível ou não validada que possa ser esse parecer a deixa desconhecida; dispatch sem findings a deixa desconhecida. `NOT_VERIFIABLE` ou `OPEN` contam como avaliado, nunca como resolvido.
+O ACP inspecionado (seção 3 e schema) exige que `architectural-reassessment` tenha `previous_head_sha` e `supersedes` ao parecer anterior do Architect, e proíbe `previous_head_sha` em `architectural-review`. Sem parecer anterior, uma reavaliação não pode ser publicada sem inventar referência; a skill do Architect também reserva `architectural-review` ao parecer inicial. Havendo parecer anterior, só a reavaliação é conforme. A etapa W08 do workflow cita apenas `architectural-reassessment`, porque pressupõe o W05; seu alinhamento à semântica do ACP é tratado em separado.
+
+Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publicação: papel Architect; validação normativa; HEAD e base de partida; todos os findings pedidos avaliados pela chave canônica; toda correção anterior desses findings considerada (`considers`); e **nenhuma** avaliação anterior do mesmo papel. Parecer anterior existente refuta a alternativa, inclusive quando a própria publicação diz substituí-lo. Deixam-na desconhecida: publicação ilegível, não validada ou de tipo não reconhecido que possa ser esse parecer; `supersedes` a algo não encontrado; correção ilegível ou sem vínculo com um finding, se a avaliação não a reconhece; dispatch sem findings. No ramo literal, o parecer substituído precisa ser avaliação do mesmo papel, reconhecida pelo ACP e **anterior**; posterior ou de outro papel refuta, e empate de data é desconhecido. `NOT_VERIFIABLE` ou `OPEN` contam como avaliado, nunca como resolvido.
+
+**HEAD e base, ratificada pelo mantenedor.** Avaliação vinculada ao snapshot inicial exige identidade dos dois. Satisfação histórica e aplicabilidade atual são respostas distintas: base que avança depois não desfaz efeito provado, apenas o torna `historical`; avaliação do estado de hoje que não é o contratado é `current` e não satisfaz. A razão diz o que diverge: `another_reference:head`, `:base` ou `:base+head`. Recuperar operações superadas por essa divergência (reconciliação, replanejamento) é evolução posterior; nenhum estado, despacho ou permissão foi criado para isso.
 
 ### 15.3 Mudanças intencionais de semântica (só em operações com contrato)
 
 1. `confirmed_delivery` deixa de ser requisito geral; cada folha exige a própria atribuição confirmada.
-2. O relatório de avaliação precisa ser sobre HEAD **e base** de partida. Se a base avançar entre o registro e o parecer, a testemunha é refutada. O legado não verificava isso para revisões.
+2. O relatório de avaliação precisa ser sobre HEAD **e base** de partida (15.2). O legado não verificava isso para revisões.
 3. `delivery` passa a dizer só de quem é a publicação. Um relatório próprio sobre HEAD de terceiro é entrega `confirmed` com objetivo não provado; no legado era `associated`.
-4. `failed` exige ausência demonstrada de todos os efeitos e alegação explícita `failed`. Alegação ausente ou `ready` mantém `worker_completed`.
-5. Publicação já provada como de outra operação refuta a testemunha; comprovada por duas, não é de nenhuma para quem chega depois (`conflicts`).
+4. `failed` exige alegação explícita `failed` e ausência demonstrada de **todos** os efeitos (`absent`): leitura completa, sem nenhuma testemunha que possa ser desta operação. Efeito realizado de outro modo (outro tipo, outra referência, entrega `BLOCKED`, revisão que não avançou) não satisfaz, mas não é ausência: fica `worker_completed` e retém o trabalho para reconciliação. Alegação ausente ou `ready` mantém `worker_completed`.
+5. Publicação já provada como de outra operação refuta a testemunha. Com recibo inteiro em duas, não é de nenhuma, e `conflicts` nomeia as concorrentes. O conflito se deriva dos recibos registrados, não da conclusão de cada operação: a ordem de `track`, uma edição, a remoção da publicação ou a perda da sessão não o resolvem. Vale entre todas as Work Units que conhecem a mesma PR.
+   Conflito descoberto depois que uma operação já terminou **não** reabre nem reescreve o registro dela; a posterior fica `unproven`, nomeia a outra e retém o trabalho.
 6. Uma revisão que a operação criou é avanço mesmo que o registro, tardio, já a tenha encontrado como HEAD de partida.
 7. `objective.effects` e `missing` usam a identidade da folha (`report_published@1`), não os nomes antigos.
 
@@ -324,7 +329,9 @@ Nas demais operações, a única diferença de saída é o campo aditivo `judged
 
 Sem mudança de schema SQLite. Operações sem contrato seguem as regras da 0.3.0, abertas ou terminais, e não são reescritas. Uma versão de contrato ou efeito não suportada, ou conteúdo que não confere com o digest, resulta em `unsupported`, objetivo `unproven` e última avaliação preservada em `last`.
 
-Rollback, testado com o código da 0.3.0 sobre um journal com operações novas: `next`, `context` e `operation show` funcionam; `track` falha com erro e nada grava, porque os nomes das folhas não existem lá. Como `close` executa `track`, ele também falha. **Limite:** antes de voltar à 0.3.0, assentar as operações com contrato. Exceção: numa operação de issue ainda sem PR, o `track` da 0.3.0 não falha e registra a observação no formato antigo, sem prova nem falha terminal.
+Uma observação só é gravada se as observações em que se baseou continuam as mesmas; senão a operação é julgada de novo, até três vezes, e depois falha sem gravar. Assim duas leituras simultâneas não provam a mesma publicação, e uma leitura atrasada não substitui outra mais nova nem uma operação já encerrada.
+
+Rollback, testado com o código da 0.3.0 sobre journals com operações novas, com e sem PR: `next`, `context` e `operation show` funcionam; `track` e `close` de operação com contrato falham com erro, sem alterar estado, expectativa ou observação, porque `expectation.effects` tem nelas uma forma que a 0.3.0 não aceita. `reconcile` da 0.3.0 ainda marca `worker_completed` pelo que o Orca informa, sem tocar na observação, e seu `track` pode registrar a associação com uma PR que reconheça antes de falhar; a 0.4.0 retoma essas operações e as julga normalmente. **Procedimento:** (1) assentar, com a 0.4.0, as operações com contrato; as que ficarem abertas só voltam a ser julgadas pela 0.4.0; (2) parar quem usa o `sawe`; nunca duas versões gravando ao mesmo tempo; (3) `sqlite3 journal.db ".backup 'copia.db'"`, que inclui o que ainda está no WAL, ao contrário de copiar só o `.db`; (4) retirar `contract` dos perfis e instalar a versão anterior.
 
 ### 15.5 Disposição dos critérios
 
@@ -344,6 +351,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C18 | E: piloto legado e contrafactual; leitura de cópia do journal real (15.6) |
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
+| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*` |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
@@ -358,6 +366,9 @@ Medições únicas, na mesma PR e máquina, em caracteres: `context --compact` 5
 ### 15.7 Limitações e débitos
 
 - A atribuição continua a ser o recibo heurístico dos leitores existentes; não é atestação. Sem leitor Claude Code, operações desse runtime não chegam a `proven`.
+- Uma operação pode terminar antes que a prova concorrente de outra seja registrada (15.3, item 5); o conflito aparece só na segunda.
+- Uma revisão criada por uma operação e enviada por outra pode ser atribuída às duas: são atos distintos, e `how` registra qual.
+- Parecer antigo ilegível mantém a alternativa do R19 desconhecida até alguém resolvê-lo.
 - Publicação apagada do GitHub é indistinguível de nunca publicada, salvo se já estava provada.
 - A ausência de parecer anterior é demonstrada sobre envelopes ACP. Parecer textual sem envelope não é visto, como em todo o SAWE.
 - GitHub data em segundos: publicações do mesmo segundo não são ordenadas e resultam em desconhecido.

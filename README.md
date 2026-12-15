@@ -214,7 +214,7 @@ Register right after the dispatch: the current HEAD and base become the starting
 
 ### Moving to 0.4.0
 
-Only with the maintainer's authorization. The journal keeps its format and its place. Installing changes no judgement: contracts are used by the operations registered after a profile names them, so adding `contract` to the purposes of the installed profiles, from `integration/profiles/`, is the step that activates them. Back up the journal with its `-wal` and `-shm`, and never let two versions write to it. Going back to 0.3.0 is possible for reading: `next`, `context` and `operation show` work, but `track` and `close` of an operation with a contract fail and write nothing, so settle those operations first.
+Only with the maintainer's authorization. The journal keeps its format and its place. Installing changes no judgement: contracts are used by the operations registered after a profile names them, so adding `contract` to the purposes of the installed profiles, from `integration/profiles/`, is the step that activates them. Back up the journal with `sqlite3 journal.db ".backup 'copy.db'"`, which includes what is still in the WAL, and never let two versions write to it. Going back to 0.3.0 is possible for reading: `next`, `context` and `operation show` work, but `track` and `close` of an operation with a contract fail without changing it, so settle those operations first, and take `contract` out of the profiles.
 
 `config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
 
@@ -224,8 +224,10 @@ A purpose may also name a `contract`, as `{"id": "dev.reassessment", "version": 
 |---|---|
 | `realization` | `true`, `false` or `null`, unknown: whether what the evidence shows is the effect. `false` needs a contrary proof or a complete reading; what could not be read is `null`. |
 | `attribution` | `confirmed`, `associated`, `consistent` or `none`: how surely this operation did it. `none` does not say that another one did. |
-| `applicability` | `current`, `historical`, `unknown` or `not_applicable`: that evidence next to today's HEAD and base. |
-| `satisfaction` | Whether one single piece of evidence shows all that the contract asks: the effect, the reference state and the attribution. `reasons` says what is missing. |
+| `applicability` | `current`, `historical`, `unknown` or `not_applicable`: that evidence next to today's HEAD and base, also when it is not about the state asked. |
+| `satisfaction` | Whether one single piece of evidence shows all that the contract asks: the effect, the reference state and the attribution. `reasons` says what is missing; `another_reference:head`, `:base` or `:base+head`, what differs from the state asked. |
+| `absent` | Whether it is shown that nothing this operation may have done is there. Not satisfied is not absent. |
+| `conflicts` | Of the whole evaluation: effects whose evidence other operations also have proof of, and which ones. Neither has it then, whatever the order of tracking; one that was already settled is not rewritten. |
 
 What was proven stays proven after a later edit or an incomplete reading, marked `historical` and with the `later` answer next to it. An Architect's `architectural-review` satisfies `dev.reassessment@1` only where no previous assessment of the Architect exists, since ACP gives a reassessment one to supersede; it has to be about the same HEAD and base, assess every finding asked and consider their corrections. The two types are not equivalent anywhere else. `sawe next` and `sawe context` show `impeded_by`, also compact.
 
@@ -252,7 +254,7 @@ Accepting `unknown` lets the work go on; the record still says `unknown`. The pr
 
 `settled_operations` of `sawe next` lists the operations that are over, with how they ended; `--compact` shows those that failed, were given up or are not known to be compliant. They hold nothing. `resource_conflicts`, in both outputs, lists who else may be writing where an operation of this PR may be; `--compact` leaves it out when there is none.
 
-A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`; under a contract the absence has to be demonstrated and the failure said, not just success left unsaid. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
+A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`; under a contract every effect has to be `absent` and the failure said, not just success left unsaid. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
 
 `close` observes the operation again. It refuses one whose worker is not known to have ended, or that is proven and accepted. It needs an authorization with an `authority_id` and the capability `abandon_operation`, bound to that task. The journal keeps the authorization, the reason and the last observation.
 
