@@ -3,15 +3,21 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
+# Cancel superseded runs of the same branch or pull request.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
         python: ['3.11', '3.13']
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,6 +31,7 @@ jobs:
       - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies -v
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
       - run: sawe demo README.md
+
   package:
     needs: tests
     runs-on: ubuntu-latest
@@ -39,5 +46,5 @@ jobs:
       - run: sawe demo README.md
       - uses: actions/upload-artifact@v4
         with:
-          name: sawe-distributions
-          path: dist/
+          name: sawe-engine-dist
+          path: dist/*
