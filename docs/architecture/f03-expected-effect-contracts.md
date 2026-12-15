@@ -323,6 +323,14 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
 6. Uma revisão que a operação criou é avanço mesmo que o registro, tardio, já a tenha encontrado como HEAD de partida.
 7. `objective.effects` e `missing` usam a identidade da folha (`report_published@1`), não os nomes antigos.
 
+8. Prova anterior e evidência nova (R11, R14, R19, R21) seguem quatro tratamentos:
+   - Ver menos (sessão perdida, fonte indisponível, publicação apagada) ou algo posterior (edição, avanço de HEAD ou base) não desfaz o que foi provado.
+   - Evidência que **já existia** e não estava à vista, e que contradiz uma premissa, refuta a testemunha (`against`, `conclusive: true`). Ela fica no registro com `proven`, e não decide mais nada. Vale também se a publicação provada foi editada ou apagada antes da descoberta, e deixar de ver a refutação não a desfaz.
+   - Se a contradição não é conclusiva (empate de data, publicação ilegível que possa ser o parecer anterior, finding que passou a ser ambíguo), a testemunha fica desconhecida até que o que gerou a dúvida possa ser lido e a mesma testemunha seja demonstrada de novo.
+   - Outra testemunha, ou outro ramo, é julgada por si.
+
+   O domínio diz qual premissa, por qual publicação e se é conclusivo (`refuted` em `effects.py`); o kernel só aplica. `basis`, na testemunha, lista as publicações à vista quando ela foi provada: é o que distingue descoberta de edição posterior ou de perda de leitura. Operações terminais não são reavaliadas.
+
 Nas demais operações, a única diferença de saída é o campo aditivo `judged_by: legacy`.
 
 ### 15.4 Compatibilidade
@@ -351,7 +359,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C18 | E: piloto legado e contrafactual; leitura de cópia do journal real (15.6) |
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
-| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*` |
+| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4 |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
@@ -369,6 +377,8 @@ Medições únicas, na mesma PR e máquina, em caracteres: `context --compact` 5
 - Uma operação pode terminar antes que a prova concorrente de outra seja registrada (15.3, item 5); o conflito aparece só na segunda.
 - Uma revisão criada por uma operação e enviada por outra pode ser atribuída às duas: são atos distintos, e `how` registra qual.
 - Parecer antigo ilegível mantém a alternativa do R19 desconhecida até alguém resolvê-lo.
+- Evidência descoberta depois do `committed` não reabre a operação (R14).
+- A refutação por evidência nova cobre as premissas das avaliações e das respostas a findings numa só publicação. Respostas reunidas de várias publicações mantêm a prova se a identidade de um finding mudar depois.
 - Publicação apagada do GitHub é indistinguível de nunca publicada, salvo se já estava provada.
 - A ausência de parecer anterior é demonstrada sobre envelopes ACP. Parecer textual sem envelope não é visto, como em todo o SAWE.
 - GitHub data em segundos: publicações do mesmo segundo não são ordenadas e resultam em desconhecido.
