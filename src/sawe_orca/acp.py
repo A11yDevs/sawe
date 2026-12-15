@@ -8,15 +8,24 @@ what ``sawe.evidence.collect_reports`` accepted or rejected.
 | findings[].id + typed references            | Finding identity (originating report)|
 | findings[].status / blocking / evidence_ids | Observation.resolved / .blocking     |
 | findings[].proposal (developer)             | Correction.fixed / .disputed         |
-| references[] (kind, id)                     | lineage, via the GitHub publication  |
+| references[].relation = supersedes          | Assessment.supersedes (same role)    |
+| references[].relation = considers           | Assessment.considers                 |
+| references[].relation = responds_to         | Correction.responds_to               |
 | assessment.verdict                          | Assessment.decisive                  |
 | assessment.additional_reviewer_required     | Assessment.additional_review         |
 | head_sha + base.sha                         | Snapshot                             |
 
 ACP scopes a finding id to the PR and lets later reports repeat it. A repeated
 id is taken as the same finding only when the references of the report that
-repeats it lead to the report that originated it. ACP has no field for the
-operation that produced a report, so that link is never claimed.
+repeats it lead to the report that originated it: for tracing an id any
+relation serves, because none of them changes what the id means.
+
+Replacing a conclusion is different (ACP sections 3 and 4): ``supersedes``
+replaces an earlier report of the same role; ``considers`` only takes a report
+into account, and the Architect consolidates the Reviewer's findings that way,
+never the opposite; ``responds_to`` is the Developer's answer and settles
+nothing. ACP has no field for the operation that produced a report, so that
+link is never claimed.
 """
 from __future__ import annotations
 
@@ -39,6 +48,8 @@ _RESOLVED = {"RESOLVED": True, "WITHDRAWN": True,
 _PUBLICATION = re.compile(r"#(issuecomment|pullrequestreview)-(\d+)$")
 _KINDS = {"issuecomment": "issue_comment", "pullrequestreview": "review"}
 _FOREIGN = {"repository_mismatch", "pr_mismatch"}
+
+_RELATIONS = ("supersedes", "considers", "responds_to")
 
 Publication = tuple[str, int]
 
@@ -63,10 +74,12 @@ def publication(artifact: Mapping[str, Any]) -> Publication | None:
     return (_KINDS[match[1]], int(match[2])) if match else None
 
 
-def _references(content: Mapping[str, Any]) -> set[Publication]:
+def _references(content: Mapping[str, Any], *relations: str) -> set[Publication]:
+    """Referenced publications, for the given relations (all when omitted)."""
     references = content.get("references")
     return {(r["kind"], r["id"]) for r in (references if isinstance(references, list) else [])
-            if isinstance(r, Mapping) and isinstance(r.get("kind"), str) and type(r.get("id")) is int}
+            if isinstance(r, Mapping) and isinstance(r.get("kind"), str) and type(r.get("id")) is int
+            and (not relations or r.get("relation") in relations)}
 
 
 def _closure(start: str, edges: Mapping[str, set[str]]) -> frozenset[str]:
@@ -93,38 +106,62 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     """Assessments, corrections and gaps of one PR.
 
     Two explicit reconciliations are accepted from the maintainer, for relations
-    the published reports do not state: ``report_links`` ({report id: [report
-    ids it takes into account]}) and ``finding_links`` ({finding key: finding
-    key it duplicates}).
+    the published reports do not state: ``report_links`` ({report id: {relation:
+    [report ids]}}, with the ACP relations) and ``finding_links`` ({finding key:
+    finding key it duplicates}).
     """
     report_links = _links(report_links, "report_links")
     finding_links = _links(finding_links, "finding_links")
-    for report, targets in report_links.items():
-        if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets):
-            raise ValueError(f"report_links[{report}] must be a list of report ids")
+    for report, relations in report_links.items():
+        if not isinstance(relations, Mapping) or not set(relations) <= set(_RELATIONS) or not all(
+                isinstance(t, list) and all(isinstance(i, str) for i in t) for t in relations.values()):
+            raise ValueError(f"report_links[{report}] must map {'/'.join(_RELATIONS)} to lists of report ids")
     if not all(isinstance(target, str) for target in finding_links.values()):
         raise ValueError("finding_links must map a finding key to another")
 
+    unverified = [r for r in accepted if r.get("unverified")]
+    accepted = [r for r in accepted if not r.get("unverified")]
     contents = {r["report_id"]: r["content"] for r in accepted}
     published = {publication(a): r["report_id"] for r in accepted for a in r["artifacts"]}
     published.pop(None, None)
     gaps: list[EvidenceGap] = []
+    for report in unverified:  # no reference to it can be trusted to settle it
+        gaps.append(EvidenceGap("not_normatively_verified", report.get("url"), snapshot(report["content"])))
 
-    edges: dict[str, set[str]] = {}
-    for report_id, content in contents.items():
-        targets = {published[p] for p in _references(content) if p in published}
-        targets |= {t for t in report_links.get(report_id, ()) if t in contents}
-        edges[report_id] = targets - {report_id}
+    def targets(report_id: str, *relations: str) -> set[str]:
+        linked = {published[p] for p in _references(contents[report_id], *relations) if p in published}
+        for relation, reports in (report_links.get(report_id) or {}).items():
+            if not relations or relation in relations:
+                linked |= {t for t in reports if t in contents}
+        return linked - {report_id}
+
+    edges = {r: targets(r) for r in contents}
     cyclic = {r for r in edges if r in _closure(r, edges)}
     for report_id in cyclic:  # an impossible succession orders nothing
         gaps.append(EvidenceGap("cyclic_references", report_id, snapshot(contents[report_id])))
-    for report_id in cyclic:
         edges[report_id] = set()
-    lineage = {r: _closure(r, edges) for r in edges}
+    lineage = {r: _closure(r, edges) for r in edges}  # traces ids; decides nothing
+
+    replaced: dict[str, set[str]] = {}
+    for report_id, content in contents.items():
+        claimed = targets(report_id, "supersedes") & edges[report_id]
+        replaced[report_id] = {t for t in claimed if contents[t]["role"] == content["role"]}
+        if claimed - replaced[report_id]:
+            gaps.append(EvidenceGap("supersedes_other_role", report_id, snapshot(content),
+                                    frozenset(r for r in contents if report_id in targets(r, "supersedes"))))
+    superseded = {r: _closure(r, replaced) for r in replaced}
+    considered = {}
+    for report_id in contents:
+        # What a report took into account, including through versions it replaces,
+        # and the versions those reports had themselves replaced.
+        direct = {t for r in superseded[report_id] | {report_id}
+                  for t in targets(r, "considers") & edges[r]}
+        considered[report_id] = frozenset(direct.union(*(superseded[t] for t in direct)))
 
     def considered_by(reference: Publication | None) -> frozenset[str]:
-        direct = {r for r, c in contents.items() if reference is not None and reference in _references(c)}
-        return frozenset(r for r in contents if r in direct or direct & lineage[r])
+        direct = {r for r, c in contents.items()
+                  if reference is not None and reference in _references(c, "supersedes", "considers")}
+        return frozenset(r for r in contents if r in direct or direct & superseded[r])
 
     for item in rejected:
         if not _FOREIGN & set(item["reasons"]):
@@ -182,11 +219,13 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
             detail = detail if isinstance(detail, Mapping) else {}
             additional = detail.get("additional_reviewer_required")
             assessments.append(Assessment(
-                report_id, at, tuple(observations), lineage[report_id],
+                report_id, at, tuple(observations),
+                supersedes=superseded[report_id], considers=considered[report_id],
                 complete=_complete(content), decisive=isinstance(detail.get("verdict"), str),
                 additional_review=additional if type(additional) is bool else None))
         elif content["role"] == "developer":
-            correction = Correction(report_id, at, lineage=lineage[report_id])
+            correction = Correction(report_id, at, responds_to=frozenset(
+                t for r in superseded[report_id] | {report_id} for t in targets(r, "responds_to") & edges[r]))
             delivery = content.get("delivery")
             if not isinstance(delivery, Mapping) or delivery.get("state") != "PUBLISHED":
                 corrections.append(correction)  # nothing was delivered
@@ -201,7 +240,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                 else:
                     gaps.append(EvidenceGap(
                         "correction_finding_not_linked", f"{report_id}:{item['id']}", at,
-                        frozenset(r for r in lineage if report_id in lineage[r])))
+                        frozenset(r for r in contents if report_id in considered[r])))
             corrections.append(replace(correction, fixed=frozenset(answered["FIX_REPORTED"]),
                                        disputed=frozenset(answered["DISPUTED"])))
     return Normalized(tuple(assessments), tuple(corrections), tuple(gaps))
@@ -248,10 +287,12 @@ def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[
     if not consolidated_before:
         reassessment = report_stages.get("architectural-review", reassessment)
     idle = {"correction_in_progress": False}
+    # A finished operation without a delivery is reconciled, not dispatched again.
+    settled = {**idle, "operation_outcome_unproven": False}
     return [
         {"name": "request_correction", "stage": decision_map.get("MERGE_NOT_RECOMMENDED", "corrections"),
          "capability": "dispatch_developer",
-         "requires": {"correctable_blocking_findings_present": True, "reassessment_required": False, **idle}},
+         "requires": {"correctable_blocking_findings_present": True, "reassessment_required": False, **settled}},
         {"name": "request_reassessment", "stage": reassessment,
          "requires": {"reassessment_required": True, **idle}},
         {"name": "request_revalidation", "stage": reassessment,

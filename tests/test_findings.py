@@ -11,11 +11,11 @@ H1, H2 = Snapshot('a' * 40, BASE), Snapshot('c' * 40, BASE)
 A, B = Finding('demo/core', 100, 'review', 'F-1'), Finding('demo/core', 100, 'review', 'F-2')
 
 
-def assessment(report, at, *conditions, lineage=(), **kw):
+def assessment(report, at, *conditions, considers=(), supersedes=(), **kw):
     """conditions: (finding, resolved, blocking)."""
     return Assessment(report, at, tuple(Observation(f, report, at, resolved, blocking)
                                         for f, resolved, blocking in conditions),
-                      lineage=frozenset(lineage), **kw)
+                      considers=frozenset(considers), supersedes=frozenset(supersedes), **kw)
 
 
 def facts(assessments=(), corrections=(), snapshot=H1, **kw):
@@ -23,7 +23,7 @@ def facts(assessments=(), corrections=(), snapshot=H1, **kw):
 
 
 REVIEW = assessment('review', H1, (A, False, True), (B, False, True))
-FIX = Correction('fix', H2, fixed=frozenset({A.key, B.key}), lineage=frozenset({'review'}))
+FIX = Correction('fix', H2, fixed=frozenset({A.key, B.key}), responds_to=frozenset({'review'}))
 
 
 def test_T01_T02_identity_includes_context():
@@ -50,7 +50,7 @@ def test_T06_correction_does_not_resolve():
 
 def test_T07_resolution_keeps_history():
     final = assessment('final', H2, (A, True, False), (B, True, False),
-                       lineage={'review', 'fix'}, decisive=True, additional_review=False)
+                       considers={'review', 'fix'}, decisive=True, additional_review=False)
     result = facts([REVIEW, final], [FIX], H2)
     assert result['all_required_findings_resolved'] is True
     assert result['correctable_blocking_findings_present'] is False
@@ -59,7 +59,7 @@ def test_T07_resolution_keeps_history():
 
 
 def test_T08_partial_reassessment_is_explicit_per_finding():
-    partial = assessment('partial', H2, (A, True, False), lineage={'review', 'fix'})
+    partial = assessment('partial', H2, (A, True, False), supersedes={'review'}, considers={'fix'})
     result = facts([REVIEW, partial], [FIX], H2)
     assert result['resolved_findings'] == [A.key]
     assert result['awaiting_reassessment_findings'] == [B.key]
@@ -82,8 +82,8 @@ def test_T13_active_or_unproven_operation_blocks_duplicate():
 
 
 def test_T15_order_independence():
-    final = assessment('final', H2, (A, True, False), lineage={'review', 'fix'}, decisive=True)
-    late = assessment('late', H2, (B, False, True), lineage={'review'})
+    final = assessment('final', H2, (A, True, False), considers={'review', 'fix'}, decisive=True)
+    late = assessment('late', H2, (B, False, True), supersedes={'review'})
     expected = facts([REVIEW, final, late], [FIX], H2)
     for order in itertools.permutations([REVIEW, final, late]):
         assert facts(order, [FIX], H2) == expected
@@ -118,8 +118,8 @@ def test_unaccepted_evidence_prevents_absence_claims_until_acknowledged():
 
 
 def test_mutual_succession_orders_nothing():
-    a = assessment('a', H1, (A, True, False), (B, False, True), lineage={'b'})
-    b = assessment('b', H1, (A, False, True), lineage={'a'})
+    a = assessment('a', H1, (A, True, False), (B, False, True), supersedes={'b'})
+    b = assessment('b', H1, (A, False, True), supersedes={'a'})
     result = facts([a, b])
     assert result['unknown_findings'] == [A.key]
     assert result['reconciliation_required'] is True

@@ -4,13 +4,16 @@ Internal model only: integrations translate their protocol into these records.
 
     Finding     -> stable identity of a problem: where it was first reported
     Observation -> what one assessment report says about a finding at a snapshot
-    Assessment  -> an evaluator's report: its observations and its lineage
+    Assessment  -> an evaluator's report: its observations and its relations
     Correction  -> a claimed delivery answering findings; never a resolution
     EvidenceGap -> published evidence that could not be used
 
-``lineage`` is the set of reports a report explicitly succeeds or takes into
-account, transitively. It is the only thing that orders reports: timestamps and
-collection order are never consulted.
+Two explicit relations order reports; timestamps and collection order never do:
+
+- ``supersedes``: the report replaces an earlier one of its own author role;
+- ``considers``: the report took another into account. This replaces nothing,
+  except that a *conclusive* assessment consolidates the non-conclusive ones it
+  considered, for the findings it restates.
 
 Each finding is classified from the observations no other assessment succeeded;
 facts are then aggregated from those classifications. Facts are tri-state: True
@@ -94,10 +97,19 @@ class Assessment:
     report_id: str
     snapshot: Snapshot
     observations: tuple[Observation, ...] = ()
-    lineage: frozenset[str] = frozenset()
+    supersedes: frozenset[str] = frozenset()  # transitively
+    considers: frozenset[str] = frozenset()  # including what superseded versions considered
     complete: bool = True  # every finding it carries could be read
     decisive: bool = False  # it concludes on the whole change, not only on findings
     additional_review: bool | None = None
+
+    @property
+    def accounts_for(self) -> frozenset[str]:
+        return self.supersedes | self.considers | {self.report_id}
+
+    def prevails_over(self, other: "Assessment") -> bool:
+        return other.report_id in self.supersedes or (
+            self.decisive and not other.decisive and other.report_id in self.considers)
 
 
 @dataclass(frozen=True)
@@ -106,7 +118,7 @@ class Correction:
     snapshot: Snapshot
     fixed: frozenset[str] = frozenset()  # finding keys claimed as fixed
     disputed: frozenset[str] = frozenset()  # finding keys contested by the author
-    lineage: frozenset[str] = frozenset()
+    responds_to: frozenset[str] = frozenset()  # reports it answers, transitively
 
     @property
     def answers(self) -> frozenset[str]:
@@ -122,20 +134,21 @@ class EvidenceGap:
     acknowledged_by: frozenset[str] = frozenset()  # reports that explicitly considered it
 
 
-def _heads(observations: Sequence[Observation], lineage: Mapping[str, frozenset[str]]) -> list[Observation]:
+def _heads(observations: Sequence[Observation], reports: Mapping[str, Assessment]) -> list[Observation]:
     reporters = {o.report_id for o in observations}
     return [o for o in observations
-            if not any(o.report_id in lineage[other] for other in reporters if other != o.report_id)]
+            if not any(reports[other].prevails_over(reports[o.report_id])
+                       for other in reporters if other != o.report_id)]
 
 
 def _classify(key: str, observations: Sequence[Observation], corrections: Sequence[Correction],
-              lineage: Mapping[str, frozenset[str]], snapshot: Snapshot) -> dict[str, Any]:
-    heads = _heads(observations, lineage)
+              reports: Mapping[str, Assessment], snapshot: Snapshot) -> dict[str, Any]:
+    heads = _heads(observations, reports)
     matches = {id(o): o.snapshot.matches(snapshot) for o in heads}
     current = [o for o in heads if matches[id(o)] is True]
     cleared = {o.cleared for o in heads}
     pending = [c for c in corrections if key in c.answers and c.snapshot.matches(snapshot) is True
-               and not any(c.report_id in lineage[o.report_id] for o in current)]
+               and not any(c.report_id in reports[o.report_id].considers for o in current)]
 
     if not snapshot.known:
         state, reason = UNKNOWN, "snapshot_unknown"
@@ -168,26 +181,27 @@ def _classify(key: str, observations: Sequence[Observation], corrections: Sequen
 
 def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Correction],
                  snapshot: Snapshot, correction_operations: Sequence[str] | None = (),
-                 gaps: Sequence[EvidenceGap] = ()) -> dict[str, Any]:
+                 unproven_operations: Sequence[str] = (), gaps: Sequence[EvidenceGap] = ()) -> dict[str, Any]:
     """Facts about findings at ``snapshot``, with the records that support them.
 
     ``correction_operations`` lists the operations that may still be writing a
     correction for this target; None means the inventory could not be proven.
+    ``unproven_operations`` lists finished ones whose objective has no evidence.
     """
-    lineage = {a.report_id: a.lineage for a in assessments}
+    reports = {a.report_id: a for a in assessments}
     grouped: dict[str, list[Observation]] = {}
     for assessment in assessments:
         for observation in assessment.observations:
             grouped.setdefault(observation.finding.key, []).append(observation)
-    items = [_classify(key, grouped[key], corrections, lineage, snapshot) for key in sorted(grouped)]
+    items = [_classify(key, grouped[key], corrections, reports, snapshot) for key in sorted(grouped)]
     states = {item["state"] for item in items}
 
     current = [a for a in assessments if a.snapshot.matches(snapshot) is True]
     decisive = [a for a in current if a.decisive
-                and not any(a.report_id in other.lineage for other in assessments)]
+                and not any(a.report_id in other.supersedes for other in assessments)]
     # The whole evaluation is current when one conclusion accounts for every other report.
     consolidated = [a for a in decisive
-                    if {o.report_id for o in assessments} <= a.lineage | {a.report_id}]
+                    if set(reports) <= a.accounts_for]
     open_gaps = [g for g in gaps if not any(a.report_id in g.acknowledged_by for a in decisive)]
     # A gap from another snapshot cannot be a correction delivered at this one.
     hidden_delivery = [g for g in open_gaps if g.snapshot.matches(snapshot) is not False]
@@ -216,6 +230,7 @@ def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Cor
     return {
         "correctable_blocking_findings_present": known(correctable),
         "correction_in_progress": None if correction_operations is None else bool(correction_operations),
+        "operation_outcome_unproven": (None if correction_operations is None else bool(unproven_operations)),
         "correction_delivery_verified": known(True if delivered else absent),
         "reassessment_required": known(True if waiting else absent),
         "revalidation_required": known(REVALIDATION in states or (None if UNKNOWN in states else False)),

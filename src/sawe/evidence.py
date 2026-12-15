@@ -25,7 +25,8 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _VERSION = re.compile(r"^\d+\.\d+$")
 
-Validator = Callable[[Mapping[str, Any]], bool]
+# True/False is a verdict on the report; None means it could not be judged.
+Validator = Callable[[Mapping[str, Any]], "bool | None"]
 
 
 def known_versions() -> frozenset[str]:
@@ -158,7 +159,9 @@ def collect_reports(artifacts: Iterable[Mapping[str, Any]], *, repository: str |
 
     Accepted reports keep the validated ``content`` and every ``artifacts`` entry
     that published it. A UUID published with different contents is a conflict:
-    no version is accepted. The validator runs at most once per distinct report.
+    no version is accepted. The validator runs at most once per distinct report;
+    one it could not judge is kept but marked ``unverified``, so that it can be
+    observed without proving anything.
     """
     rejected: list[dict[str, Any]] = []
     groups: dict[str, list[tuple[Mapping[str, Any], Mapping[str, Any]]]] = {}
@@ -183,18 +186,20 @@ def collect_reports(artifacts: Iterable[Mapping[str, Any]], *, repository: str |
     accepted: list[dict[str, Any]] = []
     for published in groups.values():
         data, artifact = published[0]
-        reasons = []
+        reasons, verdict = [], True
         if len({_signature(item) for item, _ in published}) > 1:
             reasons = ["conflicting_report_id"]
         elif role_types is not None and data["report_type"] not in set(role_types.get(data["role"], ())):
             reasons = ["role_mismatch"]
-        elif validator is not None and not validator(data):
-            reasons = ["validator_rejected"]
+        elif validator is not None:
+            verdict = validator(data)
+            if verdict is False:
+                reasons = ["validator_rejected"]
         if reasons:
             for item, source in published:
                 reject(item, source, list(reasons))
         else:
-            accepted.append({**_summarize(data, artifact), "content": data,
+            accepted.append({**_summarize(data, artifact), "content": data, "unverified": verdict is None,
                              "artifacts": [source for _, source in published]})
     return accepted, rejected
 

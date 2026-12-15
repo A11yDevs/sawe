@@ -14,7 +14,9 @@ Facts are tri-state: a value absent from the snapshot is unknown, never assumed.
 
 When the caller supplies finding ``facts`` and ``transitions``, they and the
 advance conditions form one fact base, and ``next``, ``merge_ready`` and
-``blocked`` are all read from the same evaluation.
+``blocked`` are all read from the same evaluation. ``next_kind`` tells an
+``action`` whose preconditions are proven from a ``pending_stage``, which only
+names what has not been reported yet, and from the reasons to wait.
 """
 from __future__ import annotations
 
@@ -76,18 +78,31 @@ def _administrative(pull: Mapping[str, Any], mergeable: str, ended: bool) -> boo
     return True if draft is False and mergeable == "mergeable" else None
 
 
-def _next(stage: str, mapped: str | None, base: Mapping[str, Any], evaluated: Sequence[Mapping[str, Any]]) -> str:
-    """One answer: the first eligible transition, else why none is eligible."""
+def _next(pending_stage: str | None, mapped: str | None, primary: str | None, base: Mapping[str, Any],
+          evaluated: Sequence[Mapping[str, Any]], merge_ready: bool) -> tuple[str, str]:
+    """(label, kind): the first eligible transition, else why there is none.
+
+    Only ``action`` is a recommendation. A stage or a published decision never
+    becomes one here: its transition already had the chance to be eligible.
+    """
     for transition in evaluated:
         if transition["eligible"]:
-            return transition["stage"]
-    if any(t["unmet"] == ["correction_in_progress"] for t in evaluated):
-        return "await_operation" if base["correction_in_progress"] else "reconciliation"
-    if base["reconciliation_required"]:
-        return "reconciliation"
-    if mapped and any(t["stage"] == mapped for t in evaluated):
-        return "gates_pending"  # the decision points to a step whose facts are not proven
-    return mapped or stage
+            return transition["stage"], "action"
+    if merge_ready:  # a profile without a human transition still reports readiness
+        return mapped or "maintainer_review", "action"
+    if base["correction_in_progress"] is None or base["reconciliation_required"]:
+        return "reconciliation", "reconciliation"
+    if base["conflicting_operation_pending"]:
+        return "await_operation", "waiting"
+    if base["operation_outcome_unproven"]:
+        return "reconciliation", "reconciliation"
+    if primary in ("MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED"):
+        return "gates_pending", "waiting"  # its facts are not proven; see ``blocked``
+    if mapped and not any(t["stage"] == mapped for t in evaluated):
+        return mapped, "pending_stage"
+    if pending_stage:
+        return pending_stage, "pending_stage"
+    return "gates_pending", "waiting"
 
 
 def _pending_labels(base: Mapping[str, Any]) -> list[str]:
@@ -128,6 +143,10 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     checks = checks_state(pull.get("statusCheckRollup"))
     snapshot_known = isinstance(head, str) and bool(head)
     base_known = isinstance(base_sha, str) and bool(base_sha)
+
+    # Reports nobody could verify are shown, but prove no stage nor decision.
+    observed_only = [r for r in reports if r.get("unverified")]
+    reports = [r for r in reports if not r.get("unverified")]
 
     current: list[Mapping[str, Any]] = []
     stale: list[Mapping[str, Any]] = []
@@ -244,6 +263,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     )
 
     evaluated: list[dict] = []
+    pending_stage = next((stage for stage in lifecycle if stage not in progress), None)
+    next_kind = "terminal" if nxt in ("merged", "closed_unmerged") else None
     if facts is not None:
         conditions = {
             "required_stages_reported": bool(lifecycle) and all(stage in progress for stage in lifecycle),
@@ -261,11 +282,13 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             decisions_asked = [t for t in evaluated if t["human_only"]]
             merge_ready = (all(base[name] is expected for name, expected in MERGE_READINESS.items())
                            and all(t["eligible"] for t in decisions_asked))
-            nxt = _next(nxt, decision_map.get(primary or ""), base, evaluated)
+            nxt, next_kind = _next(pending_stage, decision_map.get(primary or ""), primary, base,
+                                   evaluated, merge_ready)
             if not merge_ready:
                 blocked += _pending_labels(base)
         else:
             evaluated = []  # nothing to advance: no transition applies
+            next_kind = next_kind or "reconciliation"
 
     return {
         "work_unit": work_unit or f"{repository}#pr{pr}",
@@ -279,7 +302,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "delivered": snapshot_known and state in ("OPEN", "MERGED"),
         "publication": [{"type": r["report_type"], "role": r["role"], "stage": report_stages.get(r["report_type"]),
                          "channel": r.get("channel"), "head": r.get("head_sha"), "base": r.get("base_sha"),
-                         "url": r.get("url")} for r in current],
+                         "url": r.get("url"), "verified": not r.get("unverified")}
+                        for r in [*current, *observed_only]],
         "assessment": {"decisions": decisions, "primary": primary,
                        "conflicting": conflicting,
                        "blocking": primary == "MERGE_NOT_RECOMMENDED"},
@@ -289,6 +313,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             bool(stale) if facts is None else
             facts["revalidation_required"] is True or facts["consolidation_required"] is True),
         "next": nxt,
+        "next_kind": next_kind,
+        "pending_stage": pending_stage,
         "gates": gates,
         "merge_ready": merge_ready,
         "transitions": evaluated,

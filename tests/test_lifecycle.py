@@ -8,7 +8,7 @@ import pytest
 from acp_fixtures import (BASE, H2, H3, PASSED, PENDING, PR, REPO, Observer, PullRequest, considers, envelope,
                           finding, installed_validator, proposal, responds_to, supersedes)
 from sawe_orca.github import GitHub
-from sawe_orca.runtime import OrcaRuntime, ValidatorUnavailable
+from sawe_orca.runtime import OrcaRuntime
 
 
 def opened(*findings):
@@ -154,7 +154,7 @@ def test_maintainer_can_state_a_missing_relation(tmp_path):
     pull, architect, correction = corrected(finding())
     pull.report('architectural-reassessment', [finding(status='RESOLVED')], [supersedes(('issue_comment', 1))])
     ids = [r['report_id'] for r in pull.reports]
-    result = Observer(pull, tmp_path, report_links={ids[-1]: [ids[2], ids[3]]}).next()
+    result = Observer(pull, tmp_path, report_links={ids[-1]: {'supersedes': [ids[2]], 'considers': [ids[3]]}}).next()
     assert result['merge_ready'] is True
 
 
@@ -279,8 +279,150 @@ def test_validator_runs_once_per_report_and_its_failure_is_not_a_verdict(tmp_pat
     assert sorted(log.read_text().split()) == sorted(r['report_id'] for r in pull.reports)
 
     script.write_text("import sys\nsys.exit('Dependency missing: jsonschema')\n")
-    with pytest.raises(ValidatorUnavailable, match='Dependency missing'):
-        Observer(pull, tmp_path, acp_validator=str(script)).next()
+    result = Observer(pull, tmp_path, acp_validator=str(script)).next()
+    assert result['acp_validation']['status'] == 'unavailable'
+    assert 'Dependency missing' in result['acp_validation']['detail']
+    assert result['rejected_reports'] == []
+    assert_only_observed(result, pull)
+
+
+# --- P1-50: without normative validation reports are shown, not believed -----
+
+def assert_only_observed(result, pull):
+    assert len(result['publication']) == len(pull.reports)
+    assert not any(p['verified'] for p in result['publication'])
+    assert result['completed_stages'] == [] and result['assessment']['primary'] is None
+    assert result['findings']['items'] == []
+    assert {g['reason'] for g in result['findings']['gaps']} == {'not_normatively_verified'}
+    assert (result['next'], result['next_kind']) == ('reconciliation', 'reconciliation')
+    assert not result['merge_ready']
+
+
+def test_reports_without_a_configured_validator_prove_nothing(tmp_path):
+    pull, _, _ = opened()
+    assert Observer(pull, tmp_path).next()['merge_ready'] is True
+    result = Observer(pull, tmp_path, acp_validator=None).next()
+    assert result['acp_validation'] == {'status': 'not_configured', 'detail': None}
+    assert_only_observed(result, pull)
+
+
+# --- P1-48: a pending stage is not a recommendation --------------------------
+
+def test_reported_lifecycle_without_a_conclusion_is_not_a_merge_decision(tmp_path):
+    pull = PullRequest()
+    pull.report('technical-review')
+    result = Observer(pull, tmp_path, lifecycle=['technical_review']).next()
+    assert result['pending_stage'] is None and not result['merge_ready']
+    assert (result['next'], result['next_kind']) == ('gates_pending', 'waiting')
+
+
+@pytest.mark.parametrize('capability', ['dispatch_developer', 'notify'])
+def test_running_operation_holds_the_pending_stage(tmp_path, capability):
+    pull = PullRequest()
+    observe = Observer(pull, tmp_path)
+    result = observe.next()
+    assert (result['next'], result['next_kind']) == ('implementation', 'pending_stage')
+    observe.journal.reserve(operation_key='w02', capability=capability, target=f'{REPO}#{PR}',
+                            worktree='identity:a')
+    result = observe.next()
+    assert (result['next'], result['next_kind']) == ('await_operation', 'waiting')
+    assert result['pending_stage'] == 'implementation'  # still visible
+
+
+def test_favourable_conclusion_waits_for_a_running_operation(tmp_path):
+    pull, _, _ = opened()
+    observe = Observer(pull, tmp_path)
+    observe.journal.reserve(operation_key='x', capability='notify', target=f'{REPO}#{PR}', worktree='identity:a')
+    result = observe.next()
+    assert (result['next'], result['next_kind'], result['merge_ready']) == ('await_operation', 'waiting', False)
+
+
+# --- P1-49: each ACP relation keeps its own meaning --------------------------
+
+def test_reviewer_considering_the_architect_replaces_nothing(tmp_path):
+    pull = PullRequest()
+    pull.report('implementation-report')
+    review = pull.report('technical-review')
+    architect = pull.report('architectural-review', [finding('AR-01')], [considers(review)])
+    conclusion = pull.reports[-1]['report_id']
+    second = pull.report('technical-review', [finding('AR-01', 'RESOLVED')],
+                         [supersedes(review), considers(architect)])
+    result = Observer(pull, tmp_path).next()
+    assert result['findings']['conclusions'] == [conclusion]
+    assert result['assessment']['primary'] == 'MERGE_NOT_RECOMMENDED'
+    assert state(result, 'AR-01') == 'unknown'  # two standing opinions
+    assert eligible(result) == ['request_consolidation']
+    pull.report('architectural-reassessment', [finding('AR-01', 'RESOLVED')],
+                [supersedes(architect), considers(second)])
+    assert Observer(pull, tmp_path).next()['merge_ready'] is True
+
+
+def test_architect_considering_its_own_report_does_not_replace_it(tmp_path):
+    pull, review, architect = opened(finding())
+    first = pull.reports[-1]['report_id']
+    pull.report('architectural-review', [finding(status='RESOLVED')], [considers(review), considers(architect)])
+    result = Observer(pull, tmp_path).next()
+    assert first in result['findings']['conclusions'] and len(result['findings']['conclusions']) == 2
+    assert 'conflicting_decisions' in result['blocked'] and not result['merge_ready']
+
+
+def test_answering_a_conclusion_does_not_weaken_it(tmp_path):
+    pull, _, architect = opened(finding())
+    before = Observer(pull, tmp_path).next()
+    pull.report('correction-report', [proposal()], [responds_to(architect)])
+    after = Observer(pull, tmp_path).next()
+    assert after['findings']['conclusions'] == before['findings']['conclusions']
+    assert after['assessment']['primary'] == 'MERGE_NOT_RECOMMENDED'
+
+
+def test_assessment_must_consider_the_correction_itself(tmp_path):
+    pull, architect, correction = corrected(finding())
+    # A second answer at the same snapshot that this assessment did not consider.
+    pull.report('correction-report', [proposal()], [responds_to(architect), considers(correction)])
+    pull.report('architectural-reassessment', [finding()], [supersedes(architect), considers(correction)])
+    assert state(Observer(pull, tmp_path).next(), 'RV-01') == 'awaiting_reassessment'
+
+
+def test_supersedes_across_roles_is_reported_not_applied(tmp_path):
+    pull = PullRequest()
+    pull.report('implementation-report')
+    review = pull.report('technical-review', [finding()])
+    pull.report('architectural-review', [finding(status='RESOLVED')], [supersedes(review)])
+    result = Observer(pull, tmp_path).next()
+    assert {g['reason'] for g in result['findings']['gaps']} == {'supersedes_other_role'}
+    assert state(result, 'RV-01') == 'unknown' and not result['merge_ready']
+
+
+# --- P1-51: a finished worker is not a met objective -------------------------
+
+def test_finished_worker_without_delivery_is_reconciled_not_dispatched_again(tmp_path):
+    pull, _, architect = opened(finding())
+    for item in [*pull.comments, *pull.reviews]:  # published before the operation
+        item['createdAt' if 'createdAt' in item else 'submittedAt'] = '2020-01-01T00:00:00Z'
+    pull.closing = [595]
+    observe = Observer(pull, tmp_path)
+    journal = observe.journal
+    operation = journal.reserve(operation_key='w07', capability='dispatch_developer', target=f'{REPO}#595',
+                                worktree='identity:a')[0]['operation_id']
+    journal.mark(operation, 'submitted')
+    assert observe.next()['operations'][0]['worker'] == 'may_be_running'
+    journal.mark(operation, 'worker_completed')
+    result = observe.next()
+    assert result['operations'][0]['objective'] == 'unproven'
+    assert state(result, 'RV-01') == 'open'
+    assert 'request_correction' not in eligible(result)
+    assert (result['next'], result['next_kind']) == ('reconciliation', 'reconciliation')
+
+    pull.head = H2
+    pull.report('correction-report', [proposal()], [responds_to(architect)])
+    result = observe.next()
+    assert result['next'] == 'reassessment'
+    assert result['operations'][0] == {
+        'operation_id': operation, 'capability': 'dispatch_developer', 'state': 'worker_completed',
+        'worker': 'finished', 'objective': 'delivery_consistent',
+        'consistent_deliveries': [pull.reports[-1]['report_id']],
+        'findings': [result['findings']['items'][0]['key']]}
+    assert journal.get(operation)['state'] == 'worker_completed'  # never promoted by inference
 
 
 # --- P1-47: unknown is not false ---------------------------------------------

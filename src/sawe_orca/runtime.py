@@ -16,7 +16,8 @@ import os
 import subprocess
 import sys
 import tempfile
-from typing import Any, Mapping
+from datetime import datetime
+from typing import Any, Callable, Mapping, Sequence
 
 from sawe.engine import Capability
 from sawe.journal import SLOT_STATES, Journal
@@ -46,7 +47,29 @@ def parameters_digest(parameters: Mapping[str, Any]) -> str:
 
 
 class ValidatorUnavailable(RuntimeError):
-    """The normative validator could not run: no report was judged."""
+    """The normative validator could not run: the report was not judged."""
+
+
+class NormativeValidation:
+    """Facts need normative validation; without it reports are only observed.
+
+    ACP is optional for the kernel, not for this adapter. Once the validator
+    fails to run, the remaining reports are not judged either.
+    """
+
+    def __init__(self, validator: Callable[[Mapping[str, Any]], bool] | None):
+        self.validator = validator
+        self.status = "not_configured" if validator is None else "available"
+        self.detail: str | None = None
+
+    def __call__(self, data: Mapping[str, Any]) -> bool | None:
+        if self.status != "available":
+            return None
+        try:
+            return self.validator(data)
+        except ValidatorUnavailable as exc:
+            self.status, self.detail = "unavailable", str(exc)
+            return None
 
 
 def external_validator(path: str, python: str | None = None):
@@ -99,16 +122,50 @@ def _evidential(config: Mapping[str, Any], report_stages: Mapping[str, str],
     skip = set(human)
     if not any(c.answers for c in normalized.corrections):
         skip.add(report_stages.get("architectural-reassessment"))
-    elif not any(c.answers and any(a.decisive and a.report_id in c.lineage for a in normalized.assessments)
+    elif not any(c.answers and any(a.decisive and a.report_id in c.responds_to for a in normalized.assessments)
                  for c in normalized.corrections):
         # Corrected before the first consolidation: that consolidation assesses it.
         skip.add(report_stages.get("architectural-reassessment"))
     return [stage for stage in config.get("lifecycle") or () if stage not in skip]
 
 
+def _published_since(artifact: Mapping[str, Any], moment: float) -> bool:
+    try:
+        published = datetime.fromisoformat(str(artifact.get("snapshot")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return published.tzinfo is not None and published.timestamp() >= int(moment)  # GitHub truncates to seconds
+
+
+def _operation(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
+               normalized: acp.Normalized) -> dict[str, Any]:
+    """Associate one operation of this Work Unit with the deliveries it may explain.
+
+    The journal knows the target and when the operation was recorded; ACP does
+    not name operations. So the association only excludes: a Developer report
+    published before the operation cannot be its outcome. What remains is
+    ``consistent``, never proof of causality, and does not change the journal.
+    """
+    correcting = record["capability"] in _CORRECTING
+    deliveries = sorted(
+        r["report_id"] for r in reports
+        if correcting and not r.get("unverified") and r["role"] == "developer"
+        and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"
+        and any(_published_since(a, record["created_at"]) for a in r["artifacts"]))
+    finished = record["state"] not in SLOT_STATES
+    objective = ("not_assessed" if not correcting or not finished else
+                 "delivery_consistent" if deliveries else "unproven")
+    answered = {key for c in normalized.corrections if c.report_id in deliveries for key in c.answers}
+    return {"operation_id": record["operation_id"], "capability": record["capability"],
+            "state": record["state"], "worker": "finished" if finished else "may_be_running",
+            "objective": objective, "consistent_deliveries": deliveries, "findings": sorted(answered)}
+
+
 class OrcaRuntime:
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
-                 worker_limit: int = 8):
+                 worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None):
+        # ``validator`` stands in for the one configured in the profile (tests, embedding).
+        self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Hard ceiling authorized on this host; a profile may not exceed it.
         self.worker_limit = worker_limit
@@ -177,10 +234,11 @@ class OrcaRuntime:
         artifacts = self.github.pull_artifacts(pull)
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
-        validator = (external_validator(validator_path, profile.config.get("acp_validator_python"))
-                     if isinstance(validator_path, str) and validator_path else None)
+        validation = NormativeValidation(self.validator or (
+            external_validator(validator_path, profile.config.get("acp_validator_python"))
+            if isinstance(validator_path, str) and validator_path else None))
         accepted, rejected = collect_reports(
-            artifacts, repository=repository, pr=pr, validator=validator, versions=versions,
+            artifacts, repository=repository, pr=pr, validator=validation, versions=versions,
             role_types=profile.config.get("acp_role_types") or acp.ROLE_TYPES)
         # The issue is linked only when the PR verifiably closes it; never presumed.
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
@@ -196,7 +254,8 @@ class OrcaRuntime:
         targets = {f"{repository}#{number}" for number in numbers}
         pending = journal.pending()
         related = [r for r in pending if r.get("target") in targets]
-        # A finished worker writes nothing more; its outcome is judged by the reports.
+        # ``worker_completed`` says the worker ended, not that its objective was met:
+        # it frees the writer, and the outcome is judged only by the reports.
         running = [r for r in related if r["state"] in SLOT_STATES]
         correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in _CORRECTING]
         if not correcting and issue and not linked and any(
@@ -204,10 +263,12 @@ class OrcaRuntime:
             correcting = None  # it may belong to this PR: the association is unproven
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"))
+        operations = [_operation(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
             snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
             correction_operations=correcting,
+            unproven_operations=[o["operation_id"] for o in operations if o["objective"] == "unproven"],
         )
         report_stages = profile.config.get("report_stages") or {}
         decision_map = profile.config.get("decision_map") or {}
@@ -226,6 +287,8 @@ class OrcaRuntime:
             pending_operations=len(running), facts=facts, transitions=transitions,
         )
         result["findings"] = facts
+        result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
+        result["operations"] = operations
         result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]
         result["profile"] = profile.name
         result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")

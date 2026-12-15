@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sawe.journal import Journal
@@ -29,6 +30,10 @@ PROFILE = {
                      'MERGE_RECOMMENDED': 'maintainer_review'},
     'required_checks': ['tests'],
 }
+
+
+def now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # as GitHub: whole seconds
 
 
 def finding(fid='RV-01', status='OPEN', blocking=None):
@@ -69,9 +74,9 @@ class PullRequest:
         self._number += 1
         n = self._number
         if channel == 'review':
-            self.reviews.append({'id': f'PRR_{n}', 'state': 'COMMENTED', 'submittedAt': 's', 'body': body})
+            self.reviews.append({'id': f'PRR_{n}', 'state': 'COMMENTED', 'submittedAt': now(), 'body': body})
             return 'review', n
-        self.comments.append({'id': f'IC_{n}', 'createdAt': 's', 'body': body,
+        self.comments.append({'id': f'IC_{n}', 'createdAt': now(), 'body': body,
                               'url': f'https://github.com/{REPO}/pull/{PR}#issuecomment-{n}'})
         return 'issue_comment', n
 
@@ -134,7 +139,9 @@ class Observer:
         return Journal(self.path / 'journal.db')
 
     def next(self):
-        result = OrcaRuntime(github=GitHub(runner=self.pull.gh)).next(self.journal, self.profile, PR)
+        # Fixtures are conforming by construction; a configured validator takes over.
+        stub = None if 'acp_validator' in self.profile.config else (lambda report: True)
+        result = OrcaRuntime(github=GitHub(runner=self.pull.gh), validator=stub).next(self.journal, self.profile, PR)
         assert_coherent(result)
         return result
 
@@ -151,6 +158,7 @@ def assert_coherent(result):
     else:
         assert not any(t['human_only'] for t in eligible)
         assert result['blocked'] or result['merged'] or not result['transitions']
+    assert (result['next_kind'] == 'action') is bool(eligible)
     if eligible:
         assert result['next'] == eligible[0]['stage']
 

@@ -89,18 +89,44 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 `sawe next OWNER/REPO#PR --profile NAME` reads one PR and its published ACP reports and answers with a single decision. It never writes to GitHub or dispatches anything; `request_merge_decision` only means a human may be asked.
 
 1. **Evidence** (`sawe.evidence.collect_reports`): one pipeline extracts, validates and deduplicates reports. Anything refused is listed in `rejected_reports` and supports no fact. If it belongs to this PR it also keeps absence claims unknown until an Architect report that references it concludes.
-2. **Identity** (`sawe_orca.acp`): a finding is identified by the report that originated it. A repeated id is the same finding only when the typed ACP `references` lead back to that report. Timestamps and collection order are never used.
+2. **Identity and relations** (`sawe_orca.acp`): a finding is identified by the report that originated it. A repeated id is the same finding only when the typed ACP `references` lead back to that report. Only `supersedes` replaces a report, and only of the same role. `considers` takes a report into account; the Architect's conclusion consolidates the Reviewer's findings that way, never the opposite. `responds_to` is the Developer's answer and settles nothing. Reports are never ordered by timestamp or collection order.
 3. **Facts** (`sawe.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
 4. **Decision** (`sawe.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
 
-Besides lifecycle stages, `next` can be `await_operation` (a correction may still be running), `reconciliation` (evidence a human must settle) or `gates_pending` (the reports point to a step whose facts are not proven; see `blocked`).
+`next_kind` says how to read `next`. Only `action` is a recommendation:
+
+| `next_kind` | Meaning |
+|---|---|
+| `action` | The first transition whose preconditions are all proven. |
+| `pending_stage` | Names what has not been reported yet (also in `pending_stage`); no precondition was evaluated. |
+| `waiting` | `await_operation`: an operation may still be running. `gates_pending`: the step the reports point to is not proven; see `blocked`. |
+| `reconciliation` | Evidence or an operation a human must settle. |
+| `terminal` | The PR is merged or closed. |
+
+### Normative validation
+
+ACP is optional for the kernel, not for this adapter: a report proves facts only after the normative validator accepts it. Without `acp_validator`, or when it cannot run, reports still appear in `publication` with `verified: false` and `acp_validation` explains why, but they complete no stage, support no fact and lead to `reconciliation`.
+
+### Finished worker and proven objective
+
+`worker_completed` means the worker ended. It frees the writer; it does not say that anything was delivered or resolved. `operations` associates each journal operation with the Work Unit (by its PR or an issue the PR closes) and with the Developer reports published after it was recorded:
+
+| `objective` | Meaning |
+|---|---|
+| `not_assessed` | The worker may still be running, or the capability delivers no correction. |
+| `unproven` | The worker ended and no verified delivery followed: reconcile, do not dispatch again. |
+| `delivery_consistent` | A verified delivery followed. ACP does not name operations, so this is compatible evidence, not proof of causality. |
+
+The time of publication is used only to exclude deliveries older than the operation. The journal state is never changed by this inference, and a finding is resolved only by an assessment.
+
+**Required before enabling real execution.** The journal does not record the expected objective of an operation, so "this operation met its objective" cannot be proven today. Before any live correction dispatch, the operation must record, at reservation, its Work Unit, purpose, starting snapshot (HEAD and base) and the finding keys it has to address; and the confirmation must tie the delivery to that attempt through the dispatch context. Until then SAWE only observes, and a human settles the outcome.
 
 Optional profile `config` keys:
 
 | Key | Use |
 |---|---|
-| `acp_validator`, `acp_validator_python` | Normative validator, and an interpreter that has its dependencies (`jsonschema`). A validator that cannot run is an error, not a verdict. |
-| `report_links` | `{report id: [report ids it takes into account]}`: relation confirmed by the maintainer but missing from `references`. |
+| `acp_validator`, `acp_validator_python` | Normative validator, and an interpreter that has its dependencies (`jsonschema`). See Normative validation. |
+| `report_links` | `{report id: {"supersedes"/"considers"/"responds_to": [report ids]}}`: relation confirmed by the maintainer but missing from `references`. |
 | `finding_links` | `{finding key: finding key it duplicates}`: duplicates with different ids. |
 | `human_stages` | Lifecycle stages decided by a human, not by a report (default `["merge"]`). |
 | `transitions` | Replaces the default transitions. Explicit preconditions are mandatory, and `human_only` ones always keep the full readiness set. |
