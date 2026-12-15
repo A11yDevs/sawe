@@ -119,10 +119,27 @@ class Journal:
         for column in ("profile", "worktree", "task", "dispatch_id"):
             if column not in columns:
                 connection.execute(f"alter table operations add column {column} text")
-        connection.execute(
-            "create unique index if not exists operations_active_worktree on operations(worktree)"
-            " where worktree is not null and state in ('intended','submitted','uncertain')"
-        )
+        existing = connection.execute(
+            "select sql from sqlite_master where type='index' and name='operations_active_worktree'"
+        ).fetchone()
+        wanted = ("intended", "submitted", "uncertain")
+        if existing is not None and "worker_completed" in (existing["sql"] or ""):
+            connection.execute("begin immediate")
+            try:
+                connection.execute("drop index operations_active_worktree")
+                connection.execute(
+                    "create unique index operations_active_worktree on operations(worktree)"
+                    " where worktree is not null and state in ('intended','submitted','uncertain')"
+                )
+                connection.execute("commit")
+            except BaseException:
+                connection.execute("rollback")
+                raise
+        elif existing is None:
+            connection.execute(
+                "create unique index if not exists operations_active_worktree on operations(worktree)"
+                " where worktree is not null and state in ('intended','submitted','uncertain')"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=5, isolation_level=None)
@@ -276,6 +293,34 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
+    def attach_dispatch(self, operation_id: str, dispatch_id: str,
+                        receipt: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Repair the operation with an already persisted dispatch identity."""
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            raise JournalError("dispatch_id is required")
+        with self.transaction() as connection:
+            row = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            if row["state"] == "submitted":
+                state = "submitted"
+            elif "submitted" in _TRANSITIONS[row["state"]]:
+                state = "submitted"
+            else:
+                raise JournalError(f"cannot attach a dispatch to {row['state']}")
+            connection.execute(
+                "update operations set state=?, dispatch_id=?, receipt=coalesce(?, receipt), updated_at=?"
+                " where operation_id=?",
+                (state, dispatch_id, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
+                 time.time(), operation_id),
+            )
+            self._event(connection, operation_id, "dispatch_recovered", {"dispatch_id": dispatch_id})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
+
     def begin_attempt(self, operation_id: str) -> str:
         """Register a new attempt for the same semantic operation.
 
@@ -289,12 +334,14 @@ class Journal:
                 raise JournalError(f"unknown operation: {operation_id}")
             if row["state"] not in ("intended", "submitted"):
                 raise JournalError(f"operation {operation_id} is {row['state']}: cannot start an attempt")
-            running = connection.execute(
-                "select attempt_id from attempts where operation_id=? and state='started'",
+            latest = connection.execute(
+                "select attempt_id, state from attempts where operation_id=? order by number desc limit 1",
                 (operation_id,),
             ).fetchone()
-            if running is not None:
-                raise JournalError(f"attempt already active: {running['attempt_id']}")
+            if latest is not None and latest["state"] in ("started", "uncertain"):
+                raise JournalError(
+                    f"attempt {latest['attempt_id']} is {latest['state']}: reconcile before a new attempt"
+                )
             number = row["attempt"] + 1
             attempt_id = "at_" + uuid.uuid4().hex
             now = time.time()
@@ -341,6 +388,11 @@ class Journal:
                 "update operations set state='intended', detail=?, updated_at=? where operation_id=?",
                 (f"reopened: {reason}"[:500], time.time(), operation_id),
             )
+            connection.execute(
+                "update attempts set state='not_committed', detail=coalesce(detail, ?), updated_at=?"
+                " where operation_id=? and state in ('started','uncertain')",
+                (f"reopened: {reason}"[:500], time.time(), operation_id),
+            )
             self._event(connection, operation_id, "reopened", {"reason": reason})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
@@ -350,7 +402,7 @@ class Journal:
         connection = self._connect()
         try:
             return [dict(r) for r in connection.execute(
-                "select attempt_id, number, state, detail from attempts where operation_id=? order by number",
+                "select attempt_id, number, state, receipt, detail from attempts where operation_id=? order by number",
                 (operation_id,),
             )]
         finally:

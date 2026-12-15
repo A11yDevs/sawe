@@ -50,7 +50,7 @@ def operation_key(config, capability: str, parameters) -> str:
     HEAD, target or parameters) keeps a distinct identity.
     """
     unit = {
-        "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
+        # Renewing authority_id must not create a new semantic identity.
         "capability": capability,
         "target": f'{config["repository"]}#{config["issue"]}',
         "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
@@ -75,11 +75,8 @@ class OrcaDomain:
             raise ValueError(f"unsupported capability: {name}")
         return Capability(self.observe, self.execute)
 
-    @staticmethod
-    def _active(workers) -> int:
-        return len([w for w in workers
-                    if w.get("state") not in ("succeeded", "failed", "stopped", "cancelled")
-                    and w.get("liveness") != "exited"])
+    def _active(self, workers) -> int:
+        return len(self.orca.active_workers(workers))
 
     def observe(self, action: Action) -> dict:
         cfg = self.cfg
@@ -110,6 +107,12 @@ class OrcaDomain:
     def _revalidate(self, action: Action, record: dict) -> None:
         """Recheck critical preconditions immediately before the side effect."""
         problems = []
+        if self.cfg.get("approved") is not True:
+            problems.append("not approved")
+        if action.target != self.target:
+            problems.append(f"target mismatch: {action.target} != {self.target}")
+        if action.name not in self.SUPPORTED:
+            problems.append(f"unsupported capability: {action.name}")
         if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
             problems.append("authorization expired")
         try:
@@ -133,7 +136,8 @@ class OrcaDomain:
             workers = self.orca.workers()
         except OrcaError as exc:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
-        observed = tuple(w["dispatchId"] for w in workers if w.get("dispatchId"))
+        active = self.orca.active_workers(workers)
+        observed = tuple(w["dispatchId"] for w in active if w.get("dispatchId"))
         record, created = self.journal.reserve(
             operation_key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
@@ -181,9 +185,17 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
     observations = []
     for record in journal.pending():
         receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
-        dispatch = receipt.get("dispatchId")
+        dispatch = receipt.get("dispatchId") or record.get("dispatch_id")
+        if not dispatch:
+            for attempt in reversed(journal.attempts(record["operation_id"])):
+                if attempt.get("receipt"):
+                    dispatch = json.loads(attempt["receipt"]).get("dispatchId")
+                    if dispatch:
+                        break
         observation = {"operation_id": record["operation_id"], "state": record["state"],
                        "dispatch_id": dispatch or None, "orca": "not_found"}
+        if dispatch and not record.get("dispatch_id"):
+            journal.attach_dispatch(record["operation_id"], dispatch, receipt or None)
         if dispatch:
             matches = [w for w in workers if w.get("dispatchId") == dispatch]
             if len(matches) > 1:
@@ -192,10 +204,14 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
             elif matches:
                 worker = matches[0]
                 observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
-                if worker.get("state") == "succeeded":
+                if worker.get("state") == "succeeded" and worker.get("liveness") == "exited":
+                    # Worker ended: release computational resources. Success of the
+                    # worker is not proof of the task result or delivery.
                     journal.mark(record["operation_id"], "worker_completed",
-                                 detail="worker completed; task result not proven")
+                                 detail="worker exited; task result not proven")
                     observation["reconciled"] = "worker_completed"
+                elif worker.get("state") == "succeeded":
+                    observation["liveness"] = worker.get("liveness")
                 elif worker.get("state") in ("failed", "cancelled"):
                     journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
                     observation["reconciled"] = "failed"

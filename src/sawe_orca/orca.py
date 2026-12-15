@@ -65,6 +65,14 @@ class Orca:
                     raise OrcaError(f"invalid worker inventory: {key} missing")
         return workers
 
+    TERMINAL_STATES = ("succeeded", "failed", "stopped", "cancelled")
+
+    def active_workers(self, workers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """Workers that may still hold resources: not terminal and not exited."""
+        inventory = self.workers() if workers is None else workers
+        return [w for w in inventory
+                if w.get("state") not in self.TERMINAL_STATES and w.get("liveness") != "exited"]
+
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])
         return result.get("agents") or result.get("sessions") or []

@@ -66,8 +66,11 @@ class OrcaRuntime:
         if not isinstance(capabilities, list) or name not in capabilities:
             raise ValueError(f"authorization does not cover capability {name}")
         digest = authorization.get("parameters_digest")
-        if digest is not None and digest != parameters_digest(parameters):
-            raise ValueError("authorization bound to other parameters")
+        if digest is not None:
+            relevant = {k: effective[k] for k in ("repository", "issue", "task_id", "worktree", "agent", "model")
+                        if k in effective}
+            if digest != parameters_digest(relevant):
+                raise ValueError("authorization bound to other effective parameters")
         limit = profile.config.get("worker_limit", self.worker_limit)
         if type(limit) is not int or limit <= 0:
             raise ValueError("worker_limit must be a positive integer")
