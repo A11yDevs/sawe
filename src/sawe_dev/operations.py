@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from sawe.journal import SLOT_STATES
 from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
+from sawe.snapshot import matches
 
 from .findings import Normalized
 
@@ -45,6 +46,80 @@ def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
     return {"purpose": name, "role": spec["role"], "capability": role["capability"],
             "profiles": list(role["profiles"]), "requires": [dict(r) for r in requires],
             "writes": role.get("writes") is True, "reports": list(spec["reports"]), "effects": list(spec["effects"])}
+
+
+def stage_mismatch(config: Mapping[str, Any], spec: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A purpose that expects another report than the stage ``next`` recommends, when the same role has one that does.
+
+    It only warns: whoever dispatched may have meant it. Another role is other work, not a mistake in the name.
+    """
+    stage = result["next"] if result["next_kind"] == "action" else None
+    due = {report for report, reported in (config.get("report_stages") or {}).items() if reported == stage}
+    if not due or due & set(spec["reports"]):
+        return None
+    fitting = sorted(name for name, other in config["operations"]["purposes"].items()
+                     if other.get("role") == spec["role"] and due & set(other.get("reports") or ()))
+    return {"stage": stage, "transition": result["selected_transition"], "stage_expects": sorted(due),
+            "purpose_expects": spec["reports"], "purposes_for_the_stage": fitting} if fitting else None
+
+
+# Why a transition is not recommended while an operation of this work is open.
+IN_PROGRESS, OVERLAP_UNKNOWN = "operation_in_progress", "operation_overlap_unknown"
+# The findings behind a need, by the fact that states it.
+_BEHIND = {"reassessment_required": "awaiting_reassessment_findings", "revalidation_required": "revalidation_findings",
+           "correctable_blocking_findings_present": "blocking_open_findings"}
+
+
+def engaged(config: Mapping[str, Any], transitions: Sequence[Mapping[str, Any]], records: Sequence[Mapping[str, Any]],
+            facts: Mapping[str, Any], *, belongs: Callable[[Mapping[str, Any]], bool]) -> dict[str, dict[str, dict[str, str]]]:
+    """Known open operations that may already be doing what a transition would start: {transition: {operation: ...}}.
+
+    The same work (``operation_in_progress``) is proven by the Work Unit, the snapshot and
+    what it has to produce: a report the stage asks for or, of the same role, an answer
+    about every finding behind the need. Another role or capability does other work. Between the two
+    nothing is proven, either way: ``operation_overlap_unknown``, and why. ``belongs``
+    tells whether the association of an operation with this work is more than a statement.
+
+    It only knows what was recorded: it is not a lock, and says nothing of other work.
+    A human decision is not here, since no operation may be pending for it.
+    """
+    rules = config.get("operations") or {}
+    roles, purposes = rules.get("roles") or {}, rules.get("purposes") or {}
+    current, found = facts["snapshot"], {}
+    for transition in transitions:
+        if transition.get("human_only"):
+            continue
+        stage = transition.get("stage") or transition["name"]
+        due = {report for report, reported in (config.get("report_stages") or {}).items() if reported == stage}
+        able = {p.get("role") for p in purposes.values() if due & set(p.get("reports") or ())}
+        if transition.get("capability"):
+            able |= {name for name, role in roles.items() if role.get("capability") == transition["capability"]}
+        behind = {key for fact, name in _BEHIND.items() if transition["requires"].get(fact) is True for key in facts[name]}
+        for record in records:
+            expected = json.loads(record["expectation"] or "{}")
+            acting = ({expected["role"]} if expected.get("role") else
+                      {name for name, role in roles.items() if role.get("capability") == record["capability"]})
+            if (acting and able and not acting & able) or (
+                    not acting and transition.get("capability") not in (None, record["capability"])):
+                continue
+            targets, reports = set(expected.get("findings") or ()), set(expected.get("reports") or ())
+            same = matches({k: current[k] for k in ("head", "base")}, {
+                k: (expected.get("snapshot") or {}).get(k) for k in ("head", "base")})
+            if not belongs(record):
+                why = "association_not_proven"
+            elif same is not True:
+                why = "another_snapshot" if same is False else "snapshot_not_known"
+            elif not acting or not able:
+                why = "role_not_known"
+            elif targets and not behind <= targets:
+                why = "other_findings"
+            elif not due & reports and not (behind and targets):
+                why = "another_report_expected"
+            else:
+                why = None
+            found.setdefault(transition["name"], {})[record["operation_id"]] = (
+                {"status": OVERLAP_UNKNOWN, "why": why} if why else {"status": IN_PROGRESS})
+    return found
 
 
 def moment(value: Any) -> float | None:

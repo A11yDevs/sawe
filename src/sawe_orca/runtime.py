@@ -19,10 +19,11 @@ import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe import context as contexts
 from sawe.authorization import check_binding, valid_at
 from sawe.coordination import held
 from sawe.engine import Capability
-from sawe.journal import SLOT_STATES, Journal, JournalError
+from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
@@ -30,10 +31,11 @@ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, c
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, lifecycle, units
+from sawe_dev import context as projected
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
-                                 published_since)
+from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, engaged, moment,
+                                 published_since, stage_mismatch)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.variants import work_class
@@ -43,7 +45,7 @@ from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError
 from .opencode import OpenCode
-from .orca import Orca, OrcaError, directory
+from .orca import Orca, OrcaError, OrcaUnreachable, directory
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -69,12 +71,14 @@ class NormativeValidation:
         self.validator = validator
         self.status = "not_configured" if validator is None else "available"
         self.detail: str | None = None
+        self.asked = contexts.Span()
 
     def __call__(self, data: Mapping[str, Any]) -> bool | None:
         if self.status != "available":
             return None
         try:
-            return self.validator(data)
+            with self.asked:
+                return self.validator(data)
         except ValidatorUnavailable as exc:
             self.status, self.detail = "unavailable", str(exc)
             return None
@@ -140,6 +144,8 @@ class OrcaRuntime:
             parser.add_argument("--base", help="base when it was dispatched")
         elif command == "operation associate":
             parser.add_argument("--pr", type=int, required=True)
+        elif command == "context":
+            parser.add_argument("--dispatch", help="a dispatch you know of, to be looked up even if nobody registered it")
         elif command in ("check", "dispatch"):
             parser.add_argument("--issue", type=int, help="override the profile issue")
             parser.add_argument("--task", help="override the profile task id")
@@ -155,6 +161,8 @@ class OrcaRuntime:
             return {"findings": args.finding, "snapshot": {"head": args.head, "base": args.base} if args.head else None}
         if command == "operation associate":
             return {"pr": args.pr}
+        if command == "context":
+            return {"dispatch": args.dispatch}
         if command not in ("check", "dispatch"):
             return {}
         # Per-operation parameters, keeping stable project configuration in the profile.
@@ -390,7 +398,9 @@ class OrcaRuntime:
         if not created:
             return self._registered(record, asked)
         others = journal.contenders(record["operation_id"])
-        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {})}
+        doubt = stage_mismatch(profile.config, spec, result) if result else None
+        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {}),
+                **({"purpose_mismatch": doubt} if doubt else {})}
 
     def _registered(self, record: Mapping[str, Any], asked: Mapping[str, Any]) -> dict[str, Any]:
         """The existing record of a dispatch, if it was registered as it is being asked now."""
@@ -668,10 +678,20 @@ class OrcaRuntime:
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:
-        """Read-only reconstruction of one PR's logical state and next transition."""
+        """Logical state and next transition of one PR, whose Work Unit is kept as it was seen."""
         if isinstance(pr, str):
             repository, pr = units.parse(pr)
-        repository, pull, artifacts, versions, validation, accepted, rejected = self._read(profile, pr, repository)
+        read = self._read(profile, pr, repository)
+        repository, pull = read[:2]
+        link = self._link(journal, profile, repository, pr, pull)
+        units.observe(journal, repository, issue=link["issue"], pr=pr, profile=profile.name, basis=link["observed"],
+                      url=pull.get("url"))
+        return self._state(journal, profile, pr, read, link)[0]
+
+    @staticmethod
+    def _link(journal: Journal, profile: ProjectProfile, repository: str, pr: int,
+              pull: Mapping[str, Any]) -> dict[str, Any]:
+        """The Work Unit of a PR: its issue, what links them now and the strongest link known."""
         issue = profile.config.get("issue")
         issue = issue if type(issue) is int and issue > 0 else None
         # The issue is linked only when the PR verifiably closes it; never presumed.
@@ -686,8 +706,13 @@ class OrcaRuntime:
                     key=units.ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
                       units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))
-        units.observe(journal, repository, issue=linked, pr=pr, profile=profile.name, basis=observed,
-                      url=pull.get("url"))
+        return {"unit": identifier, "issue": linked, "configured": issue, "observed": observed, "basis": basis}
+
+    def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: tuple,
+               link: Mapping[str, Any]) -> tuple[dict[str, Any], acp.Normalized, dict[str, str]]:
+        """The calculation itself, which writes nothing; what the reports say, and what GitHub did not tell, by what it is about."""
+        repository, pull, artifacts, versions, validation, accepted, rejected = read
+        identifier, linked, issue, basis = (link[k] for k in ("unit", "issue", "configured", "basis"))
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
                           if isinstance(ref, dict) and type(ref.get("number")) is int
@@ -704,7 +729,8 @@ class OrcaRuntime:
             correcting = None  # it may belong to this PR: the association is unproven
         report_stages = profile.config.get("report_stages") or {}
         decision_map = profile.config.get("decision_map") or {}
-        work = work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
+        paths = self._paths(profile.config, repository, pr, pull)
+        work = work_class(profile.config, pull, paths)
         reviewer_concludes = report_stages.get("architectural-review") in work["omitted"]
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
@@ -732,6 +758,8 @@ class OrcaRuntime:
                 report_stages, decision_map,
                 consolidated_before=reviewer_concludes or bool(conclusions),
                 reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
+        closing = {f"{repository}#{n}" for n in numbers - ({pr} | ({linked} if linked else set()))} | (
+            {f"{repository}#{linked}"} if basis in ("closes_issue", "created_by_operation") else set())
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),
@@ -742,6 +770,9 @@ class OrcaRuntime:
             unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
             held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
+            # A correction that may be running already holds every transition.
+            engaged=engaged(profile.config, transitions, [r for r in running if r["capability"] not in CORRECTING], facts,
+                            belongs=lambda r: r["target"] == f"{repository}#{pr}" or r["target"] in closing),
         )
         result["findings"] = facts
         result["work_class"] = {**work, "waived": list(waived)}
@@ -761,7 +792,193 @@ class OrcaRuntime:
                                        "unverified" if issue else "none")
         result["work_unit_record"] = units.record(journal, identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
-        return result
+        untold = {"checks": checks_detail} if checks_detail else {}
+        if paths is None and profile.config.get("variants") is not None:
+            untold["classification"] = "the files of the PR are not fully known"
+        return result, normalized, untold
+
+    def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
+                dispatch: str | None = None) -> Mapping[str, Any]:
+        """What is known of an issue or a PR, each resource asked for by what is known of it.
+
+        ``next`` is calculated as ``sawe next`` does, over a reading of the journal:
+        nothing is followed, recorded or associated here.
+        """
+        repository, number = units.parse(target)
+        if repository != profile.config.get("repository"):
+            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        self.github.asked = contexts.Span()
+        found = self._targeted(journal, profile, repository, number)
+        identifier, pr, read = found["unit"], found["pr"], found["read"]
+        sources = {"github": found["github"], "acp_validator": contexts.source(contexts.NOT_CONSULTED, "no PR was read")}
+        result = reports = normalized = None
+        # Without a PR there is no calculation to withhold, unless GitHub did not say that there is none.
+        needed, apart = ["github"] if pr is not None or found["github"]["status"] != contexts.READ else [], []
+        if read is not None:
+            link = self._link(journal, profile, repository, pr, read[1])
+            identifier = link["unit"]
+            result, normalized, untold = self._state(journal, profile, pr, read, link)
+            # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
+            if "classification" not in untold and ("checks" not in untold or projected.stands_without_checks(result)):
+                apart.append("github")
+            if untold:
+                sources["github"] = contexts.source(contexts.PARTIAL, "; ".join(filter(
+                    None, (sources["github"].get("why"), *untold.values()))))
+            sources["acp_validator"], judged = self._judged(read[4], len(read[5]) + len(read[6]))
+            needed += ["acp_validator"] if judged else []
+            reports = projected.Reports(read[5], normalized, Snapshot(read[1].get("headRefOid"), read[1].get("baseRefOid")))
+
+        rows = contexts.operations(journal, DOMAIN, (identifier, found["unit"]), also=[
+            o["operation_id"] for o in (*result["operations"], *result["settled_operations"])] if result else ())
+        orca = contexts.Lookup(OrcaError, silent=lambda exc: isinstance(exc, OrcaUnreachable))
+        operations, gaps = [], found["gaps"]
+        for row in rows:
+            view = projected.operation(contexts.recorded(journal, row), row, reports)
+            if row["state"] in ACTIVE and row["dispatch_id"]:
+                view["observed_now"] = (self._seen(orca, row["dispatch_id"]) if row["executor"] in ("", EXECUTOR)
+                                        else {"answer": contexts.NOT_SUPPORTED})
+            operations.append(view)
+        gaps += projected.operation_gaps(operations, self.runtimes)
+        asked = self._asked(journal, orca, dispatch, {row["operation_id"] for row in rows}) if dispatch else {}
+        if asked and "operation" not in asked:
+            gaps.append(contexts.gap("possible_writer", "dispatch_not_registered_for_this_work", "operation register", dispatch=dispatch))
+        resources = self._places(orca, rows, repository, (read[1] if read else {}), found["issue"])
+        records = reports.records() if reports else []
+        # With a gap, a finding may be missing: an empty list would not mean that there is none.
+        findings = ({**reports.findings(result["findings"]["items"]), "complete": not result["findings"]["gaps"]} if result
+                    else {"counts": None, "items": [], "complete": False})
+        if result:
+            gaps += [contexts.gap("published_evidence", g["reason"], "human", about=projected.reference(g["source"]))
+                     for g in result["findings"]["gaps"]]
+            gaps += reports.unexplained(result["findings"]["items"])
+        gaps.append(contexts.gap("global_capacity", "not_consulted", "sawe status"))
+        sources["orca"] = orca.source("no dispatch or worktree is known")
+        sources["github"] = {**sources["github"], **contexts.source(
+            sources["github"]["status"], asked=self.github.asked,
+            scope=" and ".join([*(["the issue"] if found["issue"] else []), *(["the PR, its reports and checks"] if pr else [])]))}
+        return contexts.assemble(
+            journal, domain=DOMAIN, work_unit=identifier, profile=profile.name, goal=units.GOAL,
+            snapshot=result["snapshot"] if result else {"head": None, "base": None, "known": False},
+            now=projected.now(result, projected.check_addresses(read[1])) if result else
+            {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"},
+            work=self._work(read[1] if read else None, pr, found, result),
+            references=contexts.references(journal, DOMAIN, identifier),
+            records=records, findings=findings, operations=operations, resources=resources,
+            **({"dispatch": asked} if asked else {}),
+            **({"unclassified": projected.unclassified(read[1], {
+                a.get("url") for r in read[5] for a in r["artifacts"]} | {r["url"] for r in read[6]})} if read else {}),
+            decisions=projected.decisions(result, records, findings["items"], operations, resources),
+            needed=needed, apart=apart, concluded=projected.CONCLUDED, sources=sources, gaps=gaps)
+
+    @staticmethod
+    def _judged(validation: NormativeValidation, reports: int) -> tuple[dict[str, Any], bool]:
+        """What became of the validator, and whether the calculation needed it: not if there was nothing to judge."""
+        scope = f"{reports} published reports"
+        if validation.status == "unavailable":
+            return contexts.source(contexts.UNAVAILABLE, validation.detail, asked=validation.asked, scope=scope), True
+        if validation.status != "available":
+            return contexts.source(contexts.NOT_CONSULTED, validation.status, scope=scope), reports > 0
+        if validation.asked.began is None:
+            return contexts.source(contexts.NOT_CONSULTED, "no report to judge"), False
+        return contexts.source(contexts.READ, asked=validation.asked, scope=scope), True
+
+    def _targeted(self, journal: JournalReading, profile: ProjectProfile, repository: str, number: int) -> dict[str, Any]:
+        """What a number names, and the one PR to read, if it is known which: a mention never tells."""
+        found: dict[str, Any] = {"unit": units.unit_id(repository, issue=number), "pr": None, "issue": None, "read": None,
+                                 "candidates": [], "gaps": [], "github": contexts.source(contexts.READ)}
+
+        def read(pr: int) -> None:
+            found["pr"] = pr
+            try:
+                found["read"] = self._read(profile, pr, repository)
+            except GitHubError as exc:
+                found["github"] = contexts.source(contexts.UNAVAILABLE, str(exc))
+
+        kept = units.record(journal, found["unit"])
+        if kept is None:
+            read(number)
+            if found["read"] is not None:
+                return {**found, "unit": units.unit_id(repository, pr=number)}
+            try:  # the two share one numbering: only GitHub tells them apart
+                is_pull = self.github.is_pull_request(repository, number)
+            except GitHubError:
+                is_pull = None
+                found["gaps"].append(contexts.gap("kind_of_target", "taken_as_a_pr_without_an_answer", "read it again"))
+            if is_pull is not False:
+                of = units.of_pull(journal, repository, number)
+                return {**found, "unit": of["unit_id"] if of else units.unit_id(repository, pr=number)}
+            found.update(pr=None, github=contexts.source(contexts.READ))
+        found["issue"], linked = {"number": number}, None
+        try:
+            issue = self.github.issue_state(repository, number)
+            found["issue"] = {"number": number, "state": issue.get("state"), "quote": contexts.quoted(issue.get("title")),
+                              "milestone": (issue.get("milestone") or {}).get("title")}
+            linked = [{"pr": ref["number"], "basis": "closes_issue"} for ref in issue.get("closedByPullRequestsReferences") or ()
+                      if _same_repository(ref, repository)]
+            if not linked and (kept is None or kept["pr"] is None):
+                linked = [{**p, "basis": "mentions"} for p in self.github.pulls_mentioning(repository, number)]
+        except GitHubError as exc:
+            found["github"] = contexts.source(contexts.UNAVAILABLE if linked is None else contexts.PARTIAL, str(exc))
+        known = {"pr": kept["pr"], "basis": kept["pr_basis"] or "declared"} if kept and kept["pr"] else None
+        found["candidates"] = [*([known] if known else []),
+                               *(c for c in linked or () if known is None or c["pr"] != known["pr"])]
+        closing = [c for c in linked or () if c["basis"] == "closes_issue"]
+        chosen = known or (closing[0] if len(closing) == 1 else None)
+        if chosen is not None:
+            was = found["github"]
+            read(chosen["pr"])
+            if found["read"] is not None and was["status"] != contexts.READ:
+                found["github"] = {**was, "status": contexts.PARTIAL}  # the PR was read, the issue was not
+        elif found["candidates"]:
+            found["gaps"].append(contexts.gap("delivering_pr", "only_candidates_are_known", "operation associate"))
+        return found
+
+    @staticmethod
+    def _work(pull: Mapping[str, Any] | None, pr: int | None, found: Mapping[str, Any],
+              result: Mapping[str, Any] | None) -> dict[str, Any]:
+        """The issue and the PR as GitHub has them. A milestone is planning, never a permission."""
+        view: dict[str, Any] = {"issue": found["issue"], "pr": None if pr is None else {"number": pr}}
+        if pull is not None:
+            view["pr"] = {"number": pr, "state": pull.get("state"), "draft": bool(pull.get("isDraft")),
+                          "branch": pull.get("headRefName"), "milestone": (pull.get("milestone") or {}).get("title"),
+                          "issue_association": result["issue_association"], "quote": contexts.quoted(pull.get("title")),
+                          "detail": {"url": pull.get("url")}}
+        if found["candidates"]:
+            view["candidates"] = found["candidates"]
+        return view
+
+    def _seen(self, orca: contexts.Lookup, dispatch: str) -> dict[str, Any]:
+        def ask() -> dict[str, Any] | None:
+            worker = self.orca.seen(dispatch)
+            return worker and {"claimed": worker["state"], "liveness": worker["liveness"]}
+        return orca(("dispatch", dispatch), ask)
+
+    def _asked(self, journal: JournalReading, orca: contexts.Lookup, dispatch: str, known: set[str]) -> dict[str, Any]:
+        """A dispatch that whoever asks says is related. Nothing else says so."""
+        record = journal.by_dispatch(dispatch, EXECUTOR)
+        if record is not None and record["operation_id"] in known:
+            return {"id": dispatch, "operation": record["operation_id"]}
+        return {"id": dispatch, "relation": "declared_by_the_caller",
+                "registered": "for_other_work" if record is not None else False if journal.available else None,
+                **self._seen(orca, dispatch)}
+
+    def _places(self, orca: contexts.Lookup, rows: Sequence[Mapping[str, Any]], repository: str,
+                pull: Mapping[str, Any], issue: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        """Worktrees: the ones of the operations or, if none is recorded, the one Orca links to the branch or the issue."""
+        recorded = dict.fromkeys(w for r in rows if (
+            w := (json.loads(r["expectation"] or "{}").get("execution") or {}).get("worktree")))
+        asked = [(f"id:{worktree}", "operation") for worktree in recorded]
+        if not asked and pull.get("headRefName"):
+            asked = [(f"branch:{pull['headRefName']}", "linked_by_orca")]
+        elif not asked and issue:
+            asked = [(f"issue:{issue['number']}", "linked_by_orca")]
+        found = []
+        for selector, basis in asked:
+            answer = orca(("worktree", selector), lambda selector=selector: self.orca.place(selector, repository))
+            at = answer.get("head")
+            found.append({"kind": "worktree", "id": selector.partition(":")[2], "basis": basis, **answer,
+                          **({"at_current_head": at == pull["headRefOid"]} if at and pull.get("headRefOid") else {})})
+        return found
 
     @staticmethod
     def compact(result: Mapping[str, Any]) -> dict[str, Any]:

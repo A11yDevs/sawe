@@ -276,7 +276,9 @@ def test_validator_runs_once_per_report_and_its_failure_is_not_a_verdict(tmp_pat
     pull.post(pull.comments[0]['body'])  # identical republication
     log, script = tmp_path / 'log', tmp_path / 'validator.py'
     script.write_text(f"import json,sys\nopen({str(log)!r},'a').write(json.load(open(sys.argv[1]))['report_id']+'\\n')\n")
-    Observer(pull, tmp_path, acp_validator=str(script)).next()
+    alone = Observer(pull, tmp_path, acp_validator=str(script))
+    alone.compared = False
+    alone.next()
     assert sorted(log.read_text().split()) == sorted(r['report_id'] for r in pull.reports)
 
     script.write_text("import sys\nsys.exit('Dependency missing: jsonschema')\n")

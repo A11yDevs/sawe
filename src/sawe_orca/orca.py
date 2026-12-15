@@ -26,6 +26,10 @@ class OrcaError(RuntimeError):
         self.code = code
 
 
+class OrcaUnreachable(OrcaError):
+    """Orca did not run, or did not answer in time: another question would not either."""
+
+
 @dataclass(frozen=True)
 class Inventory:
     """The workers Orca listed, one per dispatch.
@@ -76,7 +80,7 @@ class Orca:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OrcaError(f"orca unavailable: {type(exc).__name__}") from None
+            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
             try:  # the same envelope tells why
                 code = json.loads(proc.stdout)["error"]["code"]
@@ -196,10 +200,35 @@ class Orca:
                 raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
         return found
 
+    def _shown(self, selector: str) -> dict[str, Any]:
+        found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
+        return found if isinstance(found, dict) else {}
+
+    def place(self, selector: str, repository: str) -> dict[str, Any] | None:
+        """What one worktree has now, asked for by what is known of it; None if Orca knows none.
+
+        By its id, it has to be that one. By a branch or an issue, which other repositories
+        may have too, it has to say it is of ``repository`` and has what was asked.
+        """
+        try:
+            found = self._shown(selector)
+        except OrcaError as exc:
+            if exc.code == "selector_not_found":
+                return None
+            raise
+        form, _, asked = selector.partition(":")
+        branch = str(found.get("branch") or "").removeprefix("refs/heads/") or None
+        issue = found.get("linkedIssue")
+        named = {"id": found.get("id"), "branch": branch, "issue": str(issue)}.get(form)
+        if not isinstance(found.get("id"), str) or named != asked or (
+                form != "id" and str(found.get("projectId")).lower() != f"github:{repository}".lower()):
+            raise OrcaError(f"{selector}: Orca answered with another worktree", "another_resource")
+        return {"id": found["id"], "branch": branch, "head": found.get("head"),
+                "linked": {"issue": issue, "pr": found.get("linkedPR")}}
+
     def worktree(self, selector: str) -> dict[str, str]:
         """The host and directory a selector names now, if every identifier Orca gives agrees."""
-        found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
-        found = found if isinstance(found, dict) else {}
+        found = self._shown(selector)
         host, path, identity = found.get("hostId"), found.get("path"), found.get("identity") or {}
         if not all(isinstance(v, str) and v for v in (host, path, found.get("id"))) or directory(found["id"]) != path:
             raise OrcaError(f"{selector} does not name one worktree")

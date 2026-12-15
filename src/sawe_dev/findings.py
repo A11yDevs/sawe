@@ -34,6 +34,8 @@ OPEN = "open"                                    # proven blocker, no unassessed
 AWAITING_REASSESSMENT = "awaiting_reassessment"  # a correction answered it, nobody assessed it
 REVALIDATION = "revalidation_required"           # observed only at another snapshot
 UNKNOWN = "unknown"
+STATES = (OPEN, AWAITING_REASSESSMENT, REVALIDATION, UNKNOWN, NOT_BLOCKING, RESOLVED)
+SETTLED = (RESOLVED, NOT_BLOCKING)
 
 
 @dataclass(frozen=True)
@@ -275,6 +277,12 @@ def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Cor
     }
 
 
+def count_states(items: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """How many findings are in each state, zeros included: one that is not listed is still told."""
+    found = [item["state"] for item in items]
+    return {state: found.count(state) for state in STATES}
+
+
 # What must be proven before a human is asked to decide on the merge.
 MERGE_READINESS: Mapping[str, bool] = {
     "all_required_findings_resolved": True,
@@ -307,7 +315,8 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
 
 
 def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
-                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None) -> list[dict]:
+                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+                         prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
     """The kernel's evaluation with the guards of this domain and its merge gates.
 
     Every ``human_only`` transition asks for the merge decision, so it always
@@ -315,4 +324,4 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
     caller may waive some, for work that has no review to prove them.
     """
     return evaluate(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
-                    human=MERGE_READINESS, waived=waived, held=held)
+                    human=MERGE_READINESS, waived=waived, held=held, prevented=prevented)

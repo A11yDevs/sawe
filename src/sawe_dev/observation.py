@@ -25,6 +25,7 @@ from typing import Any, Mapping, Sequence
 from sawe.transitions import NOT_ACCEPTED, propose
 
 from .findings import evaluate_transitions, readiness
+from .operations import IN_PROGRESS, OVERLAP_UNKNOWN
 
 _PENDING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _FAILED = {"FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}
@@ -140,8 +141,10 @@ def _next(pending_stage: str | None, mapped: str | None, primary: str | None, ba
     """
     if merge_ready and not any(t["eligible"] for t in evaluated):
         return mapped or "maintainer_review", "action"  # a profile without a human transition still reports it
+    # Needed and possible, but for an operation that may be doing it or not: somebody has to tell.
+    doubtful = any(t["unmet"] == [OVERLAP_UNKNOWN] for t in evaluated)
     label, kind = propose(
-        evaluated, base, uncertain=base["correction_in_progress"] is None or base["reconciliation_required"],
+        evaluated, base, uncertain=doubtful or base["correction_in_progress"] is None or base["reconciliation_required"],
         held=bool(held.get(pending_stage)), pending_stage=pending_stage, undecided=pending_stage in undecided)
     if label == "gates_pending" and primary not in ("MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED") \
             and mapped and not any(t["stage"] == mapped for t in evaluated):
@@ -156,7 +159,7 @@ _NEEDS = {
     "checks_action_required": "human", "impact_unknown": "human", "operation_outcome_unproven": "human", NOT_ACCEPTED: "human",
     "classification_unresolved": "human", "reconciliation_required": "human", "conflicting_decisions": "human",
     "checks_failed": "correction", "merge_conflict": "correction", "findings_unresolved": "correction",
-    "checks_pending": "wait", "pending_operations": "wait",
+    "checks_pending": "wait", "pending_operations": "wait", IN_PROGRESS: "wait", OVERLAP_UNKNOWN: "human",
     "stages_missing": "report", "reassessment_required": "report", "revalidation_required": "report",
     "consolidation_required": "report", "additional_review_required": "report",
     "reviews_not_current": "report", "merge_not_recommended": "report",
@@ -196,7 +199,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 transitions: Sequence[Mapping[str, Any]] = (), waived: Sequence[str] = (),
                 undecided: Sequence[str] = (), awaiting_approval: Sequence[str] = (),
                 unproven_stages: Sequence[str] = (),
-                impact_stages: Sequence[str] = (), held: Mapping[str, Any] | None = None) -> dict:
+                impact_stages: Sequence[str] = (), held: Mapping[str, Any] | None = None,
+                engaged: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None) -> dict:
     """``required_checks`` is None when the requirement itself could not be read.
 
     ``undecided`` are stages whose need depends on an unresolved classification;
@@ -204,7 +208,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     delivery; ``impact_stages`` are kept only because the impact was not stated;
     ``awaiting_approval`` are check suites that only start once a human allows it;
     ``held`` maps transitions and stages to the operations whose compliance is not
-    accepted for them.
+    accepted for them; ``engaged`` maps transitions to the open operations that do, or
+    may do, the same work (``operations.engaged``).
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -345,6 +350,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     )
 
     evaluated: list[dict] = []
+    stopped: set[str] = set()
     pending_stage = next((stage for stage in lifecycle if stage not in progress), None)
     next_kind = "terminal" if nxt in ("merged", "closed_unmerged") else None
     if facts is not None:
@@ -357,7 +363,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         }
         base = {**facts, **conditions}
         held = {name: operations for name, operations in (held or {}).items() if operations}
-        evaluated = evaluate_transitions(base, transitions, waived, held)
+        reasons = {name: sorted({o["status"] for o in operations.values()}) for name, operations in (engaged or {}).items()}
+        evaluated = evaluate_transitions(base, transitions, waived, held, reasons)
         merge_ready = False
         if nxt not in ("merged", "closed_unmerged", "unknown"):
             decisions_asked = [t for t in evaluated if t["human_only"]]
@@ -367,6 +374,9 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                                    evaluated, merge_ready, undecided, held)
             if held:
                 blocked.append(NOT_ACCEPTED)
+            # Only what is needed now is being waited for.
+            stopped = {t["name"] for t in evaluated if t["unmet"] and set(t["unmet"]) <= {IN_PROGRESS, OVERLAP_UNKNOWN}}
+            blocked += sorted({reason for name in stopped for reason in reasons[name]})
             if not merge_ready:
                 blocked += _pending_labels(base, waived)
                 if pending_stage in undecided:
@@ -405,6 +415,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "gates": gates,
         "merge_ready": merge_ready,
         "transitions": evaluated,
+        "engaged": {name: dict((engaged or {})[name]) for name in sorted(stopped)},
         "selected_transition": next((t["name"] for t in evaluated if t["eligible"]), None),
         "blocked": blocked,
         "impediments": {label: _NEEDS.get(label, "evidence") for label in blocked},

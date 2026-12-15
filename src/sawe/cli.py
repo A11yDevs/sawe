@@ -11,20 +11,22 @@ import argparse
 import json
 import shutil
 import sys
+from contextlib import closing
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from . import context
 from .composition import Composition, CompositionError, Extension, Runtime
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
-from .journal import VERSION, Journal
+from .journal import VERSION, Journal, JournalReading
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
 # Names no extension may take, also when a composition does not offer the command.
-COMMANDS = ("domain", "profile", "next", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
+COMMANDS = ("domain", "profile", "next", "context", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
 
 
 class DemoPolicy:
@@ -83,12 +85,12 @@ class Context:
             raise ValueError("authorization must be an object")
         return data
 
-    def ask(self, method: str, *given: Any, command: str, **parameters: Any) -> Any:
+    def ask(self, method: str, *given: Any, command: str, journal: Journal | None = None, **parameters: Any) -> Any:
         """The answer of the domain of the profile to a command that every domain may have."""
         answer = getattr(self.runtime, method, None)
         if answer is None:
             raise ValueError(f"{self.runtime.domain} does not support {command}")
-        return answer(self.journal, self.profile, *given, **parameters, **self.parameters(command))
+        return answer(self.journal if journal is None else journal, self.profile, *given, **parameters, **self.parameters(command))
 
     def parameters(self, command: str) -> dict[str, Any]:
         return self.runtime.parameters(command, self.args) if hasattr(self.runtime, "parameters") else {}
@@ -150,6 +152,13 @@ def _profile(ctx: Context) -> Mapping[str, Any]:
 def _next(ctx: Context) -> Mapping[str, Any]:
     result = ctx.ask("next", ctx.args.target, command="next")
     return ctx.runtime.compact(result) if ctx.args.compact else result
+
+
+def _context(ctx: Context) -> Mapping[str, Any]:
+    # A copy of the journal as it is now: the one in use is neither created nor written.
+    with closing(JournalReading(ctx.journal_path)) as journal:
+        result = ctx.ask("context", ctx.args.target, command="context", journal=journal)
+    return context.compact(result) if ctx.args.compact else result
 
 
 def _perform(ctx: Context) -> Mapping[str, Any]:
@@ -295,6 +304,11 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         else:
             nxt.set_defaults(compact=False)
         extend("next", nxt)
+    if composition.offers("context"):
+        seen = add(sub, "context", _context, "what is known of one piece of work, its sources and gaps; writes nothing",
+                   target=True, profile=True)
+        seen.add_argument("--compact", action="store_true", help="without what only a diagnosis needs")
+        extend("context", seen)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
     operations = operation.add_subparsers(dest="operation_cmd", required=True)

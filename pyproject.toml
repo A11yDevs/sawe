@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sawe-engine"
-version = "0.2.1"
+version = "0.3.0"
 description = "Symbolic Agentic Workflow Engine: a domain-independent execution kernel"
 requires-python = ">=3.11"
 readme = "README.md"

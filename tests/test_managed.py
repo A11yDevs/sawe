@@ -939,3 +939,41 @@ def test_profile_without_operations_is_told_so(tmp_path, capsys):
     desk = Desk(tmp_path, capsys, operations=None)
     assert 'requires operations' in desk.register(desk.host.dispatch(1, 'developer'), code=1)['message']
     assert Observer(desk.pull, tmp_path).next()['operations'] == []
+
+
+# --- the name of the transition is not a purpose, and a settled finding is counted (F10, sections 2.3 and 7) ---
+
+def corrected(desk):
+    """A review and its correction: what is due is the first assessment of the Architect. Returns the finding's key."""
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01'), finding('RV-02', blocking=False)])
+    desk.pull.head = H2
+    fix = desk.pull.report('correction-report', [proposal('RV-01'), proposal('RV-02')], [responds_to(review)])
+    return review, fix
+
+
+def test_a_purpose_that_does_not_fit_the_stage_is_told_and_recorded_as_asked(desk):
+    corrected(desk)
+    seen = desk.next()
+    assert (seen['selected_transition'], seen['next']) == ('request_reassessment', 'architectural_review')
+    registered = desk.register(desk.host.dispatch(1, 'architect'), 'reassessment')
+    assert registered['purpose_mismatch'] == {
+        'stage': 'architectural_review', 'transition': 'request_reassessment', 'stage_expects': ['architectural-review'],
+        'purpose_expects': ['architectural-reassessment'], 'purposes_for_the_stage': ['architectural_review']}
+    assert (registered['created'], registered['expectation']['purpose']) == (True, 'reassessment')
+
+
+@pytest.mark.parametrize('purpose', ['architectural_review', 'technical_review'])
+def test_a_purpose_that_fits_or_is_of_another_role_gives_no_warning(desk, purpose):
+    corrected(desk)
+    assert 'purpose_mismatch' not in desk.register(desk.host.dispatch(1, 'architect'), purpose)
+
+
+def test_next_counts_every_finding_it_does_not_list(desk):
+    review, fix = corrected(desk)
+    zero = dict.fromkeys(('open', 'awaiting_reassessment', 'revalidation_required', 'unknown', 'not_blocking', 'resolved'), 0)
+    assert desk.next('--compact')['finding_counts'] == {**zero, 'awaiting_reassessment': 1, 'not_blocking': 1}
+    desk.pull.report('architectural-review', [finding('RV-01', 'RESOLVED'), finding('RV-02', 'RESOLVED')],
+                     [considers(review), considers(fix)])
+    seen = desk.next('--compact')
+    assert 'findings' not in seen and seen['finding_counts'] == {**zero, 'resolved': 2}

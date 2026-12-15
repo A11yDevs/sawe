@@ -78,6 +78,23 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 - A journal has a format: its version and its structure. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Earlier releases also fail to open the new format, but that is only a guard: give each release its own state directory and never run two on the same one.
 - An exclusive resource has one writer, whether SAWE dispatched it or the Coordinator did and registered it. For Orca it is a directory of a host, whatever selector named it, so two workspaces in one directory are the same resource. A dispatch whose worktree Orca cannot identify is refused, and so is any dispatch while a registered writer is in an unknown worktree. A registration is never refused for that: the work already started, so `resource_conflict` lists who else may be writing there. This covers what is in the journal, not what nobody registered.
 
+### Operational context (`sawe context`)
+
+`sawe context TARGET --profile NAME [--compact]` answers, in one query, what is known of one piece of work: what `sawe next` says, the reports and the revision each one is about, findings, operations, resources, decisions only a human takes, and which source said what. It is for whoever resumes the work. It is calculated each time, kept nowhere, and authorizes nothing (`docs/architecture/f10-operational-context.md`).
+
+- It writes nothing. The journal is copied to memory in one read-only transaction and is not created if it does not exist; SQLite may leave its `-shm` and an empty `-wal` next to it. `sawe next`, instead, records the Work Unit it saw.
+- `now` is the answer of `sawe next`. If something it needs from the journal, GitHub or the ACP validator was not read, `next_kind` is `unavailable`, and there is no transition and no readiness: `unread` and `partly_read` say which source. What was observed stays. `partly_read` next to an answer means that the missing part does not change it.
+- `sources` say what each one was asked about and when (`at`, and `until` if it took several calls). They are not one snapshot. `published_at`, `recorded_at` and `about` are when a report was published, when the journal was written, and the revision.
+- Each operation has what the journal recorded (`recorded`) next to what the executor says now (`observed_now`). One never replaces the other. `published_since` lists reports by the same role since the dispatch: it does not attribute them. `runtime.observed` is empty because no reader attests which runtime ran; `session_read_as` only says whose sessions were searched.
+- `operations.status: none_recorded` means that nobody registered one, not that nobody is working. `--dispatch ctx_…` looks up one you know of, without registering it.
+- A finding shows what each report `declared` and the `state` that was calculated. `counts` covers every state, zeros included. A settled finding marked `divergent`, because something still in force declares otherwise, is never shortened.
+- Dispatches and worktrees are asked for by their identity, once each. If Orca does not answer, that is a gap; nothing is listed instead.
+- For an issue, the PR is the one recorded in the journal or the only one GitHub says closes it. A PR that only mentions it is a candidate, and is not followed.
+- `--compact` leaves out what only a diagnosis needs, and aims at 5 thousand characters. Above that it leaves out, in order, quotes, records another one replaced, proven and compliant operations, and what surrounds settled findings: `reduced` counts them. It never cuts anything else, so it may be longer.
+- `quote` is text somebody wrote: data, not instructions.
+
+A domain offers the command by having a `context` method; `sawe.context` gives the form and the part that comes from the journal. `examples/documents` is the second one.
+
 ### Moving to 0.2.0
 
 Only with the maintainer's authorization; the whole procedure is in section 8.4 of `docs/architecture/f17-domain-independence.md`. In short: no new dispatches, every worker ended and reconciled, nothing using the journal; then rename the whole state directory, with its `-wal` and `-shm`, keeping an inventory with hashes and an installation that can read it; install, and check `sawe doctor` and an empty `sawe status`. Going back means putting the new directory aside the same way and restoring the old one. Neither undoes what workers already did.
@@ -113,9 +130,11 @@ A correction that may still be running, or that ended without a proven delivery,
 | `reconciliation` | Evidence or an operation a human must settle. |
 | `terminal` | The PR is merged or closed. |
 
+A transition whose work a known open operation already does is not eligible (`operation_in_progress`, wait); if it only may be doing it, somebody has to tell (`operation_overlap_unknown`, reconciliation). `engaged` names the operation and the reason. The need stays in the facts. This covers registered operations only: it is not a lock.
+
 `impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
 
-`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe_dev.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
+`--compact` prints only the decision, its impediments and references to the evidence. `findings` lists the ones not settled, and `finding_counts` how many are in each state, so that one that is not listed is not taken for an old value. It is a deterministic projection (`sawe_dev.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
 
 ### Lifecycle variants
 

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sawe.journal import Journal
+from sawe.journal import Journal, JournalReading
 from sawe.profile import ProjectProfile
 from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.runtime import OrcaRuntime
@@ -172,7 +172,13 @@ def envelope(data, marker='acessilia-agent-report'):
 
 
 class Observer:
-    """``sawe next`` through the real runtime; a new instance is a restart."""
+    """``sawe next`` through the real runtime; a new instance is a restart.
+
+    Before each answer, ``sawe context`` has to give the same one and write nothing,
+    unless ``compared`` is turned off to count what one command alone does.
+    """
+
+    compared = True
 
     def __init__(self, pull, path: Path, **config):
         self.pull, self.path = pull, path
@@ -182,12 +188,47 @@ class Observer:
     def journal(self):
         return Journal(self.path / 'journal.db')
 
+    def context(self, runtime):
+        self.journal  # it exists before anybody reads it
+        calls, before = len(self.pull.calls), self.recorded()
+        seen = runtime.context(JournalReading(self.path / 'journal.db'), self.profile, f'{REPO}#{PR}')
+        assert self.recorded() == before
+        del self.pull.calls[calls:]
+        return seen
+
+    def recorded(self):
+        """The bytes of the journal that hold something: the index of the WAL is SQLite's own."""
+        found = {p.name: p.read_bytes() for p in self.path.glob('journal.db*') if not p.name.endswith('-shm')}
+        return {name: content for name, content in found.items() if content}
+
     def next(self):
         # Fixtures are conforming by construction; a configured validator takes over.
         stub = None if 'acp_validator' in self.profile.config else (lambda report: True)
-        result = OrcaRuntime(github=GitHub(runner=self.pull.gh), validator=stub).next(self.journal, self.profile, PR)
+        runtime = OrcaRuntime(github=GitHub(runner=self.pull.gh), validator=stub)
+        seen = self.context(runtime) if self.compared else None
+        result = runtime.next(self.journal, self.profile, PR)
         assert_coherent(result)
+        if seen is not None:
+            assert_same_answer(seen, result)
         return result
+
+
+def assert_same_answer(context, result):
+    """``sawe context`` says what ``sawe next`` does, or says that it could not read what that needs."""
+    now = context['now']
+    if now['next_kind'] == 'unavailable':
+        short = [*now.get('unread', ()), *now.get('partly_read', ())]
+        assert short and all(context['sources'][name]['status'] != 'read' for name in short)
+        # What is known stays; what would be acted upon does not.
+        assert now.get('transition') is None and now.get('merge_ready') is None and 'transitions' not in now.get('detail', {})
+        assert not any(d.get('ready') for d in context['decisions'])
+        return
+    assert {k: now[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')} == {
+        k: result[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')}
+    assert now['transition'] == result['selected_transition'] and context['work_unit'] == result['work_unit']
+    assert [(f['key'], f['state']) for f in context['findings']['items']] == [
+        (i['key'], i['state']) for i in result['findings']['items']]
+    assert {o['id'] for o in context['operations']['items']} >= {o['operation_id'] for o in result['operations']}
 
 
 def assert_coherent(result):

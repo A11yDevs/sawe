@@ -343,3 +343,67 @@ def test_both_domains_share_one_journal_without_meeting(library):
     seen = reconcile_operations(journal, Orca(runner=listing()))
     assert [o['operation_id'] for o in seen] == [other['operation_id']]
     assert units.record(journal, 'report') is None and journal.unit('documents-demo', f'{REPO}#1') is None
+
+
+# --- ``sawe context``: the same form for another domain (F10, C10 and C17) ---
+
+def seen(library, *extra):
+    """It writes nothing, and its answer is the one of ``next``."""
+    content = lambda: {p: p.read_bytes() for p in library.path.rglob('*')  # noqa: E731
+                       if p.is_file() and p.stat().st_size and not p.name.endswith('-shm') and '__pycache__' not in p.parts}
+    before = content()
+    found = library.run('context', 'report', '--profile', 'documents', *extra)
+    assert content() == before
+    following = library.next()
+    assert found['now']['next_kind'] == 'unavailable' or {
+        k: found['now'][k] for k in ('next', 'next_kind')} == {k: following[k] for k in ('next', 'next_kind')}
+    return found
+
+
+@needs_opa
+def test_a_document_has_a_context_along_its_whole_cycle(library):
+    found = seen(library)
+    assert found['operations'] == {'status': 'none_recorded', 'items': []} and found['records'] == []
+    for capability in ('extract_structure', 'validate_structure'):
+        library.do(capability)
+    found = seen(library, '--compact')
+    assert found['findings']['counts'] == {'open': 1, 'revalidate': 0, 'unknown': 0}
+    library.do('correct_structure')
+    found = seen(library)  # the report is of the structure that was corrected: it says nothing of this one
+    assert {r['ref']: r['current'] for r in found['records']} == {'structure': True, 'validation': False}
+    assert found['findings']['counts'] == {'open': 0, 'revalidate': 1, 'unknown': 0}
+    library.do('validate_structure')
+    assert seen(library)['decisions'] == [{'decision': 'export', 'capability': 'export_document', 'ready': True}]
+    library.do('export_document', options=library.authorize())
+    found = seen(library)
+    assert (found['goal']['proven'], found['now']['next_kind'], len(found['operations']['items'])) == (True, 'terminal', 5)
+    assert all(o['recorded']['objective'] == 'proven' for o in found['operations']['items'])
+
+
+@needs_opa
+def test_what_cannot_be_read_of_a_document_is_told_and_the_library_is_not_listed(library, monkeypatch):
+    library.do('extract_structure', track=False)
+    execution = library.document / 'executions'
+    found = seen(library)
+    operation = found['operations']['items'][0]
+    assert (operation['recorded_state'], operation['recorded']['worker'], operation['observed_now']) == (
+        'submitted', 'not_observed', {'answer': 'found', 'claimed': 'succeeded'})
+    log = next(execution.iterdir())
+    content = log.read_text()
+    log.write_text('{')
+    assert seen(library)['operations']['items'][0]['observed_now']['answer'] == 'unavailable'
+    log.unlink()
+    assert seen(library)['operations']['items'][0]['observed_now'] == {'answer': 'not_found'}
+    log.write_text(content)
+    (library.document / 'structure.json').write_text('{')
+    found = seen(library)
+    source = found['sources']['library']
+    assert (source['status'], source['why'], source['scope']) == ('partial', 'unreadable: structure', 'this document only')
+    assert source['at'] and found['now']['partly_read'] == ['library'] and found['now']['next_kind'] == 'unavailable'
+    (library.path / 'library/other').mkdir()
+    listed = []
+    real = Path.iterdir
+    monkeypatch.setattr(Path, 'iterdir', lambda self: listed.append(self) or real(self))
+    found = library.run('context', 'nothing', '--profile', 'documents')
+    assert found['resources'][0]['answer'] == 'not_found' and found['now']['next_kind'] == 'unavailable'
+    assert listed == []
