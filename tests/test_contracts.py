@@ -255,6 +255,30 @@ def test_AR06_what_is_against_a_premise_decides_and_what_was_shown_is_kept():
     assert now(gone, seen('y'))['satisfaction'] is True
 
 
+@pytest.mark.parametrize('first', [seen('x'), seen('x', realization=None), seen('x', attribution='none')])
+@pytest.mark.parametrize('told_by', ['look', 'callback'])
+def test_AR10_a_conflict_stays_with_the_witness_that_is_seen_again(first, told_by):
+    """True, None, None (T01), and the same if only ``contested`` says so (T02). It was proven before, or not."""
+    contract = bound({'all_of': [made()]})
+
+    def now(before, *witnesses, by=()):
+        return evaluate(contract, CATALOG, lambda leaf: (witnesses, True, None), json.loads(json.dumps(before)),
+                        contested=lambda record: by)
+    told = evaluate(contract, CATALOG, lambda leaf: ((first,), True, None))
+    assert told['satisfaction'] is (True if first == seen('x') else None)
+    disputed = now(told, {**first, 'conflict': ['op']}) if told_by == 'look' else now(told, first, by=['op'])
+    for again in (disputed, now(disputed, seen('x')), now(now(disputed, seen('x')), seen('x')), now(now(disputed), seen('x'))):
+        leaf, = again['requirements']
+        assert again['satisfaction'] is None and leaf['witnesses'][0]['conflict'] == ['op']
+        assert again['conflicts'] == {'made@0': ['op']} == brief(again)['conflicts']
+    assert leaf['reasons'] == ['conflicting_evidence']
+    # Another operation adds to it; another witness is enough by itself, and the conflict is still told (T04).
+    assert now(disputed, seen('x'), by=['other'])['conflicts'] == {'made@0': ['op', 'other']}
+    enough = now(disputed, seen('x'), seen('y'))
+    assert enough['satisfaction'] is True and enough['requirements'][0]['evidence'] == ['y']
+    assert enough['conflicts'] == {'made@0': ['op']}
+
+
 def test_the_order_of_the_witnesses_decides_nothing():
     shown = [seen('c', attribution='none'), seen('b', applicability=HISTORICAL), seen('a', realization=F, why=['x']), seen('d')]
     results = [judged({'all_of': [made()]}, {'made@0': (order, True)}) for order in itertools.permutations(shown)]

@@ -88,7 +88,7 @@ class Seen:
     accepted: Sequence[Mapping[str, Any]] = ()
     unread: Sequence[Mapping[str, Any]] = ()  # publications about this work that could not be accepted
     normalized: Normalized = Normalized((), (), ())
-    # Revisions this dispatch delivered, oldest first: {revision: whether it also created it}.
+    # Revisions this dispatch delivered, in no order: {revision: whether it also created it}.
     revisions: Mapping[str, bool] = field(default_factory=dict)
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
@@ -163,8 +163,11 @@ def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def contested(record: Mapping[str, Any], seen: Seen) -> set[str]:
-    """Other operations with proof of this evidence, or of a part of it that the others do not make up for."""
-    parts = record.get("of") or (record,)
+    """Other operations with proof of this evidence, or of a part of it that the others do not make up for.
+
+    Without a receipt of its own there is nothing to contest: it is just somebody else's.
+    """
+    parts = [p for p in record.get("of") or (record,) if _claims(p.get("link") or {})]
     enough = _sustained([p for p in parts if not seen.others.get(p.get("report"))], seen)
     return {o for p in parts if not p.get("findings") or set(p["findings"]) - enough for o in seen.others.get(p.get("report"), ())}
 

@@ -526,7 +526,7 @@ def test_AR01_having_read_a_publication_is_not_a_claim_to_it(desk):
 
 def test_AR01_a_joint_answer_is_contested_by_any_of_its_parts():
     def contested(others, doubts={}, *more):
-        parts = [{'ref': r, 'report': r, 'findings': f} for r, f in (('a', ['1']), ('b', ['2']), *more)]
+        parts = [{'ref': r, 'report': r, 'findings': f, 'link': {'strength': 'confirmed'}} for r, f in (('a', ['1']), ('b', ['2']), *more)]
         return catalogue.contested({'kind': 'publications', 'of': parts}, catalogue.Seen(others=others, doubts=doubts))
     assert contested({'b': ['op']}) == {'op'} and contested({'c': ['op']}) == set()
     # Unless the rest is enough without it, and nothing of that is in doubt.
@@ -1461,6 +1461,37 @@ def test_AR09_a_part_claimed_by_another_operation_counts_only_if_it_is_not_neede
         appear()
     desk.host.finish(dispatch)
     assert status(desk.track(dispatch))[3] == ('proven' if spare and not discover else 'unproven')
+
+
+@pytest.mark.parametrize('spare', [False, True])
+@pytest.mark.parametrize('less', ['nothing', 'session', 'edited', 'deleted'])
+def test_AR10_a_contested_part_stays_contested_and_told(desk, less, spare):
+    """Another operation has a receipt of the answer to RV-01. With ``spare`` there is another answer to it, only of this one."""
+    dispatch, items, _, _, review, keys = split(desk)
+    other = desk.host.dispatch(2, 'developer', directory='/w/2')
+    desk.register(other, 'correction', *(x for k in keys.values() for x in ('--finding', k)))
+    desk.host.say(other, command=f'gh pr comment {PR} --body-file r.md', answer=items[0]['url'])
+    desk.track(other)
+    assert status(desk.track(dispatch))[3] == 'pending'
+    if spare:
+        answer(desk, dispatch, 'RV-01', [responds_to(review)])
+        assert status(desk.track(dispatch))[3] == 'proven'
+    if less == 'edited':
+        items[0]['includesCreatedEdit'] = True
+    elif less == 'deleted':
+        desk.pull.comments.remove(items[0])
+    if less != 'nothing':
+        desk.host.sessions.clear()
+    for _ in range(2):
+        result = desk.track(dispatch)
+        assert status(result)[3] == ('proven' if spare else 'pending'), evaluation(result)['requirements']
+        assert evaluation(result)['conflicts']['findings_answered@1'] == [raw(desk, other)['operation_id']]
+    desk.host.finish(dispatch)
+    settled = desk.track(dispatch)
+    assert status(settled)[0] == ('committed' if spare else 'worker_completed')
+    # Both receipts are still in the journal.
+    assert all(any(r.get('url') == items[0]['url'] and r['link']['strength'] == 'confirmed' for r in json.loads(
+        raw(desk, d)['observation'])['evaluation']['evidence'].values()) for d in (dispatch, other))
 
 
 @pytest.mark.parametrize('less', ['nothing', 'origin', 'part'])

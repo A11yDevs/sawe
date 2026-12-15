@@ -278,6 +278,7 @@ def _remembered(leaf: Mapping[str, Any], before: Mapping[str, Any] | None, recor
     A later look that sees less, or an edit, does not undo what they showed. What
     contradicts them is asked again each time, and stays against them: a doubt, until
     the same witness is shown again with what raised it in sight; a refutation, for good.
+    A conflict also stays: not seeing it again says nothing of who else has proof.
     """
     found = {}
     for told in (before or {}).get("witnesses", ()):
@@ -290,7 +291,7 @@ def _remembered(leaf: Mapping[str, Any], before: Mapping[str, Any] | None, recor
         shown = set(seen["basis"]) if seen and seen["realization"] is True else set()
         stands = [a for a in told.get("against", ()) if a["conclusive"] or not set(a["by"]) <= shown]
         past = _weighed(past, stands, refuted(leaf, told, record, seen) if proven else ())
-        if proven or past["against"]:
+        if proven or past["against"] or past["conflict"]:
             found[ref] = {**past, "proven": proven}
     return found
 
@@ -303,7 +304,9 @@ def _with_history(leaf: Mapping[str, Any], past: Mapping[str, Mapping[str, Any]]
         was = past.get(now["ref"])
         if was is None:
             whole.append(now)
-        elif not was["proven"]:
+            continue
+        now = {**now, "conflict": sorted({*now["conflict"], *was["conflict"]})}
+        if not was["proven"]:
             whole.append(_weighed(now, now["against"], was["against"]))
         elif (again := _satisfied(now, leaf["attribution"])) or now["conflict"] or now["elsewhere"]:
             whole.append({**_weighed(now, was["against"]), "proven": True,
