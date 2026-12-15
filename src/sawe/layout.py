@@ -1,24 +1,34 @@
-"""Default configuration layout for SAWE.
+"""Default configuration layout for SAWE (XDG aware).
 
-    <root>/domains/<name>/domain.json     domain definitions (and their policy)
-    <root>/profiles/<name>.json          project profiles
-    <root>/pilot.json                    authorization (human-owned, separate)
+    <config>/sawe/domains/<name>/domain.json   domain definitions and policies
+    <config>/sawe/profiles/<name>.json         project profiles
+    <config>/sawe/pilot.json                   authorization (human-owned)
+    <state>/sawe/journal.db                    durable operation journal
 
-The journal lives in the state directory, not here. Loading this layout reads
-nothing and grants nothing.
+Loading this layout reads nothing and grants nothing.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_ROOT = Path.home() / ".config" / "sawe"
 AUTHORIZATION_FILE = "pilot.json"
+
+
+def default_config_root() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "sawe"
+
+
+def default_state_root() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(base) / "sawe"
 
 
 @dataclass(frozen=True)
 class ConfigLayout:
-    root: Path = DEFAULT_ROOT
+    root: Path = field(default_factory=default_config_root)
 
     @property
     def domains_dir(self) -> Path:

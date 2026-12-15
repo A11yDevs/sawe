@@ -55,12 +55,13 @@ def test_dispatch_and_fence(tmp_path, cfg):
 
 
 def test_uncertain_fence(tmp_path, cfg):
-    def fail(_):
+    def runner(args):
+        if 'worker-list' in args:
+            return {'ok': True, 'result': {'workers': []}}
         raise subprocess.TimeoutExpired('orca', 1)
 
     journal = Journal(tmp_path / 'journal.db')
-    oracle = Orca(runner=fail)
-    domain = OrcaDomain(cfg, journal, oracle, GitHub(runner=lambda _: {'state': 'OPEN'}))
+    domain = OrcaDomain(cfg, journal, Orca(runner=runner), GitHub(runner=lambda _: {'state': 'OPEN'}))
     action = Action('dispatch_developer', domain.target)
     with pytest.raises(subprocess.TimeoutExpired):
         domain.execute(action)
@@ -92,15 +93,15 @@ def test_config_rejects_current(tmp_path, cfg):
         load_config(p)
 
 
-def test_reconcile_marks_committed(tmp_path, cfg):
+def test_reconcile_marks_worker_completed(tmp_path, cfg):
     journal = Journal(tmp_path / 'journal.db')
     orca, github = clients(cfg)
     domain = OrcaDomain(cfg, journal, orca, github)
     domain.execute(Action('dispatch_developer', domain.target))
     workers = [{'dispatchId': 'd1', 'taskId': cfg['task_id'], 'state': 'succeeded', 'liveness': 'exited'}]
     observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
-    assert observations[0]['reconciled'] == 'committed'
-    assert journal.pending() == []
+    assert observations[0]['reconciled'] == 'worker_completed'
+    assert journal.pending()[0]['state'] == 'worker_completed'
 
 
 def test_real_opa(tmp_path, cfg):

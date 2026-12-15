@@ -40,12 +40,15 @@ def load_config(path: Path):
 
 
 def operation_key(config, capability: str, parameters) -> str:
+    """Semantic identity of the activity.
+
+    Model, agent and attempt are attributes of an attempt, not of the unit, so
+    changing them cannot create a second activity for the same work.
+    """
     unit = {
         "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
         "capability": capability,
         "target": f'{config["repository"]}#{config["issue"]}',
-        "agent": config["agent"],
-        "model": config["model"],
         "parameters": dict(parameters),
     }
     return hashlib.sha256(
@@ -55,14 +58,20 @@ def operation_key(config, capability: str, parameters) -> str:
 
 class OrcaDomain:
     def __init__(self, config, journal: Journal, orca: Orca | None = None,
-                 github: GitHub | None = None, worker_limit: int = 8):
+                 github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None):
         self.cfg, self.journal = config, journal
         self.orca, self.github = orca or Orca(), github or GitHub()
-        self.worker_limit = worker_limit
+        self.worker_limit, self.profile = worker_limit, profile
         self.target = f'{config["repository"]}#{config["issue"]}'
 
     def capability(self, name: str) -> Capability:
         return Capability(self.observe, self.execute)
+
+    @staticmethod
+    def _active(workers) -> int:
+        return len([w for w in workers
+                    if w.get("state") not in ("succeeded", "failed", "stopped", "cancelled")
+                    and w.get("liveness") != "exited"])
 
     def observe(self, action: Action) -> dict:
         cfg = self.cfg
@@ -70,23 +79,19 @@ class OrcaDomain:
                  "unused": False, "capacity_available": False, "no_duplicate": False,
                  "budget_attested": False, "profile_attested": False, "prerequisites_attested": False}
         try:
-            issue = self.github.issue(cfg["repository"], cfg["issue"])
-            facts["issue_open"] = issue.get("state") == "OPEN"
+            facts["issue_open"] = self.github.issue(cfg["repository"], cfg["issue"]).get("state") == "OPEN"
         except GitHubError:
             return facts
         try:
             workers = self.orca.workers()
             facts["orca_available"] = True
-            active = [w for w in workers if w.get("state") not in ("succeeded", "failed", "stopped", "cancelled")
-                      and w.get("liveness") not in ("exited",)]
-            facts["capacity_available"] = len(active) < self.worker_limit
+            facts["capacity_available"] = self._active(workers) < self.worker_limit
         except OrcaError:
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
         facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
                                and datetime.now(timezone.utc) < expires)
-        key = operation_key(cfg, action.name, action.parameters)
-        existing = self.journal.by_key(key)
+        existing = self.journal.by_key(operation_key(cfg, action.name, action.parameters))
         facts["unused"] = existing is None
         facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
         facts["budget_attested"] = cfg.get("single_launch_within_global_limit") is True
@@ -94,24 +99,55 @@ class OrcaDomain:
         facts["prerequisites_attested"] = cfg.get("dependencies_and_exclusive_worktree_verified") is True
         return facts
 
+    def _revalidate(self, action: Action, record: dict) -> None:
+        """Recheck critical preconditions immediately before the side effect."""
+        problems = []
+        if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
+            problems.append("authorization expired")
+        try:
+            if self.github.issue(self.cfg["repository"], self.cfg["issue"]).get("state") != "OPEN":
+                problems.append("issue not open")
+        except GitHubError as exc:
+            problems.append(f"github unavailable: {exc}")
+        try:
+            active = self._active(self.orca.workers())
+            if active >= self.worker_limit:
+                problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
+        except OrcaError as exc:
+            problems.append(f"orca unavailable: {exc}")
+        if problems:
+            self.journal.mark(record["operation_id"], "not_committed", detail="; ".join(problems)[:500])
+            raise JournalError("preconditions failed: " + "; ".join(problems))
+
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
-        key = operation_key(cfg, action.name, action.parameters)
+        try:
+            active = self._active(self.orca.workers())
+        except OrcaError:
+            active = 0  # inventory unavailable: reserve conservatively at the limit
+            active = self.worker_limit
         record, created = self.journal.reserve(
-            operation_key=key, capability=action.name, target=action.target,
-            parameters=action.parameters, authority_id=cfg.get("authority_id"),
+            operation_key=operation_key(cfg, action.name, action.parameters),
+            capability=action.name, target=action.target, parameters=action.parameters,
+            profile=self.profile, worktree=cfg["worktree"], task=cfg["task_id"],
+            authority_id=cfg.get("authority_id"), capacity_limit=self.worker_limit,
+            external_active=active,
         )
         operation_id = record["operation_id"]
         if not created:
             raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
+        self._revalidate(action, record)
+        attempt_id = self.journal.begin_attempt(operation_id)
         try:
             receipt = self.orca.worker_start(
                 task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"],
             )
         except BaseException as exc:
-            # A failed side effect can be ambiguous: fence it, never retry blindly.
-            self.journal.mark(operation_id, "uncertain", detail=f"{type(exc).__name__}: {exc}"[:500])
+            detail = f"{type(exc).__name__}: {exc}"[:500]
+            self.journal.finish_attempt(attempt_id, "uncertain", detail=detail)
+            self.journal.mark(operation_id, "uncertain", detail=detail)
             raise
+        self.journal.finish_attempt(attempt_id, "submitted", receipt=receipt)
         self.journal.mark(operation_id, "submitted", receipt=receipt, detail="receipt_received")
         return receipt
 
@@ -120,24 +156,33 @@ class OrcaDomain:
 
 
 def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
-    """Compare pending records with Orca's observed state; never infer success."""
+    """Compare pending records with Orca by exact dispatch identity.
+
+    A worker completing is not proof of the task result: success becomes
+    ``worker_completed``, never ``committed``. Ambiguous matches are reported
+    and left untouched.
+    """
     workers = orca.workers()
     observations = []
     for record in journal.pending():
         receipt = json.loads(record["receipt"]) if record.get("receipt") else {}
-        dispatch, task = receipt.get("dispatchId"), receipt.get("taskId")
-        matches = [w for w in workers
-                   if (dispatch and w.get("dispatchId") == dispatch) or (task and w.get("taskId") == task)]
+        dispatch = receipt.get("dispatchId")
         observation = {"operation_id": record["operation_id"], "state": record["state"],
                        "dispatch_id": dispatch or None, "orca": "not_found"}
-        if matches:
-            worker = matches[0]
-            observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
-            if worker.get("state") == "succeeded":
-                journal.mark(record["operation_id"], "committed", detail="orca reported succeeded")
-                observation["reconciled"] = "committed"
-            elif worker.get("state") in ("failed", "cancelled"):
-                journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
-                observation["reconciled"] = "failed"
+        if dispatch:
+            matches = [w for w in workers if w.get("dispatchId") == dispatch]
+            if len(matches) > 1:
+                observation["orca"] = "ambiguous"
+                observation["matches"] = [w.get("terminal") for w in matches]
+            elif matches:
+                worker = matches[0]
+                observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
+                if worker.get("state") == "succeeded":
+                    journal.mark(record["operation_id"], "worker_completed",
+                                 detail="worker completed; task result not proven")
+                    observation["reconciled"] = "worker_completed"
+                elif worker.get("state") in ("failed", "cancelled"):
+                    journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
+                    observation["reconciled"] = "failed"
         observations.append(observation)
     return observations

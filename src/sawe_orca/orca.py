@@ -40,10 +40,27 @@ class Orca:
         return data["result"]
 
     def status(self) -> dict[str, Any]:
-        return self._json(["status", "--json"])
+        result = self._json(["status", "--json"])
+        app = result.get("app")
+        if not isinstance(app, dict) or type(app.get("running")) is not bool:
+            raise OrcaError("invalid Orca status: app.running missing")
+        runtime = result.get("runtime")
+        if runtime is not None and not isinstance(runtime, dict):
+            raise OrcaError("invalid Orca status: runtime must be an object")
+        return result
 
     def workers(self) -> list[dict[str, Any]]:
-        return self._json(["orchestration", "worker-list", "--json"]).get("workers", [])
+        result = self._json(["orchestration", "worker-list", "--json"])
+        workers = result.get("workers")
+        if not isinstance(workers, list):
+            raise OrcaError("invalid worker inventory: workers must be a list")
+        for worker in workers:
+            if not isinstance(worker, dict):
+                raise OrcaError("invalid worker inventory: entry must be an object")
+            for key in ("dispatchId", "taskId", "state", "liveness"):
+                if not isinstance(worker.get(key), str) or not worker[key]:
+                    raise OrcaError(f"invalid worker inventory: {key} missing")
+        return workers
 
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])
