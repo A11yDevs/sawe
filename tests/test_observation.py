@@ -1,4 +1,5 @@
 import json
+import pytest
 
 from sawe.evidence import acp_reports, invalid_envelopes
 from sawe.observation import reconstruct
@@ -57,8 +58,11 @@ def test_stale_reports_do_not_count():
                          lifecycle=('technical_review',),
                          report_stages={'technical-review': 'technical_review'})
     assert result['completed_stages'] == []
+    assert result['historical_stages'] == ['technical_review']
     assert result['stale_reports'] == 1
-    assert result['next'] == 'technical_review'
+    assert result['requires_revalidation'] is True
+    assert 'revalidation_required' in result['blocked']
+    assert result['next'] != 'technical_review'  # do not restart completed work
 
 
 def test_merged_pr_is_terminal():
@@ -192,7 +196,7 @@ def test_checks_and_draft_gate_merge_readiness():
     assert without_review['gates']['ci'] == 'passed'
     assert without_review['merge_ready'] is False  # P1-26: no review, no merge
 
-    reviewed = acp_reports([{'body': envelope('technical-review'), 'url': 'u'}],
+    reviewed = acp_reports([{'body': envelope('technical-review', decision='MERGE_RECOMMENDED'), 'url': 'u'}],
                            repository='demo/repo', pr=7)
     ready = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=reviewed,
                         lifecycle=('technical_review',),
@@ -251,3 +255,82 @@ def test_issue_pr_association_is_not_presumed(tmp_path):
     assert first['work_unit'] == 'demo/repo#pr100' and first['issue_association'] == 'unverified'
     assert second['work_unit'] == 'demo/repo#pr200'
     assert journal.get_work_unit('demo/repo#42') is None
+
+
+def _profile(tmp_path, **config):
+    return ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
+                          config={'repository': 'demo/repo', **config})
+
+
+def test_field_order_does_not_change_the_decision():
+    first = json.dumps({'protocol_version': '1.0', 'report_id': '123e4567-e89b-42d3-a456-426614174000',
+                        'report_type': 'technical-review', 'role': 'reviewer', 'repository': 'demo/repo',
+                        'pr': 7, 'head_sha': HEAD, 'base': {'ref': 'develop', 'sha': BASE},
+                        'decision': 'MERGE_RECOMMENDED'})
+    second = json.dumps({'decision': 'MERGE_RECOMMENDED', 'base': {'sha': BASE, 'ref': 'develop'},
+                         'head_sha': HEAD, 'pr': 7, 'repository': 'demo/repo', 'role': 'reviewer',
+                         'report_type': 'technical-review', 'report_id': '123e4567-e89b-42d3-a456-426614174000',
+                         'protocol_version': '1.0'})
+    results = []
+    for body in (first, second):
+        reports = acp_reports([{'body': f'<!-- {body} -->', 'url': 'u'}], repository='demo/repo', pr=7)
+        results.append(reconstruct(repository='demo/repo', pr=7, pull=pull([]), reports=reports,
+                                   lifecycle=('technical_review',),
+                                   report_stages={'technical-review': 'technical_review'}))
+    assert results[0]['assessment'] == results[1]['assessment']
+    assert results[0]['completed_stages'] == results[1]['completed_stages']
+
+
+@pytest.mark.parametrize('decision', ['AWAITING_VALIDATION', 'BLOCKERS_FOUND', 'NOT_READY', 'NOT_VERIFIABLE', 'MERGE_NOT_RECOMMENDED'])
+def test_blocking_decisions_prevent_readiness(decision):
+    reports = acp_reports([{'body': envelope('technical-review', decision=decision), 'url': 'u'}],
+                          repository='demo/repo', pr=7)
+    passing = pull([], checks=[{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}])
+    result = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=reports,
+                         lifecycle=('technical_review',),
+                         report_stages={'technical-review': 'technical_review'})
+    assert result['merge_ready'] is False
+
+
+def test_ready_overrides_nothing_when_blocking_dimension_exists():
+    reports = acp_reports([{'body': envelope('technical-review', decision='MERGE_NOT_RECOMMENDED'), 'url': 'u1'},
+                           {'body': envelope('architectural-review', decision='READY'), 'url': 'u2'}],
+                          repository='demo/repo', pr=7)
+    result = reconstruct(repository='demo/repo', pr=7, pull=pull([]), reports=reports,
+                         lifecycle=('technical_review',),
+                         report_stages={'technical-review': 'technical_review'})
+    assert result['assessment']['primary'] == 'MERGE_NOT_RECOMMENDED'
+    assert result['merge_ready'] is False
+
+
+def test_required_checks_must_be_present():
+    passing = pull([], checks=[{'name': 'lint', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}])
+    result = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=[],
+                         required_checks=('tests',))
+    assert result['required_checks']['unproven'] == ['tests']
+    assert 'required_checks_unproven' in result['blocked']
+
+
+def test_pending_operations_block_readiness():
+    reports = acp_reports([{'body': envelope('technical-review', decision='MERGE_RECOMMENDED'), 'url': 'u'}],
+                          repository='demo/repo', pr=7)
+    passing = pull([], checks=[{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}])
+    result = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=reports,
+                         lifecycle=('technical_review',),
+                         report_stages={'technical-review': 'technical_review'},
+                         pending_operations=1)
+    assert result['merge_ready'] is False
+    assert 'pending_operations' in result['blocked']
+
+
+def test_external_acp_validator_is_applied(tmp_path):
+    validator = tmp_path / 'validator.py'
+    validator.write_text("import json,sys\nsys.exit(0 if json.load(open(sys.argv[1])).get('report_type')=='technical-review' else 1)\n")
+    profile = _profile(tmp_path, acp_validator=str(validator))
+    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
+                'body': envelope('technical-review')},
+               {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': 's',
+                'body': envelope('architectural-review')}]
+    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)))
+    result = runtime.next(Journal(tmp_path / 'j.db'), profile, 7)
+    assert [r['type'] for r in result['publication']] == ['technical-review']

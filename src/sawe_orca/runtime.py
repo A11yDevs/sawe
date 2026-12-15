@@ -12,6 +12,10 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
+import subprocess
+import sys
+import tempfile
 from typing import Any, Mapping
 
 from sawe.engine import Capability
@@ -35,6 +39,20 @@ def parameters_digest(parameters: Mapping[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(dict(parameters), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     ).hexdigest()
+
+
+def external_validator(path: str):
+    """Run the installed ACP validator on one envelope. Stays in the integration."""
+    def validate(data: Mapping[str, Any]) -> bool:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(dict(data), handle, ensure_ascii=False)
+            name = handle.name
+        try:
+            proc = subprocess.run([sys.executable, path, name], capture_output=True, text=True, timeout=60)
+            return proc.returncode == 0
+        finally:
+            os.unlink(name)
+    return validate
 
 
 def _target(config: Mapping[str, Any]) -> str:
@@ -115,7 +133,9 @@ class OrcaRuntime:
         pull = self.github.pull_request_state(repository, pr)
         artifacts = self.github.pull_artifacts(pull)
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
-        reports = acp_reports(artifacts, repository=repository, pr=pr,
+        validator_path = profile.config.get("acp_validator")
+        validator = external_validator(validator_path) if isinstance(validator_path, str) and validator_path else None
+        reports = acp_reports(artifacts, repository=repository, pr=pr, validator=validator,
                               role_types=profile.config.get("acp_role_types"), versions=versions)
         invalid = invalid_envelopes(artifacts, repository=repository, pr=pr, versions=versions)
         # The issue is linked only when the PR verifiably closes it; never presumed.
@@ -134,6 +154,8 @@ class OrcaRuntime:
             report_stages=profile.config.get("report_stages") or {},
             decision_map=profile.config.get("decision_map") or {},
             work_unit=identifier,
+            required_checks=profile.config.get("required_checks") or (),
+            pending_operations=len(operations),
         )
         result["profile"] = profile.name
         result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")
