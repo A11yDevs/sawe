@@ -49,7 +49,7 @@ class GitHub:
         """PR identity, merge state, comments, reviews and checks in one read."""
         return self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
-                           "mergeable,comments,reviews,statusCheckRollup"])
+                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences"])
 
     @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:

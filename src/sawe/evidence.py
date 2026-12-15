@@ -70,8 +70,17 @@ def structural_reasons(data: Mapping[str, Any], *, repository: str | None = None
     return problems
 
 
-def _signature(data: Mapping[str, Any]) -> tuple:
-    return (data.get("report_type"), data.get("role"), data.get("pr"), data.get("head_sha"))
+def _base_sha(data: Mapping[str, Any]) -> str | None:
+    base = data.get("base")
+    if isinstance(base, dict):
+        sha = base.get("sha")
+        return sha if isinstance(sha, str) and sha else None
+    return base if isinstance(base, str) and base else None
+
+
+def _signature(data: Mapping[str, Any]) -> str:
+    """Full normative content: same UUID with any different content is a conflict."""
+    return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
 def _summarize(data: Mapping[str, Any], artifact: Mapping[str, Any]) -> dict[str, Any]:
@@ -83,25 +92,31 @@ def _summarize(data: Mapping[str, Any], artifact: Mapping[str, Any]) -> dict[str
         "repository": data["repository"],
         "pr": data["pr"],
         "head_sha": data["head_sha"],
+        "base_sha": _base_sha(data),
         "channel": artifact.get("channel"),
         "url": artifact.get("url"),
         "snapshot": artifact.get("snapshot"),
-        "decisions": list(_decisions(data)),
+        "decisions": _explicit_decisions(data),
     }
 
 
-def _decisions(data: Mapping[str, Any]) -> Iterable[str]:
-    known = {"MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED", "AWAITING_VALIDATION",
-             "NO_BLOCKERS", "BLOCKERS_FOUND", "READY", "NOT_READY", "NOT_VERIFIABLE"}
-    stack = [data]
-    while stack:
-        value = stack.pop()
-        if isinstance(value, str) and value in known:
-            yield value
-        elif isinstance(value, dict):
-            stack.extend(value.values())
-        elif isinstance(value, list):
-            stack.extend(value)
+_DECISION_FIELDS = ("merge_readiness", "decision", "verdict", "outcome")
+_KNOWN_DECISIONS = {"MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED", "AWAITING_VALIDATION",
+                    "NO_BLOCKERS", "BLOCKERS_FOUND", "READY", "NOT_READY", "NOT_VERIFIABLE"}
+
+
+def _explicit_decisions(data: Mapping[str, Any]) -> dict[str, str]:
+    """Only normative ACP decision fields, never arbitrary strings in the body."""
+    found: dict[str, str] = {}
+    sections = [data]
+    if isinstance(data.get("assessment"), dict):
+        sections.append(data["assessment"])
+    for section in sections:
+        for field in _DECISION_FIELDS:
+            value = section.get(field)
+            if isinstance(value, str) and value in _KNOWN_DECISIONS:
+                found[field] = value
+    return found
 
 
 def acp_reports(artifacts: Iterable[Mapping[str, Any]], *, repository: str | None = None,
@@ -110,7 +125,8 @@ def acp_reports(artifacts: Iterable[Mapping[str, Any]], *, repository: str | Non
                 versions: frozenset[str] | None = None) -> list[dict[str, Any]]:
     """Reports that pass extraction, syntax and semantics, with provenance."""
     reports = []
-    seen: dict[str, tuple] = {}
+    seen: dict[str, str] = {}
+    conflicted: set[str] = set()
     for artifact in artifacts:
         for data, problem in _envelopes(str(artifact.get("body", ""))):
             if problem or data is None:
@@ -125,10 +141,13 @@ def acp_reports(artifacts: Iterable[Mapping[str, Any]], *, repository: str | Non
                 continue
             report_id = data["report_id"]
             signature = _signature(data)
-            if report_id in seen and seen[report_id] != signature:
-                # A conflicting duplicate UUID cannot prove anything.
-                reports = [r for r in reports if r["report_id"] != report_id]
-                continue
+            if report_id in conflicted:
+                continue  # a conflict stays invalid until reconciliation
+            if report_id in seen:
+                if seen[report_id] != signature:
+                    conflicted.add(report_id)
+                    reports = [r for r in reports if r["report_id"] != report_id]
+                continue  # identical duplicate is deduplicated
             seen[report_id] = signature
             reports.append(_summarize(data, artifact))
     return reports

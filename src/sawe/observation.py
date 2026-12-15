@@ -6,9 +6,11 @@ rule is hardcoded here.
 
 Three separate notions:
 
-- publication: which ACP reports were published, on which channel and HEAD;
-- assessment: what the latest applicable report decided;
+- publication: which ACP reports were published, on which channel and snapshot;
+- assessment: the explicit normative decisions of the applicable reports;
 - advance conditions: CI, draft, mergeability, merge/close state.
+
+Facts are tri-state: a value absent from the snapshot is unknown, never assumed.
 """
 from __future__ import annotations
 
@@ -16,25 +18,44 @@ from typing import Any, Mapping, Sequence
 
 _PENDING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _FAILED = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+_PASSED = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+_MERGEABLE_OK = {"MERGEABLE"}
+_MERGEABLE_BAD = {"CONFLICTING", "DIRTY"}
 
 
-def checks_state(rollup: Sequence[Mapping[str, Any]]) -> str:
+def checks_state(rollup: Sequence[Mapping[str, Any]] | None) -> str:
     """passed | failed | pending | unknown from the raw check rollup."""
     if not rollup:
         return "unknown"
-    pending = failed = 0
+    failed = pending = unknown = False
     for check in rollup:
         conclusion = str(check.get("conclusion") or "").upper()
         status = str(check.get("status") or check.get("state") or "").upper()
         if conclusion in _FAILED:
-            failed += 1
-        elif status in _PENDING_STATUS or (not conclusion and status != "COMPLETED" and status != "SUCCESS"):
-            pending += 1
+            failed = True
+        elif status in _PENDING_STATUS:
+            pending = True
+        elif conclusion in _PASSED:
+            continue
+        else:
+            unknown = True
     if failed:
         return "failed"
     if pending:
         return "pending"
+    if unknown:
+        return "unknown"
     return "passed"
+
+
+def mergeable_state(value: Any) -> str:
+    """Normalize GitHub's mergeable vocabulary: mergeable | conflicting | unknown."""
+    text = str(value or "").upper()
+    if text in _MERGEABLE_OK:
+        return "mergeable"
+    if text in _MERGEABLE_BAD:
+        return "conflicting"
+    return "unknown"
 
 
 def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
@@ -52,16 +73,25 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     merged = bool(pull.get("mergedAt")) or state == "MERGED"
     closed = state == "CLOSED" and not merged
     draft = bool(pull.get("isDraft"))
-    mergeable = pull.get("mergeable")
-    checks = checks_state(pull.get("statusCheckRollup") or [])
+    mergeable = mergeable_state(pull.get("mergeable"))
+    checks = checks_state(pull.get("statusCheckRollup"))
     snapshot_known = isinstance(head, str) and bool(head)
+    base_known = isinstance(base_sha, str) and bool(base_sha)
 
-    if not snapshot_known:
-        current, stale, unverifiable = [], [], list(reports)
-    else:
-        current = [r for r in reports if r.get("head_sha") == head]
-        stale = [r for r in reports if r.get("head_sha") != head]
-        unverifiable = []
+    current: list[Mapping[str, Any]] = []
+    stale: list[Mapping[str, Any]] = []
+    unverifiable: list[Mapping[str, Any]] = []
+    for report in reports:
+        if not snapshot_known:
+            unverifiable.append(report)
+        elif report.get("head_sha") != head:
+            stale.append(report)
+        elif report.get("base_sha") and base_known and report["base_sha"] != base_sha:
+            stale.append(report)
+        elif not report.get("base_sha") or not base_known:
+            unverifiable.append(report)  # full snapshot cannot be proven
+        else:
+            current.append(report)
 
     completed: list[str] = []
     for report in current:
@@ -69,13 +99,23 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         if stage and stage not in completed:
             completed.append(stage)
 
-    decisions: list[str] = []
+    # Explicit normative decisions only, per reported dimension.
+    dimensions: dict[str, set[str]] = {}
     for report in current:
-        decisions.extend(report.get("decisions") or [])
-    latest_decision = decisions[-1] if decisions else None
+        for key, value in (report.get("decisions") or {}).items():
+            dimensions.setdefault(key, set()).add(value)
+    conflicting = sorted(k for k, values in dimensions.items() if len(values) > 1)
+    decisions = {k: sorted(v)[-1] for k, v in dimensions.items()} if not conflicting else {}
+    primary = None
+    for key in ("merge_readiness", "decision", "verdict", "outcome"):
+        if key in decisions:
+            primary = decisions[key]
+            break
+    if conflicting:
+        primary = "CONFLICTING"
 
     gates = {"ci": checks, "draft": draft, "mergeable": mergeable,
-             "merged": merged, "closed_unmerged": closed}
+             "merged": merged, "closed_unmerged": closed, "snapshot": "known" if snapshot_known and base_known else "unknown"}
     blocked: list[str] = []
     if draft:
         blocked.append("draft")
@@ -87,14 +127,20 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         blocked.append("checks_pending")
     elif checks == "unknown":
         blocked.append("checks_unknown")
-    if mergeable is False:
+    if mergeable == "conflicting":
         blocked.append("merge_conflict")
+    elif mergeable == "unknown" and not merged:
+        blocked.append("mergeable_unknown")
+    if conflicting:
+        blocked.append("conflicting_decisions")
+    if unverifiable:
+        blocked.append("unverifiable_reports")
 
     if merged:
         nxt = "merged"
     elif closed:
         nxt = "closed_unmerged"
-    elif not snapshot_known:
+    elif not snapshot_known or not base_known:
         nxt = "unknown"
     else:
         nxt = "maintainer_review"
@@ -102,15 +148,18 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             if stage not in completed:
                 nxt = stage
                 break
-        mapped = decision_map.get(latest_decision or "")
+        mapped = decision_map.get(primary or "")
         if mapped:
             nxt = mapped
 
+    all_stages = bool(lifecycle) and all(stage in completed for stage in lifecycle)
     merge_ready = (
-        snapshot_known and not merged and not closed and not draft
-        and checks == "passed" and mergeable is not False
-        and latest_decision != "MERGE_NOT_RECOMMENDED"
-        and (latest_decision in (None, "MERGE_RECOMMENDED"))
+        snapshot_known and base_known and not merged and not closed and not draft
+        and checks == "passed" and mergeable == "mergeable"
+        and not conflicting and not unverifiable
+        and bool(current)
+        and all_stages
+        and primary != "MERGE_NOT_RECOMMENDED"
     )
 
     return {
@@ -118,15 +167,17 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "pr_ref": f"{repository}#pr{pr}",
         "pr": pr,
         "repository": repository,
-        "snapshot": {"head": head, "base": base_sha, "base_ref": base_ref, "known": snapshot_known},
+        "snapshot": {"head": head, "base": base_sha, "base_ref": base_ref,
+                     "known": snapshot_known and base_known},
         "state": state,
         "merged": merged,
         "delivered": snapshot_known and state in ("OPEN", "MERGED"),
         "publication": [{"type": r["report_type"], "role": r["role"], "stage": report_stages.get(r["report_type"]),
-                         "channel": r.get("channel"), "head": r.get("head_sha"), "url": r.get("url")}
-                        for r in current],
-        "assessment": {"latest_decision": latest_decision, "decisions": decisions,
-                       "blocking": latest_decision == "MERGE_NOT_RECOMMENDED"},
+                         "channel": r.get("channel"), "head": r.get("head_sha"), "base": r.get("base_sha"),
+                         "url": r.get("url")} for r in current],
+        "assessment": {"decisions": decisions, "primary": primary,
+                       "conflicting": conflicting,
+                       "blocking": primary == "MERGE_NOT_RECOMMENDED"},
         "completed_stages": completed,
         "next": nxt,
         "gates": gates,
