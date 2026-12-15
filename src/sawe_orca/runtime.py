@@ -33,7 +33,7 @@ from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
-                                 published_since)
+                                 published_since, stage_mismatch)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.variants import work_class
@@ -390,7 +390,9 @@ class OrcaRuntime:
         if not created:
             return self._registered(record, asked)
         others = journal.contenders(record["operation_id"])
-        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {})}
+        doubt = stage_mismatch(profile.config, spec, result) if result else None
+        return {"created": True, **self._described(record), **({"resource_conflict": others} if others else {}),
+                **({"purpose_mismatch": doubt} if doubt else {})}
 
     def _registered(self, record: Mapping[str, Any], asked: Mapping[str, Any]) -> dict[str, Any]:
         """The existing record of a dispatch, if it was registered as it is being asked now."""

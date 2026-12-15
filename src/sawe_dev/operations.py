@@ -47,6 +47,21 @@ def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
             "writes": role.get("writes") is True, "reports": list(spec["reports"]), "effects": list(spec["effects"])}
 
 
+def stage_mismatch(config: Mapping[str, Any], spec: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A purpose that expects another report than the stage ``next`` recommends, when the same role has one that does.
+
+    It only warns: whoever dispatched may have meant it. Another role is other work, not a mistake in the name.
+    """
+    stage = result["next"] if result["next_kind"] == "action" else None
+    due = {report for report, reported in (config.get("report_stages") or {}).items() if reported == stage}
+    if not due or due & set(spec["reports"]):
+        return None
+    fitting = sorted(name for name, other in config["operations"]["purposes"].items()
+                     if other.get("role") == spec["role"] and due & set(other.get("reports") or ()))
+    return {"stage": stage, "transition": result["selected_transition"], "stage_expects": sorted(due),
+            "purpose_expects": spec["reports"], "purposes_for_the_stage": fitting} if fitting else None
+
+
 def moment(value: Any) -> float | None:
     """Epoch of an ISO date; Orca writes some of them in UTC without saying so."""
     try:

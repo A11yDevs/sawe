@@ -952,6 +952,23 @@ def corrected(desk):
     return review, fix
 
 
+def test_a_purpose_that_does_not_fit_the_stage_is_told_and_recorded_as_asked(desk):
+    corrected(desk)
+    seen = desk.next()
+    assert (seen['selected_transition'], seen['next']) == ('request_reassessment', 'architectural_review')
+    registered = desk.register(desk.host.dispatch(1, 'architect'), 'reassessment')
+    assert registered['purpose_mismatch'] == {
+        'stage': 'architectural_review', 'transition': 'request_reassessment', 'stage_expects': ['architectural-review'],
+        'purpose_expects': ['architectural-reassessment'], 'purposes_for_the_stage': ['architectural_review']}
+    assert (registered['created'], registered['expectation']['purpose']) == (True, 'reassessment')
+
+
+@pytest.mark.parametrize('purpose', ['architectural_review', 'technical_review'])
+def test_a_purpose_that_fits_or_is_of_another_role_gives_no_warning(desk, purpose):
+    corrected(desk)
+    assert 'purpose_mismatch' not in desk.register(desk.host.dispatch(1, 'architect'), purpose)
+
+
 def test_next_counts_every_finding_it_does_not_list(desk):
     review, fix = corrected(desk)
     zero = dict.fromkeys(('open', 'awaiting_reassessment', 'revalidation_required', 'unknown', 'not_blocking', 'resolved'), 0)
