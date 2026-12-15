@@ -16,7 +16,7 @@ from sawe.journal import Journal
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
 from test_context import Room, files, gaps, only
-from test_managed import ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
+from test_managed import BRANCH, ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
 
 ALTERNATIVE, LITERAL = 'findings_assessed@1', 'findings_assessed@0'
 
@@ -617,6 +617,160 @@ def test_the_last_revision_is_still_the_last_without_the_session(desk):
     result = desk.track(dispatch)
     assert result['observation']['snapshots'] == before
     assert leaf(result, 'head_advanced@0')['evidence'] == [f'revision:{"1" * 40}']
+
+
+F, ONE, ZERO = 'f' * 40, '1' * 40, '0' * 40
+
+
+def pushes(desk, dispatch, *heads, at=None):
+    """The branch moves to each of ``heads`` in order. ``at``: only the session tells it, as of then."""
+    for head in heads:
+        if at is None:
+            desk.pull.head = head
+            desk.commits.append(head)
+        desk.host.push(dispatch, head, at=at)
+
+
+def forgets(desk, dispatch):
+    """The session is there, and tells nothing but its start."""
+    for told in ('messages', 'pi'):
+        del desk.host.sessions[dispatch][told][2:]
+
+
+def twice(desk):
+    """Two deliveries, the second with a lower SHA, and its report. (dispatch, snapshots, when they were pushed)"""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc)
+    pushes(desk, dispatch, F, ONE)
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    snapshots = desk.track(dispatch)['observation']['snapshots']
+    assert (snapshots['delivered'], snapshots['applies_to_current']) == ({'head': ONE, 'base': BASE, 'source': 'git'}, True)
+    return dispatch, snapshots, then
+
+
+@pytest.mark.parametrize('session', ['nothing', 'the_first', 'none'])
+def test_AR11_a_session_that_tells_less_does_not_change_what_was_delivered_last(desk, session):
+    dispatch, before, then = twice(desk)
+    if session == 'none':
+        desk.host.sessions.clear()
+    else:
+        forgets(desk, dispatch)
+    if session == 'the_first':
+        pushes(desk, dispatch, F, at=then)
+    for _ in range(2):
+        assert desk.track(dispatch)['observation']['snapshots'] == before
+    desk.pull.comments.clear()  # nor does a report that is not there any more: its base was known
+    assert desk.track(dispatch)['observation']['snapshots'] == before
+    desk.commits[:] = []  # nor not finding any of them in the PR
+    assert desk.track(dispatch)['observation']['snapshots'] == before
+
+
+def test_AR11_an_advance_of_somebody_else_is_not_a_delivery(desk):
+    dispatch, before, then = twice(desk)
+    forgets(desk, dispatch)
+    pushes(desk, dispatch, F, at=then)
+    desk.pull.head = ZERO
+    desk.commits.append(ZERO)
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert after['delivered'] == before['delivered'] and after['current']['head'] == ZERO and after['applies_to_current'] is False
+
+
+@pytest.mark.parametrize('how', ['added', 'added_quietly', 'rewritten', 'rewritten_less', 'quiet', 'back'])
+def test_AR11_a_later_delivery_is_the_last_whatever_its_name(desk, how):
+    dispatch, _, then = twice(desk)
+    later, new = datetime.now(timezone.utc) + timedelta(seconds=5), F if how == 'back' else ZERO
+    if how in ('rewritten_less', 'quiet'):
+        forgets(desk, dispatch)
+    if not how.startswith('added'):  # a forced push: what was there is not in the PR any more
+        desk.commits.clear()
+    desk.pull.head = new
+    desk.commits.append(new)
+    if 'quiet' in how:  # and the PR may have both, whatever the date of the new one
+        desk.dates[new] = (later if how == 'quiet' else then - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        desk.host.say(dispatch, command='git commit -m x', answer=f'[{BRANCH} {new[:8]}] x', at=later)
+    else:
+        desk.host.push(dispatch, new, at=later)
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert after['delivered'] == {'head': new, 'base': None, 'source': 'git'}
+    assert after['applies_to_current'] is None  # no report of its own says over which base
+    desk.pull.comments[-1]['createdAt'] = (then - timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert after['delivered'] == {'head': new, 'base': BASE, 'source': 'git'} and after['applies_to_current'] is True
+
+
+def test_AR11_an_earlier_revision_found_later_is_not_a_later_delivery(desk):
+    """The first look saw only the second push; then the PR was rewritten by somebody, so it orders nothing."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=2)
+    pushes(desk, dispatch, ONE)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+    forgets(desk, dispatch)
+    desk.commits[:] = [F]
+    pushes(desk, dispatch, F, at=then)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+
+
+def test_AR11_a_later_push_that_was_not_seen_at_first_is_the_last(desk):
+    """Both came before the first look, which saw one. The session tells their order, and not when they were looked at."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=3)
+    desk.commits.append(ONE)
+    desk.host.push(dispatch, ONE, at=then)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+    desk.commits[:] = [ZERO]
+    desk.host.push(dispatch, ZERO, at=then + timedelta(seconds=1))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ZERO
+
+
+def test_AR11_the_base_of_the_last_report_is_kept_too(desk):
+    dispatch, _, then = twice(desk)
+    desk.pull.base = H3
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.pull.comments[-1]['createdAt'] = (then + timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    before = desk.track(dispatch)['observation']['snapshots']
+    assert before['delivered'] == {'head': ONE, 'base': H3, 'source': 'git'}
+    desk.pull.comments.pop()
+    assert desk.track(dispatch)['observation']['snapshots'] == before
+
+
+def test_AR11_a_later_report_about_the_start_does_not_take_the_revision_back(desk):
+    dispatch, before, then = twice(desk)
+    desk.pull.head = H1
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.pull.comments[-1]['createdAt'] = (then + timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    desk.pull.head = ONE
+    assert desk.track(dispatch)['observation']['snapshots'] == before
+    desk.host.sessions.clear()
+    assert desk.track(dispatch)['observation']['snapshots'] == before
+
+
+def test_AR11_moving_the_branch_to_where_it_started_delivers_nothing(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    pushes(desk, dispatch, H1)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] is None
+
+
+def test_AR11_the_last_review_is_the_last_one_published(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    for head in (H1, H2):
+        desk.pull.head = head
+        desk.pull.report('technical-review')
+        desk.host.publish(dispatch, desk.pull)
+        desk.pull.reviews[-1]['submittedAt'] = (datetime.now(timezone.utc) + timedelta(seconds=head == H2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        before = desk.track(dispatch)['observation']['snapshots']
+        assert before['delivered']['head'] == head
+    desk.pull.reviews.pop()
+    assert desk.track(dispatch)['observation']['snapshots'] == before
 
 
 # --- what is not as asked is not absent (AR-02) ------------------------------------------------------

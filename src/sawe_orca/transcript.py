@@ -147,9 +147,13 @@ class Session:
 
     def pushed(self, head: str, branch: str | None) -> bool:
         """A push that the runtime did not record as failed moved ``branch`` to ``head``."""
-        return any(head.startswith(c) and target == branch for s in self.steps if s.ok is not False
-                   and any(_PUSHES.search(c) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(s.written))
-                   for c, target in _PUSHED.findall(s.answer))
+        return self.moved(head, branch) is not None
+
+    def moved(self, head: str, branch: str | None) -> float | None:
+        """When the last of those pushes began."""
+        return max((s.began for s in self.steps if s.ok is not False
+                    and any(_PUSHES.search(c) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(s.written))
+                    and any(head.startswith(c) and target == branch for c, target in _PUSHED.findall(s.answer))), default=None)
 
     def pulls(self, repository: str) -> dict[int, list[tuple[float, float]]]:
         """PRs named in the answer of a ``gh pr create``, and when it ran: candidates, not proof."""

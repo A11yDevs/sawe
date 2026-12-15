@@ -135,6 +135,21 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
+def _follows(head: str, other: str, order: Mapping[str, int], told: Mapping[str, tuple[float | None, float | None]],
+             known_at: float | None) -> bool | None:
+    """Whether an operation delivered ``head`` after ``other``; None if nothing shows it.
+
+    The PR says it if it has both. If not, ``head`` has to have been pushed, or created, after
+    the push of ``other`` or, if that is not seen, after ``other`` was already known.
+    ``told``: when each was last pushed and, if it was this operation, created.
+    """
+    if head in order and other in order:
+        return order[head] > order[other]
+    began = max((at for at in told[head] if at is not None), default=None)
+    until = told[other][0] if told[other][0] is not None else known_at
+    return None if began is None or until is None else began > until
+
+
 class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
@@ -707,6 +722,7 @@ class OrcaRuntime:
         links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
         revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
                      if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
+        branch, commits = None, {}
         if session is not None:
             for ref, publication in found.items():
                 if publication["at"] is None or (links.get(ref) or {}).get("strength") == "confirmed":
@@ -751,13 +767,31 @@ class OrcaRuntime:
         # A report may be its own and be about a revision that somebody else delivered.
         last = max((p for p in found.values() if p["report"]["report_id"] in delivery["confirmed"] and (
             binding["resource"] is None or p["head"] in (*revisions, start.get("head")))), key=lambda p: p["at"], default=None)
-        # Without the session nothing new is known of its revisions, nor which was the last.
-        head = None if session is None else next((h for h in reversed(revisions) if revisions[h] or h != start.get("head")), None)
-        delivered = snapshots.get("delivered")
-        if head or last and not (session is None and delivered):
-            same = last is not None and (head is None or last["head"] == head)
-            source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
-            delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
+        delivered, head = snapshots.get("delivered"), None
+        if session is not None:  # without it nothing new is known of its revisions
+            order = {commit: n for n, commit in enumerate(commits)}
+            own = [h for h in revisions if revisions[h] or h != start.get("head")]
+            head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
+            for other in own:
+                # The one that was kept only gives way to one shown to be later.
+                if head is None or _follows(other, head, order, {
+                        h: (session.moved(h, branch), moment(commits.get(h)) if revisions.get(h) else None) for h in (other, head)},
+                        (known.get(f"revision:{head}") or {}).get("seen_at")):
+                    head = other
+        # The same for what only a report says, by when the one it was kept from was published.
+        then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"
+                                                   and r["link"]["strength"] == "confirmed"
+                                                   and all(r[k] == delivered[k] for k in ("head", "base"))
+                                                   and (at := moment(r["published_at"])) is not None), default=None)
+        newer = last is not None and then is not None and last["at"] > then
+        if head is not None:
+            base = delivered["base"] if delivered is not None and delivered["head"] == head else None
+            if last is not None and last["head"] == head and (base is None or newer):
+                base = last["base"]
+            delivered = {"head": head, "base": base, "source": "git"}
+        elif last is not None and (delivered is None or newer and delivered["source"] != "git"):
+            delivered = {"head": last["head"], "base": last["base"],
+                         "source": "github" if last["artifact"].get("channel") == "review" else "report"}
         return {**delivery, "evaluation": evaluation, "evidence": {
                     found[ref]["report"]["report_id"]: link["receipt"] for ref, link in links.items() if "receipt" in link},
                 "snapshots": {"initial": start, "delivered": delivered, "current": current,
