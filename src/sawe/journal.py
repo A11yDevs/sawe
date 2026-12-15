@@ -316,6 +316,49 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
+    def associate(self, operation_id: str, unit_id: str, pr: int, basis: str) -> dict[str, Any]:
+        """Give an issue's Work Unit the PR it lacked; its identity does not change."""
+        with self.transaction() as connection:
+            unit = connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone()
+            if unit is None:
+                raise JournalError(f"unknown work unit: {unit_id}")
+            other = connection.execute(
+                "select unit_id from work_units where repository=? and pr=? and issue is not null and unit_id<>?",
+                (unit["repository"], pr, unit_id)).fetchone()
+            if other is not None or unit["pr"] not in (None, pr):
+                raise JournalError(f"conflicting association of PR {pr} with {unit_id}:"
+                                   f" {other['unit_id'] if other else 'it has PR ' + str(unit['pr'])}")
+            if unit["pr"] is None:
+                connection.execute("update work_units set pr=?, updated_at=? where unit_id=?",
+                                   (pr, time.time(), unit_id))
+                self._event(connection, operation_id, "associated", {"work_unit": unit_id, "pr": pr, "basis": basis})
+            return _row(connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone())
+
+    def work_unit_of(self, repository: str, pr: int) -> dict[str, Any] | None:
+        """Work Unit that started as an issue and now has this PR."""
+        connection = self._connect()
+        try:
+            return _row(connection.execute(
+                "select * from work_units where repository=? and pr=? and issue is not null", (repository, pr)
+            ).fetchone())
+        finally:
+            connection.close()
+
+    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any]) -> dict[str, Any]:
+        """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
+        if not reason.strip():
+            raise JournalError("a reason is required")
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if row is None or row["state"] != "worker_completed":
+                raise JournalError(f"operation {operation_id} is {row['state'] if row else 'unknown'}: not abandoned")
+            connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
+                               (reason[:500], time.time(), operation_id))
+            self._event(connection, operation_id, "abandoned", {
+                "reason": reason, "authority": dict(authority), "observation": json.loads(row["observation"] or "null")})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)).fetchone())
+
     def by_dispatch(self, dispatch_id: str) -> dict[str, Any] | None:
         connection = self._connect()
         try:

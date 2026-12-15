@@ -5,12 +5,12 @@ serve them and the effects of each purpose belong to the project profile.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from sawe import managed
-
 from . import acp
+from .transcript import Session
 
 EFFECTS = ("head_advanced", "report_published", "findings_answered")
 
@@ -57,8 +57,8 @@ def moment(value: Any) -> float | None:
     return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
 
 
-def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> dict[str, float]:
-    """Verified reports this operation may have produced: {report id: publication}."""
+def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Verified reports this operation may have published: {report id: what was published}."""
     found = {}
     for report in accepted:
         if report.get("unverified") or report["report_type"] not in expectation["reports"]:
@@ -67,41 +67,58 @@ def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, A
         if report["role"] == "developer" and not (
                 isinstance(delivery, Mapping) and delivery.get("state") == "PUBLISHED"):
             continue
-        dates = [d for d in (moment(a.get("snapshot")) for a in report["artifacts"]) if d is not None]
-        if dates and min(dates) >= int(expectation["started_at"]):
-            found[report["report_id"]] = min(dates)
+        dated = sorted((at, n) for n, a in enumerate(report["artifacts"])
+                       if (at := moment(a.get("snapshot"))) is not None)
+        if dated and dated[0][0] >= int(expectation["started_at"]):
+            at, first = dated[0]
+            found[report["report_id"]] = {
+                "at": at, "artifact": report["artifacts"][first], "head": report["head_sha"],
+                "base": (report["content"].get("base") or {}).get("sha")}
     return found
 
 
-def effects(expectation: Mapping[str, Any], pull: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]],
-            produced: set[str], doubtful: bool, normalized: acp.Normalized) -> dict[str, bool | None]:
-    """Expected effects as observed now; None when the evidence cannot tell."""
-    start, head = expectation["snapshot"].get("head"), pull.get("headRefOid")
-    answered = {key for c in normalized.corrections if c.report_id in produced for key in c.answers}
+def confirmed(publication: Mapping[str, Any], session: Session) -> bool:
+    """The dispatch published this very content, for the snapshot the report names.
+
+    An edited publication no longer shows what was published, and a review that
+    GitHub ties to another commit is not about the snapshot it claims.
+    """
+    artifact = publication["artifact"]
+    remote = re.search(r"#(?:issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
+    return (remote is not None and not artifact.get("edited")
+            and artifact.get("commit") in (None, publication["head"])
+            and session.published(remote[1], publication["at"]))
+
+
+def effects(expectation: Mapping[str, Any], *, current: str | None, delivered: str | None,
+            published: Mapping[str, Any], proven: set[str], doubtful: bool,
+            normalized: acp.Normalized) -> dict[str, bool | None]:
+    """Expected effects as far as this operation is known to have produced them.
+
+    None when the evidence cannot tell, which includes an effect that exists but
+    may come from another attempt.
+    """
+    start = expectation["snapshot"].get("head")
+    answers = {c.report_id: set(c.answers) for c in normalized.corrections if c.report_id in published}
+    targets = set(expectation["findings"])
+    answered = lambda reports: targets <= {k for r in reports for k in answers.get(r, ())}  # noqa: E731
     values: dict[str, bool | None] = {
-        # A HEAD that moved is credited only if a delivery of the operation names the new one.
-        "head_advanced": (None if not start or not head else False if head == start else
-                          True if any(r["report_id"] in produced and r["head_sha"] != start for r in accepted)
-                          else None),
-        "report_published": True if produced else (None if doubtful else False),
-        "findings_answered": (True if set(expectation["findings"]) <= answered else
-                              None if doubtful else False),
+        "head_advanced": True if delivered else False if start and current == start else None,
+        "report_published": True if proven else None if published or doubtful else False,
+        "findings_answered": (True if answered(proven) else None if answered(published) or doubtful else False),
     }
     return {name: values[name] for name in expectation["effects"]}
 
 
-def divergences(execution: Mapping[str, Any], session: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Requested and observed values that differ, field by field."""
+def divergences(execution: Mapping[str, Any], session: Mapping[str, Any] | None,
+                compatibility: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Requested, launched and observed values that differ, field by field."""
     found = []
-    for field in ("runtime", "model"):
+    for field, seen in (("runtime", []), ("model", (session or {}).get("models") or [])):
         asked, launched = execution[field]["requested"], execution[field]["launched"]
-        seen = session["models"] if field == "model" and session and session["models"] else (
-            [launched] if launched else [])
-        if asked and seen and seen != [asked]:
-            found.append({"field": field, "requested": asked, "observed": seen})
+        if len({v for v in (asked, launched, *seen) if v}) > 1:
+            found.append({"field": field, "requested": asked, "launched": launched, "observed": list(seen)})
+    if compatibility["identity"] == "another":
+        found.append({"field": "profile", "requested": compatibility["expected"], "launched": None,
+                      "observed": compatibility["observed"]})
     return found
-
-
-def compatibility(expectation: Mapping[str, Any], session: Mapping[str, Any] | None,
-                  denied: Sequence[Any] | None) -> dict[str, Any]:
-    return managed.compatibility(expectation["profiles"], (session or {}).get("profiles"), denied)

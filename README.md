@@ -174,13 +174,16 @@ The time of publication is used only to exclude deliveries older than the operat
 The Coordinator dispatches; SAWE records that dispatch and follows it. Nothing here starts, stops or authorizes a worker: Orca, the agent runtime and GitHub are only read, and only the local journal is written.
 
 ```sh
-sawe operation register OWNER/REPO#PR --profile NAME --dispatch ctx_… --purpose correction --finding KEY
+sawe operation register OWNER/REPO#N --profile NAME --dispatch ctx_… --purpose correction --finding KEY
 sawe operation track ctx_… --profile NAME
+sawe operation associate ctx_… --profile NAME --pr N
 sawe operation show ctx_…
-sawe operation close ctx_… --reason "…"   # HUMAN ONLY: gives up what evidence cannot settle
+sawe --authorization FILE operation close ctx_… --profile NAME --reason "…"   # HUMAN ONLY
 ```
 
-Register right after the dispatch: the current HEAD and base become the starting snapshot. If the worker already exited, that snapshot is unknown unless `--head`/`--base` declare it. One dispatch is one operation, and a role that `writes` holds its worktree.
+`N` is the PR, or the issue while there is no PR. The Work Unit of an issue keeps its identity when its PR appears: `track` associates the PR that the worker itself created, and `associate` records one that was declared. A Work Unit has one PR; a second one is refused.
+
+Register right after the dispatch: the current HEAD and base become the starting snapshot, and the permissions of the expected profile are kept with their date. One dispatch is one operation. Registering it again returns the first record, and is refused if the target, purpose, findings, snapshot or authorization differ. A role that `writes` holds its worktree.
 
 `config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
 
@@ -188,23 +191,36 @@ Register right after the dispatch: the current HEAD and base become the starting
 
 | Field | Meaning |
 |---|---|
-| `compatibility` | Whether the profile that really served the dispatch may play the role: `compatible`, `incompatible` (another profile, or a required action denied) or `unverified`. |
-| `divergences` | Requested and observed runtime, model and profile that differ. |
+| `compatibility` | `compatible`: the expected profile acted and every required action was allowed. `incompatible`: another profile, or an action denied. `conditional`: an action asks first. `unverified`: the profile, a permission or its date is unknown; no rule is never taken as allowed. |
+| `configuration` | Permissions as they are now, with their date, and whether they `changed` since registration. They never replace those of the registration. |
+| `divergences` | Requested, launched and observed runtime, model and profile that differ. |
 | `worker` | `running`, `ended` or `unknown`. `claimed` is its own outcome, kept as a claim. |
-| `delivery` | `attributed`: this session wrote the report id before it was published. `consistent`: published after the dispatch, author unproven. |
-| `objective` | `proven`: every effect observed, an attributed delivery and a compatible profile. `unmet`, `unproven` (evidence cannot tell) or `pending`. |
+| `delivery` | `confirmed`: a publishing command of this dispatch was answered with GitHub's identifier, at the time GitHub dates it, and the content was not edited. `associated`: the agent wrote the report id, or published a report on a HEAD it did not deliver. `consistent`: only type and date fit. |
+| `snapshots` | `initial`, `delivered` (by this operation) and `current`; `applies_to_current` says whether the proof is about today's HEAD and base. |
+| `objective` | `proven`: every effect comes from this operation, with a confirmed delivery by the expected profile. `unmet`, `unproven` (evidence cannot tell) or `pending`. `missing` says what is not proven. |
 
-Only `proven` becomes `committed`. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` for a human.
+Only `proven` becomes `committed`, and it stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed`, and `sawe next` recommends no transition (`operation_outcome_unproven`) until it is proven or closed.
 
-An existing authorization (`--authorization`) is associated as `covered`, `not_covered` or `not_provided`. It is a record: it allows nothing, and the dispatch already happened.
+`close` observes the operation again. It refuses one whose worker is not known to have ended, or whose objective is proven. It needs an authorization with an `authority_id` and the capability `abandon_operation`, bound to that task. The journal keeps the authorization, the reason and the last observation.
 
-Evidence and limits:
+An existing authorization given to `register` is associated as `covered`, `not_covered` or `not_provided`. It names the issue (`issue`) or the PR (`pr`) of the Work Unit in its `parameters_digest`; one is never taken for the other. It is a record: the dispatch already happened.
 
-- Orca does not record the agent profile. It comes from OpenCode, which stamps it on every message it generates; the session is found by the Dispatch id in its brief. What the agent says about itself is never used. Other runtimes stay `unverified`.
-- Permissions are the ones the profile resolves to when tracked, not a copy from the time of the dispatch. `ask` is not a denial.
-- OpenCode is asked in the directory of the worker, so track before the worktree is removed. What was already observed is kept.
-- An id created by a script and never typed by the agent leaves the delivery `consistent`.
-- Transcripts are read in memory; the journal keeps only profiles, models and the number of refusals per tool.
+What each runtime can show:
+
+| Runtime | Profile | Permissions | Model and deliveries |
+|---|---|---|---|
+| OpenCode | Stamped by the harness on every message | Resolved configuration and session rules | Yes |
+| Pi | It has no named profiles | It has no permission configuration | Yes |
+| Claude Code | Not in its transcripts for workers started by Orca | Only the permission mode | Not read |
+
+Limits:
+
+- With Pi or Claude Code the objective stays `unproven` even if everything was delivered, because who acted is unknown. A human closes it.
+- `gh pr review` prints no identifier, so a review published with it is at most `associated`. `gh api …/reviews` returns one.
+- A commit counts when `git commit` or `git push` printed it. Quiet commands, and the first push of a branch alone, leave `head_advanced` unknown.
+- The session is looked up in the directory of the worker, by the Dispatch id in its brief: track before the worktree is removed. What was already observed is kept.
+- The authorization file is a record of a human decision, not a security boundary.
+- Transcripts are read in memory; the journal keeps only profiles, models, session rules and the number of refusals per tool.
 
 Optional profile `config` keys:
 
