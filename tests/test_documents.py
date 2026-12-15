@@ -301,6 +301,102 @@ def test_a_human_decision_carries_the_conditions_of_its_domain():
     assert evaluate(silent, [transition], human=demo.HUMAN)[0]['unmet'] == ['conflicting_operation_pending']
 
 
+def exported(library):
+    """An export done and not tracked yet: (its operation, the artifact, the log of its execution)."""
+    library.ready()
+    library.do('export_document', options=library.authorize(), track=False)
+    record, = library.journal.pending()
+    log = library.document / 'executions' / f'{record["dispatch_id"]}.json'
+    return record['operation_id'], library.document / 'export.json', log
+
+
+def again(library, operation):
+    return library.run('operation', 'track', operation, '--profile', 'documents')
+
+
+@needs_opa
+def test_C14_C22_a_local_effect_is_proven_by_the_same_kernel_without_any_publication(library):
+    operation, artifact, _ = exported(library)
+    result = again(library, operation)
+    evaluation = result['observation']['evaluation']
+    assert outcome(result) == ('committed', 'proven') and evaluation['contract'] == 'documents.export@1'
+    assert evaluation['satisfied_by'] == ['written@0', 'faithful@1']
+    evidence, = evaluation['evidence'].values()
+    assert (evidence['sha256'], evidence['modality']) == (demo._revision(artifact), 'observed')
+    assert library.run('operation', 'show', operation)['judged_by'] == 'documents.export@1'
+    # The rest of this domain goes on as it was, in the same journal.
+    legacy = next(r for r in library.journal.settled(['report']) if r['capability'] == 'extract_structure')
+    assert library.run('operation', 'show', legacy['operation_id'])['judged_by'] == 'legacy'
+
+
+def rewrite(file, **changes):
+    file.write_text(json.dumps({**json.loads(file.read_text()), **changes}, sort_keys=True))
+
+
+@needs_opa
+@pytest.mark.parametrize('break_it, objective, reason', [
+    ('absent', 'unmet', 'export_missing'), ('unreadable', 'unproven', 'export_unreadable'), ('hash', 'unmet', 'hash_mismatch'),
+    ('text', 'unmet', 'another_text'), ('revision', 'unmet', 'another_reference'), ('attempt', 'unproven', 'attribution_none'),
+    ('replaced', 'unproven', 'attribution_associated'), ('structure', 'unproven', 'structure_not_available')])
+def test_C22_the_export_is_judged_by_its_content_its_revision_and_its_execution(library, break_it, objective, reason):
+    operation, artifact, log = exported(library)
+    if break_it == 'absent':
+        artifact.unlink()
+    elif break_it == 'unreadable':
+        artifact.write_text('{')
+    elif break_it == 'hash':
+        rewrite(artifact, text='something else')
+    elif break_it == 'text':
+        rewrite(artifact, text='something else', sha256=demo._digest('something else'))
+    elif break_it == 'revision':
+        rewrite(artifact, of={'source': '0' * 64, 'structure': '1' * 64})
+    elif break_it == 'attempt':
+        rewrite(artifact, producer='att_of_somebody')
+    elif break_it == 'replaced':
+        rewrite(artifact, note='the same text, from another hand')  # it still names this execution
+    else:
+        rewrite(library.document / 'structure.json', note='changed')
+    if break_it in ('hash', 'text', 'revision'):  # as if the execution itself had left it so
+        rewrite(log, left={'export': demo._revision(artifact)})
+    result = again(library, operation)
+    assert outcome(result) == ('worker_completed', objective)
+    requirements = result['observation']['evaluation']['requirements']
+    assert any(reason in r['reasons'] for r in requirements), requirements
+    assert library.next()['goal']['proven'] is False and library.next()['next_kind'] == 'reconciliation'
+
+
+@needs_opa
+def test_C22_a_proven_export_survives_a_restart_and_a_folder_that_cannot_be_read(library):
+    operation, artifact, log = exported(library)
+    content = json.loads(log.read_text())
+    log.write_text(json.dumps({**content, 'outcome': None}))  # nobody knows yet that it ended
+    first = again(library, operation)  # each command is a new process over the same files
+    assert outcome(first) == ('submitted', 'proven')
+    artifact.write_text('{')
+    log.write_text(json.dumps(content))
+    result = again(library, operation)
+    assert outcome(result) == ('committed', 'proven')
+    for requirement in result['observation']['evaluation']['requirements']:
+        assert requirement['applicability'] == 'historical' and requirement['later']['reasons'] == ['export_unreadable']
+
+
+@needs_opa
+def test_C22_alternatives_compose_over_local_effects(library):
+    from sawe.contracts import bind, evaluate as judge
+    operation, artifact, log = exported(library)
+    binding = {'domain': 'documents-demo', 'work_unit': 'report', 'target': 'report',
+               'snapshot': demo._revisions(library.document)}
+    both = demo.CONTRACTS['export_document']['requires']['all_of']
+    execution = json.loads(log.read_text())
+
+    def judged(operator):
+        contract = bind({'id': 'c', 'version': 1, 'requires': {operator: both}}, demo.EFFECTS, binding)
+        return judge(contract, demo.EFFECTS, lambda leaf: demo.look(library.document, binding, leaf, execution))
+    assert judged('all_of')['satisfaction'] is True and judged('any_of')['satisfied_by'] == ['written@0']
+    rewrite(library.document / 'structure.json', note='changed')
+    assert (judged('all_of')['satisfaction'], judged('any_of')['satisfaction']) == (None, True)
+
+
 @needs_opa
 def test_it_runs_without_the_software_domain_and_its_integrations(library):
     """Importing either of them, or any network module, fails in this process."""

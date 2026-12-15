@@ -25,6 +25,8 @@ from typing import Any, Callable, Mapping
 from sawe import context as contexts
 from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
 from sawe.cli import main
+from sawe.contracts import CURRENT, HISTORICAL, UNDETERMINED, bind, requirements, witness
+from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading
@@ -38,6 +40,12 @@ GOAL = "accessible_export"
 # Capability: (artifact it has to produce, effect that proves).
 PRODUCES = {"extract_structure": ("structure", "structure_available"), "validate_structure": ("validation", "validated"),
             "correct_structure": ("structure", "findings_corrected"), "export_document": ("export", "exported")}
+# An export has a versioned contract; the other capabilities are judged by their one effect, as before.
+# ``written``: this execution left the artifact. ``faithful``: it says what the structure of that revision says.
+EFFECTS = {"written": {1: {"artifact": ("export",)}}, "faithful": {1: {"artifact": ("export",)}}}
+CONTRACTS = {"export_document": {"id": "documents.export", "version": 1, "requires": {"all_of": [
+    {"effect": "written", "version": 1, "with": {"artifact": "export"}},
+    {"effect": "faithful", "version": 1, "with": {"artifact": "export"}}]}}}
 TRANSITIONS = (
     {"name": "extract", "capability": "extract_structure",
      "requires": {"source_available": True, "structure_available": False}},
@@ -80,10 +88,13 @@ def correct(folder: Path, producer: str) -> None:
            corrects=[finding["id"] for finding in findings])
 
 
+def rendered(structure: Mapping[str, Any]) -> str:
+    return "\n".join(b.get("text") or f"[{b['alt']}]" for b in structure["blocks"])
+
+
 def export(folder: Path, producer: str) -> None:
-    structure = json.loads((folder / "structure.json").read_text())
-    _write(folder, "export", producer, of=_revisions(folder),
-           text="\n".join(b.get("text") or f"[{b['alt']}]" for b in structure["blocks"]))
+    text = rendered(json.loads((folder / "structure.json").read_text()))
+    _write(folder, "export", producer, of=_revisions(folder), text=text, sha256=_digest(text))
 
 
 TOOLS: Mapping[str, Callable[[Path, str], None]] = {
@@ -98,6 +109,10 @@ def _revision(path: Path) -> str | None:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _revisions(folder: Path) -> dict[str, str | None]:
@@ -132,6 +147,32 @@ def document_facts(folder: Path) -> dict[str, bool | None]:
     return {"source_available": now["source"] is not None if source.exists() else False if folder.is_dir() else None,
             "structure_available": structured, "validated": reported,
             "findings_open": bool(validation.get("findings")) if reported else None, "exported": written}
+
+
+def look(folder: Path, binding: Mapping[str, Any], leaf: Mapping[str, Any], log: Mapping[str, Any]):
+    """The artifact itself is the evidence. Who made it is what the executor logged, not what the artifact says."""
+    artifact = leaf["with"]["artifact"]
+    there, content = _artifact(folder, artifact)
+    if not there:
+        return [], there is False and folder.is_dir(), f"{artifact}_{'missing' if there is False else 'unreadable'}"
+    revision, of, why = _revision(folder / f"{artifact}.json"), content.get("of") or {}, []
+    text, value = content.get("text"), True
+    if not isinstance(text, str) or content.get("sha256") != _digest(text):
+        value, why = False, ["hash_mismatch"]
+    elif leaf["effect"] == "faithful":
+        # Only against the structure it was made from: another one would say nothing of it.
+        told, structure = _artifact(folder, "structure")
+        same = told and of.get("structure") == _revision(folder / "structure.json")
+        value = rendered(structure) == text if same else None
+        why = [] if value else ["another_text" if same else "structure_not_available"]
+    left = (log.get("left") or {}).get(artifact)
+    applies = matches(of, _revisions(folder))
+    return [witness(f"{artifact}:{revision}", realization=value, reference=matches(of, binding["snapshot"]), why=why,
+                    attribution="confirmed" if left and left == revision else
+                    "associated" if content.get("producer") == log.get("execution") else "none",
+                    applicability={True: CURRENT, False: HISTORICAL, None: UNDETERMINED}[applies],
+                    evidence={"kind": "file", "origin": "library", "modality": "observed", "target": binding["target"],
+                              "sha256": revision, "of": of, "execution": log.get("execution")})], True, None
 
 
 class DocumentsHost:
@@ -282,8 +323,17 @@ class DocumentsHost:
                           identify=lambda receipt: receipt.get("execution"), profile=profile.name, executor=EXECUTOR,
                           resource=ResourceRef(NAMESPACE, "document", target), unit=(DOMAIN, target),
                           authority_id=authorization.get("authority_id") if name == "export_document" else None,
-                          expectation={"effects": [PRODUCES[name][1]], "snapshot": start})
+                          expectation=self._expected(name, target, profile, start))
         return Capability(observe, execute)
+
+    @staticmethod
+    def _expected(name: str, target: str, profile, start: Mapping[str, Any]) -> dict[str, Any]:
+        """Which attempt it will be is not known yet, and a retry is another one: what links them is the log."""
+        if name not in CONTRACTS:
+            return {"effects": [PRODUCES[name][1]], "snapshot": start}
+        contract = bind(CONTRACTS[name], EFFECTS, {"domain": DOMAIN, "work_unit": target, "target": target, "profile": profile.name,
+                                                   "attempt": None, "snapshot": start})
+        return {"effects": [leaf["id"] for leaf in requirements(contract["requires"])], "snapshot": start, "contract": contract}
 
     def _observed(self, journal: Journal, profile, name: str, target: str, authorization: Mapping[str, Any],
                   but: str | None = None) -> dict[str, Any]:
@@ -312,7 +362,9 @@ class DocumentsHost:
             self.tools[name](folder, attempt_id)
             outcome = "succeeded"
         finally:
-            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome}))
+            artifact = PRODUCES[name][0]
+            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **(
+                {"left": {artifact: _revision(folder / f"{artifact}.json")}} if outcome == "succeeded" else {})}))
         return {"execution": attempt_id, "outcome": outcome}
 
     def retry(self, journal: Journal, profile, operation_id: str, reason: str,
@@ -343,7 +395,14 @@ class DocumentsHost:
         value = there if not there else True if mine and about else None
         if record["capability"] == "correct_structure" and revision == expectation["snapshot"]["structure"]:
             value = False  # it is still the one to be corrected
-        assessment = assess(ended=ended, claimed=log.get("outcome"), effects={effect: value},
+        evaluation = None
+        if "contract" in expectation:
+            before = json.loads(record["observation"] or "{}").get("evaluation")
+            evaluation = judge(expectation["contract"], EFFECTS, lambda leaf: look(
+                folder, expectation["contract"]["binding"], leaf, log), before)
+            # Its own word is not enough here: the executor has to have logged this very content.
+            mine = revision is not None and (log.get("left") or {}).get(artifact) == revision
+        assessment = assess(ended=ended, claimed=log.get("outcome"), effects={effect: value}, evaluation=evaluation,
                             confirmed=[revision] if mine else [], associated=[],
                             consistent=[revision] if there and value is None else [])
         checks = {"executor": SATISFIED if logged else UNKNOWN,
