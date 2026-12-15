@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 
 class GitHubError(RuntimeError):
@@ -50,6 +50,20 @@ class GitHub:
         return self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup"])
+
+    @staticmethod
+    def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Normalize comments and reviews as observable artifacts."""
+        artifacts = []
+        for comment in pull.get("comments") or []:
+            artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
+                              "url": comment.get("url"), "snapshot": comment.get("createdAt"),
+                              "body": comment.get("body") or ""})
+        for review in pull.get("reviews") or []:
+            artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
+                              "url": review.get("url"), "snapshot": review.get("submittedAt"),
+                              "state": review.get("state"), "body": review.get("body") or ""})
+        return artifacts
 
     def auth_status(self) -> str:
         raw = self.runner([self.executable, "auth", "status"])

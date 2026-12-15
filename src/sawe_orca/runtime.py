@@ -99,14 +99,19 @@ class OrcaRuntime:
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
 
-    def next(self, journal: Journal, profile: ProjectProfile, pr: int) -> Mapping[str, Any]:
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int,
+             repository: str | None = None) -> Mapping[str, Any]:
         """Read-only reconstruction of one PR's logical state and next transition."""
-        repository = profile.config.get("repository")
-        if not isinstance(repository, str) or not repository:
+        profile_repository = profile.config.get("repository")
+        if not isinstance(profile_repository, str) or not profile_repository:
             raise ValueError("profile config requires repository")
+        if repository is not None and repository != profile_repository:
+            raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
+        repository = profile_repository
         pull = self.github.pull_request_state(repository, pr)
-        comments = pull.get("comments") or []
-        reports = acp_reports(comments)
+        artifacts = self.github.pull_artifacts(pull)
+        reports = acp_reports(artifacts, repository=repository, pr=pr)
+        invalid = invalid_envelopes(artifacts, repository=repository, pr=pr)
         identifier = unit_id(repository, pr=pr)
         journal.upsert_work_unit(identifier, repository, pr=pr, profile=profile.name,
                                  references=(pull.get("url") or "",))
@@ -114,7 +119,7 @@ class OrcaRuntime:
                            if r.get("target") == f"{repository}#{pr}")
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=reports,
-            invalid_envelopes=invalid_envelopes(comments),
+            invalid_envelopes=len(invalid),
             lifecycle=profile.config.get("lifecycle") or (),
             report_stages=profile.config.get("report_stages") or {},
         )

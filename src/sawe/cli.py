@@ -32,7 +32,8 @@ class Runtime(Protocol):
 
     def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
 
-    def next(self, journal: Journal, profile: ProjectProfile, pr: int) -> Mapping[str, Any]: ...
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int,
+             repository: str | None = None) -> Mapping[str, Any]: ...
 
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
 
@@ -190,7 +191,7 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                     raise ValueError("target must be owner/repo#pr")
                 layout_local = _layout(args)
                 profile = load_profile(layout_local.profile(args.profile))
-                result = runtime.next(journal, profile, int(match.group(2)))
+                result = runtime.next(journal, profile, int(match.group(2)), repository=match.group(1))
             elif args.cmd == "reconcile":
                 if runtime is None:
                     raise ValueError("reconcile requires an integration runtime")
