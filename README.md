@@ -75,6 +75,14 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 - `check`/`dispatch` now require `--profile <name>`; `status` and `demo` are unchanged.
 - Repository examples are synthetic (`examples/domains`, `examples/profiles`); CI checks the OPA policies under `examples/` and `tests/fixtures/domains/`.
 
+### Operations, XDG and overrides
+
+- `XDG_CONFIG_HOME` (default `~/.config`) holds `sawe/` configuration; `XDG_STATE_HOME` (default `~/.local/state`) holds `sawe/journal.db`. `--config-dir` and `--state-dir` override.
+- A profile keeps stable project settings (`repository`, `worker_limit`, default `agent`/`model`). Per-operation values override them: `sawe check OWNER/REPO#N --profile NAME --task task_x --worktree identity:y --model m`. The target also overrides the profile's repository and issue.
+- Authorization may bind itself to a profile, target, parameters digest and capacity limit; a mismatched authorization is refused.
+- The journal is a multi-operation SQLite record: semantic key (independent of model/agent), attempts, and states `intended → submitted → worker_completed → committed/failed`, with `uncertain` fenced against automatic retries. `sawe reconcile` matches by exact dispatch identity and never turns worker completion into task success.
+- On first use, an existing `~/.local/state/sawe/journal.json` is imported as fenced `uncertain` records; the file is preserved.
+
 
 ## Orca pilot (operator-supervised, not a security boundary)
 

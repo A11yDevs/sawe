@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Mapping, Protocol
@@ -15,7 +16,7 @@ from typing import Any, Mapping, Protocol
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
 from .journal import Journal
-from .layout import ConfigLayout
+from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
@@ -24,7 +25,8 @@ class Runtime(Protocol):
     """What an integration provides. The kernel never imports an integration."""
 
     def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
-                   authorization: Mapping[str, Any], journal: Journal) -> Capability: ...
+                   authorization: Mapping[str, Any], parameters: Mapping[str, Any],
+                   journal: Journal) -> Capability: ...
 
     def status(self, journal: Journal) -> Mapping[str, Any]: ...
 
@@ -69,6 +71,26 @@ def _select(args) -> tuple[ProjectProfile, Domain]:
     return profile, resolve_domain(profile, layout.domains_dir)
 
 
+_TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)")
+
+
+def _operation_parameters(args) -> dict[str, Any]:
+    """Per-operation parameters, keeping stable project configuration in the profile."""
+    parameters: dict[str, Any] = {}
+    match = _TARGET.fullmatch(args.target)
+    if match:
+        parameters["repository"], parameters["issue"] = match.group(1), int(match.group(2))
+    if args.issue is not None:
+        parameters["issue"] = args.issue
+    if args.task is not None:
+        parameters["task_id"] = args.task
+    for key in ("worktree", "agent", "model"):
+        value = getattr(args, key)
+        if value is not None:
+            parameters[key] = value
+    return parameters
+
+
 def _domain_summary(domain: Domain) -> dict[str, Any]:
     return {
         "name": domain.name, "version": domain.version, "description": domain.description,
@@ -82,8 +104,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sawe")
     parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root,
                         help="configuration root (default: ~/.config/sawe)")
-    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/sawe",
-                        help="journal directory (default: ~/.local/state/sawe)")
+    parser.add_argument("--state-dir", type=Path, default=default_state_root(),
+                        help="journal directory (default: $XDG_STATE_HOME/sawe)")
     parser.add_argument("--authorization", type=Path, help="authorization file (default: <config-dir>/pilot.json)")
     parser.add_argument("--config", type=Path, help=argparse.SUPPRESS)  # deprecated alias
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -108,6 +130,11 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("target", help="owner/repo#issue")
         p.add_argument("--profile", help="project profile name")
         p.add_argument("--capability", help="capability when the domain declares several")
+        p.add_argument("--issue", type=int, help="override the profile issue")
+        p.add_argument("--task", help="override the profile task id")
+        p.add_argument("--worktree", help="override the profile worktree identity")
+        p.add_argument("--agent", help="override the profile agent")
+        p.add_argument("--model", help="override the profile model")
         if name == "dispatch":
             p.add_argument("--live", action="store_true", help="operator-only; default is observe")
     p = sub.add_parser("demo", help="local file domain; no Orca or OPA required")
@@ -135,7 +162,11 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
         elif args.cmd == "doctor":
             result = {"checks": _doctor(layout, runtime)}
         else:
-            journal = Journal(Path(args.state_dir).expanduser() / "journal.db")
+            state_dir = Path(args.state_dir).expanduser()
+            legacy = state_dir / "journal.json"
+            journal = Journal(state_dir / "journal.db")
+            if legacy.is_file():
+                journal.migrate_legacy(legacy)
             if args.cmd == "status":
                 result = {"journal": journal.summary(), "pending": journal.pending(),
                           **({"runtime": runtime.status(journal)} if runtime else {})}
@@ -151,11 +182,13 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                 requested = args.capability or (next(iter(domain.capabilities)) if len(domain.capabilities) == 1 else None)
                 if requested is None or requested not in domain.capabilities:
                     raise ValueError(f"informe --capability ({', '.join(sorted(domain.capabilities))})")
+                parameters = _operation_parameters(args)
                 adapter = domain.capabilities[requested]["adapter"]
                 capability = runtime.capability(adapter, requested, domain.capabilities[requested],
-                                                profile=profile, authorization=authorization, journal=journal)
+                                                profile=profile, authorization=authorization,
+                                                parameters=parameters, journal=journal)
                 engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: capability})
-                result = engine.run(Action(requested, args.target), execute=getattr(args, "live", False))
+                result = engine.run(Action(requested, args.target, parameters), execute=getattr(args, "live", False))
         print(json.dumps(result, ensure_ascii=False))
         return 2 if isinstance(result, dict) and result.get("status") == "denied" else 0
     except Exception as exc:

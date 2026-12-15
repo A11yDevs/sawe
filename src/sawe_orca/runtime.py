@@ -5,6 +5,8 @@ evaluation and the durable journal.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Mapping
 
 from sawe.engine import Capability
@@ -16,6 +18,14 @@ from .adapter import OrcaDomain, reconcile_operations, validate_config
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
 
+AUTHORIZATION_ONLY = ("profile", "target", "parameters_digest", "capacity_limit")
+
+
+def parameters_digest(parameters: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(dict(parameters), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+
 
 class OrcaRuntime:
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
@@ -23,18 +33,42 @@ class OrcaRuntime:
         self.orca, self.github = orca or Orca(), github or GitHub()
         self.worker_limit = worker_limit
 
+    def _bind(self, profile: ProjectProfile, authorization: Mapping[str, Any],
+              parameters: Mapping[str, Any], capacity: int) -> int:
+        target = f'{profile.config.get("repository")}#{profile.config.get("issue")}'
+        if "profile" in authorization and authorization["profile"] != profile.name:
+            raise ValueError(f"authorization bound to another profile: {authorization['profile']}")
+        if "target" in authorization and authorization["target"] != target:
+            raise ValueError(f"authorization bound to another target: {authorization['target']}")
+        if "parameters_digest" in authorization and authorization["parameters_digest"] != parameters_digest(parameters):
+            raise ValueError("authorization bound to other parameters")
+        if "capacity_limit" in authorization:
+            limit = authorization["capacity_limit"]
+            if type(limit) is not int or limit <= 0:
+                raise ValueError("capacity_limit must be a positive integer")
+            capacity = min(capacity, limit)
+        return capacity
+
     def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
-                   authorization: Mapping[str, Any], journal: Journal) -> Capability:
+                   authorization: Mapping[str, Any], parameters: Mapping[str, Any],
+                   journal: Journal) -> Capability:
         if adapter != "orca":
             raise ValueError(f"unsupported adapter: {adapter}")
         overlap = sorted(set(profile.config) & set(authorization))
         if overlap:
             raise ValueError(f"authorization must not redefine profile configuration: {', '.join(overlap)}")
-        config = validate_config({**profile.config, **authorization})
+        bad = sorted(set(parameters) & set(AUTHORIZATION_ONLY) | (set(parameters) & {
+            "approved", "expires_at", "single_launch_within_global_limit",
+            "model_and_account_verified", "dependencies_and_exclusive_worktree_verified"}))
+        if bad:
+            raise ValueError(f"parameters must not carry authorization fields: {', '.join(bad)}")
         limit = profile.config.get("worker_limit", self.worker_limit)
         if type(limit) is not int or limit <= 0:
             raise ValueError("worker_limit must be a positive integer")
-        return OrcaDomain(config, journal, self.orca, self.github, worker_limit=limit).capability(name)
+        capacity = self._bind(profile, authorization, parameters, limit)
+        config = validate_config({**profile.config, **parameters, **authorization})
+        return OrcaDomain(config, journal, self.orca, self.github,
+                          worker_limit=capacity, profile=profile.name).capability(name)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}
