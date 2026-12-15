@@ -60,6 +60,19 @@ def operation_key(config, capability: str, parameters) -> str:
     ).hexdigest()
 
 
+def legacy_operation_key(config, capability: str, parameters) -> str:
+    """Identity used before v0.1.x removed authority_id from the key."""
+    unit = {
+        "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
+        "capability": capability,
+        "target": f'{config["repository"]}#{config["issue"]}',
+        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
+    }
+    return hashlib.sha256(
+        json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 class OrcaDomain:
     def __init__(self, config, journal: Journal, orca: Orca | None = None,
                  github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None):
@@ -138,6 +151,11 @@ class OrcaDomain:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
         active = self.orca.active_workers(workers)
         observed = tuple(w["dispatchId"] for w in active if w.get("dispatchId"))
+        prior = self.journal.by_key(legacy_operation_key(cfg, action.name, action.parameters))
+        if prior is not None:
+            raise JournalError(
+                f"operation already recorded under legacy identity: {prior['operation_id']} ({prior['state']})"
+            )
         record, created = self.journal.reserve(
             operation_key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
@@ -196,6 +214,11 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
                        "dispatch_id": dispatch or None, "orca": "not_found"}
         if dispatch and not record.get("dispatch_id"):
             journal.attach_dispatch(record["operation_id"], dispatch, receipt or None)
+            if record["state"] == "intended":
+                # The attempt receipt proves a dispatch was submitted; that is a
+                # separate, explicit transition from recovering its identity.
+                journal.mark(record["operation_id"], "submitted", receipt=receipt or None,
+                             detail="recovered from persisted attempt")
         if dispatch:
             matches = [w for w in workers if w.get("dispatchId") == dispatch]
             if len(matches) > 1:
@@ -212,7 +235,7 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
                     observation["reconciled"] = "worker_completed"
                 elif worker.get("state") == "succeeded":
                     observation["liveness"] = worker.get("liveness")
-                elif worker.get("state") in ("failed", "cancelled"):
+                elif worker.get("state") in ("failed", "cancelled") and worker.get("liveness") == "exited":
                     journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
                     observation["reconciled"] = "failed"
         observations.append(observation)

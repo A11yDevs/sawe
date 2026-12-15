@@ -68,6 +68,15 @@ create table if not exists attempts (
   updated_at   real not null,
   unique (operation_id, number)
 );
+create table if not exists work_units (
+  unit_id      text primary key,
+  repository   text not null,
+  issue        integer,
+  pr           integer,
+  profile      text,
+  refs         text not null default '[]',
+  updated_at   real not null
+);
 create table if not exists events (
   id           integer primary key autoincrement,
   operation_id text not null references operations(operation_id),
@@ -295,7 +304,7 @@ class Journal:
 
     def attach_dispatch(self, operation_id: str, dispatch_id: str,
                         receipt: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """Repair the operation with an already persisted dispatch identity."""
+        """Record an already persisted dispatch identity without a state change."""
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise JournalError("dispatch_id is required")
         with self.transaction() as connection:
@@ -304,16 +313,12 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
-            if row["state"] == "submitted":
-                state = "submitted"
-            elif "submitted" in _TRANSITIONS[row["state"]]:
-                state = "submitted"
-            else:
-                raise JournalError(f"cannot attach a dispatch to {row['state']}")
+            if row["dispatch_id"] and row["dispatch_id"] != dispatch_id:
+                raise JournalError(f"operation already bound to {row['dispatch_id']}")
             connection.execute(
-                "update operations set state=?, dispatch_id=?, receipt=coalesce(?, receipt), updated_at=?"
+                "update operations set dispatch_id=?, receipt=coalesce(?, receipt), updated_at=?"
                 " where operation_id=?",
-                (state, dispatch_id, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
+                (dispatch_id, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
                  time.time(), operation_id),
             )
             self._event(connection, operation_id, "dispatch_recovered", {"dispatch_id": dispatch_id})
@@ -332,8 +337,10 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
-            if row["state"] not in ("intended", "submitted"):
-                raise JournalError(f"operation {operation_id} is {row['state']}: cannot start an attempt")
+            if row["state"] != "intended":
+                raise JournalError(
+                    f"operation {operation_id} is {row['state']}: reconcile the previous dispatch first"
+                )
             latest = connection.execute(
                 "select attempt_id, state from attempts where operation_id=? order by number desc limit 1",
                 (operation_id,),
@@ -372,6 +379,35 @@ class Journal:
                  detail, time.time(), attempt_id),
             )
 
+    def record_failure(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
+        """Persist an uncertain outcome for the attempt and the operation atomically."""
+        with self.transaction() as connection:
+            operation = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            attempt = connection.execute(
+                "select * from attempts where attempt_id=?", (attempt_id,)
+            ).fetchone()
+            if operation is None or attempt is None or attempt["operation_id"] != operation_id:
+                raise JournalError("unknown operation or attempt")
+            if attempt["state"] != "started":
+                raise JournalError(f"attempt already finished: {attempt_id}")
+            if "uncertain" not in _TRANSITIONS[operation["state"]]:
+                raise JournalError(f"invalid transition {operation['state']} -> uncertain")
+            now = time.time()
+            connection.execute(
+                "update attempts set state='uncertain', detail=?, updated_at=? where attempt_id=?",
+                (detail[:500], now, attempt_id),
+            )
+            connection.execute(
+                "update operations set state='uncertain', detail=?, updated_at=? where operation_id=?",
+                (detail[:500], now, operation_id),
+            )
+            self._event(connection, operation_id, "uncertain", {"attempt_id": attempt_id, "detail": detail[:500]})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
+
     def reopen(self, operation_id: str, reason: str) -> dict[str, Any]:
         """Reopen a proven-not-executed or reconciled failure. Never an uncertain one."""
         if not reason:
@@ -407,6 +443,47 @@ class Journal:
             )]
         finally:
             connection.close()
+
+    def upsert_work_unit(self, unit_id: str, repository: str, *, issue: int | None = None,
+                         pr: int | None = None, profile: str | None = None,
+                         references: tuple[str, ...] = ()) -> dict[str, Any]:
+        with self.transaction() as connection:
+            connection.execute(
+                "insert into work_units(unit_id, repository, issue, pr, profile, refs, updated_at)"
+                " values (?,?,?,?,?,?,?) on conflict(unit_id) do update set"
+                " issue=coalesce(excluded.issue, issue), pr=coalesce(excluded.pr, pr),"
+                " profile=coalesce(excluded.profile, profile), refs=excluded.refs,"
+                " updated_at=excluded.updated_at",
+                (unit_id, repository, issue, pr, profile, json.dumps(list(references)), time.time()),
+            )
+            return _row(connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone())
+
+    def get_work_unit(self, unit_id: str) -> dict[str, Any] | None:
+        connection = self._connect()
+        try:
+            return _row(connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone())
+        finally:
+            connection.close()
+
+    def list_work_units(self) -> list[dict[str, Any]]:
+        connection = self._connect()
+        try:
+            return [dict(r) for r in connection.execute("select * from work_units order by updated_at desc")]
+        finally:
+            connection.close()
+
+    def occupied_slots(self, observed_dispatch_ids: tuple[str, ...] = ()) -> int:
+        """Union of observed dispatch identities and unrepresented reservations."""
+        observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "select dispatch_id from operations where state in ('intended','submitted','uncertain')"
+            ).fetchall()
+        finally:
+            connection.close()
+        represented = sum(1 for r in rows if r["dispatch_id"] and r["dispatch_id"] in observed)
+        return len(observed) + len(rows) - represented
 
     def get(self, operation_id: str) -> dict[str, Any] | None:
         connection = self._connect()

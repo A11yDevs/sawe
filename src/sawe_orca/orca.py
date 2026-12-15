@@ -70,8 +70,9 @@ class Orca:
     def active_workers(self, workers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Workers that may still hold resources: not terminal and not exited."""
         inventory = self.workers() if workers is None else workers
-        return [w for w in inventory
-                if w.get("state") not in self.TERMINAL_STATES and w.get("liveness") != "exited"]
+        # Conservative: a terminal state is not proof of exit. Only liveness
+        # "exited" releases resources; anything else may still be running.
+        return [w for w in inventory if w.get("liveness") != "exited"]
 
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])

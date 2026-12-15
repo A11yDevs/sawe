@@ -19,6 +19,10 @@ from sawe.journal import Journal
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 
+from sawe.evidence import acp_reports, invalid_envelopes
+from sawe.observation import reconstruct
+from sawe.work_unit import unit_id
+
 from .adapter import OrcaDomain, reconcile_operations, validate_config
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
@@ -94,6 +98,30 @@ class OrcaRuntime:
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
+
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int) -> Mapping[str, Any]:
+        """Read-only reconstruction of one PR's logical state and next transition."""
+        repository = profile.config.get("repository")
+        if not isinstance(repository, str) or not repository:
+            raise ValueError("profile config requires repository")
+        pull = self.github.pull_request_state(repository, pr)
+        comments = pull.get("comments") or []
+        reports = acp_reports(comments)
+        identifier = unit_id(repository, pr=pr)
+        journal.upsert_work_unit(identifier, repository, pr=pr, profile=profile.name,
+                                 references=(pull.get("url") or "",))
+        operations = tuple(r["operation_id"] for r in journal.pending()
+                           if r.get("target") == f"{repository}#{pr}")
+        result = reconstruct(
+            repository=repository, pr=pr, pull=pull, reports=reports,
+            invalid_envelopes=invalid_envelopes(comments),
+            lifecycle=profile.config.get("lifecycle") or (),
+            report_stages=profile.config.get("report_stages") or {},
+        )
+        result["profile"] = profile.name
+        result["work_unit_record"] = journal.get_work_unit(identifier)
+        result["pending_operations"] = operations
+        return result
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

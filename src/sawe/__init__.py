@@ -2,6 +2,7 @@
 from .domain import Domain, DomainError, Policy, load_domain
 from .engine import Action, Decision, Engine, Capability, DecisionEngine
 from .layout import ConfigLayout
+from .work_unit import WorkUnit, unit_id
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
 __all__ = [
@@ -9,4 +10,5 @@ __all__ = [
     "Domain", "DomainError", "Policy", "load_domain",
     "ConfigLayout",
     "ProfileError", "ProjectProfile", "load_profile", "resolve_domain",
+    "WorkUnit", "unit_id",
 ]
