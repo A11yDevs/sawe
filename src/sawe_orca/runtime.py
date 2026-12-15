@@ -118,11 +118,14 @@ class OrcaRuntime:
         reports = acp_reports(artifacts, repository=repository, pr=pr,
                               role_types=profile.config.get("acp_role_types"), versions=versions)
         invalid = invalid_envelopes(artifacts, repository=repository, pr=pr, versions=versions)
-        # One stable identity per work: the root issue when known, otherwise the PR.
-        identifier = unit_id(repository, issue=issue) if issue else unit_id(repository, pr=pr)
-        journal.upsert_work_unit(identifier, repository, issue=issue, pr=pr, profile=profile.name,
+        # The issue is linked only when the PR verifiably closes it; never presumed.
+        closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
+                   if isinstance(ref, dict)]
+        linked = issue if issue in closing else None
+        identifier = unit_id(repository, issue=linked) if linked else unit_id(repository, pr=pr)
+        journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name,
                                  references=(pull.get("url") or "",))
-        targets = {f"{repository}#{pr}"} | ({f"{repository}#{issue}"} if issue else set())
+        targets = {f"{repository}#{pr}"} | ({f"{repository}#{issue}"} if linked else set())
         operations = tuple(r["operation_id"] for r in journal.pending() if r.get("target") in targets)
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=reports,
@@ -133,6 +136,7 @@ class OrcaRuntime:
             work_unit=identifier,
         )
         result["profile"] = profile.name
+        result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")
         result["work_unit_record"] = journal.get_work_unit(identifier)
         result["pending_operations"] = operations
         return result

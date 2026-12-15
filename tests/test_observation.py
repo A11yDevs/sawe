@@ -9,6 +9,7 @@ from sawe_orca.runtime import OrcaRuntime
 
 
 HEAD = 'a' * 40
+BASE = 'b' * 40
 
 
 def envelope(report_type, head=HEAD, pr=7, repo='demo/repo', report_id=None, decision=None):
@@ -16,15 +17,16 @@ def envelope(report_type, head=HEAD, pr=7, repo='demo/repo', report_id=None, dec
     data = {'protocol_version': '1.0',
             'report_id': report_id or str(uuid.uuid5(uuid.NAMESPACE_URL, report_type + head + str(pr))),
             'report_type': report_type, 'role': 'reviewer', 'repository': repo, 'pr': pr,
-            'head_sha': head}
+            'head_sha': head, 'base': {'ref': 'develop', 'sha': BASE}}
     if decision:
         data['decision'] = decision
     return f'<!-- {json.dumps(data)} -->\n\nParecer.'
 
 
-def pull(comments, *, head=HEAD, state='OPEN', merged=None, draft=False, reviews=None):
+def pull(comments, *, head=HEAD, base=BASE, state='OPEN', merged=None, draft=False, reviews=None, mergeable='MERGEABLE', checks=None):
     return {'number': 7, 'state': state, 'url': 'https://github.com/demo/repo/pull/7',
-            'headRefOid': head, 'baseRefName': 'develop', 'isDraft': draft, 'mergedAt': merged,
+            'headRefOid': head, 'baseRefOid': base, 'baseRefName': 'develop', 'isDraft': draft,
+            'mergedAt': merged, 'mergeable': mergeable, 'statusCheckRollup': checks or [],
             'comments': comments, 'reviews': reviews or []}
 
 
@@ -144,7 +146,9 @@ def test_invalid_envelopes_report_reasons():
 
 
 def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([])))
+    linked = pull([])
+    linked['closingIssuesReferences'] = [{'number': 42}]
+    runtime = OrcaRuntime(github=GitHub(runner=lambda _: linked))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
@@ -183,9 +187,16 @@ def test_checks_and_draft_gate_merge_readiness():
 
     passing = pull([])
     passing['statusCheckRollup'] = [{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]
-    ready = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=[],
-                        lifecycle=(), decision_map={})
-    assert ready['gates']['ci'] == 'passed'
+    without_review = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=[],
+                                 lifecycle=('technical_review',))
+    assert without_review['gates']['ci'] == 'passed'
+    assert without_review['merge_ready'] is False  # P1-26: no review, no merge
+
+    reviewed = acp_reports([{'body': envelope('technical-review'), 'url': 'u'}],
+                           repository='demo/repo', pr=7)
+    ready = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=reviewed,
+                        lifecycle=('technical_review',),
+                        report_stages={'technical-review': 'technical_review'})
     assert ready['merge_ready'] is True
 
 
@@ -193,3 +204,50 @@ def test_closed_without_merge_is_explicit():
     result = reconstruct(repository='demo/repo', pr=7, pull=pull([], state='CLOSED'), reports=[])
     assert result['next'] == 'closed_unmerged'
     assert 'closed_unmerged' in result['blocked']
+
+
+def test_conflicting_uuid_stays_invalid():
+    same = '123e4567-e89b-42d3-a456-426614174000'
+    artifacts = [{'body': envelope('technical-review', report_id=same, decision='MERGE_RECOMMENDED')},
+                 {'body': envelope('technical-review', report_id=same, decision='MERGE_NOT_RECOMMENDED')},
+                 {'body': envelope('technical-review', report_id=same)}]
+    assert acp_reports(artifacts, repository='demo/repo', pr=7) == []
+
+
+def test_base_change_invalidates_report():
+    reports = acp_reports([{'body': envelope('technical-review'), 'url': 'u'}],
+                          repository='demo/repo', pr=7)
+    changed = reconstruct(repository='demo/repo', pr=7, pull=pull([], base='c' * 40),
+                          reports=reports, lifecycle=('technical_review',),
+                          report_stages={'technical-review': 'technical_review'})
+    assert changed['stale_reports'] == 1 and changed['completed_stages'] == []
+    unknown = reconstruct(repository='demo/repo', pr=7, pull=pull([], base=None),
+                          reports=reports, lifecycle=('technical_review',),
+                          report_stages={'technical-review': 'technical_review'})
+    assert unknown['unverifiable_reports'] == 1 and unknown['completed_stages'] == []
+
+
+def test_gate_vocabulary_is_normalized():
+    from sawe.observation import checks_state, mergeable_state
+    assert checks_state([]) == 'unknown'
+    assert checks_state([{'status': 'COMPLETED', 'conclusion': 'WEIRD'}]) == 'unknown'
+    assert checks_state([{'status': 'COMPLETED', 'conclusion': 'FAILURE'}]) == 'failed'
+    assert checks_state([{'status': 'IN_PROGRESS'}]) == 'pending'
+    assert checks_state([{'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]) == 'passed'
+    assert mergeable_state('CONFLICTING') == 'conflicting'
+    assert mergeable_state('UNKNOWN') == 'unknown'
+    assert mergeable_state(None) == 'unknown'
+    assert mergeable_state('MERGEABLE') == 'mergeable'
+
+
+def test_issue_pr_association_is_not_presumed(tmp_path):
+    pulls = {100: pull([]), 200: pull([])}
+    runtime = OrcaRuntime(github=GitHub(runner=lambda args: pulls[int(args[3])]))
+    profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 42})
+    journal = Journal(tmp_path / 'j.db')
+    first = runtime.next(journal, profile, 100)
+    second = runtime.next(journal, profile, 200)
+    assert first['work_unit'] == 'demo/repo#pr100' and first['issue_association'] == 'unverified'
+    assert second['work_unit'] == 'demo/repo#pr200'
+    assert journal.get_work_unit('demo/repo#42') is None
