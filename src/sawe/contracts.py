@@ -225,7 +225,7 @@ def _judge(leaf: Mapping[str, Any], witnesses: Sequence[Mapping[str, Any]], comp
     rated.sort(key=lambda r: r[1]["ref"])
     value, best = max(rated, key=lambda r: (
         _ORDER[r[0]], _ORDER[r[1]["reference"]], _ORDER[r[1]["realization"]], STRENGTHS.index(r[1]["attribution"]),
-        r[1]["applicability"] == CURRENT))
+        r[1].get("proven", False), r[1]["applicability"] == CURRENT))
     reasons = [] if value else _reasons(best, required, value)
     if satisfaction is None and value is False:
         reasons.append(reason or "not_fully_observed")
@@ -240,18 +240,26 @@ def _judge(leaf: Mapping[str, Any], witnesses: Sequence[Mapping[str, Any]], comp
                                             "reasons": _reasons(w, required, v)})} for v, w in rated]}
 
 
-def against(why: str, by: Iterable[str], *, conclusive: bool) -> dict[str, Any]:
-    """Evidence ``by`` which a premise of a witness does not hold, or may not if it is not ``conclusive``."""
-    return {"why": why, "conclusive": conclusive, "by": sorted(set(by))}
+def against(why: str, by: Iterable[str], *, conclusive: bool, of: Mapping[str, Iterable[str]] | None = None) -> dict[str, Any]:
+    """Evidence ``by`` which a premise of a witness does not hold, or may not if it is not ``conclusive``.
+
+    ``of``: in a witness made of several, which of them it touches, {reference: what of it}.
+    """
+    return {"why": why, "conclusive": conclusive, "by": sorted(set(by)),
+            **({"of": {ref: sorted(set(what)) for ref, what in sorted(of.items())}} if of else {})}
 
 
 def _standing(*several: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """All that is against one witness. What refutes it leaves nothing to doubt."""
-    found: dict[tuple[str, bool], set[str]] = {}
+    found: dict[tuple[str, bool], tuple[set[str], dict[str, set[str]]]] = {}
     for item in (a for each in several for a in each):
-        found.setdefault((item["why"], item["conclusive"]), set()).update(item["by"])
+        by, of = found.setdefault((item["why"], item["conclusive"]), (set(), {}))
+        by.update(item["by"])
+        for ref, what in item.get("of", {}).items():
+            of.setdefault(ref, set()).update(what)
     refuted = any(conclusive for _, conclusive in found)
-    return [against(why, by, conclusive=conclusive) for (why, conclusive), by in sorted(found.items()) if conclusive or not refuted]
+    return [against(why, by, conclusive=conclusive, of=of)
+            for (why, conclusive), (by, of) in sorted(found.items(), key=lambda f: f[0]) if conclusive or not refuted]
 
 
 def _weighed(seen: Mapping[str, Any], *several: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -381,6 +389,9 @@ def brief(evaluation: Mapping[str, Any], name: Callable[[str, Mapping[str, Any]]
                                       if leaves[i]["realization"] else {}),
                                    **({"against": {a["why"]: a["by"] for a in leaves[i]["against"]}}
                                       if leaves[i].get("against") else {}),
+                                   **({"affects": affected} if (affected := {
+                                       name(ref, evaluation["evidence"].get(ref) or {}): what
+                                       for a in leaves[i].get("against", ()) for ref, what in a.get("of", {}).items()}) else {}),
                                    **({"evidence": [name(ref, evaluation["evidence"].get(ref) or {})
                                                     for ref in leaves[i]["evidence"]]} if leaves[i]["evidence"] else {})}
                                for i in evaluation["impeded_by"]}} if evaluation["impeded_by"] else {}),

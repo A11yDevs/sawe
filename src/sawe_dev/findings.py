@@ -21,7 +21,7 @@ facts are then aggregated from those classifications. Facts are tri-state: True
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from sawe import snapshot as snapshots
@@ -149,6 +149,8 @@ class Normalized:
     gaps: tuple[EvidenceGap, ...]
     # What reports cite and no publication of this PR explains: traceable, never facts.
     cited: tuple[Mapping[str, Any], ...] = ()
+    # The reports each one refers to, directly or not: what its finding ids were read from.
+    lineage: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 def _heads(observations: Sequence[Observation], reports: Mapping[str, Assessment]) -> list[Observation]:

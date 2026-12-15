@@ -207,7 +207,7 @@ def explained(seen: Mapping[str, Any]) -> dict[str, Any]:
     evaluation = seen.get("evaluation")
     if not evaluation or (seen.get("objective") or {}).get("status") == PROVEN and not evaluation.get("conflicts"):
         return {}
-    told = brief(evaluation, lambda ref, record: reference(record.get("url")) or ref)
+    told = brief(evaluation, lambda ref, record: "+".join(reference(r.get("url")) or ref for r in record.get("of") or (record,)))
     return {k: told[k] for k in ("impeded_by", "conflicts", "not_judged") if k in told}
 
 

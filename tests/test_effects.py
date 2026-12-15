@@ -525,8 +525,14 @@ def test_AR01_having_read_a_publication_is_not_a_claim_to_it(desk):
 
 
 def test_AR01_a_joint_answer_is_contested_by_any_of_its_parts():
-    parts = {'kind': 'publications', 'of': [{'report': 'a'}, {'report': 'b'}]}
-    assert catalogue.contested(parts, {'b': ['op']}) == {'op'} and catalogue.contested(parts, {'c': ['op']}) == set()
+    def contested(others, doubts={}, *more):
+        parts = [{'ref': r, 'report': r, 'findings': f} for r, f in (('a', ['1']), ('b', ['2']), *more)]
+        return catalogue.contested({'kind': 'publications', 'of': parts}, catalogue.Seen(others=others, doubts=doubts))
+    assert contested({'b': ['op']}) == {'op'} and contested({'c': ['op']}) == set()
+    # Unless the rest is enough without it, and nothing of that is in doubt.
+    assert contested({'b': ['op']}, {}, ('c', ['2'])) == set()
+    assert contested({'b': ['op'], 'c': ['other']}, {}, ('c', ['2'])) == {'op', 'other'}
+    assert contested({'b': ['op']}, {'c': {'2': ['x']}}, ('c', ['2'])) == {'op'}
 
 
 def test_AR01_two_units_of_one_pr_do_not_hide_the_conflict(desk):
@@ -1203,9 +1209,296 @@ def test_AR08_each_part_keeps_when_it_was_first_seen_and_the_whole_has_no_moment
         p['report']: p['seen_at'] for p in whole['of']}
     # An edited one is another version, read for the first time.
     desk.pull.comments[-1]['includesCreatedEdit'] = True
+    edited = next(p for p in whole['of'] if p['url'] == desk.pull.comments[-1]['url'])
     records = evaluation(desk.track(dispatch))['evidence']
-    versions = sorted(r['seen_at'] for r in records.values() if r.get('report') == whole['of'][-1]['report'])
-    assert len(versions) == 2 and versions[0] == whole['of'][-1]['seen_at'] < versions[1]
+    versions = sorted(r['seen_at'] for r in records.values() if r.get('report') == edited['report'])
+    assert len(versions) == 2 and versions[0] == edited['seen_at'] < versions[1]
+
+
+@pytest.mark.parametrize("intermediate",[False,True])
+@pytest.mark.parametrize("discover", [False, True])
+def test_split_evidence(desk, intermediate, discover):
+    review, _, keys = corrected(desk)
+    appear, old = hidden(desk, lambda: desk.pull.report('technical-review', [finding('RV-01')], channel='comment'))
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', *(x for k in keys.values() for x in ('--finding', k)))
+    for f in keys:
+        desk.pull.report('correction-report', [proposal(f, 'DISPUTED')], [
+            responds_to(review), considers(('issue_comment', int(named(old).rpartition('-')[2])))])
+        desk.host.publish(dispatch, desk.pull)
+    if intermediate:
+        assert status(desk.track(dispatch))[3] == 'proven'
+    if discover:
+        appear()
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    expected = ("worker_completed", "unproven") if discover else ("committed", "proven")
+    assert (status(result)[0], status(result)[3]) == expected
+
+
+def split(desk, *findings):
+    """Answers in one publication each, proven, that cite a report nobody found. It states another RV-01."""
+    review, _, keys = corrected(desk)
+    appear, old = hidden(desk, lambda: desk.pull.report('technical-review', [finding('RV-01')], channel='comment'))
+    cited = considers(('issue_comment', int(named(old).rpartition('-')[2])))
+    dispatch, items = answering(desk, keys, *(findings or ('RV-01', 'RV-02')), references=[responds_to(review), cited])
+    assert status(desk.track(dispatch))[3] == 'proven'
+    return dispatch, items, appear, old, review, keys
+
+
+def test_AR09_the_part_and_the_publication_that_contradicts_it_are_told_and_kept(room):
+    desk = room
+    dispatch, items, appear, old, _, keys = split(desk)
+    whole, = joint(desk.track(dispatch))
+    appear()
+    result = desk.track(dispatch)
+    found = leaf(result, 'findings_answered@1')
+    part = next(p for p in whole['of'] if p['findings'] == [keys['RV-01']])
+    doubt = [{'why': 'findings_not_answered:1_of_2', 'conclusive': False, 'by': [named(old)], 'of': {part['ref']: [keys['RV-01']]}}]
+    assert status(result)[3] == 'pending' and found['satisfaction'] is None and found['against'] == doubt
+    assert found['evidence'] == ['+'.join(sorted(p['ref'] for p in whole['of']))]
+    assert evaluation(result)['evidence'][part['ref']]['doubts'] == {keys['RV-01']: [named(old)]}
+    operation, row = raw(desk, dispatch)['operation_id'], raw(desk, dispatch)
+    for followed in (only(desk.next()['operations']), desk.next('--compact')['followed'][operation]):
+        told = followed['impeded_by']['findings_answered@1']
+        assert told['against'] == {'findings_not_answered:1_of_2': [named(old)]}
+        assert told['affects'] == {named(items[0]): [keys['RV-01']]}
+        assert told['evidence'] == ['+'.join(next(named(i) for i in items if p['report'] in i['body']) for p in whole['of'])]
+    for view in ((), ('--compact',)):
+        assert json.dumps({named(items[0]): [keys['RV-01']]}) in json.dumps(desk.context(*view))
+    assert raw(desk, dispatch) == row
+    desk.pull.comments.remove(old)
+    desk.host.sessions.clear()
+    for _ in range(2):
+        assert leaf(desk.track(dispatch), 'findings_answered@1')['against'] == doubt
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0::3][:2] == ('worker_completed', 'unproven')
+
+
+@pytest.mark.parametrize('gone', [False, True])
+def test_AR09_another_set_with_the_same_part_does_not_leave_the_doubt_behind(desk, gone):
+    dispatch, _, appear, old, review, _ = split(desk)
+    appear()
+    desk.track(dispatch)
+    if gone:
+        desk.pull.comments.remove(old)
+    answer(desk, dispatch, 'RV-02', [responds_to(review)])
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0::3][:2] == ('worker_completed', 'unproven')
+
+
+@pytest.mark.parametrize('when', ['before', 'before_and_less', 'after', 'after_and_gone'])
+def test_AR09_a_part_that_is_not_needed_does_not_matter(desk, when):
+    """Another answer to RV-01, which cites nothing in doubt."""
+    dispatch, _, appear, old, review, _ = split(desk)
+    if when.startswith('before'):
+        answer(desk, dispatch, 'RV-01', [responds_to(review)])
+        assert status(desk.track(dispatch))[3] == 'proven'
+        if when == 'before_and_less':  # the set that would do by itself cannot be put together any more
+            del desk.pull.comments[-2:]
+    appear()
+    if when.startswith('after'):
+        assert status(desk.track(dispatch))[3] == 'pending'
+        if when == 'after_and_gone':
+            desk.pull.comments.remove(old)
+        answer(desk, dispatch, 'RV-01', [responds_to(review)])
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0::3][:2] == ('committed', 'proven'), evaluation(result)['requirements']
+
+
+@pytest.mark.parametrize('discover', [False, True])
+@pytest.mark.parametrize('less', ['session', 'part', 'other_part', 'edited', 'origin', 'validator'])
+def test_AR09_seeing_less_takes_nothing_back_and_hides_no_doubt(desk, less, discover):
+    dispatch, items, appear, old, _, keys = split(desk)
+    if less == 'session':
+        desk.host.sessions.clear()
+    elif less in ('part', 'other_part'):
+        desk.pull.comments.remove(items[less == 'other_part'])
+    elif less == 'edited':
+        items[0].update(includesCreatedEdit=True, body=items[0]['body'].replace('Synthetic example', 'Edited example'))
+    elif less == 'origin':
+        desk.pull.reviews.clear()
+    else:
+        desk.run = unvalidated(desk, only=lambda report: report['role'] == 'developer')
+    assert status(desk.track(dispatch))[3] == 'proven'
+    if discover:
+        appear()
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0::3][:2] == (('worker_completed', 'unproven') if discover else ('committed', 'proven'))
+    if discover:
+        contrary, = leaf(result, 'findings_answered@1')['against']
+        assert contrary['by'] == [named(old)] and list(contrary['of'].values()) == [[keys['RV-01']]]
+
+
+def test_AR09_something_new_that_is_not_about_it_raises_no_doubt(desk):
+    """Earlier, about another RV-01, and cited by nobody; and the origin of the findings is not seen any more."""
+    review, _, keys = corrected(desk)
+    appear, _ = hidden(desk, lambda: desk.pull.report('technical-review', [finding('RV-01')], channel='comment'))
+    dispatch, _ = answering(desk, keys, 'RV-01', 'RV-02', references=[responds_to(review)])
+    assert status(desk.track(dispatch))[3] == 'proven'
+    appear()
+    assert status(desk.track(dispatch))[3] == 'proven'
+    desk.pull.reviews.clear()
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0] == 'committed'
+
+
+@pytest.mark.parametrize('case, objective', [
+    ('later', 'proven'), ('same_finding', 'proven'), ('origin_edited', 'proven'), ('through_another', 'unproven'), ('cycle', 'unproven')])
+def test_AR09_only_what_was_there_and_names_another_finding_raises_a_doubt(desk, case, objective):
+    review, _, keys = corrected(desk)
+    appear, old = hidden(desk, lambda: desk.pull.report('technical-review', [finding('RV-01')], channel='comment'))
+    cited = considers(('issue_comment', int(named(old).rpartition('-')[2])))
+    if case == 'through_another':  # the answers cite a report, and it is that one that cites what nobody found
+        cited = considers(desk.pull.report('technical-review', [], [cited], channel='comment'))
+        age(desk)
+    references = [responds_to(review), *([] if case == 'origin_edited' else [cited])]
+    dispatch, items = answering(desk, keys, 'RV-01', 'RV-02', references=references)
+    assert status(desk.track(dispatch))[3] == 'proven'
+
+    def refers(reference):
+        old['body'] = old['body'].replace('"references": []', '"references": [' + json.dumps(reference) + ']')
+    if case == 'later':
+        old['createdAt'] = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    elif case == 'same_finding':  # it speaks of the same RV-01, and the answer cannot be read again
+        refers(considers(review))
+        desk.pull.comments.remove(items[0])
+    elif case == 'origin_edited':
+        desk.pull.reviews[0].update(body=desk.pull.reviews[0]['body'].replace('RV-01', 'RV-07'), includesCreatedEdit=True)
+    elif case == 'through_another':
+        desk.pull.comments.remove(items[0])
+    else:  # it was edited to cite an answer that cites it: none of them follows the other any more
+        refers(considers(('issue_comment', int(named(items[0]).rpartition('-')[2]))))
+    appear()
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[3] == objective, evaluation(result)['requirements']
+
+
+def test_AR09_a_reassessment_whose_succession_stops_making_sense_is_in_doubt(desk):
+    """Asked about no finding in particular, all it has is that it replaces the previous one."""
+    review, fix, keys = corrected(desk)
+    prior = previous(desk)(review, fix)
+    appear, old = hidden(desk, lambda: desk.pull.report('technical-review', [], channel='comment'))
+    dispatch = reassess(desk, ())
+    mine = reviewed(desk, dispatch, 'architectural-reassessment', references=[
+        supersedes(prior), considers(prior), considers(review), considers(fix),
+        considers(('issue_comment', int(named(old).rpartition('-')[2])))])
+    assert status(desk.track(dispatch))[3] == 'proven'
+    old['body'] = old['body'].replace('"references": []', '"references": [' + json.dumps(considers(mine)) + ']')
+    appear()
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0::3][:2] == ('worker_completed', 'unproven')
+    assert leaf(result, LITERAL)['against'][0]['by'] == [named(old)]
+
+
+def test_AR06_what_another_report_cites_is_no_excuse_for_this_one(desk):
+    """The correction it considered cites something nobody found. That says nothing of what the assessment considered."""
+    review, _, keys = corrected(desk)
+    fix = desk.pull.report('correction-report', [proposal('RV-01'), proposal('RV-02')], [
+        responds_to(review), considers(('issue_comment', 424242))])
+    appear, old = hidden(desk, lambda: desk.pull.report('correction-report', [proposal('RV-01')], [responds_to(review)]))
+    first = ('issue_comment', next(int(named(c).rpartition('-')[2]) for c in desk.pull.comments if '"correction-report"' in c['body']))
+    dispatch = reassess(desk, keys.values())
+    reviewed(desk, dispatch, references=[considers(review), considers(first), considers(fix)])
+    assert status(desk.track(dispatch))[3] == 'proven'
+    desk.pull.comments.pop()
+    appear()
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[3] == 'unmet'
+
+
+def test_AR08_only_the_same_evidence_keeps_its_moment():
+    link = {'strength': 'confirmed'}
+    old = {'kind': 'publication', 'report': 'a', 'link': link, 'seen_at': 1.0}
+    part = {**old, 'ref': 'a#1', 'findings': ['k'], 'basis': ['x']}
+
+    def moment(now, known):
+        catalogue.acquired({'a#1': now}, known)
+        return now['seen_at']
+    assert moment({**old, 'seen_at': 2.0}, {'a#1': {**old, 'doubts': {'k': ['x']}}}) == 1.0
+    assert moment({**old, 'seen_at': 2.0}, {'a#1+b#1': {'kind': 'publications', 'of': [part]}}) == 1.0
+    assert moment({**old, 'seen_at': 2.0}, {'a#1': {**old, 'link': {'strength': 'consistent'}}}) == 2.0
+    assert moment({**old, 'seen_at': 2.0}, {}) == 2.0
+
+
+def test_AR09_a_doubt_is_not_over_because_what_raised_it_is_in_sight():
+    """The publication it is about has to be read again too."""
+    other = {'report_id': 'n', 'role': 'reviewer', 'artifacts': [{'url': 'u#issuecomment-9'}]}
+    seen = catalogue.Seen(target='t', accepted=[other])
+    earlier = {'evidence': {'a#1': {'kind': 'publication', 'report': 'a', 'doubts': {'k': ['issuecomment-9']}}}}
+    assert catalogue.doubts({'role': 'developer', 'since': 0, 'findings': ['k']}, seen, earlier) == {'a#1': {'k': ['issuecomment-9']}}
+
+
+def test_AR09_the_doubt_ends_when_the_publication_says_which_finding_it_is(desk):
+    dispatch, _, appear, old, review, _ = split(desk)
+    appear()
+    assert status(desk.track(dispatch))[3] == 'pending'
+    old['body'] = old['body'].replace('"references": []', '"references": [' + json.dumps(considers(review)) + ']')
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'committed', evaluation(result)['requirements']
+    assert not any('doubts' in r for r in evaluation(result)['evidence'].values())
+
+
+@pytest.mark.parametrize('spare', [False, True])
+@pytest.mark.parametrize('discover', [False, True])
+def test_AR09_a_part_claimed_by_another_operation_counts_only_if_it_is_not_needed(desk, spare, discover):
+    """Two answers to RV-01 if ``spare``: the other operation claims the second, and the first may come to be in doubt."""
+    dispatch, items, appear, _, review, keys = split(desk)
+    claimed = answer(desk, dispatch, 'RV-01', [responds_to(review)]) if spare else items[0]
+    assert status(desk.track(dispatch))[3] == 'proven'
+    other = desk.host.dispatch(2, 'developer', directory='/w/2')
+    desk.register(other, 'correction', *(x for k in keys.values() for x in ('--finding', k)))
+    last = desk.pull.comments.pop(desk.pull.comments.index(claimed))
+    desk.pull.comments.append(last)
+    desk.host.publish(other, desk.pull)
+    desk.track(other)
+    if discover:
+        appear()
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[3] == ('proven' if spare and not discover else 'unproven')
+
+
+@pytest.mark.parametrize('less', ['nothing', 'origin', 'part'])
+def test_AR09_what_was_there_and_could_not_be_read_was_not_taken_into_account(desk, less):
+    """The report that the answers cite is there from the start, and only later can be read."""
+    review, _, keys = corrected(desk)
+    desk.pull.report('technical-review', [finding('RV-01')], channel='comment', protocol_version='9.9')
+    age(desk)
+    old = desk.pull.comments[-1]
+    cited = considers(('issue_comment', int(named(old).rpartition('-')[2])))
+    dispatch, items = answering(desk, keys, 'RV-01', 'RV-02', references=[responds_to(review), cited])
+    assert status(desk.track(dispatch))[3] == 'proven'
+    if less == 'origin':
+        desk.pull.reviews.clear()
+    elif less == 'part':
+        desk.pull.comments.remove(items[0])
+    old['body'] = old['body'].replace('"9.9"', '"1.0"')
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0::3][:2] == ('worker_completed', 'unproven')
+
+
+@pytest.mark.parametrize('less', ['nothing', 'origin', 'itself'])
+def test_AR09_one_publication_is_read_again_by_the_same_rule(desk, less):
+    review, _, keys = corrected(desk)
+    appear, old = hidden(desk, lambda: desk.pull.report('technical-review', [finding('RV-01')], channel='comment'))
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', *(x for k in keys.values() for x in ('--finding', k)))
+    desk.pull.report('correction-report', [proposal(f, 'DISPUTED') for f in keys], [
+        responds_to(review), considers(('issue_comment', int(named(old).rpartition('-')[2])))])
+    desk.host.publish(dispatch, desk.pull)
+    assert status(desk.track(dispatch))[3] == 'proven'
+    if less == 'origin':
+        desk.pull.reviews.clear()
+    elif less == 'itself':
+        desk.pull.comments.pop()
+    appear()
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0::3][:2] == ('worker_completed', 'unproven')
 
 
 def test_the_meaning_of_version_1_does_not_change():

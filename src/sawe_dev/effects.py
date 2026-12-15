@@ -38,7 +38,7 @@ EFFECTS: Mapping[str, Mapping[int, Mapping[str, Sequence[str]]]] = {
 
 
 _ASSESSMENTS = ("architectural-review", "architectural-reassessment")
-_UNANSWERED = "findings_not_answered"
+_UNANSWERED, _UNASSESSED = "findings_not_answered", "findings_not_assessed"
 
 
 def _effect(name: str, **parameters: str) -> dict[str, Any]:
@@ -93,6 +93,7 @@ class Seen:
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
     at: float | None = None
+    doubts: Mapping[str, Mapping[str, Sequence[str]]] = field(default_factory=dict)  # see ``doubts``
 
 
 def candidates(binding: Mapping[str, Any], accepted: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -133,10 +134,14 @@ def _claims(link: Mapping[str, Any]) -> bool:
     return link.get("strength") == "confirmed" or all(receipt.get(k) is True for k in ("succeeded", "published", "exclusive"))
 
 
-def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]]) -> None:
-    """What once proved something stays in the evaluation, also when nothing uses it any more."""
+def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]],
+         doubtful: Mapping[str, Mapping[str, Sequence[str]]]) -> None:
+    """What once proved something stays in the evaluation, also when nothing uses it any more, with what is in doubt of it."""
     evaluation["evidence"] = {**{ref: r for ref, r in known.items() if r["kind"] in ("publication", "revision")
                                  and _claims(r["link"])}, **evaluation["evidence"]}
+    for ref, record in evaluation["evidence"].items():
+        evaluation["evidence"][ref] = {**{k: v for k, v in record.items() if k != "doubts"},
+                                       **({"doubts": doubtful[ref]} if ref in doubtful else {})}
 
 
 def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapping[str, Any]]) -> None:
@@ -154,12 +159,90 @@ def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapp
 
 def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
     """The record without what is not of the thing itself: when it was read, and its place in something else."""
-    return {k: v for k, v in record.items() if k not in ("seen_at", "ref")}
+    return {k: v for k, v in record.items() if k not in ("seen_at", "ref", "findings", "basis", "doubts")}
 
 
-def contested(record: Mapping[str, Any], others: Mapping[str, Sequence[str]]) -> set[str]:
-    """Other operations with proof of this evidence, or of any part of it."""
-    return {o for r in record.get("of") or (record,) for o in others.get(r.get("report"), ())}
+def contested(record: Mapping[str, Any], seen: Seen) -> set[str]:
+    """Other operations with proof of this evidence, or of a part of it that the others do not make up for."""
+    parts = record.get("of") or (record,)
+    enough = _sustained([p for p in parts if not seen.others.get(p.get("report"))], seen)
+    return {o for p in parts if not p.get("findings") or set(p["findings"]) - enough for o in seen.others.get(p.get("report"), ())}
+
+
+def _sustained(parts: Iterable[Mapping[str, Any]], seen: Seen) -> set[str]:
+    """Findings that these parts answer, without those whose identity is in doubt."""
+    return {key for p in parts for key in p.get("findings", ()) if key not in seen.doubts.get(p["ref"], {})}
+
+
+def doubts(binding: Mapping[str, Any], seen: Seen, earlier: Mapping[str, Any]) -> dict[str, dict[str, list[str]]]:
+    """What publications were shown to say about a finding, and may have said about another: {reference: {finding: by}}.
+
+    It is kept with each publication, whatever it was part of, until that same version is
+    read again as saying so with what raised the doubt in sight.
+    """
+    if seen.target is None:
+        return {}
+    last = earlier.get("last") or earlier
+    records, here = last.get("evidence") or {}, set(candidates(binding, seen.accepted))
+    sight = {n for r in seen.accepted if not r.get("unverified") for n in _names(r)}
+    found: dict[str, dict[str, set[str]]] = {}
+    for ref, record in records.items():
+        for key, by in record.get("doubts", {}).items():
+            says = _says(seen, record["report"]) if ref in here else None
+            if not (says is not None and key in says and set(by) <= sight):
+                found.setdefault(ref, {})[key] = set(by)
+    for leaf in last.get("requirements", ()):
+        for told in leaf["witnesses"]:
+            record = records.get(told["ref"])
+            if not record or not told.get("basis"):
+                continue
+            for part in record.get("of") or ({**record, **told, "findings": binding["findings"]},):
+                for key, by in _unsettled(seen, part, part["ref"] in here).items():
+                    found.setdefault(part["ref"], {}).setdefault(key, set()).update(by)
+    return {ref: {key: sorted(by) for key, by in sorted(each.items())} for ref, each in found.items()}
+
+
+def _says(seen: Seen, report_id: str) -> set[str] | None:
+    """The findings a report answers or assesses, as they are known now; None if it cannot be told."""
+    correction = next((c for c in seen.normalized.corrections if c.report_id == report_id), None)
+    if correction is not None:
+        return set(correction.answers)
+    assessment = next((a for a in seen.normalized.assessments if a.report_id == report_id), None)
+    return None if assessment is None else {o.finding.key for o in assessment.observations if o.status}
+
+
+def _unsettled(seen: Seen, part: Mapping[str, Any], here: bool) -> dict[str, set[str]]:
+    """Findings of something proven which a publication that was already there, and was not in sight, leaves in doubt.
+
+    ``here``: that same version can still be read, so it is asked again. If it cannot, or what
+    it was read from is not all there, only a publication that it cited and nobody had read
+    counts, and only if it states another finding by the same name: seeing less is no doubt.
+    """
+    basis, at = part["basis"], moment(part["published_at"])
+    judged = {b for b in basis if b[0] not in "?>"}  # what was there and could not be read told nothing
+    read = {r["report_id"]: r for r in seen.accepted if not r.get("unverified")}
+    new = {i: _names(r) for i, r in read.items() if not _names(r) & judged and _earlier(r, at) is not False}
+    says = _says(seen, part["report"]) if here else None
+    lost = set(part["findings"]) - (says or set())
+    if not new or not lost:
+        return {}
+    then = {b[1:] for b in basis if b.startswith(">") and ":" not in b}
+    if says is not None and then <= set().union(*map(_names, read.values())):
+        follows = seen.normalized.lineage.get(part["report"], frozenset())
+        # If it no longer follows what it did, the new one broke the succession instead of entering it.
+        kept = then <= {n for i in follows if i in read for n in _names(read[i])}
+        by = {n for i, names in new.items() if i in follows or not kept for n in names}
+        return {key: by for key in lost} if by else {}
+    cited = {_number(b) for b in basis if ":" in b}
+    stated = [(o.finding, new[a.report_id]) for a in seen.normalized.assessments if a.report_id in new
+              and {_number(n) for n in new[a.report_id]} & cited for o in a.observations]
+    return {key: by for key in lost if (by := {n for f, names in stated if f.key != key
+                                               and f.local_id == key.rpartition(":")[2] for n in names})}
+
+
+def _number(name: str) -> str:
+    """GitHub's number of a publication, which its address and the reference to it have in common."""
+    return name[len(name.rstrip("0123456789")):]
 
 
 def deliveries(contract: Mapping[str, Any], found: Mapping[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
@@ -203,7 +286,7 @@ def _together(binding: Mapping[str, Any], seen: Seen,
     """
     answers = {c.report_id: c.answers for c in seen.normalized.corrections}
     asked = set(binding["findings"])
-    parts = [(w, asked & answers.get(r["report_id"], frozenset())) for w, r in published
+    parts = [(w, asked & answers.get(r["report_id"], frozenset()) - set(seen.doubts.get(w["ref"], {}))) for w, r in published
              if not w["elsewhere"] and not w["conflict"] and w["reference"] is not False
              and all(why.startswith(_UNANSWERED) for why in w["why"])]
     for strength in reversed(STRENGTHS[1:]):
@@ -212,10 +295,12 @@ def _together(binding: Mapping[str, Any], seen: Seen,
             continue
         if any(keys >= asked for _, keys in pool):
             return []  # one of them is enough
+        pool.sort(key=lambda part: part[0]["ref"])
         refs, applies = [w["ref"] for w, _ in pool], {w["applicability"] for w, _ in pool}
         return [witness("+".join(refs), realization=True, reference=all_of(w["reference"] for w, _ in pool), attribution=strength,
                         applicability=applies.pop() if len(applies) == 1 else HISTORICAL if HISTORICAL in applies else UNDETERMINED,
-                        evidence={"kind": "publications", "modality": "derived", "of": [{**w["evidence"], "ref": w["ref"]} for w, _ in pool]})]
+                        basis={b for w, _ in pool for b in w["basis"]}, evidence={"kind": "publications", "modality": "derived", "of": [
+                            {**w["evidence"], "ref": w["ref"], "findings": sorted(keys), "basis": w["basis"]} for w, keys in pool]})]
     return []
 
 
@@ -326,10 +411,19 @@ def _names(publication: Mapping[str, Any]) -> set[str]:
 
 
 def _in_sight(seen: Seen, report_id: str) -> list[str]:
-    """Every publication there is now; with ``?`` those not read or validated, and those this report cites and nobody finds."""
+    """Every publication there is now, and what this report was read from.
+
+    ``?``: not read or validated or, as ``kind:number``, cited by this report and not found.
+    ``>``: the same of its lineage: a report it refers to, or what one of those cites and is not found or read.
+    """
+    lineage = seen.normalized.lineage.get(report_id, frozenset())
     return [*(("?" if r.get("unverified") else "") + n for r in seen.accepted for n in _names(r)),
             *("?" + n for r in seen.unread for n in _names(r)),
-            *(f"?{c['target']}" for c in seen.normalized.cited if c.get("report") == report_id and "target" in c)]
+            *(">" + n for r in seen.accepted if r["report_id"] in lineage for n in _names(r)),
+            *(("?" if c["report"] == report_id else ">?") + c["target"] for c in seen.normalized.cited
+              if "target" in c and c["report"] in {report_id, *lineage}),
+            *(f">?unread:{_number(g.source)}" for g in seen.normalized.gaps  # found, but nobody could read it
+              if g.source and g.acknowledged_by & {report_id, *lineage} and any(g.source == u.get("url") for u in seen.unread))]
 
 
 def _earlier(other: Mapping[str, Any], at: float | None) -> bool | None:
@@ -345,7 +439,7 @@ def _premises(binding: Mapping[str, Any], seen: Seen, previous: str, record: Map
     ``basis`` is what was in sight when this was shown to be so: it was judged then, and
     a later edit of it, or not being able to read it now, says nothing of that moment.
     """
-    identity, at, judged = record["report"], moment(record["published_at"]), {b.lstrip("?") for b in basis}
+    identity, at, judged = record["report"], moment(record["published_at"]), {b.lstrip("?>") for b in basis}
     reports = {r["report_id"]: r for r in seen.accepted}
     considers = assessment.considers if assessment else frozenset()
     acknowledged = {g.source for g in seen.normalized.gaps if assessment and identity in g.acknowledged_by}
@@ -395,23 +489,32 @@ def refuted(binding: Mapping[str, Any], seen: Seen, leaf: Mapping[str, Any], tol
     basis = told.get("basis")
     if not basis or seen.target is None:
         return []
-    identity = record["report"]
     if leaf["effect"] == "findings_assessed":
         same = now is not None and now["evidence"]["validated"]
-        assessment = next((a for a in seen.normalized.assessments if a.report_id == identity), None) if same else None
+        assessment = next((a for a in seen.normalized.assessments if a.report_id == record["report"]), None) if same else None
         found = _premises(binding, seen, leaf["with"]["previous"], record, assessment, basis)
         if found:
             return found
-    if now is None or now["realization"] is True:
+    parts = record.get("of") or ({**record, "ref": told["ref"], "findings": binding["findings"]},)
+    asked = set(binding["findings"])
+    lacking = asked - _sustained(parts, seen)
+    touched = {p["ref"]: lost for p in parts if (lost := lacking & set(seen.doubts.get(p["ref"], {})))}
+    if touched:
+        why = _UNANSWERED if leaf["effect"] == "findings_answered" else _UNASSESSED
+        return [against(f"{why}:{len(lacking)}_of_{len(asked)}", conclusive=False, of=touched if "of" in record else None,
+                        by={n for ref, keys in touched.items() for key in keys for n in seen.doubts[ref][key]})]
+    return _succession(seen, record, basis, now) if now is not None else []
+
+
+def _succession(seen: Seen, record: Mapping[str, Any], basis: Iterable[str], now: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The same publication, with all it was judged from still there, is not seen to say the same: something new changed it."""
+    read = {b for b in now["basis"] if b[0] not in "?>"}
+    if now["realization"] is True or not {b for b in basis if b[0] not in "?>"} <= read or not now["why"]:
         return []
-    sight = {b for b in now["basis"] if not b.startswith("?")}
-    if not {b for b in basis if not b.startswith("?")} <= sight:
-        return []
-    # All it was judged from, itself included, can still be read, so what changes the answer is something new that was there before it.
-    at, judged = moment(record["published_at"]), {b.lstrip("?") for b in basis}
+    at, judged = moment(record["published_at"]), {b for b in basis if b[0] not in "?>"}
     new = [n for r in seen.accepted if not r.get("unverified") and not _names(r) & judged and _earlier(r, at) is not False
            for n in _names(r)]
-    return [against(why, new, conclusive=False) for why in now["why"]] if new else []
+    return [against(why, new, conclusive=False) for why in now["why"] if not why.startswith(_UNASSESSED)] if new else []
 
 
 def _assesses(binding: Mapping[str, Any], seen: Seen, report: Mapping[str, Any], record: Mapping[str, Any],
@@ -424,7 +527,7 @@ def _assesses(binding: Mapping[str, Any], seen: Seen, report: Mapping[str, Any],
     contrary = _premises(binding, seen, previous, record, assessment)
     conditions: list[tuple[bool | None, str]] = [
         (True if assessment.complete else None, "assessment_not_complete"),
-        _covers(binding, seen, identity, (o.finding.key for o in assessment.observations if o.status), "findings_not_assessed"),
+        _covers(binding, seen, identity, (o.finding.key for o in assessment.observations if o.status), _UNASSESSED),
         *((False if a["conclusive"] else None, a["why"]) for a in contrary)]
     if previous == "superseded":
         # Only an assessment of the same role that was already there can be the one it replaces.

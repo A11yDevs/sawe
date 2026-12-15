@@ -299,7 +299,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     if reviewer_concludes and not any(a.decisive for a in assessments) and not any(c.answers for c in corrections):
         assessments = [replace(a, decisive=True, additional_review=False,
                                recommends=_reviewer_recommends(contents[a.report_id])) for a in assessments]
-    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited))
+    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited), lineage)
 
 
 def _reviewer_recommends(content: Mapping[str, Any]) -> bool | None:

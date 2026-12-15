@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
@@ -734,10 +735,11 @@ class OrcaRuntime:
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))
+        seen = replace(seen, doubts=catalogue.doubts(binding, seen, earlier))
         evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier,
-                           contested=lambda record: catalogue.contested(record, others),
+                           contested=lambda record: catalogue.contested(record, seen),
                            refuted=lambda *witnessed: catalogue.refuted(binding, seen, *witnessed))
-        catalogue.keep(evaluation, known)
+        catalogue.keep(evaluation, known, seen.doubts)
         catalogue.acquired(evaluation["evidence"], known)
         delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
         for ref, publication in catalogue.deliveries(contract, found).items():
