@@ -29,7 +29,10 @@ class GitHub:
 
     def _json(self, args: list[str]) -> Any:
         raw = self.runner([self.executable, *args])
-        data = json.loads(raw) if isinstance(raw, str) else raw
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except json.JSONDecodeError as exc:
+            raise GitHubError(f"invalid JSON from gh: {exc}") from None
         if data is None:
             raise GitHubError("empty GitHub response")
         return data

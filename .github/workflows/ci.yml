@@ -16,7 +16,7 @@ jobs:
   tests:
     strategy:
       matrix:
-        python: ['3.11', '3.13']
+        python: ['3.11', '3.12', '3.13', '3.14']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,11 @@ jobs:
       - uses: open-policy-agent/setup-opa@v2
         with:
           version: '1.23.2'
+      - name: Record effective tool versions
+        run: |
+          python --version
+          python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"
+          opa version
       - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies
       - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies -v
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q

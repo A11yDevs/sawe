@@ -190,7 +190,11 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                 engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: capability})
                 result = engine.run(Action(requested, args.target, parameters), execute=getattr(args, "live", False))
         print(json.dumps(result, ensure_ascii=False))
-        return 2 if isinstance(result, dict) and result.get("status") == "denied" else 0
+        if isinstance(result, dict) and result.get("status") == "denied":
+            return 2
+        if args.cmd == "doctor" and any(not c.get("ok") for c in result.get("checks", [])):
+            return 1
+        return 0
     except Exception as exc:
         # Never retry a possibly dispatched action. Check journal and Orca manually.
         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),

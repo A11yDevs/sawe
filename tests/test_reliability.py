@@ -69,7 +69,7 @@ def test_cross_authorization_is_rejected(tmp_path):
                              config={'repository': 'demo/repo', 'issue': 1})
     authorization = {'profile': 'beta', 'approved': True,
                      'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='another profile'):
+    with pytest.raises(ValueError, match='not bound to profile'):
         runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
                            authorization=authorization, parameters={},
                            journal=Journal(tmp_path / 'j.db'))
@@ -79,7 +79,8 @@ def test_parameters_digest_binding(tmp_path):
     runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
     profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 1})
-    authorization = {'parameters_digest': 'wrong', 'approved': True,
+    authorization = {'profile': 'alpha', 'target': 'demo/repo#1', 'capabilities': ['dispatch_developer'],
+                     'parameters_digest': 'wrong', 'approved': True,
                      'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
     with pytest.raises(ValueError, match='other parameters'):
         runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
@@ -89,19 +90,25 @@ def test_parameters_digest_binding(tmp_path):
 
 # --- Identidade semântica x tentativas -----------------------------------
 
-def test_operation_key_ignores_model_and_agent():
-    first = operation_key(cfg(model='model-a', agent='codex'), 'dispatch_developer', {})
-    second = operation_key(cfg(model='model-b', agent='pi'), 'dispatch_developer', {})
+def test_operation_key_ignores_execution_attributes():
+    base = {'issue': 1, 'repository': 'demo/repo'}
+    first = operation_key(cfg(model='model-a', agent='codex'), 'dispatch_developer',
+                          {**base, 'model': 'model-a', 'agent': 'codex', 'task_id': 'task_a', 'worktree': 'identity:a'})
+    second = operation_key(cfg(model='model-b', agent='pi'), 'dispatch_developer',
+                           {**base, 'model': 'model-b', 'agent': 'pi', 'task_id': 'task_b', 'worktree': 'identity:b'})
     assert first == second
+    other_head = operation_key(cfg(), 'dispatch_developer', {**base, 'head_sha': 'abc'})
+    assert other_head != first
 
 
 def test_attempts_are_separate_from_operation(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     record, _ = journal.reserve(operation_key='k', capability='c', target='t')
     first = journal.begin_attempt(record['operation_id'])
-    second = journal.begin_attempt(record['operation_id'])
-    assert first != second
+    with pytest.raises(JournalError, match='already active'):
+        journal.begin_attempt(record['operation_id'])
     journal.finish_attempt(first, 'uncertain', detail='timeout')
+    second = journal.begin_attempt(record['operation_id'])
     rows = journal.attempts(record['operation_id'])
     assert [r['number'] for r in rows] == [1, 2]
     assert rows[0]['state'] == 'uncertain'
@@ -206,3 +213,113 @@ def test_xdg_directories(monkeypatch, tmp_path):
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
     assert default_config_root() == tmp_path / 'config/sawe'
     assert default_state_root() == tmp_path / 'state/sawe'
+
+
+# --- P1-01/02/03: contabilidade de capacidade ----------------------------
+
+def recorded_dispatch(journal, issue, dispatch, worktree=None):
+    record, _ = journal.reserve(operation_key=f'k{issue}', capability='dispatch_developer',
+                                target=f'demo/repo#{issue}', worktree=worktree or f'identity:{issue}')
+    attempt = journal.begin_attempt(record['operation_id'])
+    journal.record_receipt(record['operation_id'], attempt,
+                           {'dispatchId': dispatch, 'taskId': 't'}, dispatch_id=dispatch)
+    return record
+
+
+def test_capacity_counts_the_union_of_orca_and_journal(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    for i in range(1, 5):
+        recorded_dispatch(journal, i, f'd{i}')
+    record, created = journal.reserve(
+        operation_key='k5', capability='c', target='demo/repo#5', worktree='identity:5',
+        capacity_limit=8, observed_dispatch_ids=('d1', 'd2', 'd3', 'd4'))
+    assert created  # 4 occupied, not 8
+
+
+def test_uncertain_operation_keeps_its_slot(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    blocked = OrcaDomain(cfg(issue=1, worktree='identity:a'), journal,
+                         Orca(runner=orca_runner(fail_start=True)), GitHub(runner=github_runner), worker_limit=1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        blocked.execute(Action('dispatch_developer', 'demo/repo#1'))
+    other = OrcaDomain(cfg(issue=2, worktree='identity:b'), journal,
+                       Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
+    with pytest.raises(CapacityError):
+        other.execute(Action('dispatch_developer', 'demo/repo#2'))
+
+
+def test_worker_completed_releases_the_slot(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    first = OrcaDomain(cfg(issue=1, worktree='identity:a'), journal,
+                       Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
+    first.execute(Action('dispatch_developer', 'demo/repo#1'))
+    workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
+    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    second = OrcaDomain(cfg(issue=2, worktree='identity:b'), journal,
+                        Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
+    assert second.execute(Action('dispatch_developer', 'demo/repo#2'))['dispatchId'] == 'd1'
+
+
+# --- P1-05: override não escapa da autorização ---------------------------
+
+def test_override_cannot_escape_authorization(tmp_path):
+    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
+    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 10})
+    authorization = {'profile': 'alpha', 'target': 'demo/repo#10', 'capabilities': ['dispatch_developer'],
+                     'approved': True,
+                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    with pytest.raises(ValueError, match='target'):
+        runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
+                           authorization=authorization, parameters={'issue': 20},
+                           journal=Journal(tmp_path / 'j.db'))
+
+
+# --- P1-07: incerteza legada bloqueia o alvo -----------------------------
+
+def test_legacy_uncertainty_blocks_the_same_target(tmp_path):
+    legacy = tmp_path / 'journal.json'
+    legacy.write_text(json.dumps({'status': 'uncertain', 'target': 'demo/repo#9'}))
+    journal = Journal(tmp_path / 'j.db')
+    journal.migrate_legacy(legacy)
+    with pytest.raises(JournalError, match='unresolved uncertainty'):
+        journal.reserve(operation_key='new', capability='c', target='demo/repo#9')
+
+
+# --- P2-04: registro explícito de capacidades ----------------------------
+
+def test_unknown_capability_is_rejected(tmp_path):
+    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
+    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 1})
+    authorization = {'profile': 'alpha', 'target': 'demo/repo#1', 'capabilities': ['dispatch_developer'],
+                     'approved': True,
+                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    with pytest.raises(ValueError, match='unsupported capability'):
+        runtime.capability('orca', 'dispatch_reviewer', {}, profile=profile,
+                           authorization=authorization, parameters={}, journal=Journal(tmp_path / 'j.db'))
+
+
+# --- P2-06: saída do doctor ----------------------------------------------
+
+def test_doctor_returns_nonzero_on_failure(tmp_path, capsys):
+    from sawe.cli import main
+
+    class Runtime:
+        def doctor(self, layout):
+            return [{'check': 'failing', 'ok': False}]
+
+    assert main(['--config-dir', str(tmp_path), 'doctor'], runtime=Runtime()) == 1
+
+
+def test_receipt_persistence_is_atomic(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record, _ = journal.reserve(operation_key='k', capability='c', target='t', worktree='identity:a')
+    attempt = journal.begin_attempt(record['operation_id'])
+    with pytest.raises(JournalError):
+        journal.record_receipt(record['operation_id'], 'at_unknown', {'dispatchId': 'd1'}, dispatch_id='d1')
+    # Nothing was half-written: operation and attempt keep their prior state.
+    assert journal.get(record['operation_id'])['state'] == 'intended'
+    assert journal.attempts(record['operation_id'])[0]['state'] == 'started'
+    journal.record_receipt(record['operation_id'], attempt, {'dispatchId': 'd1'}, dispatch_id='d1')
+    assert journal.get(record['operation_id'])['dispatch_id'] == 'd1'

@@ -39,17 +39,21 @@ def load_config(path: Path):
     return validate_config(json.loads(path.read_text()))
 
 
+_EXECUTION_ATTRIBUTES = frozenset({"agent", "model", "task_id", "worktree", "effort", "attempt_id"})
+
+
 def operation_key(config, capability: str, parameters) -> str:
     """Semantic identity of the activity.
 
-    Model, agent and attempt are attributes of an attempt, not of the unit, so
-    changing them cannot create a second activity for the same work.
+    Execution attributes (model, agent, task, worktree, attempt) are attempts of
+    the same work, never a second activity. Materially different work (another
+    HEAD, target or parameters) keeps a distinct identity.
     """
     unit = {
         "authority": config.get("authority_id") or f'{config["repository"]}#{config["issue"]}',
         "capability": capability,
         "target": f'{config["repository"]}#{config["issue"]}',
-        "parameters": dict(parameters),
+        "parameters": {k: v for k, v in dict(parameters).items() if k not in _EXECUTION_ATTRIBUTES},
     }
     return hashlib.sha256(
         json.dumps(unit, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
@@ -64,7 +68,11 @@ class OrcaDomain:
         self.worker_limit, self.profile = worker_limit, profile
         self.target = f'{config["repository"]}#{config["issue"]}'
 
+    SUPPORTED = {"dispatch_developer"}
+
     def capability(self, name: str) -> Capability:
+        if name not in self.SUPPORTED:
+            raise ValueError(f"unsupported capability: {name}")
         return Capability(self.observe, self.execute)
 
     @staticmethod
@@ -122,19 +130,21 @@ class OrcaDomain:
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
         try:
-            active = self._active(self.orca.workers())
-        except OrcaError:
-            active = 0  # inventory unavailable: reserve conservatively at the limit
-            active = self.worker_limit
+            workers = self.orca.workers()
+        except OrcaError as exc:
+            raise JournalError(f"orca inventory unavailable: {exc}") from None
+        observed = tuple(w["dispatchId"] for w in workers if w.get("dispatchId"))
         record, created = self.journal.reserve(
             operation_key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
             profile=self.profile, worktree=cfg["worktree"], task=cfg["task_id"],
             authority_id=cfg.get("authority_id"), capacity_limit=self.worker_limit,
-            external_active=active,
+            observed_dispatch_ids=observed,
         )
         operation_id = record["operation_id"]
         if not created:
+            if record["state"] in ("failed", "not_committed"):
+                raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
             raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
         self._revalidate(action, record)
         attempt_id = self.journal.begin_attempt(operation_id)
@@ -147,8 +157,13 @@ class OrcaDomain:
             self.journal.finish_attempt(attempt_id, "uncertain", detail=detail)
             self.journal.mark(operation_id, "uncertain", detail=detail)
             raise
-        self.journal.finish_attempt(attempt_id, "submitted", receipt=receipt)
-        self.journal.mark(operation_id, "submitted", receipt=receipt, detail="receipt_received")
+        dispatch_id = receipt.get("dispatchId") if isinstance(receipt, dict) else None
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            detail = "invalid dispatch receipt: dispatchId missing"
+            self.journal.finish_attempt(attempt_id, "uncertain", detail=detail)
+            self.journal.mark(operation_id, "uncertain", detail=detail)
+            raise JournalError(detail)
+        self.journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=dispatch_id)
         return receipt
 
     def reconcile(self) -> list[dict]:

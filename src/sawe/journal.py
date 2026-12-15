@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 ACTIVE = ("intended", "submitted", "worker_completed", "uncertain")
+# States that may still hold a worker slot: uncertainty keeps it until reconciled.
+SLOT_STATES = ("intended", "submitted", "uncertain")
 PENDING = ACTIVE
 TERMINAL = ("committed", "failed", "not_committed", "abandoned")
 STATES = PENDING + TERMINAL
@@ -45,6 +47,7 @@ create table if not exists operations (
   profile       text,
   worktree      text,
   task          text,
+  dispatch_id   text,
   authority_id  text,
   state         text not null,
   attempt       integer not null default 0,
@@ -113,12 +116,12 @@ class Journal:
     @staticmethod
     def _migrate_columns(connection: sqlite3.Connection) -> None:
         columns = {row["name"] for row in connection.execute("pragma table_info(operations)")}
-        for column in ("profile", "worktree", "task"):
+        for column in ("profile", "worktree", "task", "dispatch_id"):
             if column not in columns:
                 connection.execute(f"alter table operations add column {column} text")
         connection.execute(
             "create unique index if not exists operations_active_worktree on operations(worktree)"
-            " where worktree is not null and state in ('intended','submitted','worker_completed','uncertain')"
+            " where worktree is not null and state in ('intended','submitted','uncertain')"
         )
 
     def _connect(self) -> sqlite3.Connection:
@@ -136,7 +139,10 @@ class Journal:
             yield connection
             connection.execute("commit")
         except BaseException:
-            connection.execute("rollback")
+            try:
+                connection.execute("rollback")
+            except sqlite3.Error:
+                pass  # never mask the original error
             raise
         finally:
             connection.close()
@@ -152,8 +158,13 @@ class Journal:
                 parameters: Mapping[str, Any] | None = None, profile: str | None = None,
                 worktree: str | None = None, task: str | None = None,
                 authority_id: str | None = None, capacity_limit: int | None = None,
-                external_active: int = 0) -> tuple[dict[str, Any], bool]:
-        """Atomically reserve a semantic unit, a worker slot and a worktree."""
+                observed_dispatch_ids: tuple[str, ...] = ()) -> tuple[dict[str, Any], bool]:
+        """Atomically reserve a semantic unit, a worker slot and a worktree.
+
+        Occupied slots are the union of observed Orca dispatch identities and
+        journal reservations not represented in that inventory, so a worker is
+        never counted twice. An ``uncertain`` operation keeps its slot.
+        """
         if not operation_key or not capability or not target:
             raise JournalError("operation_key, capability and target are required")
         encoded = json.dumps(dict(parameters or {}), sort_keys=True, ensure_ascii=False)
@@ -164,20 +175,28 @@ class Journal:
             ).fetchone()
             if existing is not None:
                 return _row(existing), False
+            fence = connection.execute(
+                "select operation_id from operations where state='uncertain' and target=?", (target,)
+            ).fetchone()
+            if fence is not None:
+                raise JournalError(f"unresolved uncertainty for {target}: {fence['operation_id']}")
             if capacity_limit is not None:
                 if type(capacity_limit) is not int or capacity_limit <= 0:
                     raise JournalError("capacity_limit must be a positive integer")
-                reserved = connection.execute(
-                    "select count(*) from operations where state in ('intended','submitted','worker_completed')"
-                ).fetchone()[0]
-                if external_active < 0:
-                    raise JournalError("external_active must be nonnegative")
-                if external_active + reserved >= capacity_limit:
-                    raise CapacityError(f"worker capacity exhausted: {external_active}+{reserved} >= {capacity_limit}")
+                observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
+                rows = connection.execute(
+                    "select dispatch_id from operations where state in ('intended','submitted','uncertain')"
+                ).fetchall()
+                represented = sum(1 for r in rows if r["dispatch_id"] and r["dispatch_id"] in observed)
+                occupied = len(observed) + len(rows) - represented
+                if occupied >= capacity_limit:
+                    raise CapacityError(
+                        f"worker capacity exhausted: {occupied} occupied >= {capacity_limit}"
+                    )
             if worktree is not None:
                 busy = connection.execute(
                     "select operation_id from operations where worktree=? and state in"
-                    " ('intended','submitted','worker_completed','uncertain')", (worktree,)
+                    " ('intended','submitted','uncertain')", (worktree,)
                 ).fetchone()
                 if busy is not None:
                     raise WorktreeBusyError(f"worktree busy: {worktree} ({busy['operation_id']})")
@@ -218,14 +237,64 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
+    def record_receipt(self, operation_id: str, attempt_id: str, receipt: Mapping[str, Any],
+                       *, dispatch_id: str) -> dict[str, Any]:
+        """Persist attempt, operation receipt and dispatch identity atomically."""
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            raise JournalError("dispatch_id is required to record a receipt")
+        if not isinstance(receipt, Mapping):
+            raise JournalError("receipt must be an object")
+        encoded = json.dumps(receipt, ensure_ascii=False)
+        with self.transaction() as connection:
+            operation = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            if operation is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            attempt = connection.execute(
+                "select * from attempts where attempt_id=?", (attempt_id,)
+            ).fetchone()
+            if attempt is None or attempt["operation_id"] != operation_id:
+                raise JournalError(f"unknown attempt for operation: {attempt_id}")
+            if attempt["state"] != "started":
+                raise JournalError(f"attempt already finished: {attempt_id} ({attempt['state']})")
+            if "submitted" not in _TRANSITIONS[operation["state"]]:
+                raise JournalError(f"invalid transition {operation['state']} -> submitted")
+            now = time.time()
+            connection.execute(
+                "update attempts set state='submitted', receipt=?, updated_at=? where attempt_id=?",
+                (encoded, now, attempt_id),
+            )
+            connection.execute(
+                "update operations set state='submitted', receipt=?, dispatch_id=?, detail=?, updated_at=?"
+                " where operation_id=?",
+                (encoded, dispatch_id, "receipt_received", now, operation_id),
+            )
+            self._event(connection, operation_id, "submitted",
+                        {"attempt_id": attempt_id, "dispatch_id": dispatch_id})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
+
     def begin_attempt(self, operation_id: str) -> str:
-        """Register a new attempt for the same semantic operation."""
+        """Register a new attempt for the same semantic operation.
+
+        Refused for terminal, uncertain or already-running operations.
+        """
         with self.transaction() as connection:
             row = connection.execute(
-                "select attempt from operations where operation_id=?", (operation_id,)
+                "select state, attempt from operations where operation_id=?", (operation_id,)
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            if row["state"] not in ("intended", "submitted"):
+                raise JournalError(f"operation {operation_id} is {row['state']}: cannot start an attempt")
+            running = connection.execute(
+                "select attempt_id from attempts where operation_id=? and state='started'",
+                (operation_id,),
+            ).fetchone()
+            if running is not None:
+                raise JournalError(f"attempt already active: {running['attempt_id']}")
             number = row["attempt"] + 1
             attempt_id = "at_" + uuid.uuid4().hex
             now = time.time()
@@ -240,18 +309,42 @@ class Journal:
 
     def finish_attempt(self, attempt_id: str, state: str, *, receipt: Mapping[str, Any] | None = None,
                        detail: str | None = None) -> None:
-        if state not in STATES:
-            raise JournalError(f"unknown state: {state}")
+        allowed = {"submitted", "uncertain", "failed", "not_committed"}
+        if state not in allowed:
+            raise JournalError(f"invalid attempt result: {state}")
         with self.transaction() as connection:
             row = connection.execute("select * from attempts where attempt_id=?", (attempt_id,)).fetchone()
             if row is None:
                 raise JournalError(f"unknown attempt: {attempt_id}")
+            if row["state"] != "started":
+                raise JournalError(f"attempt already finished: {attempt_id} ({row['state']})")
             connection.execute(
                 "update attempts set state=?, receipt=coalesce(?, receipt), detail=coalesce(?, detail),"
                 " updated_at=? where attempt_id=?",
                 (state, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
                  detail, time.time(), attempt_id),
             )
+
+    def reopen(self, operation_id: str, reason: str) -> dict[str, Any]:
+        """Reopen a proven-not-executed or reconciled failure. Never an uncertain one."""
+        if not reason:
+            raise JournalError("reopen requires a reason")
+        with self.transaction() as connection:
+            row = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            if row["state"] not in ("failed", "not_committed"):
+                raise JournalError(f"operation {operation_id} is {row['state']}: cannot reopen")
+            connection.execute(
+                "update operations set state='intended', detail=?, updated_at=? where operation_id=?",
+                (f"reopened: {reason}"[:500], time.time(), operation_id),
+            )
+            self._event(connection, operation_id, "reopened", {"reason": reason})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
 
     def attempts(self, operation_id: str) -> list[dict[str, Any]]:
         connection = self._connect()
