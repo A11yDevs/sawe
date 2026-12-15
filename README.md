@@ -167,7 +167,71 @@ ACP is optional for the kernel, not for this adapter: a report proves facts only
 
 The time of publication is used only to exclude deliveries older than the operation. The journal state is never changed by this inference, and a finding is resolved only by an assessment.
 
-**Required before enabling real execution.** The journal does not record the expected objective of an operation, so "this operation met its objective" cannot be proven today. Before any live correction dispatch, the operation must record, at reservation, its Work Unit, purpose, starting snapshot (HEAD and base) and the finding keys it has to address; and the confirmation must tie the delivery to that attempt through the dispatch context. Until then SAWE only observes, and a human settles the outcome.
+**Required before enabling real execution.** Operations that SAWE itself would dispatch do not record their expected objective yet. Those dispatched by the Coordinator can: see Managed observation.
+
+### Managed observation
+
+The Coordinator dispatches; SAWE records that dispatch and follows it. Nothing here starts, stops or authorizes a worker: Orca, the agent runtime and GitHub are only read, and only the local journal is written.
+
+```sh
+sawe operation register OWNER/REPO#N --profile NAME --dispatch ctx_… --purpose correction --finding KEY
+sawe operation track ctx_… --profile NAME
+sawe operation associate ctx_… --profile NAME --pr N
+sawe operation show ctx_…
+sawe --authorization FILE operation close ctx_… --profile NAME --reason "…"   # HUMAN ONLY
+```
+
+`N` is the PR, or the issue while there is no PR. The Work Unit of an issue keeps its identity when its PR appears: `track` associates the PR that the worker itself created, and `associate` records one that somebody names. A Work Unit has one PR; a second one is refused. How it is known is kept, and only new evidence makes it stronger: `declared` (somebody said so), `closes_issue` (GitHub links them) or `created_by_operation` (GitHub dates the PR while the worker's `gh pr create` ran). `sawe next` shows it as `issue_association`, where GitHub's link reads `verified`.
+
+Register right after the dispatch: the current HEAD and base become the starting snapshot, and the permissions of the expected profile are kept with their date. One dispatch is one operation. Registering it again returns the first record, and is refused if the target, purpose, findings, snapshot or authorization differ. A role that `writes` holds its worktree.
+
+`config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
+
+`track` keeps these answers apart:
+
+| Field | Meaning |
+|---|---|
+| `compatibility` | `compatible`: the expected profile acted and every required action was allowed. `incompatible`: another profile, or an action denied. `conditional`: an action asks first. `unverified`: the profile, a permission or its date is unknown; no rule is never taken as allowed. |
+| `configuration` | Permissions as they are now, with their date, and whether they `changed` since registration. They never replace those of the registration. |
+| `divergences` | Requested, launched and observed runtime, model and profile that differ. |
+| `worker` | `running`, `ended` or `unknown`. `claimed` is its own outcome, kept as a claim. |
+| `delivery` | `confirmed`: every item of its `evidence` is true (below). `associated`: something links the report to this dispatch, but an item is false or unknown, or the report is about a HEAD it did not deliver. `consistent`: only type and date fit. |
+| `snapshots` | `initial`, `delivered` (by this operation) and `current`. `delivered.source` says who names that HEAD: `git`, `github` (the commit of a review) or only the `report`. `applies_to_current` says whether the proof is about today's HEAD and base. |
+| `objective` | `proven`: every effect comes from this operation, with a confirmed delivery. `unmet`, `unproven` (evidence cannot tell) or `pending`. `missing` says what is not proven. Who acted is not part of it. |
+| `compliance` | Whether it was done as asked: `profile`, `permissions`, `runtime`, `model` and `authorization`, each `satisfied`, `violated`, `conditional` or `unknown`. `compliant` needs all of them satisfied; one violated is `non_compliant`; anything else is `unknown`. |
+
+A delivery can be proven while its compliance is unknown: the two are never merged. `operations.compliance` of the profile says which answers each transition or stage accepts, over those of `*`; a check it does not mention needs `satisfied`, and another profile is never accepted:
+
+```json
+"compliance": {"*": {"profile": ["satisfied", "unknown"], "…": ["…"]}, "request_merge_decision": {"profile": ["satisfied"]}}
+```
+
+Accepting `unknown` lets the work go on; the record still says `unknown`. The profiles shipped here accept what the runtimes cannot show and nothing violated, for every transition: the workflow keeps role and tool apart, and records what cannot be verified as such.
+
+A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
+
+`close` observes the operation again. It refuses one whose worker is not known to have ended, or that is proven and accepted. It needs an authorization with an `authority_id` and the capability `abandon_operation`, bound to that task. The journal keeps the authorization, the reason and the last observation.
+
+An existing authorization given to `register` is associated as `covered`, `not_covered` or `not_provided`. It names the issue (`issue`) or the PR (`pr`) of the Work Unit in its `parameters_digest`; one is never taken for the other. It is a record: the dispatch already happened.
+
+What each runtime can show:
+
+| Runtime | Profile | Permissions | Model and deliveries |
+|---|---|---|---|
+| OpenCode | Stamped by the harness on every message | Resolved configuration and session rules | Yes |
+| Pi | It has no named profiles | It has no permission configuration | Yes |
+| Claude Code | Not in its transcripts for workers started by Orca | Only the permission mode | Not read |
+
+Limits:
+
+- `evidence` of a delivery: the identifier of the publication, answered while GitHub dates it, to a command that the runtime recorded as `succeeded`, that `published` on this PR and asked GitHub nothing else (`exclusive`); content `unedited` since; and, for reviews, the commit of the report (`snapshot`). This is what the runtime recorded, not a signature: an agent that forges the output of its own commands is not detected.
+- A PR named by a variable, or a script that publishes, is not recognized and leaves the delivery `associated`.
+- The `base` of a delivery, and the HEAD of a comment about work done elsewhere, are only what the report says.
+- `gh pr review` prints no identifier, so a review published with it is at most `associated`. `gh api …/reviews` returns one.
+- A commit counts when `git commit` or `git push` printed it, or when a quiet `git commit` was running at its date and the same command listed it. Otherwise `head_advanced` stays unknown.
+- The session is looked up in the directory of the worker, by the Dispatch id in its brief: track before the worktree is removed. What was already observed is kept.
+- The authorization file is a record of a human decision, not a security boundary.
+- Transcripts are read in memory; the journal keeps only profiles, models, session rules and the number of refusals per tool.
 
 Optional profile `config` keys:
 

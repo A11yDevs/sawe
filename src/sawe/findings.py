@@ -287,6 +287,9 @@ GUARDS: Mapping[str, bool] = {
 }
 
 
+NOT_ACCEPTED = "operation_not_accepted"
+
+
 def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
     """Reject configurations that would be eligible by omission."""
     if not isinstance(transitions, (list, tuple)):
@@ -314,13 +317,14 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
 
 
 def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
-                         waived: Iterable[str] = ()) -> list[dict]:
+                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None) -> list[dict]:
     """Declarative preconditions: each one must be positively proven.
 
     ``GUARDS`` apply to every transition that does not state them itself.
     ``human_only`` transitions ask for the merge decision, so they always carry
     the readiness preconditions; configuration can add to them, not remove. Only
     the caller may waive some, for work that has no review to prove them.
+    ``held`` names transitions that an operation's compliance does not allow.
     """
     evaluated = []
     for transition in validate_transitions(list(transitions)):
@@ -334,6 +338,8 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
         if unknown:
             raise ValueError(f"transition {transition['name']} requires unknown facts: {', '.join(unknown)}")
         unmet = [name for name, expected in requires.items() if facts[name] is not expected]
+        if (held or {}).get(transition["name"]):
+            unmet.append(NOT_ACCEPTED)
         evaluated.append({"name": transition["name"], "stage": transition.get("stage") or transition["name"],
                           "capability": transition.get("capability"), "human_only": human,
                           "eligible": not unmet, "unmet": unmet})

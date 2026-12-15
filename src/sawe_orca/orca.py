@@ -74,6 +74,29 @@ class Orca:
         # "exited" releases resources; anything else may still be running.
         return [w for w in inventory if w.get("liveness") != "exited"]
 
+    def worker(self, dispatch: str) -> dict[str, Any]:
+        """One dispatch as Orca recorded it: identifiers, launch settings and state.
+
+        ``launched`` is what Orca passed to the agent runtime, not what the runtime did.
+        """
+        result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
+        record, worker = result.get("dispatch"), result.get("worker")
+        options = worker.get("startOptions") if isinstance(worker, dict) else None
+        verdict = (result.get("projection") or {}).get("liveness")
+        if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
+            raise OrcaError(f"invalid worker record for {dispatch}")
+        launch = options.get("launch") or {}
+        asked, launched = launch.get("requested") or {}, launch.get("effective") or {}
+        found = {"dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),
+                 "state": worker.get("state"), "liveness": (verdict or {}).get("verdict"),
+                 "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
+                 "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
+                 "model": {"requested": asked.get("model"), "launched": launched.get("model")}}
+        for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
+            if not isinstance(found[key], str) or not found[key]:
+                raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
+        return found
+
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])
         return result.get("agents") or result.get("sessions") or []

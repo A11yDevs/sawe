@@ -1,6 +1,6 @@
 ---
 name: sawe-pilot
-description: Read SAWE's view of a PR lifecycle (sawe next) and inspect operations for the Orca pilot, without launching live workers.
+description: Read SAWE's view of a PR lifecycle (sawe next), follow the operations you dispatched (sawe operation) and inspect the journal for the Orca pilot, without launching live workers.
 ---
 SAWE is in shadow mode: it informs, the workflow decides. It never authorizes anything.
 
@@ -27,6 +27,18 @@ If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `ne
 
 `class` is the class of work read from the title and the changed files; it decides which reviews are expected. The Architect is dispensed only if the PR description has the line `Architectural impact: none` and the files do not contradict it. With `impact_unknown`, request the architectural review or ask the maintainer; never add that line yourself. `merge_ready` without an Architect report is normal for classes whose path has none. It still only means that the maintainer can be asked.
 
-## Operations
+## Operations you dispatched
+
+Registering and tracking are records. They never dispatch, and they do not authorize.
+
+1. Right after a dispatch: `sawe operation register OWNER/REPO#N --profile PROFILE --dispatch ctx_… --purpose PURPOSE`. `N` is the PR, or the issue while there is no PR. Purposes: `implementation`, `correction` (repeat `--finding KEY` for each target, with keys from the detail of `sawe next`), `technical_review`, `architectural_review`, `reassessment`.
+2. Once the worker has answered for the first time, when it opens a PR, and when it ends: `sawe operation track ctx_… --profile PROFILE`. Never poll. If the PR was not recognized, `sawe operation associate ctx_… --profile PROFILE --pr N`, which records it as `declared` until there is evidence.
+3. `compatibility: incompatible` means the runtime loaded another profile than the role needs, or denies it a required action, whatever the brief or the worker says. Tell the maintainer; do not repeat the same dispatch. `unverified` and `conditional` are not approval either: say so. `compliance` sums it up with runtime, model and authorization.
+4. `worker: ended` is not a delivery, and `delivery` is not the objective. Only `objective: proven` is; `missing` says what lacks proof. `proven` with `compliance: unknown` is a real delivery by somebody who cannot be verified: report both. `operation_outcome_unproven` or `operation_not_accepted` in `sawe next` hold the transitions: reconcile with the workflow, then ask the maintainer to close the operation.
+5. Ask workers to publish each report with one command of its own that names the PR by number and returns the identifier (`gh pr comment 123 …`, or `gh api repos/OWNER/REPO/pulls/123/reviews …` for a review), and not to edit it. `gh pr review` returns none, and the delivery cannot be confirmed.
+
+`sawe operation close` is for the maintainer: it needs their authorization.
+
+## Journal and preconditions
 
 Use `sawe status` for the durable journal and Orca worker summary, `sawe doctor` for installation/configuration/dependencies, and `sawe check OWNER/REPO#ISSUE --profile NAME` to evaluate preconditions. `sawe dispatch ... --profile NAME` without `--live` only evaluates; `sawe reconcile` compares pending operations with Orca and never infers success. Never run `--live`, edit `~/.config/sawe/`, or clear the journal. A human performs the initial controlled live test; continue to use the existing workflow for other operations. A successful observation is not authorization to bypass the existing workflow.

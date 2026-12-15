@@ -78,9 +78,10 @@ class PullRequest:
         self._number += 1
         n = self._number
         if channel == 'review':
-            self.reviews.append({'id': f'PRR_{n}', 'state': 'COMMENTED', 'submittedAt': now(), 'body': body})
+            self.reviews.append({'id': f'PRR_{n}', 'state': 'COMMENTED', 'submittedAt': now(), 'body': body,
+                                 'includesCreatedEdit': False, 'commit': {'oid': self.head}})
             return 'review', n
-        self.comments.append({'id': f'IC_{n}', 'createdAt': now(), 'body': body,
+        self.comments.append({'id': f'IC_{n}', 'createdAt': now(), 'body': body, 'includesCreatedEdit': False,
                               'url': f'https://github.com/{REPO}/pull/{PR}#issuecomment-{n}'})
         return 'issue_comment', n
 

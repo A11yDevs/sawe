@@ -64,6 +64,25 @@ class GitHub:
                                for review in reviews]
         return pull
 
+    def is_pull_request(self, repository: str, number: int) -> bool:
+        """Issues and PRs share one numbering; only GitHub tells which one a number is."""
+        item = self._json(["api", f"repos/{repository}/issues/{number}"])
+        if not isinstance(item, dict) or item.get("number") != number:
+            raise GitHubError(f"invalid issue from gh: {repository}#{number}")
+        return item.get("pull_request") is not None
+
+    def pull_created_at(self, repository: str, number: int) -> Any:
+        return self._json(["pr", "view", str(number), "--repo", repository, "--json", "createdAt"]).get("createdAt")
+
+    def pull_commits(self, repository: str, number: int) -> tuple[str | None, dict[str, Any]]:
+        """Branch of the PR and the date of each of its commits, oldest first."""
+        pull = self._json(["pr", "view", str(number), "--repo", repository, "--json", "headRefName,commits"])
+        try:
+            return pull.get("headRefName"), {commit["oid"]: commit.get("committedDate")
+                                             for commit in pull.get("commits") or ()}
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid commits from gh: {type(exc).__name__}") from None
+
     def pull_request_paths(self, repository: str, number: int, expected: Any) -> list[str] | None:
         """Every path the PR touches, old names of renamed files included; None if incomplete."""
         pages = self._json(["api", f"repos/{repository}/pulls/{number}/files?per_page=100", "--paginate", "--slurp"])
@@ -125,10 +144,13 @@ class GitHub:
         for comment in pull.get("comments") or []:
             artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
                               "url": comment.get("url"), "snapshot": comment.get("createdAt"),
+                              "edited": comment.get("includesCreatedEdit"),
                               "body": comment.get("body") or ""})
         for review in pull.get("reviews") or []:
             artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
                               "url": review.get("url"), "snapshot": review.get("submittedAt"),
+                              "edited": review.get("includesCreatedEdit"),
+                              "commit": (review.get("commit") or {}).get("oid"),
                               "state": review.get("state"), "body": review.get("body") or ""})
         return artifacts
 

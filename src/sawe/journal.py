@@ -29,6 +29,10 @@ PENDING = ACTIVE
 TERMINAL = ("committed", "failed", "not_committed", "abandoned")
 STATES = PENDING + TERMINAL
 
+# How the PR of an issue's Work Unit is known, from the weakest: somebody said so,
+# GitHub links them, the operation itself created the PR.
+ASSOCIATIONS = ("declared", "closes_issue", "created_by_operation")
+
 _TRANSITIONS = {
     "intended": {"submitted", "uncertain", "not_committed", "abandoned"},
     "submitted": {"worker_completed", "committed", "failed", "uncertain"},
@@ -49,6 +53,10 @@ create table if not exists operations (
   task          text,
   dispatch_id   text,
   authority_id  text,
+  origin        text,
+  run_id        text,
+  expectation   text,
+  observation   text,
   state         text not null,
   attempt       integer not null default 0,
   receipt       text,
@@ -73,6 +81,7 @@ create table if not exists work_units (
   repository   text not null,
   issue        integer,
   pr           integer,
+  pr_basis     text,
   profile      text,
   refs         text not null default '[]',
   updated_at   real not null
@@ -132,9 +141,12 @@ class Journal:
     @staticmethod
     def _migrate_columns(connection: sqlite3.Connection) -> None:
         columns = {row["name"] for row in connection.execute("pragma table_info(operations)")}
-        for column in ("profile", "worktree", "task", "dispatch_id"):
+        for column in ("profile", "worktree", "task", "dispatch_id",
+                       "origin", "run_id", "expectation", "observation"):
             if column not in columns:
                 connection.execute(f"alter table operations add column {column} text")
+        if "pr_basis" not in {row["name"] for row in connection.execute("pragma table_info(work_units)")}:
+            connection.execute("alter table work_units add column pr_basis text")
         existing = connection.execute(
             "select sql from sqlite_master where type='index' and name='operations_active_worktree'"
         ).fetchone()
@@ -244,6 +256,130 @@ class Journal:
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone()), True
+
+    def adopt(self, *, operation_key: str, capability: str, target: str, dispatch_id: str,
+              expectation: Mapping[str, Any], run_id: str | None = None, task: str | None = None,
+              worktree: str | None = None, profile: str | None = None,
+              authority_id: str | None = None) -> tuple[dict[str, Any], bool]:
+        """Record an operation that somebody else already submitted.
+
+        It reserves nothing, because the effect already happened, but it holds the
+        worktree like any other writer. One dispatch is one operation: registering
+        it again returns the first record.
+        """
+        if not operation_key or not capability or not target or not dispatch_id:
+            raise JournalError("operation_key, capability, target and dispatch_id are required")
+        now = time.time()
+        with self.transaction() as connection:
+            existing = connection.execute(
+                "select * from operations where dispatch_id=? or operation_key=?", (dispatch_id, operation_key)
+            ).fetchone()
+            if existing is not None:
+                return _row(existing), False
+            busy = connection.execute(
+                "select operation_id from operations where worktree=? and state in"
+                " ('intended','submitted','uncertain')", (worktree,)
+            ).fetchone() if worktree is not None else None
+            if busy is not None:
+                raise WorktreeBusyError(f"worktree busy: {worktree} ({busy['operation_id']})")
+            operation_id = "op_" + uuid.uuid4().hex
+            connection.execute(
+                "insert into operations(operation_id, operation_key, capability, target, profile, worktree, task,"
+                " dispatch_id, authority_id, origin, run_id, expectation, state, created_at, updated_at)"
+                " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (operation_id, operation_key, capability, target, profile, worktree, task, dispatch_id,
+                 authority_id, "external", run_id, json.dumps(expectation, ensure_ascii=False), "submitted", now, now),
+            )
+            self._event(connection, operation_id, "adopted", {"dispatch_id": dispatch_id, "run_id": run_id})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()), True
+
+    def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
+                           states: tuple[str, ...] = ()) -> dict[str, Any]:
+        """Keep the latest observation and follow ``states`` in order, atomically."""
+        encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
+        with self.transaction() as connection:
+            row = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            if row["observation"] != encoded:
+                connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
+                                   (encoded, time.time(), operation_id))
+                self._event(connection, operation_id, "observed", observation)
+            current = row["state"]
+            for state in states:
+                if state == current:
+                    continue
+                if state not in _TRANSITIONS[current]:
+                    raise JournalError(f"invalid transition {current} -> {state} for {operation_id}")
+                connection.execute("update operations set state=?, updated_at=? where operation_id=?",
+                                   (state, time.time(), operation_id))
+                self._event(connection, operation_id, state, "from observation")
+                current = state
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
+
+    def associate(self, operation_id: str, unit_id: str, pr: int, basis: str) -> dict[str, Any]:
+        """Give an issue's Work Unit its PR; its identity does not change.
+
+        ``basis`` says how it is known. A stronger one replaces a weaker one, and
+        never the opposite; each is kept as an event.
+        """
+        if basis not in ASSOCIATIONS:
+            raise JournalError(f"unknown basis of association: {basis}")
+        with self.transaction() as connection:
+            unit = connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone()
+            if unit is None:
+                raise JournalError(f"unknown work unit: {unit_id}")
+            other = connection.execute(
+                "select unit_id from work_units where repository=? and pr=? and issue is not null and unit_id<>?",
+                (unit["repository"], pr, unit_id)).fetchone()
+            if other is not None or unit["pr"] not in (None, pr):
+                raise JournalError(f"conflicting association of PR {pr} with {unit_id}:"
+                                   f" {other['unit_id'] if other else 'it has PR ' + str(unit['pr'])}")
+            if unit["pr"] is None or ASSOCIATIONS.index(basis) > ASSOCIATIONS.index(unit["pr_basis"] or "declared"):
+                connection.execute("update work_units set pr=?, pr_basis=?, updated_at=? where unit_id=?",
+                                   (pr, basis, time.time(), unit_id))
+                self._event(connection, operation_id, "associated", {"work_unit": unit_id, "pr": pr, "basis": basis})
+            return _row(connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone())
+
+    def work_unit_of(self, repository: str, pr: int) -> dict[str, Any] | None:
+        """Work Unit that started as an issue and now has this PR."""
+        connection = self._connect()
+        try:
+            return _row(connection.execute(
+                "select * from work_units where repository=? and pr=? and issue is not null", (repository, pr)
+            ).fetchone())
+        finally:
+            connection.close()
+
+    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any]) -> dict[str, Any]:
+        """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
+        if not reason.strip():
+            raise JournalError("a reason is required")
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if row is None or row["state"] != "worker_completed":
+                raise JournalError(f"operation {operation_id} is {row['state'] if row else 'unknown'}: not abandoned")
+            connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
+                               (reason[:500], time.time(), operation_id))
+            self._event(connection, operation_id, "abandoned", {
+                "reason": reason, "authority": dict(authority), "observation": json.loads(row["observation"] or "null")})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)).fetchone())
+
+    def by_dispatch(self, dispatch_id: str) -> dict[str, Any] | None:
+        connection = self._connect()
+        try:
+            return _row(connection.execute(
+                "select * from operations where dispatch_id=?", (dispatch_id,)
+            ).fetchone())
+        finally:
+            connection.close()
 
     def mark(self, operation_id: str, state: str, *, receipt: Mapping[str, Any] | None = None,
              detail: str | None = None) -> dict[str, Any]:
@@ -451,15 +587,15 @@ class Journal:
 
     def upsert_work_unit(self, unit_id: str, repository: str, *, issue: int | None = None,
                          pr: int | None = None, profile: str | None = None,
-                         references: tuple[str, ...] = ()) -> dict[str, Any]:
+                         references: tuple[str, ...] = (), pr_basis: str | None = None) -> dict[str, Any]:
         with self.transaction() as connection:
             connection.execute(
-                "insert into work_units(unit_id, repository, issue, pr, profile, refs, updated_at)"
-                " values (?,?,?,?,?,?,?) on conflict(unit_id) do update set"
+                "insert into work_units(unit_id, repository, issue, pr, profile, refs, updated_at, pr_basis)"
+                " values (?,?,?,?,?,?,?,?) on conflict(unit_id) do update set"
                 " issue=coalesce(excluded.issue, issue), pr=coalesce(excluded.pr, pr),"
                 " profile=coalesce(excluded.profile, profile), refs=excluded.refs,"
-                " updated_at=excluded.updated_at",
-                (unit_id, repository, issue, pr, profile, json.dumps(list(references)), time.time()),
+                " updated_at=excluded.updated_at, pr_basis=coalesce(pr_basis, excluded.pr_basis)",
+                (unit_id, repository, issue, pr, profile, json.dumps(list(references)), time.time(), pr_basis),
             )
             return _row(connection.execute("select * from work_units where unit_id=?", (unit_id,)).fetchone())
 

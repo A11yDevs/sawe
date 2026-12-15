@@ -36,6 +36,18 @@ class Runtime(Protocol):
     def next(self, journal: Journal, profile: ProjectProfile, pr: int,
              repository: str | None = None) -> Mapping[str, Any]: ...
 
+    def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
+                 findings: list[str], snapshot: Mapping[str, Any] | None,
+                 authorization: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+    def associate(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
+                  pr: int) -> Mapping[str, Any]: ...
+
+    def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+    def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
+              authorization: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
 
 
@@ -138,6 +150,31 @@ def _parser() -> argparse.ArgumentParser:
     nxt.add_argument("--compact", action="store_true",
                      help="only the decision, its impediments and evidence references")
     nxt.add_argument("--profile", required=True, help="project profile name")
+    operation = sub.add_parser("operation", parents=[common],
+                               help="follow operations dispatched outside SAWE; never dispatches")
+    operation_sub = operation.add_subparsers(dest="operation_cmd", required=True)
+    register = operation_sub.add_parser("register", parents=[common], help="record a dispatch that already happened")
+    register.add_argument("target", help="owner/repo#number: the PR, or the issue while there is none")
+    register.add_argument("--profile", required=True, help="project profile name")
+    register.add_argument("--dispatch", required=True, help="dispatch id given by the orchestrator")
+    register.add_argument("--purpose", required=True, help="purpose configured in the profile")
+    register.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
+    register.add_argument("--head", help="HEAD when it was dispatched, if it is not the current one")
+    register.add_argument("--base", help="base when it was dispatched")
+    track = operation_sub.add_parser("track", parents=[common], help="observe the worker, its delivery and objective")
+    track.add_argument("operation", help="operation or dispatch id")
+    track.add_argument("--profile", required=True, help="project profile name")
+    associate = operation_sub.add_parser("associate", parents=[common], help="tell the PR of an operation born in an issue")
+    associate.add_argument("operation", help="operation or dispatch id")
+    associate.add_argument("--profile", required=True, help="project profile name")
+    associate.add_argument("--pr", type=int, required=True)
+    show = operation_sub.add_parser("show", parents=[common], help="recorded operation and its events")
+    show.add_argument("operation", help="operation or dispatch id")
+    close = operation_sub.add_parser("close", parents=[common],
+                                     help="give up an ended operation; needs a human authorization")
+    close.add_argument("operation", help="operation or dispatch id")
+    close.add_argument("--profile", required=True, help="project profile name")
+    close.add_argument("--reason", required=True)
     sub.add_parser("status", parents=[common], help="operations in the journal")
     sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
     sub.add_parser("reconcile", parents=[common], help="reconcile pending operations with the environment")
@@ -197,6 +234,8 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                 result = runtime.next(journal, profile, int(match.group(2)), repository=match.group(1))
                 if args.compact:
                     result = compact(result)
+            elif args.cmd == "operation":
+                result = _operation(args, layout, journal, runtime)
             elif args.cmd == "reconcile":
                 if runtime is None:
                     raise ValueError("reconcile requires an integration runtime")
@@ -227,6 +266,35 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                           "note": "Inspect journal and Orca before retrying."}))
         return 1
+
+
+def _operation(args, layout: ConfigLayout, journal: Journal, runtime: Runtime | None) -> Mapping[str, Any]:
+    if args.operation_cmd == "register":
+        if runtime is None:
+            raise ValueError("operation register requires an integration runtime")
+        if not _TARGET.fullmatch(args.target):
+            raise ValueError("target must be owner/repo#number")
+        if (args.base or args.head) and not re.fullmatch(r"[0-9a-f]{40}", args.head or ""):
+            raise ValueError("--head must be a full commit SHA")
+        return runtime.register(
+            journal, load_profile(layout.profile(args.profile)), args.target, args.dispatch, args.purpose,
+            findings=args.finding, snapshot={"head": args.head, "base": args.base} if args.head else None,
+            authorization=_authorization(args, layout))
+    record = journal.get(args.operation) or journal.by_dispatch(args.operation)
+    if record is None:
+        raise ValueError(f"unknown operation: {args.operation}")
+    if args.operation_cmd != "show":
+        if runtime is None:
+            raise ValueError(f"operation {args.operation_cmd} requires an integration runtime")
+        profile = load_profile(layout.profile(args.profile))
+        if args.operation_cmd == "track":
+            return runtime.track(journal, profile, record)
+        if args.operation_cmd == "associate":
+            return runtime.associate(journal, profile, record, args.pr)
+        return runtime.close(journal, profile, record, args.reason, _authorization(args, layout))
+    return {**record, "expectation": json.loads(record["expectation"] or "null"),
+            "observation": json.loads(record["observation"] or "null"),
+            "events": journal.events(record["operation_id"])}
 
 
 def _doctor(layout: ConfigLayout, runtime: Runtime | None) -> list[dict[str, Any]]:
