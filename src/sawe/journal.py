@@ -49,6 +49,10 @@ create table if not exists operations (
   task          text,
   dispatch_id   text,
   authority_id  text,
+  origin        text,
+  run_id        text,
+  expectation   text,
+  observation   text,
   state         text not null,
   attempt       integer not null default 0,
   receipt       text,
@@ -132,7 +136,8 @@ class Journal:
     @staticmethod
     def _migrate_columns(connection: sqlite3.Connection) -> None:
         columns = {row["name"] for row in connection.execute("pragma table_info(operations)")}
-        for column in ("profile", "worktree", "task", "dispatch_id"):
+        for column in ("profile", "worktree", "task", "dispatch_id",
+                       "origin", "run_id", "expectation", "observation"):
             if column not in columns:
                 connection.execute(f"alter table operations add column {column} text")
         existing = connection.execute(
@@ -244,6 +249,81 @@ class Journal:
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone()), True
+
+    def adopt(self, *, operation_key: str, capability: str, target: str, dispatch_id: str,
+              expectation: Mapping[str, Any], run_id: str | None = None, task: str | None = None,
+              worktree: str | None = None, profile: str | None = None,
+              authority_id: str | None = None) -> tuple[dict[str, Any], bool]:
+        """Record an operation that somebody else already submitted.
+
+        It reserves nothing, because the effect already happened, but it holds the
+        worktree like any other writer. One dispatch is one operation: registering
+        it again returns the first record.
+        """
+        if not operation_key or not capability or not target or not dispatch_id:
+            raise JournalError("operation_key, capability, target and dispatch_id are required")
+        now = time.time()
+        with self.transaction() as connection:
+            existing = connection.execute(
+                "select * from operations where dispatch_id=? or operation_key=?", (dispatch_id, operation_key)
+            ).fetchone()
+            if existing is not None:
+                return _row(existing), False
+            busy = connection.execute(
+                "select operation_id from operations where worktree=? and state in"
+                " ('intended','submitted','uncertain')", (worktree,)
+            ).fetchone() if worktree is not None else None
+            if busy is not None:
+                raise WorktreeBusyError(f"worktree busy: {worktree} ({busy['operation_id']})")
+            operation_id = "op_" + uuid.uuid4().hex
+            connection.execute(
+                "insert into operations(operation_id, operation_key, capability, target, profile, worktree, task,"
+                " dispatch_id, authority_id, origin, run_id, expectation, state, created_at, updated_at)"
+                " values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (operation_id, operation_key, capability, target, profile, worktree, task, dispatch_id,
+                 authority_id, "external", run_id, json.dumps(expectation, ensure_ascii=False), "submitted", now, now),
+            )
+            self._event(connection, operation_id, "adopted", {"dispatch_id": dispatch_id, "run_id": run_id})
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()), True
+
+    def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
+                           states: tuple[str, ...] = ()) -> dict[str, Any]:
+        """Keep the latest observation and follow ``states`` in order, atomically."""
+        encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
+        with self.transaction() as connection:
+            row = connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            if row["observation"] != encoded:
+                connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
+                                   (encoded, time.time(), operation_id))
+                self._event(connection, operation_id, "observed", observation)
+            current = row["state"]
+            for state in states:
+                if state == current:
+                    continue
+                if state not in _TRANSITIONS[current]:
+                    raise JournalError(f"invalid transition {current} -> {state} for {operation_id}")
+                connection.execute("update operations set state=?, updated_at=? where operation_id=?",
+                                   (state, time.time(), operation_id))
+                self._event(connection, operation_id, state, "from observation")
+                current = state
+            return _row(connection.execute(
+                "select * from operations where operation_id=?", (operation_id,)
+            ).fetchone())
+
+    def by_dispatch(self, dispatch_id: str) -> dict[str, Any] | None:
+        connection = self._connect()
+        try:
+            return _row(connection.execute(
+                "select * from operations where dispatch_id=?", (dispatch_id,)
+            ).fetchone())
+        finally:
+            connection.close()
 
     def mark(self, operation_id: str, state: str, *, receipt: Mapping[str, Any] | None = None,
              detail: str | None = None) -> dict[str, Any]:

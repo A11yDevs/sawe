@@ -234,7 +234,9 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
                 elif worker.get("state") == "succeeded":
                     observation["liveness"] = worker.get("liveness")
                 elif worker.get("state") in ("failed", "cancelled") and worker.get("liveness") == "exited":
-                    journal.mark(record["operation_id"], "failed", detail=f"orca reported {worker.get('state')}")
-                    observation["reconciled"] = "failed"
+                    # A followed operation has effects to check before it is settled.
+                    settled = "worker_completed" if record.get("origin") == "external" else "failed"
+                    journal.mark(record["operation_id"], settled, detail=f"orca reported {worker.get('state')}")
+                    observation["reconciled"] = settled
         observations.append(observation)
     return observations

@@ -137,6 +137,108 @@
     },
     "acp_versions": [
       "1.0"
-    ]
+    ],
+    "operations": {
+      "roles": {
+        "developer": {
+          "capability": "dispatch_developer",
+          "profiles": [
+            "developer"
+          ],
+          "writes": true,
+          "requires": [
+            {
+              "action": "edit",
+              "resource": "README.md"
+            },
+            {
+              "action": "shell",
+              "resource": "git commit -m message"
+            },
+            {
+              "action": "shell",
+              "resource": "git push origin HEAD"
+            },
+            {
+              "action": "skill",
+              "resource": "acessilia-developer"
+            }
+          ]
+        },
+        "reviewer": {
+          "capability": "dispatch_reviewer",
+          "profiles": [
+            "reviewer"
+          ],
+          "requires": [
+            {
+              "action": "skill",
+              "resource": "acessilia-reviewer"
+            }
+          ]
+        },
+        "architect": {
+          "capability": "dispatch_architect",
+          "profiles": [
+            "architect"
+          ],
+          "requires": [
+            {
+              "action": "skill",
+              "resource": "acessilia-architecture-review"
+            }
+          ]
+        }
+      },
+      "purposes": {
+        "implementation": {
+          "role": "developer",
+          "reports": [
+            "implementation-report"
+          ],
+          "effects": [
+            "head_advanced",
+            "report_published"
+          ]
+        },
+        "correction": {
+          "role": "developer",
+          "reports": [
+            "correction-report"
+          ],
+          "effects": [
+            "report_published",
+            "findings_answered"
+          ]
+        },
+        "technical_review": {
+          "role": "reviewer",
+          "reports": [
+            "technical-review"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        },
+        "architectural_review": {
+          "role": "architect",
+          "reports": [
+            "architectural-review"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        },
+        "reassessment": {
+          "role": "architect",
+          "reports": [
+            "architectural-reassessment"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        }
+      }
+    }
   }
 }

@@ -167,7 +167,44 @@ ACP is optional for the kernel, not for this adapter: a report proves facts only
 
 The time of publication is used only to exclude deliveries older than the operation. The journal state is never changed by this inference, and a finding is resolved only by an assessment.
 
-**Required before enabling real execution.** The journal does not record the expected objective of an operation, so "this operation met its objective" cannot be proven today. Before any live correction dispatch, the operation must record, at reservation, its Work Unit, purpose, starting snapshot (HEAD and base) and the finding keys it has to address; and the confirmation must tie the delivery to that attempt through the dispatch context. Until then SAWE only observes, and a human settles the outcome.
+**Required before enabling real execution.** Operations that SAWE itself would dispatch do not record their expected objective yet. Those dispatched by the Coordinator can: see Managed observation.
+
+### Managed observation
+
+The Coordinator dispatches; SAWE records that dispatch and follows it. Nothing here starts, stops or authorizes a worker: Orca, the agent runtime and GitHub are only read, and only the local journal is written.
+
+```sh
+sawe operation register OWNER/REPO#PR --profile NAME --dispatch ctx_… --purpose correction --finding KEY
+sawe operation track ctx_… --profile NAME
+sawe operation show ctx_…
+sawe operation close ctx_… --reason "…"   # HUMAN ONLY: gives up what evidence cannot settle
+```
+
+Register right after the dispatch: the current HEAD and base become the starting snapshot. If the worker already exited, that snapshot is unknown unless `--head`/`--base` declare it. One dispatch is one operation, and a role that `writes` holds its worktree.
+
+`config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
+
+`track` keeps these answers apart:
+
+| Field | Meaning |
+|---|---|
+| `compatibility` | Whether the profile that really served the dispatch may play the role: `compatible`, `incompatible` (another profile, or a required action denied) or `unverified`. |
+| `divergences` | Requested and observed runtime, model and profile that differ. |
+| `worker` | `running`, `ended` or `unknown`. `claimed` is its own outcome, kept as a claim. |
+| `delivery` | `attributed`: this session wrote the report id before it was published. `consistent`: published after the dispatch, author unproven. |
+| `objective` | `proven`: every effect observed, an attributed delivery and a compatible profile. `unmet`, `unproven` (evidence cannot tell) or `pending`. |
+
+Only `proven` becomes `committed`. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` for a human.
+
+An existing authorization (`--authorization`) is associated as `covered`, `not_covered` or `not_provided`. It is a record: it allows nothing, and the dispatch already happened.
+
+Evidence and limits:
+
+- Orca does not record the agent profile. It comes from OpenCode, which stamps it on every message it generates; the session is found by the Dispatch id in its brief. What the agent says about itself is never used. Other runtimes stay `unverified`.
+- Permissions are the ones the profile resolves to when tracked, not a copy from the time of the dispatch. `ask` is not a denial.
+- OpenCode is asked in the directory of the worker, so track before the worktree is removed. What was already observed is kept.
+- An id created by a script and never typed by the agent leaves the delivery `consistent`.
+- Transcripts are read in memory; the journal keeps only profiles, models and the number of refusals per tool.
 
 Optional profile `config` keys:
 
