@@ -1,4 +1,4 @@
-"""Structured evidence: report envelopes extracted from observable artifacts.
+"""ACP envelopes extracted from the publications of a PR.
 
 ``collect_reports`` is the single pipeline: whatever it does not accept is
 returned as rejected, with reasons, and must never support a fact. Steps:
@@ -9,7 +9,7 @@ returned as rejected, with reasons, and must never support a fact. Steps:
 
 The normative schema stays external (ACP ``agent-report.schema.json`` /
 ``validate_report.py``); an optional validator can be supplied by the caller.
-No GitHub field or ACP rule is hardcoded in the kernel beyond these shapes.
+Neither the kernel nor the development domain parses a report.
 """
 from __future__ import annotations
 

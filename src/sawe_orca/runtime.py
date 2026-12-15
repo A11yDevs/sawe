@@ -18,24 +18,28 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe.engine import Capability
 from sawe.journal import ASSOCIATIONS, SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-
-from sawe.evidence import collect_reports
-from sawe.findings import Snapshot, derive_facts, validate_transitions
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, PROVEN, UNKNOWN, assess, compatibility, comply,
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
                           next_state, unaccepted)
-from sawe.observation import reconstruct, required_states
-from sawe.variants import select
+from sawe.transitions import validate_transitions
 from sawe.work_unit import unit_id
+from sawe_dev import lifecycle
+from sawe_dev.findings import Snapshot, derive_facts
+from sawe_dev.observation import reconstruct, required_states
+from sawe_dev.operations import (CORRECTING, compliance_rules, deliveries, describe, effects, moment,
+                                 published_since)
+from sawe_dev.operations import purpose as purpose_of
+from sawe_dev.projection import compact
+from sawe_dev.variants import work_class
 
 from .adapter import OrcaDomain, reconcile_operations, validate_config
 from . import acp, managed
+from .evidence import collect_reports
 from .github import GitHub, GitHubError
 from .opencode import OpenCode
 from .orca import Orca, OrcaError
@@ -45,8 +49,6 @@ from .transcript import RuntimeEvidenceError, Session, evaluate
 CAPABILITIES = frozenset({"dispatch_developer"})
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = "abandon_operation"
-# Capabilities whose worker may be writing a correction.
-_CORRECTING = frozenset({"dispatch_developer"})
 _OPERATIONAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model", "worker_limit")
 
 
@@ -129,144 +131,6 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     """Check run id of a GitHub Actions job, the last part of its address."""
     match = re.search(r"/(?:job|runs)/(\d+)(?:\?.*)?$", str(check.get("detailsUrl") or ""))
     return int(match[1]) if match else None
-
-
-_TITLE = re.compile(r"([a-z]+)(?:\([^)]*\))?(!)?: ")
-
-
-def _declared_impact(body: Any, declaration: str) -> bool | None:
-    """``<declaration>: none`` or ``: present`` on a line of the PR description.
-
-    Template comments are not statements, and contradicting lines state nothing.
-    """
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", str(body or ""), flags=re.S)
-    pattern = rf"^[ \t>*_-]*{re.escape(declaration)}[ \t*_]*:[ \t*_]*(none|present)\b[ \t.*_]*$"
-    stated = {value.lower() for value in re.findall(pattern, text, flags=re.I | re.M)}
-    return stated == {"present"} if len(stated) == 1 else None
-
-
-def _work_class(config: Mapping[str, Any], pull: Mapping[str, Any], paths: Sequence[str] | None) -> dict[str, Any]:
-    """Variant of this PR: class from its title, scope from its files, impact from its description."""
-    title = _TITLE.match(str(pull.get("title") or ""))
-    variants = config.get("variants")
-    impact = variants.get("impact") if isinstance(variants, Mapping) else None
-    stated = (_declared_impact(pull.get("body"), str(impact.get("declaration")))
-              if isinstance(impact, Mapping) else None)
-    return select(config.get("lifecycle") or (), variants, name=title[1] if title else None, paths=paths,
-                  flags=("breaking_change",) if title and title[2] else (), impact=stated)
-
-
-def _configured_checks(config: Mapping[str, Any], branch: str) -> list[str]:
-    """Checks the profile adds to those GitHub requires, for all or some target branches."""
-    value = config.get("required_checks") or []
-    if isinstance(value, Mapping):
-        value = [name for pattern, names in value.items() if fnmatch.fnmatchcase(branch, pattern)
-                 for name in (names if isinstance(names, list) else [None])]
-    if not isinstance(value, (list, tuple)) or not all(isinstance(name, str) and name for name in value):
-        raise ValueError("required_checks must be a list of names, or map branch patterns to such lists")
-    return list(value)
-
-
-def _delivered(accepted: Sequence[Mapping[str, Any]], head: Any) -> bool:
-    """The Developer's deliveries lead from an implementation-report to the current HEAD.
-
-    Each correction-report continues the delivery of its ``previous_head_sha``. The
-    base is not part of it: when only the base moves, nothing new was delivered.
-    """
-    deliveries = [r["content"] for r in accepted if not r.get("unverified") and r["role"] == "developer"
-                  and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"]
-    seen, reached = set(), {head}
-    while reached - seen:
-        seen |= reached
-        here = [d for d in deliveries if d["head_sha"] in reached]
-        if any(d["report_type"] == "implementation-report" for d in here):
-            return True
-        reached = {d.get("previous_head_sha") for d in here} - {None}
-    return False
-
-
-def _waived(normalized: acp.Normalized) -> tuple[str, ...]:
-    """Review conditions that cannot exist for a class without any review.
-
-    They are waived, not presumed true, and only while nobody assessed the PR
-    and no evidence is in doubt.
-    """
-    if normalized.assessments or normalized.gaps:
-        return ()
-    return ("all_required_findings_resolved", "correctable_blocking_findings_present",
-            "required_reviews_current", "additional_review_required", "merge_recommended")
-
-
-def _evidential(config: Mapping[str, Any], lifecycle: Sequence[str], report_stages: Mapping[str, str],
-                normalized: acp.Normalized) -> list[str]:
-    """Lifecycle stages that a published report has to prove for this PR.
-
-    Human stages are decided, not reported; a reassessment only exists once
-    there is a correction to assess. Where the class omits the architectural
-    review, that reassessment is the Architect's first conclusion.
-    """
-    human = config.get("human_stages", ["merge"])
-    skip = set(human)
-    if not any(c.answers for c in normalized.corrections):
-        skip.add(report_stages.get("architectural-reassessment"))
-    elif report_stages.get("architectural-review") not in lifecycle:
-        if any(a.decisive for a in normalized.assessments):  # under either of its report types
-            skip.add(report_stages.get("architectural-reassessment"))
-    elif not any(c.answers and any(a.decisive and a.report_id in c.responds_to for a in normalized.assessments)
-                 for c in normalized.corrections):
-        # Corrected before the first consolidation: that consolidation assesses it.
-        skip.add(report_stages.get("architectural-reassessment"))
-    return [stage for stage in lifecycle if stage not in skip]
-
-
-def _published_since(artifact: Mapping[str, Any], moment: float) -> bool:
-    try:
-        published = datetime.fromisoformat(str(artifact.get("snapshot")).replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return published.tzinfo is not None and published.timestamp() >= int(moment)  # GitHub truncates to seconds
-
-
-def _operation(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
-               normalized: acp.Normalized) -> dict[str, Any]:
-    """Associate one operation of this Work Unit with the deliveries it may explain.
-
-    A followed operation has one assessment, the recorded one. For the others the
-    journal knows only the target and when they were recorded, and ACP does not
-    name operations: the association excludes older Developer reports, and what
-    remains is ``consistent``, never proof of causality.
-    """
-    finished = record["state"] not in SLOT_STATES
-    if record.get("origin") == "external":
-        expectation, seen = json.loads(record["expectation"]), json.loads(record["observation"] or "{}")
-        worker = (seen.get("worker") or {}).get("status")
-        ended = worker == "ended" or (worker is None and finished)
-        objective = (seen.get("objective") or {}).get("status", "unproven" if ended else "pending")
-        delivery = seen.get("delivery") or {}
-        deliveries = sorted(r for strength in ("confirmed", "associated", "consistent")
-                            for r in delivery.get(strength, ()))
-        answering = set(delivery.get("confirmed", ()))
-        followed = {"purpose": expectation["purpose"], "role": expectation["role"],
-                    "compliance": (seen.get("compliance") or {}).get("status", "unknown"),
-                    "checks": (seen.get("compliance") or {}).get("checks") or dict.fromkeys(managed.CHECKS, UNKNOWN),
-                    "delivery": delivery.get("status", "none"),
-                    # Once its slot is free, only a worker known to have ended and a proven
-                    # objective let the next transition go; compliance is judged for each one.
-                    "unresolved": finished and not (ended and objective == PROVEN)}
-    else:
-        correcting, followed, ended = record["capability"] in _CORRECTING, {}, finished
-        deliveries = sorted(
-            r["report_id"] for r in reports
-            if correcting and not r.get("unverified") and r["role"] == "developer"
-            and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"
-            and any(_published_since(a, record["created_at"]) for a in r["artifacts"]))
-        objective = ("not_assessed" if not correcting or not finished else
-                     "delivery_consistent" if deliveries else "unproven")
-        answering = set(deliveries)
-    answered = {key for c in normalized.corrections if c.report_id in answering for key in c.answers}
-    return {"operation_id": record["operation_id"], "capability": record["capability"],
-            "state": record["state"], "worker": "finished" if ended else "may_be_running",
-            "objective": objective, "consistent_deliveries": deliveries, "findings": sorted(answered), **followed}
 
 
 class OrcaRuntime:
@@ -381,7 +245,7 @@ class OrcaRuntime:
                 ) -> tuple[Mapping[str, Any], list[Any] | None, list[str], str | None]:
         """(pull, required checks or None, suites awaiting approval, why something is unknown)."""
         branch, head = str(pull.get("baseRefName") or ""), str(pull.get("headRefOid"))
-        configured = [{"name": name, "app": None} for name in _configured_checks(config, branch)]
+        configured = [{"name": name, "app": None} for name in lifecycle.configured_checks(config, branch)]
         if pull.get("state") != "OPEN":
             return pull, configured, [], None  # nothing left to require
         try:
@@ -433,7 +297,7 @@ class OrcaRuntime:
 
         ``target`` is a PR, or the issue of a Work Unit that has none yet.
         """
-        spec = managed.purpose(profile.config, purpose)
+        spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
         repository, _, number = target.partition("#")
         if repository != profile.config.get("repository"):
@@ -446,7 +310,7 @@ class OrcaRuntime:
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
         worker = self.orca.worker(dispatch)
-        started_at, running = managed.moment(worker["started_at"]), worker["liveness"] != "exited"
+        started_at, running = moment(worker["started_at"]), worker["liveness"] != "exited"
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
         issue = pr = result = None
@@ -529,7 +393,7 @@ class OrcaRuntime:
         if authorization.get("approved") is not True:
             return {"status": "not_provided"}
         known = {"id": authorization.get("authority_id"), "expires_at": authorization.get("expires_at")}
-        expires = managed.moment(known["expires_at"])
+        expires = moment(known["expires_at"])
         reasons = [] if expires is not None and at < expires else ["authorization expired"]
         for kind, number in (("issue", issue), ("pr", pr)):
             if number is None or expires is None or at >= expires:
@@ -577,7 +441,7 @@ class OrcaRuntime:
         created = []
         for number, spans in sorted(session.pulls(repository).items())[:_MENTIONS_READ]:
             try:
-                at = managed.moment(self.github.pull_created_at(repository, number))
+                at = moment(self.github.pull_created_at(repository, number))
             except GitHubError as exc:
                 notes.append(str(exc))
                 continue
@@ -639,7 +503,7 @@ class OrcaRuntime:
         assessment["delivery"]["evidence"] = produced["evidence"]
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
-        rules = managed.compliance_rules(profile.config, self._names(profile))
+        rules = compliance_rules(profile.config, self._names(profile))
         observation = {
             **assessment, "compliance": compliance, "pr": pr,
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
@@ -656,7 +520,7 @@ class OrcaRuntime:
         config = profile.config
         transitions = config.get("transitions")
         if transitions is None:
-            transitions = acp.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
+            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
         return [t["name"] for t in validate_transitions(transitions)] + list(config.get("lifecycle") or ())
 
     def _compatibility(self, expectation: Mapping[str, Any], before: Mapping[str, Any],
@@ -697,7 +561,7 @@ class OrcaRuntime:
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    located=[acp.publication(a) for a in artifacts])
-        published = managed.deliveries(expectation, accepted)
+        published = deliveries(expectation, accepted)
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         earlier, snapshots = before.get("delivery") or {}, before.get("snapshots") or {}
         confirmed = {r for r in earlier.get("confirmed", ()) if r in published}
@@ -715,7 +579,7 @@ class OrcaRuntime:
                 branch, commits = self.github.pull_commits(repository, pr)
                 heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
                 mine = [h for h in dict.fromkeys(heads)
-                        if session.pushed(h, branch) or (h in commits and session.committed(h, managed.moment(commits[h])))]
+                        if session.pushed(h, branch) or (h in commits and session.committed(h, moment(commits[h])))]
                 head = mine[-1] if mine else head
                 if "head_advanced" in expectation["effects"]:
                     # A report on a HEAD this operation did not deliver is not its delivery.
@@ -731,10 +595,10 @@ class OrcaRuntime:
             delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
         doubtful = any(r.get("unverified") for r in accepted) or any(
-            _published_since(r["artifact"], expectation["started_at"]) for r in rejected)
+            published_since(r["artifact"], expectation["started_at"]) for r in rejected)
         return {
             "confirmed": confirmed, "associated": associated, "consistent": published, "evidence": evidence,
-            "effects": managed.effects(expectation, current=current["head"], delivered=head, published=published,
+            "effects": effects(expectation, current=current["head"], delivered=head, published=published,
                                        proven=confirmed, doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
                           "applies_to_current": None if delivered is None else
@@ -795,53 +659,53 @@ class OrcaRuntime:
         # ``worker_completed`` says the worker ended, not that its objective was met:
         # it frees the writer, and the outcome is judged only by the reports.
         running = [r for r in related if r["state"] in SLOT_STATES]
-        correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in _CORRECTING]
+        correcting: list[str] | None = [r["operation_id"] for r in running if r["capability"] in CORRECTING]
         if not correcting and issue and not linked and any(
                 r.get("target") == f"{repository}#{issue}" and r["state"] in SLOT_STATES for r in pending):
             correcting = None  # it may belong to this PR: the association is unproven
         report_stages = profile.config.get("report_stages") or {}
         decision_map = profile.config.get("decision_map") or {}
-        work_class = _work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
-        reviewer_concludes = report_stages.get("architectural-review") in work_class["omitted"]
+        work = work_class(profile.config, pull, self._paths(profile.config, repository, pr, pull))
+        reviewer_concludes = report_stages.get("architectural-review") in work["omitted"]
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    reviewer_concludes=reviewer_concludes,
                                    located=[acp.publication(a) for a in artifacts],
                                    locate=self._locator(profile.config, repository, pr, validation, versions))
-        operations = [_operation(r, accepted, normalized) for r in related]
+        operations = [describe(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
             snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
             correction_operations=correcting,
             unproven_operations=[o["operation_id"] for o in operations if o.get("unresolved", o["objective"] == "unproven")],
         )
-        waived = (_waived(normalized) if reviewer_concludes
-                  and report_stages.get("technical-review") in work_class["omitted"] else ())
+        waived = (lifecycle.waived(normalized) if reviewer_concludes
+                  and report_stages.get("technical-review") in work["omitted"] else ())
         # A delivery reported for an earlier HEAD does not say this one was delivered.
         unproven = ([report_stages["implementation-report"]] if "implementation-report" in report_stages
-                    and not _delivered(accepted, pull.get("headRefOid")) else [])
+                    and not lifecycle.delivered(accepted, pull.get("headRefOid")) else [])
         types = {r["report_id"]: r["report_type"] for r in accepted}
         conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
         pull, required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
         transitions = profile.config.get("transitions")
         if transitions is None:
-            transitions = acp.default_transitions(
+            transitions = lifecycle.default_transitions(
                 report_stages, decision_map,
                 consolidated_before=reviewer_concludes or bool(conclusions),
                 reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),
-            lifecycle=_evidential(profile.config, work_class["lifecycle"], report_stages, normalized),
+            lifecycle=lifecycle.evidential(profile.config, work["lifecycle"], report_stages, normalized),
             report_stages=report_stages, decision_map=decision_map,
             work_unit=identifier,
-            required_checks=required, awaiting_approval=awaiting, undecided=work_class["undecided"],
-            unproven_stages=unproven, impact_stages=work_class.get("held_by_impact", ()),
+            required_checks=required, awaiting_approval=awaiting, undecided=work["undecided"],
+            unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
             held=self._held(profile, operations, [t["name"] for t in validate_transitions(transitions)]),
         )
         result["findings"] = facts
-        result["work_class"] = {**work_class, "waived": list(waived)}
+        result["work_class"] = {**work, "waived": list(waived)}
         result["cited_evidence"] = [dict(item) for item in normalized.cited]
         result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
@@ -854,13 +718,17 @@ class OrcaRuntime:
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
         return result
 
+    @staticmethod
+    def compact(result: Mapping[str, Any]) -> dict[str, Any]:
+        return compact(result)
+
     def _held(self, profile: ProjectProfile, operations: Sequence[Mapping[str, Any]],
               transitions: Sequence[str]) -> dict[str, list[str]]:
         """Ended operations whose compliance the project does not accept, by transition and stage."""
         followed = [o for o in operations if "purpose" in o and o["worker"] == "finished"]
         if not followed:
             return {}
-        rules = managed.compliance_rules(profile.config, self._names(profile))
+        rules = compliance_rules(profile.config, self._names(profile))
         return {name: [o["operation_id"] for o in followed if unaccepted(rules, o["checks"], name)]
                 for name in [*transitions, *(profile.config.get("lifecycle") or ())]}
 

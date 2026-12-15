@@ -18,7 +18,6 @@ from .engine import Action, Capability, Decision, Engine
 from .journal import Journal
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
-from .projection import compact
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
 
@@ -35,6 +34,8 @@ class Runtime(Protocol):
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int,
              repository: str | None = None) -> Mapping[str, Any]: ...
+
+    def compact(self, result: Mapping[str, Any]) -> Mapping[str, Any]: ...
 
     def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
                  findings: list[str], snapshot: Mapping[str, Any] | None,
@@ -233,7 +234,7 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
                 profile = load_profile(layout_local.profile(args.profile))
                 result = runtime.next(journal, profile, int(match.group(2)), repository=match.group(1))
                 if args.compact:
-                    result = compact(result)
+                    result = runtime.compact(result)
             elif args.cmd == "operation":
                 result = _operation(args, layout, journal, runtime)
             elif args.cmd == "reconcile":

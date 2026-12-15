@@ -3,7 +3,7 @@ import itertools
 
 import pytest
 
-from sawe.findings import (Assessment, Correction, EvidenceGap, Finding, Observation, Snapshot,
+from sawe_dev.findings import (Assessment, Correction, EvidenceGap, Finding, Observation, Snapshot,
                            derive_facts, evaluate_transitions)
 
 BASE = 'b' * 40

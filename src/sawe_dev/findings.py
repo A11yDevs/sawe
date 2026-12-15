@@ -1,4 +1,4 @@
-"""Finding identity and correction lifecycle (domain-independent).
+"""Findings of a PR, their correction lifecycle and the merge gates.
 
 Internal model only: integrations translate their protocol into these records.
 
@@ -24,6 +24,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
+from sawe import snapshot as snapshots
+from sawe.transitions import evaluate
+
 # Classification of one finding at the current snapshot.
 RESOLVED = "resolved"
 NOT_BLOCKING = "not_blocking"
@@ -40,13 +43,14 @@ class Snapshot:
 
     @property
     def known(self) -> bool:
-        return bool(self.head and self.base)
+        return snapshots.known(self.revisions)
+
+    @property
+    def revisions(self) -> dict[str, str | None]:
+        return {"head": self.head, "base": self.base}
 
     def matches(self, other: "Snapshot") -> bool | None:
-        for mine, theirs in ((self.head, other.head), (self.base, other.base)):
-            if mine and theirs and mine != theirs:
-                return False
-        return True if self.known and other.known else None
+        return snapshots.matches(self.revisions, other.revisions)
 
 
 @dataclass(frozen=True)
@@ -87,7 +91,7 @@ class Observation:
     def describe(self) -> dict[str, Any]:
         return {"report": self.report_id, "local_id": self.local_id, "status": self.status,
                 "resolved": self.resolved, "blocking": self.blocking,
-                "snapshot": {"head": self.snapshot.head, "base": self.snapshot.base},
+                "snapshot": self.snapshot.revisions,
                 "severity": {"original": self.original_severity, "assessed": self.assessed_severity},
                 "evidence_ids": list(self.evidence_ids)}
 
@@ -133,6 +137,16 @@ class EvidenceGap:
     source: str | None = None
     snapshot: Snapshot = Snapshot(None, None)
     acknowledged_by: frozenset[str] = frozenset()  # reports that explicitly considered it
+
+
+@dataclass(frozen=True)
+class Normalized:
+    """What the published reports of one PR say, once translated."""
+    assessments: tuple[Assessment, ...]
+    corrections: tuple[Correction, ...]
+    gaps: tuple[EvidenceGap, ...]
+    # What reports cite and no publication of this PR explains: traceable, never facts.
+    cited: tuple[Mapping[str, Any], ...] = ()
 
 
 def _heads(observations: Sequence[Observation], reports: Mapping[str, Assessment]) -> list[Observation]:
@@ -287,30 +301,6 @@ GUARDS: Mapping[str, bool] = {
 }
 
 
-NOT_ACCEPTED = "operation_not_accepted"
-
-
-def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
-    """Reject configurations that would be eligible by omission."""
-    if not isinstance(transitions, (list, tuple)):
-        raise ValueError("transitions must be a list")
-    names = set()
-    for transition in transitions:
-        if not isinstance(transition, Mapping):
-            raise ValueError("a transition must be an object")
-        name, requires = transition.get("name"), transition.get("requires")
-        if not isinstance(name, str) or not name or name in names:
-            raise ValueError(f"transition needs a unique name: {name!r}")
-        names.add(name)
-        if not isinstance(requires, Mapping) or not requires:
-            raise ValueError(f"transition {name} needs explicit preconditions")
-        if any(type(expected) is not bool for expected in requires.values()):
-            raise ValueError(f"transition {name}: preconditions must be true or false")
-        if type(transition.get("human_only", False)) is not bool:
-            raise ValueError(f"transition {name}: human_only must be true or false")
-    return tuple(transitions)
-
-
 def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
     """Conditions still required once the ones that do not apply are waived."""
     return {name: expected for name, expected in MERGE_READINESS.items() if name not in set(waived)}
@@ -318,29 +308,11 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
 
 def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
                          waived: Iterable[str] = (), held: Mapping[str, Any] | None = None) -> list[dict]:
-    """Declarative preconditions: each one must be positively proven.
+    """The kernel's evaluation with the guards of this domain and its merge gates.
 
-    ``GUARDS`` apply to every transition that does not state them itself.
-    ``human_only`` transitions ask for the merge decision, so they always carry
-    the readiness preconditions; configuration can add to them, not remove. Only
-    the caller may waive some, for work that has no review to prove them.
-    ``held`` names transitions that an operation's compliance does not allow.
+    Every ``human_only`` transition asks for the merge decision, so it always
+    carries the readiness conditions, whatever the configuration says. Only the
+    caller may waive some, for work that has no review to prove them.
     """
-    evaluated = []
-    for transition in validate_transitions(list(transitions)):
-        human = transition.get("human_only", False)
-        requires = {**{k: v for k, v in GUARDS.items() if k in facts}, **transition["requires"]}
-        if human:
-            if any(requires.get(name, expected) is not expected for name, expected in MERGE_READINESS.items()):
-                raise ValueError(f"transition {transition['name']} contradicts merge readiness")
-            requires.update(readiness(waived))
-        unknown = sorted(set(requires) - set(facts))
-        if unknown:
-            raise ValueError(f"transition {transition['name']} requires unknown facts: {', '.join(unknown)}")
-        unmet = [name for name, expected in requires.items() if facts[name] is not expected]
-        if (held or {}).get(transition["name"]):
-            unmet.append(NOT_ACCEPTED)
-        evaluated.append({"name": transition["name"], "stage": transition.get("stage") or transition["name"],
-                          "capability": transition.get("capability"), "human_only": human,
-                          "eligible": not unmet, "unmet": unmet})
-    return evaluated
+    return evaluate(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
+                    human=MERGE_READINESS, waived=waived, held=held)

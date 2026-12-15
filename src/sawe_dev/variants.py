@@ -1,4 +1,4 @@
-"""Declarative lifecycle variants.
+"""Declarative lifecycle variants of a change, by its class and the files it touches.
 
 A profile states which stages each class of work omits from its lifecycle and
 which conditions bring a stage back. There is one rule and no class is known
@@ -17,6 +17,7 @@ nothing observed contradicts it. An unstated impact keeps them.
 from __future__ import annotations
 
 import fnmatch
+import re
 from typing import Any, Iterable, Mapping, Sequence
 
 
@@ -101,3 +102,28 @@ def select(lifecycle: Sequence[str], variants: Any, *, name: str | None, paths: 
             "held_by_impact": [s for s in lifecycle if shown == "unknown" and s in sensitive
                                and s in rule.get("omits", [])],
             **({"mixed_with": sorted(mixed)} if mixed else {})}
+
+
+_TITLE = re.compile(r"([a-z]+)(?:\([^)]*\))?(!)?: ")
+
+
+def _declared_impact(body: Any, declaration: str) -> bool | None:
+    """``<declaration>: none`` or ``: present`` on a line of the PR description.
+
+    Template comments are not statements, and contradicting lines state nothing.
+    """
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", str(body or ""), flags=re.S)
+    pattern = rf"^[ \t>*_-]*{re.escape(declaration)}[ \t*_]*:[ \t*_]*(none|present)\b[ \t.*_]*$"
+    stated = {value.lower() for value in re.findall(pattern, text, flags=re.I | re.M)}
+    return stated == {"present"} if len(stated) == 1 else None
+
+
+def work_class(config: Mapping[str, Any], pull: Mapping[str, Any], paths: Sequence[str] | None) -> dict[str, Any]:
+    """Variant of this PR: class from its title, scope from its files, impact from its description."""
+    title = _TITLE.match(str(pull.get("title") or ""))
+    variants = config.get("variants")
+    impact = variants.get("impact") if isinstance(variants, Mapping) else None
+    stated = (_declared_impact(pull.get("body"), str(impact.get("declaration")))
+              if isinstance(impact, Mapping) else None)
+    return select(config.get("lifecycle") or (), variants, name=title[1] if title else None, paths=paths,
+                  flags=("breaking_change",) if title and title[2] else (), impact=stated)

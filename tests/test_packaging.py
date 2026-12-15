@@ -1,7 +1,15 @@
+"""Boundaries: what each package may know. Behaviour is in test_documents.py."""
+import ast
+import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 SRC = ROOT / "src"
+# Who may import whom. Nothing else of this project may be imported.
+LAYERS = {"sawe": {"sawe"}, "sawe_dev": {"sawe", "sawe_dev"}, "sawe_orca": {"sawe", "sawe_dev", "sawe_orca"}}
+# The one kernel module that runs a program: the policy engine.
+RUNS_PROGRAMS = {"opa.py"}
 
 
 def test_no_application_specific_configuration_in_source():
@@ -17,20 +25,31 @@ def test_no_embedded_policies_in_integration_package():
 
 
 def _imports(file: Path) -> set[str]:
-    import ast
-    tree = ast.parse(file.read_text(encoding="utf-8"))
     modules: set[str] = set()
-    for node in ast.walk(tree):
+    for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             modules.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            modules.add(node.module.split(".")[0] if node.module and not node.level else file.parent.name)
     return modules
 
 
-def test_kernel_does_not_import_integration_or_external_domains():
-    for file in (SRC / "sawe").glob("*.py"):
-        modules = _imports(file)
-        assert "sawe_orca" not in modules, file
-        if file.name != "opa.py":
-            assert "subprocess" not in modules, file
+def test_dependencies_point_to_the_kernel():
+    for package, allowed in LAYERS.items():
+        files = list((SRC / package).rglob("*.py"))
+        assert files
+        for file in files:
+            extra = {m for m in _imports(file) if m not in sys.stdlib_module_names} - allowed
+            assert not extra, f"{file} imports {extra}"
+
+
+def test_only_adapters_and_the_policy_engine_run_programs():
+    for package in ("sawe", "sawe_dev"):
+        for file in (SRC / package).rglob("*.py"):
+            if file.name not in RUNS_PROGRAMS:
+                assert not {"subprocess", "socket", "urllib", "http"} & _imports(file), file
+
+
+def test_nothing_is_imported_by_a_configured_name():
+    for file in SRC.rglob("*.py"):
+        assert not re.search(r"import_module|__import__|entry_points|\bexec\(|\beval\(", file.read_text()), file

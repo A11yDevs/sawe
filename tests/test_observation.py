@@ -1,8 +1,8 @@
 import json
 import pytest
 
-from sawe.evidence import acp_reports, invalid_envelopes
-from sawe.observation import reconstruct
+from sawe_orca.evidence import acp_reports, invalid_envelopes
+from sawe_dev.observation import reconstruct
 from sawe.journal import Journal
 from sawe.profile import ProjectProfile
 from sawe_orca.github import GitHub
@@ -233,7 +233,7 @@ def test_base_change_invalidates_report():
 
 
 def test_gate_vocabulary_is_normalized():
-    from sawe.observation import checks_state, mergeable_state
+    from sawe_dev.observation import checks_state, mergeable_state
     assert checks_state([]) == 'unknown'
     assert checks_state([{'status': 'COMPLETED', 'conclusion': 'WEIRD'}]) == 'unknown'
     assert checks_state([{'status': 'COMPLETED', 'conclusion': 'FAILURE'}]) == 'failed'

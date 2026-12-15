@@ -1,8 +1,8 @@
 """Reconstruct the logical state of one PR and propose the next transition.
 
 Pure function. Lifecycle order, report-to-stage mapping and decision mapping
-come from the external project profile: no repository, gate name or workflow
-rule is hardcoded here.
+come from the external project profile: no repository or stage name is
+hardcoded here.
 
 Three separate notions:
 
@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from .findings import NOT_ACCEPTED, evaluate_transitions, readiness
+from sawe.transitions import NOT_ACCEPTED, propose
+
+from .findings import evaluate_transitions, readiness
 
 _PENDING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _FAILED = {"FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}
@@ -133,30 +135,18 @@ def _next(pending_stage: str | None, mapped: str | None, primary: str | None, ba
           undecided: Sequence[str], held: Mapping[str, Any]) -> tuple[str, str]:
     """(label, kind): the first eligible transition, else why there is none.
 
-    Only ``action`` is a recommendation. A stage or a published decision never
-    becomes one here: its transition already had the chance to be eligible.
+    Published decisions never become an action here: their transition already
+    had the chance to be eligible.
     """
-    for transition in evaluated:
-        if transition["eligible"]:
-            return transition["stage"], "action"
-    if merge_ready:  # a profile without a human transition still reports readiness
-        return mapped or "maintainer_review", "action"
-    if base["correction_in_progress"] is None or base["reconciliation_required"]:
-        return "reconciliation", "reconciliation"
-    if base["conflicting_operation_pending"]:
-        return "await_operation", "waiting"
-    if base["operation_outcome_unproven"] or held.get(pending_stage) or any(
-            t["unmet"] == [NOT_ACCEPTED] for t in evaluated):
-        return "reconciliation", "reconciliation"
-    if pending_stage in undecided:
-        return "reconciliation", "reconciliation"  # the class of work must say if it is needed
-    if pending_stage:  # concrete, whatever was concluded before it was reported
-        return pending_stage, "pending_stage"
-    if primary in ("MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED"):
-        return "gates_pending", "waiting"  # its facts are not proven; see ``blocked``
-    if mapped and not any(t["stage"] == mapped for t in evaluated):
+    if merge_ready and not any(t["eligible"] for t in evaluated):
+        return mapped or "maintainer_review", "action"  # a profile without a human transition still reports it
+    label, kind = propose(
+        evaluated, base, uncertain=base["correction_in_progress"] is None or base["reconciliation_required"],
+        held=bool(held.get(pending_stage)), pending_stage=pending_stage, undecided=pending_stage in undecided)
+    if label == "gates_pending" and primary not in ("MERGE_RECOMMENDED", "MERGE_NOT_RECOMMENDED") \
+            and mapped and not any(t["stage"] == mapped for t in evaluated):
         return mapped, "pending_stage"
-    return "gates_pending", "waiting"
+    return label, kind  # a conclusion whose facts are not proven waits; see ``blocked``
 
 
 # Who or what removes each impediment. A label absent here needs evidence: the
