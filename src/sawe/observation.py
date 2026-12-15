@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from .findings import evaluate_transitions, readiness
+from .findings import NOT_ACCEPTED, evaluate_transitions, readiness
 
 _PENDING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _FAILED = {"FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}
@@ -130,7 +130,7 @@ def _administrative(pull: Mapping[str, Any], mergeable: str, ended: bool) -> boo
 
 def _next(pending_stage: str | None, mapped: str | None, primary: str | None, base: Mapping[str, Any],
           evaluated: Sequence[Mapping[str, Any]], merge_ready: bool,
-          undecided: Sequence[str]) -> tuple[str, str]:
+          undecided: Sequence[str], held: Mapping[str, Any]) -> tuple[str, str]:
     """(label, kind): the first eligible transition, else why there is none.
 
     Only ``action`` is a recommendation. A stage or a published decision never
@@ -145,7 +145,8 @@ def _next(pending_stage: str | None, mapped: str | None, primary: str | None, ba
         return "reconciliation", "reconciliation"
     if base["conflicting_operation_pending"]:
         return "await_operation", "waiting"
-    if base["operation_outcome_unproven"]:
+    if base["operation_outcome_unproven"] or held.get(pending_stage) or any(
+            t["unmet"] == [NOT_ACCEPTED] for t in evaluated):
         return "reconciliation", "reconciliation"
     if pending_stage in undecided:
         return "reconciliation", "reconciliation"  # the class of work must say if it is needed
@@ -162,7 +163,7 @@ def _next(pending_stage: str | None, mapped: str | None, primary: str | None, ba
 # fact is unknown and nobody is known to owe an action.
 _NEEDS = {
     "draft": "human", "closed_unmerged": "human", "checks_approval_required": "human",
-    "checks_action_required": "human", "impact_unknown": "human", "operation_outcome_unproven": "human",
+    "checks_action_required": "human", "impact_unknown": "human", "operation_outcome_unproven": "human", NOT_ACCEPTED: "human",
     "classification_unresolved": "human", "reconciliation_required": "human", "conflicting_decisions": "human",
     "checks_failed": "correction", "merge_conflict": "correction", "findings_unresolved": "correction",
     "checks_pending": "wait", "pending_operations": "wait",
@@ -205,13 +206,15 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 transitions: Sequence[Mapping[str, Any]] = (), waived: Sequence[str] = (),
                 undecided: Sequence[str] = (), awaiting_approval: Sequence[str] = (),
                 unproven_stages: Sequence[str] = (),
-                impact_stages: Sequence[str] = ()) -> dict:
+                impact_stages: Sequence[str] = (), held: Mapping[str, Any] | None = None) -> dict:
     """``required_checks`` is None when the requirement itself could not be read.
 
     ``undecided`` are stages whose need depends on an unresolved classification;
     ``unproven_stages`` were at most reported for something other than the current
     delivery; ``impact_stages`` are kept only because the impact was not stated;
-    ``awaiting_approval`` are check suites that only start once a human allows it.
+    ``awaiting_approval`` are check suites that only start once a human allows it;
+    ``held`` maps transitions and stages to the operations whose compliance is not
+    accepted for them.
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -363,14 +366,17 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             "conflicting_operation_pending": pending_operations > 0,
         }
         base = {**facts, **conditions}
-        evaluated = evaluate_transitions(base, transitions, waived)
+        held = {name: operations for name, operations in (held or {}).items() if operations}
+        evaluated = evaluate_transitions(base, transitions, waived, held)
         merge_ready = False
         if nxt not in ("merged", "closed_unmerged", "unknown"):
             decisions_asked = [t for t in evaluated if t["human_only"]]
             merge_ready = (all(base[name] is expected for name, expected in readiness(waived).items())
-                           and all(t["eligible"] for t in decisions_asked))
+                           and all(t["eligible"] for t in decisions_asked) and (bool(decisions_asked) or not held))
             nxt, next_kind = _next(pending_stage, decision_map.get(primary or ""), primary, base,
-                                   evaluated, merge_ready, undecided)
+                                   evaluated, merge_ready, undecided, held)
+            if held:
+                blocked.append(NOT_ACCEPTED)
             if not merge_ready:
                 blocked += _pending_labels(base, waived)
                 if pending_stage in undecided:

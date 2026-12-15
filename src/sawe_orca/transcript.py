@@ -19,11 +19,14 @@ class RuntimeEvidenceError(RuntimeError):
 
 
 _CLOCKS = 2  # seconds between this host and GitHub, which truncates to seconds
-_PUBLISHES = re.compile(r"\bgh\s+(?:pr\s+(?:comment|review)\b|issue\s+comment\b|api\b(?=[^\n|;&]*\s"
-                        r"(?:-f|-F|--field|--raw-field|--input|-X\s*POST|--method[ =]POST)\b))")
-_CREATES_PULL = re.compile(r"\bgh\s+pr\s+create\b")
-_COMMITS = re.compile(r"\bgit\b[^\n;&|]*\scommit\b")
-_PUSHES = re.compile(r"\bgit\b[^\n;&|]*\spush\b")
+_GH = re.compile(r"\bgh\s+(\S+)(?:\s+(\S+))?")
+_WRITES = re.compile(r"\s(?:-f|-F|--field|--raw-field|--input)\b")
+_METHOD = re.compile(r"\s(?:-X|--method)[ =]?(\w+)")
+_REPOSITORY = re.compile(r"\s(?:-R|--repo)[ =](\S+)")
+_COMMITS = re.compile(r"\bgit\b.*\scommit\b")
+_PUSHES = re.compile(r"\bgit\b.*\spush\b")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\b", re.S | re.M)
+_QUOTED = re.compile(r"""\"((?:\\.|[^"\\])*)\"|'([^']*)'""", re.S)
 # ``[branch 1a2b3c4] subject`` (git) or ``ok 1a2b3c4`` (rtk).
 _COMMITTED = re.compile(r"^(?:\[[^\]\n]*\s|ok )([0-9a-f]{7,40})\b", re.M)
 _LISTED = re.compile(r"\b[0-9a-f]{7,40}\b")
@@ -36,6 +39,33 @@ def strings(value: Any) -> str:
         return value
     items = value.values() if isinstance(value, Mapping) else value if isinstance(value, (list, tuple)) else ()
     return "\n".join(filter(None, map(strings, items)))
+
+
+def commands(written: str) -> list[str]:
+    """Simple commands of a script, without the documents and phrases it only carries.
+
+    What a report or a commit message says about ``gh`` or ``git`` runs nothing.
+    """
+    script = _HEREDOC.sub(r"\3\n", written.replace("\\\n", " "))
+    script = _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
+    return [c.strip() for c in re.split(r"\n|;|&&|\|\|?", script) if c.strip()]
+
+
+def _publishes(command: str, repository: str, pr: int) -> bool | None:
+    """Whether ``gh`` publishes on this PR; False if it does something else, None without ``gh``."""
+    call = _GH.search(command)
+    if call is None:
+        return None
+    if call[1] == "api":
+        method = _METHOD.search(command)
+        writes = method[1].upper() == "POST" if method else bool(_WRITES.search(command))
+        return writes and re.search(
+            rf"\brepos/{re.escape(repository)}/(?:issues|pulls)/{pr}/(?:comments|reviews)(?![\w/?])", command) is not None
+    if (call[1], call[2]) not in (("pr", "comment"), ("pr", "review"), ("issue", "comment")):
+        return False
+    other = _REPOSITORY.search(command)
+    named = re.search(rf"\s(?:{pr}|https://github\.com/{re.escape(repository)}/pull/{pr})(?=\s|$)", command)
+    return named is not None and (other is None or other[1] == repository)
 
 
 def evaluate(rules: Iterable[Any], required: Sequence[Mapping[str, str]]) -> dict[str, str]:
@@ -59,6 +89,7 @@ class Step:
     written: str
     ended: float | None = None
     answer: str = ""
+    ok: bool | None = None  # how the command ended, as the runtime recorded it
 
 
 @dataclass
@@ -79,13 +110,24 @@ class Session:
         """The agent wrote this id before it was public: it had the report, not that it published it."""
         return any(report_id in s.written for s in self.steps if s.began < published_at + 1)
 
-    def published(self, remote_id: str, published_at: float) -> bool:
-        """A publishing command was answered with this identifier while GitHub dated it."""
-        return any(
-            s.ended is not None and _PUBLISHES.search(s.written)
-            and s.began - _CLOCKS <= published_at <= s.ended + _CLOCKS
-            and re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", s.answer)
-            for s in self.steps)
+    def receipt(self, remote_id: str, published_at: float, repository: str, pr: int) -> dict[str, bool | None] | None:
+        """What a command that was answered with this identifier, while GitHub dated it, shows.
+
+        ``succeeded``: the runtime recorded its success. ``published``: it publishes
+        on this PR. ``exclusive``: it asked GitHub nothing else, so the identifier
+        cannot come from reading what somebody else published.
+        """
+        found: dict[str, bool | None] | None = None
+        for step in self.steps:
+            if step.ended is None or not step.began - _CLOCKS <= published_at <= step.ended + _CLOCKS:
+                continue
+            if not re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", step.answer):
+                continue
+            calls = [c for c in (_publishes(c, repository, pr) for c in commands(step.written)) if c is not None]
+            seen = {"succeeded": step.ok, "published": True in calls, "exclusive": bool(calls) and all(calls)}
+            if found is None or sum(v is True for v in seen.values()) > sum(v is True for v in found.values()):
+                found = seen
+        return found
 
     def committed(self, head: str, at: float | None) -> bool:
         """This dispatch created the commit, which does not say that it was pushed.
@@ -94,7 +136,7 @@ class Session:
         commit and its answer lists it. A listed commit of another date is not its.
         """
         for step in self.steps:
-            if not _COMMITS.search(step.written):
+            if not any(_COMMITS.search(c) for c in commands(step.written)):
                 continue
             if any(head.startswith(c) for c in _COMMITTED.findall(step.answer)):
                 return True
@@ -104,13 +146,21 @@ class Session:
         return False
 
     def pushed(self, head: str, branch: str | None) -> bool:
-        return any(head.startswith(c) and target == branch for s in self.steps if _PUSHES.search(s.written)
+        """A push that the runtime did not record as failed moved ``branch`` to ``head``."""
+        return any(head.startswith(c) and target == branch for s in self.steps if s.ok is not False
+                   and any(_PUSHES.search(c) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(s.written))
                    for c, target in _PUSHED.findall(s.answer))
 
-    def pulls(self, repository: str) -> set[int]:
-        """PRs of ``repository`` this dispatch created."""
-        return {int(n) for s in self.steps if _CREATES_PULL.search(s.written) and "already exists" not in s.answer
-                for n in re.findall(rf"https://github\.com/{re.escape(repository)}/pull/(\d+)", s.answer)}
+    def pulls(self, repository: str) -> dict[int, list[tuple[float, float]]]:
+        """PRs named in the answer of a ``gh pr create``, and when it ran: candidates, not proof."""
+        found: dict[int, list[tuple[float, float]]] = {}
+        for step in self.steps:
+            if step.ended is None or step.ok is False or not any(
+                    (call := _GH.search(c)) and (call[1], call[2]) == ("pr", "create") for c in commands(step.written)):
+                continue
+            for number in re.findall(rf"https://github\.com/{re.escape(repository)}/pull/(\d+)", step.answer):
+                found.setdefault(int(number), []).append((step.began - _CLOCKS, step.ended + _CLOCKS))
+        return found
 
 
 class Boundary:

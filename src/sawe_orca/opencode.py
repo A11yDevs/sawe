@@ -71,6 +71,11 @@ class OpenCode:
         return evaluate(rules, required)
 
 
+def _outcome(state: Mapping[str, Any]) -> bool | None:
+    code = (state.get("metadata") or {}).get("exit")
+    return code == 0 if type(code) is int else False if state.get("status") == "error" else None
+
+
 def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session | None:
     boundary = Boundary(dispatch)
     steps: list[Step] = []
@@ -100,7 +105,7 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
             ended = times.get("completed") if state.get("status") == "completed" else None
             steps.append(Step((times.get("ran") or created) / 1000, strings(state.get("input")),
                               ended / 1000 if isinstance(ended, (int, float)) else None,
-                              strings(state.get("content"))))
+                              strings(state.get("content")), _outcome(state)))
     info = data.get("info")
     rules = info.get("permissions") if isinstance(info, Mapping) else None
     return Session(identifier, steps, models, profiles, refusals,

@@ -22,14 +22,14 @@ from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe.engine import Capability
-from sawe.journal import SLOT_STATES, Journal, JournalError
+from sawe.journal import ASSOCIATIONS, SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 
 from sawe.evidence import collect_reports
-from sawe.findings import Snapshot, derive_facts
-from sawe.managed import (ALLOWED, ASKS, DENIED, INCOMPATIBLE, OPEN_STATES, PROVEN, UNKNOWN, assess, compatibility,
-                          next_state)
+from sawe.findings import Snapshot, derive_facts, validate_transitions
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, PROVEN, UNKNOWN, assess, compatibility, comply,
+                          next_state, unaccepted)
 from sawe.observation import reconstruct, required_states
 from sawe.variants import select
 from sawe.work_unit import unit_id
@@ -247,10 +247,12 @@ def _operation(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
                             for r in delivery.get(strength, ()))
         answering = set(delivery.get("confirmed", ()))
         followed = {"purpose": expectation["purpose"], "role": expectation["role"],
-                    "profile": (seen.get("compatibility") or {}).get("status", "unverified"),
+                    "compliance": (seen.get("compliance") or {}).get("status", "unknown"),
+                    "checks": (seen.get("compliance") or {}).get("checks") or dict.fromkeys(managed.CHECKS, UNKNOWN),
                     "delivery": delivery.get("status", "none"),
-                    # Once its slot is free, only a proven objective lets the next transition go.
-                    "unresolved": (ended or finished) and objective != PROVEN}
+                    # Once its slot is free, only a worker known to have ended and a proven
+                    # objective let the next transition go; compliance is judged for each one.
+                    "unresolved": finished and not (ended and objective == PROVEN)}
     else:
         correcting, followed, ended = record["capability"] in _CORRECTING, {}, finished
         deliveries = sorted(
@@ -476,7 +478,9 @@ class OrcaRuntime:
             "configuration": {"at": time.time(), "running": running,
                               "permissions": self._permissions(execution, spec["profiles"], spec["requires"], [])},
             "authority": self._authority(profile, spec["capability"], repository, issue, pr, execution,
-                                         authorization, at=started_at)}
+                                         authorization, at=started_at, own="issue" if result is None else
+                                         "pr" if pr == int(number) else "issue",
+                                         association=(result or {}).get("issue_association"))}
         if result is None:
             journal.upsert_work_unit(identifier, repository, issue=issue, profile=profile.name)
         record, created = journal.adopt(
@@ -515,11 +519,12 @@ class OrcaRuntime:
 
     def _authority(self, profile: ProjectProfile, capability: str, repository: str, issue: int | None,
                    pr: int | None, execution: Mapping[str, Any], authorization: Mapping[str, Any],
-                   *, at: float) -> dict[str, Any]:
+                   *, at: float, own: str, association: str | None) -> dict[str, Any]:
         """Whether an existing authorization covers this. It is recorded; it allows nothing by itself.
 
         It names the issue or the PR of the Work Unit, and each under its own name:
-        the number of a PR is never taken for an issue.
+        the number of a PR is never taken for an issue. When it names the one that
+        was not the target (``own``), it is worth what associates the two.
         """
         if authorization.get("approved") is not True:
             return {"status": "not_provided"}
@@ -534,7 +539,8 @@ class OrcaRuntime:
                          "model": execution["model"]["launched"]}
             try:
                 self._authorize(capability, profile, authorization, effective, effective)
-                return {**known, "status": "covered", "bound_to": kind}
+                return {**known, "status": "covered", "bound_to": kind,
+                        **({} if kind == own else {"association": association})}
             except ValueError as exc:
                 reasons.append(f"{kind}: {exc}")
         return {**known, "status": "not_covered", "reason": "; ".join(reasons)}
@@ -565,6 +571,19 @@ class OrcaRuntime:
                      for ref in pull.get("closingIssuesReferences") or ())
         return journal.associate(operation["operation_id"], expectation["work_unit"], pr,
                                  "closes_issue" if closes else "declared")
+
+    def _created(self, repository: str, session: Session, notes: list[str]) -> int | None:
+        """The PR this dispatch created: GitHub dates it while the command that names it ran."""
+        created = []
+        for number, spans in sorted(session.pulls(repository).items())[:_MENTIONS_READ]:
+            try:
+                at = managed.moment(self.github.pull_created_at(repository, number))
+            except GitHubError as exc:
+                notes.append(str(exc))
+                continue
+            if at is not None and any(began <= at <= ended for began, ended in spans):
+                created.append(number)
+        return created[0] if len(created) == 1 else None
 
     def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         """Observe a followed operation: its worker, what it delivered and whether that is its objective."""
@@ -600,30 +619,45 @@ class OrcaRuntime:
             seen = {**session.summary(), "rules": rules}
         compatibility, configuration = self._compatibility(expectation, before, seen, notes)
 
-        pr = expectation["pr"] or (journal.get_work_unit(expectation["work_unit"]) or {}).get("pr")
-        created = session.pulls(repository) if session is not None and pr is None else ()
-        if len(created) == 1:
-            pr = next(iter(created))
-            try:
-                journal.associate(operation["operation_id"], expectation["work_unit"], pr, "created_by_operation")
-            except JournalError as exc:
-                notes.append(str(exc))
-                pr = None
+        unit = journal.get_work_unit(expectation["work_unit"]) or {}
+        pr = expectation["pr"] or unit.get("pr")
+        if session is not None and expectation["pr"] is None and unit.get("pr_basis") != "created_by_operation":
+            created = self._created(repository, session, notes)
+            if created is not None:
+                try:
+                    unit = journal.associate(operation["operation_id"], expectation["work_unit"], created,
+                                             "created_by_operation")
+                    pr = created
+                except JournalError as exc:
+                    notes.append(str(exc))
         if pr is None:
             notes.append("the Work Unit has no PR yet")
         produced = self._produced(profile, repository, pr, expectation, before, session)
         assessment = assess(ended=ended, claimed=claimed, effects=produced["effects"],
                             confirmed=produced["confirmed"], associated=produced["associated"],
-                            consistent=produced["consistent"],
-                            suited=compatibility["identity"] == "expected"
-                            and compatibility["status"] != INCOMPATIBLE)
+                            consistent=produced["consistent"])
+        assessment["delivery"]["evidence"] = produced["evidence"]
+        divergences = managed.divergences(execution, seen, compatibility)
+        compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
+        rules = managed.compliance_rules(profile.config, self._names(profile))
         observation = {
-            **assessment, "pr": pr, "snapshots": produced["snapshots"], "compatibility": compatibility,
-            "configuration": configuration, "session": seen, "notes": notes,
-            "divergences": managed.divergences(execution, seen, compatibility)}
-        state = next_state(operation["state"], assessment)
+            **assessment, "compliance": compliance, "pr": pr,
+            "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
+            "snapshots": produced["snapshots"], "compatibility": compatibility, "configuration": configuration,
+            "session": seen, "notes": notes, "divergences": divergences}
+        state = next_state(operation["state"], assessment, accepted=not any(
+            unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
         path = ("worker_completed", state) if ended else ()
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path))
+
+    @staticmethod
+    def _names(profile: ProjectProfile) -> list[str]:
+        """Transitions and stages a compliance rule may name."""
+        config = profile.config
+        transitions = config.get("transitions")
+        if transitions is None:
+            transitions = acp.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
+        return [t["name"] for t in validate_transitions(transitions)] + list(config.get("lifecycle") or ())
 
     def _compatibility(self, expectation: Mapping[str, Any], before: Mapping[str, Any],
                        seen: Mapping[str, Any] | None, notes: list[str]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -656,7 +690,7 @@ class OrcaRuntime:
         """Deliveries and effects on the PR, each with how surely it comes from this operation."""
         start = expectation["snapshot"]
         if pr is None:
-            return {"confirmed": (), "associated": (), "consistent": (),
+            return {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
                     "effects": dict.fromkeys(expectation["effects"]),
                     "snapshots": {"initial": start, "delivered": None, "current": None, "applies_to_current": None}}
         _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
@@ -669,9 +703,14 @@ class OrcaRuntime:
         confirmed = {r for r in earlier.get("confirmed", ()) if r in published}
         associated = {r for r in earlier.get("associated", ()) if r in published}
         delivered = snapshots.get("delivered")
-        head = (delivered or {}).get("head") if expectation["writes"] else None
+        head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
+        evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published}
         if session is not None:
-            found = {r for r, p in published.items() if managed.confirmed(p, session)}
+            evidence.update({r: e for r, p in published.items()
+                             if (e := managed.evidence(p, session, repository, pr)) is not None})
+            # Anything unknown or contrary leaves it an association.
+            found = {r for r, e in evidence.items() if all(value is True for value in e.values())}
+            associated |= set(evidence) - found
             if expectation["writes"]:
                 branch, commits = self.github.pull_commits(repository, pr)
                 heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
@@ -687,12 +726,14 @@ class OrcaRuntime:
         last = published[max(confirmed, key=lambda r: published[r]["at"])] if confirmed else None
         if head or last:
             same = last is not None and (head is None or last["head"] == head)
-            delivered = {"head": head or last["head"], "base": last["base"] if same else None}
+            # Who says it is the HEAD: git, for this operation; GitHub, for a review; else the report.
+            source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
+            delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
         doubtful = any(r.get("unverified") for r in accepted) or any(
             _published_since(r["artifact"], expectation["started_at"]) for r in rejected)
         return {
-            "confirmed": confirmed, "associated": associated, "consistent": published,
+            "confirmed": confirmed, "associated": associated, "consistent": published, "evidence": evidence,
             "effects": managed.effects(expectation, current=current["head"], delivered=head, published=published,
                                        proven=confirmed, doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
@@ -705,7 +746,7 @@ class OrcaRuntime:
         """Give up an operation that evidence cannot settle, on a human's explicit authorization.
 
         It is observed once more first: one that may still act is never given up,
-        and one whose objective is proven has nothing to give up.
+        and one that is proven and accepted is committed instead.
         """
         expectation = self._followed(profile, operation)
         if operation["state"] not in OPEN_STATES:
@@ -716,8 +757,10 @@ class OrcaRuntime:
             raise JournalError(f"operation not abandoned: it is {result['state']} and its worker is {worker}")
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
-                                    at=time.time())
-        if authority["status"] != "covered" or not authority.get("id"):
+                                    at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')
+                                    else "issue", association=result["observation"]["association"])
+        if (authority["status"] != "covered" or not authority.get("id")
+                or authority.get("association") == "declared"):
             raise ValueError(f"abandoning needs an authorization with an authority_id for {ABANDON}:"
                              f" {authority.get('reason', authority['status'])}")
         return self._described(journal.abandon(operation["operation_id"], reason, authority=authority))
@@ -730,14 +773,17 @@ class OrcaRuntime:
         issue = issue if type(issue) is int and issue > 0 else None
         # The issue is linked only when the PR verifiably closes it; never presumed.
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
-                   if isinstance(ref, dict)]
+                   if isinstance(ref, dict) and _same_repository(ref, repository)]
         linked = issue if issue in closing else None
         unit = journal.work_unit_of(repository, pr)
         if unit is not None:  # it started from that issue: the PR does not rename it
             linked = unit["issue"]
+        observed = "closes_issue" if linked in closing else None
+        basis = max(filter(None, (observed, (unit["pr_basis"] or "declared") if unit is not None else None)),
+                    key=ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
                       unit_id(repository, issue=linked) if linked else unit_id(repository, pr=pr))
-        journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name,
+        journal.upsert_work_unit(identifier, repository, issue=linked, pr=pr, profile=profile.name, pr_basis=observed,
                                  references=(pull.get("url") or "",))
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
@@ -792,6 +838,7 @@ class OrcaRuntime:
             required_checks=required, awaiting_approval=awaiting, undecided=work_class["undecided"],
             unproven_stages=unproven, impact_stages=work_class.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
+            held=self._held(profile, operations, [t["name"] for t in validate_transitions(transitions)]),
         )
         result["findings"] = facts
         result["work_class"] = {**work_class, "waived": list(waived)}
@@ -801,10 +848,21 @@ class OrcaRuntime:
         result["operations"] = operations
         result["rejected_reports"] = [{k: v for k, v in item.items() if k != "artifact"} for item in rejected]
         result["profile"] = profile.name
-        result["issue_association"] = "verified" if linked else ("unverified" if issue else "none")
+        result["issue_association"] = ({"closes_issue": "verified"}.get(basis, basis) if linked else
+                                       "unverified" if issue else "none")
         result["work_unit_record"] = journal.get_work_unit(identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
         return result
+
+    def _held(self, profile: ProjectProfile, operations: Sequence[Mapping[str, Any]],
+              transitions: Sequence[str]) -> dict[str, list[str]]:
+        """Ended operations whose compliance the project does not accept, by transition and stage."""
+        followed = [o for o in operations if "purpose" in o and o["worker"] == "finished"]
+        if not followed:
+            return {}
+        rules = managed.compliance_rules(profile.config, self._names(profile))
+        return {name: [o["operation_id"] for o in followed if unaccepted(rules, o["checks"], name)]
+                for name in [*transitions, *(profile.config.get("lifecycle") or ())]}
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

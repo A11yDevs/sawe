@@ -238,6 +238,32 @@
             "report_published"
           ]
         }
+      },
+      "compliance": {
+        "*": {
+          "profile": [
+            "satisfied",
+            "unknown"
+          ],
+          "permissions": [
+            "satisfied",
+            "conditional",
+            "unknown"
+          ],
+          "runtime": [
+            "satisfied",
+            "unknown"
+          ],
+          "model": [
+            "satisfied",
+            "unknown"
+          ],
+          "authorization": [
+            "satisfied",
+            "conditional",
+            "unknown"
+          ]
+        }
       }
     }
   }

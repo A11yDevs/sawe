@@ -39,7 +39,7 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
                      for item in facts.get("items") or () if item["state"] not in _SETTLED},
         "gaps": facts.get("gaps"),
         "operations": [o["operation_id"] for o in result.get("operations") or ()],
-        "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "profile")}
+        "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "compliance")}
                      for o in result.get("operations") or () if "purpose" in o},
         "acp_validation": ((result.get("acp_validation") or {}).get("status")
                            if (result.get("acp_validation") or {}).get("status") != "available" else None),

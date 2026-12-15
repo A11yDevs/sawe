@@ -71,6 +71,9 @@ class GitHub:
             raise GitHubError(f"invalid issue from gh: {repository}#{number}")
         return item.get("pull_request") is not None
 
+    def pull_created_at(self, repository: str, number: int) -> Any:
+        return self._json(["pr", "view", str(number), "--repo", repository, "--json", "createdAt"]).get("createdAt")
+
     def pull_commits(self, repository: str, number: int) -> tuple[str | None, dict[str, Any]]:
         """Branch of the PR and the date of each of its commits, oldest first."""
         pull = self._json(["pr", "view", str(number), "--repo", repository, "--json", "headRefName,commits"])
@@ -141,12 +144,12 @@ class GitHub:
         for comment in pull.get("comments") or []:
             artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
                               "url": comment.get("url"), "snapshot": comment.get("createdAt"),
-                              "edited": comment.get("includesCreatedEdit") is True,
+                              "edited": comment.get("includesCreatedEdit"),
                               "body": comment.get("body") or ""})
         for review in pull.get("reviews") or []:
             artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
                               "url": review.get("url"), "snapshot": review.get("submittedAt"),
-                              "edited": review.get("includesCreatedEdit") is True,
+                              "edited": review.get("includesCreatedEdit"),
                               "commit": (review.get("commit") or {}).get("oid"),
                               "state": review.get("state"), "body": review.get("body") or ""})
         return artifacts

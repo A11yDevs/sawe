@@ -9,6 +9,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
+from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN, VIOLATED
+
 from . import acp
 from .transcript import Session
 
@@ -77,17 +79,21 @@ def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, A
     return found
 
 
-def confirmed(publication: Mapping[str, Any], session: Session) -> bool:
-    """The dispatch published this very content, for the snapshot the report names.
+def evidence(publication: Mapping[str, Any], session: Session, repository: str, pr: int) -> dict[str, Any] | None:
+    """What shows that the dispatch published this content; None if nothing does.
 
-    An edited publication no longer shows what was published, and a review that
-    GitHub ties to another commit is not about the snapshot it claims.
+    ``unedited``: GitHub still shows what was published. ``snapshot``: GitHub ties
+    the publication to the commit the report names, which it does for reviews only.
     """
     artifact = publication["artifact"]
     remote = re.search(r"#(?:issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
-    return (remote is not None and not artifact.get("edited")
-            and artifact.get("commit") in (None, publication["head"])
-            and session.published(remote[1], publication["at"]))
+    receipt = session.receipt(remote[1], publication["at"], repository, pr) if remote else None
+    if receipt is None:
+        return None
+    found = {**receipt, "unedited": None if artifact.get("edited") is None else artifact["edited"] is False}
+    if artifact.get("channel") == "review":
+        found["snapshot"] = None if artifact.get("commit") is None else artifact["commit"] == publication["head"]
+    return found
 
 
 def effects(expectation: Mapping[str, Any], *, current: str | None, delivered: str | None,
@@ -122,3 +128,41 @@ def divergences(execution: Mapping[str, Any], session: Mapping[str, Any] | None,
         found.append({"field": "profile", "requested": compatibility["expected"], "launched": None,
                       "observed": compatibility["observed"]})
     return found
+
+
+def checks(expectation: Mapping[str, Any], session: Mapping[str, Any] | None, compatibility: Mapping[str, Any],
+           found: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Whether the operation was done as asked. Nothing is satisfied for lack of contrary evidence."""
+    differs = {d["field"] for d in found}
+    said = set((compatibility["permissions"] or {}).values()) if compatibility["timely"] else set()
+    authority = expectation["authority"]
+    through = authority.get("association") == "declared"
+    models = (session or {}).get("models")
+    return {
+        "profile": {"expected": SATISFIED, "another": VIOLATED}.get(compatibility["identity"], UNKNOWN),
+        "permissions": (VIOLATED if DENIED in said else UNKNOWN if not said or said - {ALLOWED, ASKS} else
+                        CONDITIONAL if ASKS in said else SATISFIED),
+        "runtime": VIOLATED if "runtime" in differs else SATISFIED if session else UNKNOWN,
+        "model": VIOLATED if "model" in differs else SATISFIED if models else UNKNOWN,
+        "authorization": {"covered": CONDITIONAL if through else SATISFIED,
+                          "not_covered": VIOLATED}.get(authority["status"], UNKNOWN),
+    }
+
+
+CHECKS = ("profile", "permissions", "runtime", "model", "authorization")
+
+
+def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[str, dict[str, list[str]]]:
+    """Answers the project accepts, by transition or stage; ``*`` stands for all of them."""
+    rules = (config.get("operations") or {}).get("compliance", {})
+    if not isinstance(rules, Mapping):
+        raise ValueError("operations.compliance must be an object")
+    for name, accepted in rules.items():
+        if name != "*" and name not in names:
+            raise ValueError(f"operations.compliance: unknown transition {name}; known: {', '.join(names)}")
+        if not isinstance(accepted, Mapping) or not set(accepted) <= set(CHECKS) or not all(
+                _names(v) and set(v) <= {SATISFIED, CONDITIONAL, UNKNOWN, VIOLATED} for v in accepted.values()):
+            raise ValueError(f"operations.compliance.{name}: expected {{{', '.join(CHECKS)}}} with lists of answers")
+        if VIOLATED in accepted.get("profile", ()):
+            raise ValueError(f"operations.compliance.{name}: another profile is never accepted")
+    return {name: dict(accepted) for name, accepted in rules.items()}

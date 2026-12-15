@@ -13,7 +13,7 @@ from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullReq
                           responds_to)
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, WorktreeBusyError
-from sawe.managed import assess, compatibility, next_state
+from sawe.managed import assess, compatibility, comply, next_state, unaccepted
 from sawe_orca.adapter import reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
@@ -62,7 +62,7 @@ class Host:
         session['messages'].append({'type': 'user', 'text': text})
         session['pi'].append({'role': 'user', 'content': [{'type': 'text', 'text': text}], 'timestamp': 1.0})
 
-    def say(self, dispatch, text=None, *, command=None, answer='', at=None, refused=False):
+    def say(self, dispatch, text=None, *, command=None, answer='', at=None, refused=False, code=0):
         """One generated message: text, or a command the runtime ran and what it answered."""
         session = self.sessions[dispatch]
         provider, _, model = session['model'].partition('/')
@@ -70,6 +70,7 @@ class Host:
         part = {'type': 'text', 'text': text} if command is None else {
             'type': 'tool', 'name': 'shell', 'time': {'created': ran, 'ran': ran, 'completed': ran + 500},
             'state': {'status': 'error' if refused else 'completed', 'input': {'command': command},
+                      **({} if refused or code is None else {'metadata': {'exit': code}}),
                       'content': [{'type': 'text', 'text': answer}],
                       **({'error': {'type': 'permission.rejected'}} if refused else {})}}
         session['messages'].append({'type': 'assistant', 'agent': session['profile'], 'time': {'created': ran},
@@ -80,20 +81,21 @@ class Host:
             {'type': 'toolCall', 'id': call, 'name': 'bash', 'arguments': {'command': command}}]})
         if command is not None:
             session['pi'].append({'role': 'toolResult', 'toolCallId': call, 'durationMs': 500, 'timestamp': ran + 500,
+                                  **({} if code is None else {'isError': code != 0}),
                                   'content': [{'type': 'text', 'text': answer}]})
 
     def push(self, dispatch, head, *, branch=BRANCH, at=None):
         self.say(dispatch, command=f'git push origin HEAD:{branch}', at=at,
                  answer=f'To https://github.com/{REPO}\n   {H1[:8]}..{head[:8]}  HEAD -> {branch}\n')
 
-    def publish(self, dispatch, pull, *, at=None):
+    def publish(self, dispatch, pull, *, at=None, code=0, wrap='{}', pr=PR):
         """``dispatch`` ran the command that published the last report of ``pull``."""
         channel = pull.reviews if pull.reports[-1]['role'] == 'reviewer' else pull.comments
         number = channel[-1]['id'].split('_')[1]
-        answer, command = ((json.dumps({'id': int(number)}), f'gh api repos/{REPO}/pulls/{PR}/reviews -F body=@r.md')
+        answer, command = ((json.dumps({'id': int(number)}), f'gh api repos/{REPO}/pulls/{pr}/reviews -F body=@r.md')
                            if channel is pull.reviews else
-                           (channel[-1]['url'], f'gh pr comment {PR} --body-file r.md'))
-        self.say(dispatch, command=command, answer=answer, at=at)
+                           (channel[-1]['url'], f'gh pr comment {pr} --body-file r.md'))
+        self.say(dispatch, command=wrap.replace('{}', command), answer=answer, at=at, code=code)
 
     def finish(self, dispatch, state='succeeded', liveness='exited'):
         self.workers[dispatch]['worker']['state'] = state
@@ -133,7 +135,7 @@ class Desk:
 
     def __init__(self, path, capsys, pull=None, **config):
         self.path, self.capsys, self.pull, self.host = path, capsys, pull or PullRequest(), Host(path)
-        self.commits, self.dates = [], {}
+        self.commits, self.dates, self.opened = [], {}, '2026-01-01T00:00:00Z'
         (path / 'profiles').mkdir()
         (path / 'profiles/p.json').write_text(json.dumps({
             'schema_version': 1, 'name': 'p', 'domain': 'd',
@@ -143,6 +145,8 @@ class Desk:
         if args[1] == 'api' and args[2] in (f'repos/{REPO}/issues/{PR}', f'repos/{REPO}/issues/{ISSUE}'):
             number = int(args[2].rpartition('/')[2])
             return json.dumps({'number': number, **({'pull_request': {}} if number == PR else {})})
+        if args[-1] == 'createdAt':
+            return json.dumps({'createdAt': self.opened})
         if args[-1] == 'headRefName,commits':
             return json.dumps({'headRefName': BRANCH, 'commits': [
                 {'oid': c, 'committedDate': self.dates.get(c)} for c in self.commits]})
@@ -183,6 +187,10 @@ class Desk:
             'capabilities': ['dispatch_developer'], 'expires_at': '2999-01-01T00:00:00+00:00',
             'parameters_digest': parameters_digest(effective), **change}))
 
+    def open_pull(self, dispatch):
+        self.opened = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.host.say(dispatch, command='gh pr create --base develop', answer=f'https://github.com/{REPO}/pull/{PR}\n')
+
     def deliver(self, dispatch, head=H2, report='implementation-report', *args):
         """The whole delivery, done by ``dispatch``: push, report and publication."""
         self.pull.head = head
@@ -222,8 +230,14 @@ def test_external_dispatch_is_followed_until_its_objective_is_proven(desk):
     result = desk.track(record['operation_id'])
     assert status(result) == ('committed', 'ended', 'confirmed', 'proven', 'compatible')
     assert result['observation']['divergences'] == [] and result['observation']['objective']['missing'] == []
+    # Nobody showed an authorization: the proof is whole, the compliance is not.
+    assert result['observation']['compliance'] == {'status': 'unknown', 'checks': {
+        'profile': 'satisfied', 'permissions': 'satisfied', 'runtime': 'satisfied', 'model': 'satisfied',
+        'authorization': 'unknown'}}
+    assert list(result['observation']['delivery']['evidence'].values()) == [
+        {'succeeded': True, 'published': True, 'exclusive': True, 'unedited': True}]
     assert result['observation']['snapshots'] == {
-        'initial': expected['snapshot'], 'delivered': {'head': H2, 'base': BASE},
+        'initial': expected['snapshot'], 'delivered': {'head': H2, 'base': BASE, 'source': 'git'},
         'current': {'head': H2, 'base': BASE}, 'applies_to_current': True}
     kinds = [e['kind'] for e in desk.run('operation', 'show', dispatch)['events']]
     assert kinds[0] == 'adopted' and kinds[-1] == 'committed'
@@ -243,20 +257,23 @@ def test_issue_643_is_registered_before_its_pr_and_keeps_its_identity(desk):
     assert status(result) == ('submitted', 'running', 'none', 'pending', 'unverified')
     assert result['observation']['objective']['effects'] == {'head_advanced': None, 'report_published': None}
 
-    desk.host.say(dispatch, command='gh pr create --base develop', answer=f'https://github.com/{REPO}/pull/{PR}\n')
+    desk.open_pull(dispatch)
     desk.deliver(dispatch)
     desk.host.finish(dispatch)
     result = desk.track(dispatch)
     assert result['observation']['pr'] == PR and result['expectation']['work_unit'] == unit
-    # Everything was delivered; only who acted is unknown, because Pi has no profiles.
-    assert status(result) == ('worker_completed', 'ended', 'confirmed', 'unproven', 'unverified')
-    assert result['observation']['objective']['missing'] == ['profile']
+    # Everything was delivered; who acted stays unknown, because Pi has no profiles.
+    assert status(result) == ('committed', 'ended', 'confirmed', 'proven', 'unverified')
+    seen = result['observation']
+    assert seen['compliance']['status'] == 'unknown' and seen['compliance']['checks']['profile'] == 'unknown'
+    assert seen['session']['profiles'] == [] and seen['association'] == 'created_by_operation'
     event = [e for e in desk.run('operation', 'show', dispatch)['events'] if e['kind'] == 'associated']
     assert len(event) == 1 and json.loads(event[0]['detail']) == {
         'work_unit': unit, 'pr': PR, 'basis': 'created_by_operation'}
     seen = desk.next()
     assert seen['work_unit'] == unit and seen['pr_ref'].endswith(f'#pr{PR}')
-    assert [o['operation_id'] for o in seen['operations']] == [record['operation_id']]
+    assert seen['issue_association'] == 'created_by_operation' and seen['operations'] == []  # nothing to give up
+    assert seen['next'] == 'technical_review'
     # A later operation on the PR belongs to the same Work Unit.
     other = desk.host.dispatch(2, 'reviewer')
     later = desk.register(other, 'technical_review')['expectation']
@@ -274,6 +291,9 @@ def test_pr_is_associated_explicitly_once_and_without_conflict(desk):
     desk.pull.closing = [ISSUE]
     events = desk.run('operation', 'show', dispatch)['events']
     assert [json.loads(e['detail'])['basis'] for e in events if e['kind'] == 'associated'] == ['declared']
+    assert desk.next()['issue_association'] == 'verified'  # GitHub shows it now
+    desk.pull.closing = []
+    assert desk.next()['issue_association'] == 'declared'  # and it was never more than said
     desk.deliver(dispatch)  # what was declared is the PR, never the delivery
     desk.host.finish(dispatch)
     assert status(desk.track(dispatch))[0] == 'committed'
@@ -304,17 +324,25 @@ def test_requested_developer_served_by_the_reviewer_profile(desk):
     assert seen['session']['refusals'] == {'shell': 1}
     assert list(desk.next('--compact')['followed'].values()) == [{
         'purpose': 'implementation', 'worker': 'may_be_running', 'delivery': 'none', 'objective': 'pending',
-        'profile': 'incompatible'}]
+        'compliance': 'non_compliant'}]
     desk.host.finish(dispatch, 'failed')
     assert status(desk.track(dispatch)) == ('failed', 'ended', 'none', 'unmet', 'incompatible')
 
 
-def test_confirmed_delivery_under_another_profile_never_proves_the_objective(desk):
+def test_proven_delivery_under_another_profile_stays_non_compliant_and_holds(desk):
     dispatch = desk.host.dispatch(1, 'reviewer')
     desk.register(dispatch)
     desk.deliver(dispatch)
     desk.host.finish(dispatch)
-    assert status(desk.track(dispatch)) == ('worker_completed', 'ended', 'confirmed', 'unproven', 'incompatible')
+    result = desk.track(dispatch)
+    assert status(result) == ('worker_completed', 'ended', 'confirmed', 'proven', 'incompatible')
+    assert result['observation']['compliance']['status'] == 'non_compliant'
+    assert result['observation']['compliance']['checks']['profile'] == 'violated'
+    held = desk.next()
+    assert held['next_kind'] == 'reconciliation' and held['impediments']['operation_not_accepted'] == 'human'
+    assert 'operation_outcome_unproven' not in held['impediments']
+    assert desk.close(dispatch, bound=('pr', PR))['observation']['objective']['status'] == 'proven'
+    assert desk.next()['next'] == 'technical_review'
 
 
 PUSH = {'action': 'shell', 'resource': 'git push *'}
@@ -396,7 +424,144 @@ def test_publication_is_confirmed_only_by_its_own_receipt(desk, break_it):
     if break_it == 'commit':
         review['commit'] = {'oid': H3}
     desk.host.finish(dispatch)
-    assert status(desk.track(dispatch))[2:4] == ('consistent', 'unproven')
+    assert status(desk.track(dispatch))[2:4] == (
+        'associated' if break_it in ('edited', 'commit') else 'consistent', 'unproven')
+
+
+@pytest.mark.parametrize('change, broken', [
+    ({'code': 1}, 'succeeded'), ({'code': None}, 'succeeded'),
+    ({'pr': PR + 1}, 'published'),
+    ({'wrap': '{}; gh api repos/o/r/issues/1/comments'}, 'exclusive'),  # the id may come from what was read
+    ({'wrap': 'cat > r.md <<EOF\nrun {}\nEOF\ngh pr view 1 --comments'}, 'published'),  # quoted, not run
+    ({'wrap': 'echo "then {} will run"; gh pr view 1 --comments'}, 'published'),
+])
+def test_receipt_short_of_any_evidence_is_only_an_association(desk, change, broken):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull, **change)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert status(result)[2:4] == ('associated', 'unproven')
+    evidence, = result['observation']['delivery']['evidence'].values()
+    assert evidence[broken] is not True
+
+
+@pytest.mark.parametrize('missing', ['includesCreatedEdit', 'commit'])
+def test_what_github_does_not_say_confirms_nothing(desk, missing):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    del desk.pull.reviews[-1][missing]
+    assert status(desk.track(dispatch))[2] == 'associated'
+
+
+def test_push_that_did_not_happen_delivers_nothing(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.pull.head, desk.commits = H2, [H2]
+    line = f'   {H1[:8]}..{H2[:8]}  HEAD -> {BRANCH}'
+    desk.host.say(dispatch, command=f'git push --dry-run origin HEAD:{BRANCH}', answer=line)
+    desk.host.say(dispatch, command=f'git push origin HEAD:{BRANCH}', answer=line, code=1)
+    desk.host.say(dispatch, command=f'echo "git push origin HEAD:{BRANCH}"', answer=line)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] is None
+    desk.host.push(dispatch, H2)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['source'] == 'git'
+
+
+def test_head_is_attributed_to_who_says_it(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['source'] == 'github'
+    other = desk.host.dispatch(2, 'architect')
+    desk.register(other, 'architectural_review')
+    desk.pull.report('architectural-review')
+    desk.host.publish(other, desk.pull)
+    assert desk.track(other)['observation']['snapshots']['delivered']['source'] == 'report'  # a comment has no commit
+
+
+# Compliance: the project says what each transition needs.
+
+def test_project_may_ask_more_of_one_transition_than_of_the_others(tmp_path, capsys):
+    loose = {'profile': ['satisfied', 'unknown'], 'permissions': ['satisfied', 'unknown'],
+             'authorization': ['unknown']}
+    desk = Desk(tmp_path, capsys, operations={**OPERATIONS, 'compliance': {
+        '*': loose, 'architectural_review': {'profile': ['satisfied']}}})
+    dispatch = desk.host.dispatch(1, None, runtime='pi')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['objective']['status']) == ('worker_completed', 'proven')
+    assert desk.next()['next'] == 'technical_review'  # accepted there
+    desk.pull.report('technical-review')
+    held = desk.next()
+    assert held['pending_stage'] == 'architectural_review' and held['next_kind'] == 'reconciliation'
+    assert held['merge_ready'] is False and held['operations'][0]['checks']['profile'] == 'unknown'
+
+
+def test_without_rules_only_full_compliance_is_accepted(tmp_path, capsys):
+    desk = Desk(tmp_path, capsys, operations={k: v for k, v in OPERATIONS.items() if k != 'compliance'})
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.authorize({'task': 'task_000000000001', 'worktree': f'repo::{TREE}'}, bound=('pr', PR))
+    desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', TARGET,
+             '--profile', 'p', '--dispatch', dispatch, '--purpose', 'implementation')
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert result['state'] == 'committed' and result['observation']['compliance']['status'] == 'compliant'
+
+
+@pytest.mark.parametrize('rules, message', [
+    ({'request_merge': {}}, 'unknown transition'), ({'*': {'profile': ['violated']}}, 'never accepted'),
+    ({'*': {'shoes': ['satisfied']}}, 'expected'), ({'*': {'model': 'unknown'}}, 'expected')])
+def test_wrong_rules_are_refused(tmp_path, capsys, rules, message):
+    desk = Desk(tmp_path, capsys, operations={**OPERATIONS, 'compliance': rules})
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    out = desk.run('operation', 'track', dispatch, '--profile', 'p', code=1)
+    assert message in out['message']
+
+
+def test_proven_operation_whose_worker_acts_again_holds(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    desk.host.finish(dispatch)
+    assert desk.track(dispatch)['state'] == 'worker_completed'
+    desk.host.finish(dispatch, 'ready', 'live')
+    desk.track(dispatch)
+    held = desk.next()
+    assert held['operations'][0]['unresolved'] is True and held['next_kind'] == 'reconciliation'
+
+
+# Association: how the PR of an issue is known.
+
+def test_association_grows_stronger_only_with_evidence(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, target=f'{REPO}#{ISSUE}')
+    associate = ('operation', 'associate', dispatch, '--profile', 'p', '--pr', str(PR))
+    assert desk.run(*associate)['pr_basis'] == 'declared'
+    assert desk.track(dispatch)['observation']['association'] == 'declared'
+    desk.pull.closing = [ISSUE]
+    assert desk.run(*associate)['pr_basis'] == 'closes_issue'
+    desk.open_pull(dispatch)
+    assert desk.track(dispatch)['observation']['association'] == 'created_by_operation'
+    desk.pull.closing = []
+    assert desk.run(*associate)['pr_basis'] == 'created_by_operation'
+    events = [json.loads(e['detail'])['basis'] for e in desk.run('operation', 'show', dispatch)['events']
+              if e['kind'] == 'associated']
+    assert events == ['declared', 'closes_issue', 'created_by_operation']
+
+
+def test_pr_is_created_by_the_operation_only_if_github_dates_it_then(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, target=f'{REPO}#{ISSUE}')
+    desk.host.say(dispatch, command='gh pr create; gh pr list', answer=f'https://github.com/{REPO}/pull/{PR}\n')
+    assert desk.track(dispatch)['observation']['pr'] is None  # it is older than the command
 
 
 def test_delivery_of_another_attempt_is_not_credited(desk):
@@ -462,7 +627,7 @@ def test_quiet_commit_and_first_push_are_credited_by_the_date_of_the_commit(desk
     desk.host.say(dispatch, command='git commit -q -m x && git log --oneline -2', at=now,
                   answer=f'{H2[:8]} x\n{H3[:8]} work of another attempt\n')
     desk.host.say(dispatch, command=f'git push -u origin {BRANCH}', answer=f' * [new branch]  {BRANCH} -> {BRANCH}')
-    desk.host.say(dispatch, command='gh pr create', answer=f'https://github.com/{REPO}/pull/{PR}')
+    desk.open_pull(dispatch)
     desk.pull.head, desk.commits = H2, [H2, H3]
     desk.dates = {H2: now.strftime('%Y-%m-%dT%H:%M:%SZ'), H3: '2026-01-01T00:00:00Z'}
     desk.pull.report('implementation-report')
@@ -528,7 +693,7 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': [inventory]}}))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
     operation = desk.next()['operations'][0]
-    assert (operation['objective'], operation['profile'], operation['unresolved']) == ('unproven', 'unverified', True)
+    assert (operation['objective'], operation['compliance'], operation['unresolved']) == ('unproven', 'unknown', True)
 
 
 # P1-62: giving an operation up.
@@ -640,6 +805,11 @@ def test_authorization_of_the_issue_covers_its_pr(desk):
     record = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', TARGET,
                       '--profile', 'p', '--dispatch', second, '--purpose', 'implementation')
     assert record['expectation']['authority']['bound_to'] == 'issue'
+    assert desk.track(second)['observation']['compliance']['checks']['authorization'] == 'conditional'
+    desk.host.finish(second)
+    desk.host.sessions[second]['messages'] = desk.host.sessions[second]['messages'][:1]
+    assert 'abandoning needs' in desk.close(second, code=1)['message']  # said by somebody, not known
+    desk.close(second, bound=('pr', PR))
 
 
 def test_missing_evidence_stays_unknown(desk):
@@ -738,15 +908,25 @@ def test_kernel_verdicts():
     assert compatibility(['a'], ['a'], None, timely=True)['reason'] == 'permissions_not_observed'
     assert compatibility(['a'], ['a', 'b'], {}, timely=True)['reason'] == 'another_profile'
     assert compatibility(['a'], ['a'], {'push': 'allowed', 'edit': 'unknown'}, timely=True)['status'] == 'unverified'
-    common = dict(ended=True, confirmed=[], associated=[], consistent=[], suited=True)
+    common = dict(ended=True, confirmed=[], associated=[], consistent=[])
     failed = assess(claimed='failed', effects={'x': False}, **common)
-    assert next_state('submitted', failed) == 'failed'
+    assert next_state('submitted', failed, True) == 'failed'
     for doubtful in (assess(claimed='succeeded', effects={'x': False}, **common),
                      assess(claimed='failed', effects={'x': None}, **common),
                      assess(claimed='failed', effects={}, **common)):
-        assert next_state('submitted', doubtful) == 'worker_completed'
+        assert next_state('submitted', doubtful, True) == 'worker_completed'
     only = assess(claimed='succeeded', effects={'x': True}, **{**common, 'associated': ['r'], 'consistent': ['r']})
     assert (only['objective']['status'], only['delivery']['consistent']) == ('unproven', [])
+    proven = assess(claimed='failed', effects={'x': True}, **{**common, 'confirmed': ['r']})
+    assert [next_state('submitted', proven, accepted) for accepted in (True, False)] == [
+        'committed', 'worker_completed']
+    for values, expected in ((['satisfied'], 'compliant'), (['satisfied', 'unknown'], 'unknown'),
+                             (['satisfied', 'conditional'], 'unknown'), (['unknown', 'violated'], 'non_compliant'),
+                             ([], 'unknown')):
+        assert comply(dict(enumerate(values)))['status'] == expected
+    rules = {'*': {'a': ['unknown', 'satisfied']}, 'merge': {'a': ['satisfied']}}
+    assert unaccepted(rules, {'a': 'unknown', 'b': 'unknown'}, 'other') == ['b']  # silence accepts only proof
+    assert unaccepted(rules, {'a': 'unknown'}, 'merge') == ['a']
 
 
 def test_profile_without_operations_is_told_so(tmp_path, capsys):
