@@ -19,7 +19,7 @@ Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in t
    - `terminal`: the PR is merged or closed.
 3. `impediments`: what still prevents readiness and what removes it: `human`, `correction`, `report`, `wait` or `evidence` (unknown). `checks_approval_required` means the maintainer has to allow the CI run.
 4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
-5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
+5. `findings`: the ones not settled; `finding_counts` has how many are in each state, settled ones included. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
 
 `settled` lists operations that are over but failed, were given up or are not known to have been done as asked. It holds nothing; mention it when you ask for a decision.
 

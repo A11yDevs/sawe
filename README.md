@@ -115,7 +115,7 @@ A correction that may still be running, or that ended without a proven delivery,
 
 `impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
 
-`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe_dev.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
+`--compact` prints only the decision, its impediments and references to the evidence. `findings` lists the ones not settled, and `finding_counts` how many are in each state, so that one that is not listed is not taken for an old value. It is a deterministic projection (`sawe_dev.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
 
 ### Lifecycle variants
 

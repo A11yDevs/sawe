@@ -34,6 +34,8 @@ OPEN = "open"                                    # proven blocker, no unassessed
 AWAITING_REASSESSMENT = "awaiting_reassessment"  # a correction answered it, nobody assessed it
 REVALIDATION = "revalidation_required"           # observed only at another snapshot
 UNKNOWN = "unknown"
+STATES = (OPEN, AWAITING_REASSESSMENT, REVALIDATION, UNKNOWN, NOT_BLOCKING, RESOLVED)
+SETTLED = (RESOLVED, NOT_BLOCKING)
 
 
 @dataclass(frozen=True)
@@ -273,6 +275,12 @@ def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Cor
                        key=lambda g: (g["reason"], g["source"] or "")),
         "snapshot": {"head": snapshot.head, "base": snapshot.base, "known": snapshot.known},
     }
+
+
+def count_states(items: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """How many findings are in each state, zeros included: one that is not listed is still told."""
+    found = [item["state"] for item in items]
+    return {state: found.count(state) for state in STATES}
 
 
 # What must be proven before a human is asked to decide on the merge.

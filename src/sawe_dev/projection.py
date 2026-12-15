@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-_SETTLED = ("resolved", "not_blocking")
+from .findings import SETTLED, count_states
 
 
-def _reference(url: Any) -> Any:
+def reference(url: Any) -> Any:
     """The fragment names the publication; the rest repeats the PR address."""
     return url.rpartition("#")[2] if isinstance(url, str) else None
 
@@ -25,7 +25,7 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "next": result["next"], "next_kind": result["next_kind"], "merge_ready": result["merge_ready"],
         "transition": result["selected_transition"],
         "impediments": result["impediments"],
-        "reports": {_reference(p["url"]): p["type"] for p in result["publication"] if p.get("verified")},
+        "reports": {reference(p["url"]): p["type"] for p in result["publication"] if p.get("verified")},
     }
     optional = {
         "class": {k: work_class[k] for k in ("name", "status", "reason", "impact") if work_class.get(k)}
@@ -36,7 +36,7 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "optional_checks": {name: state for name, state in checks["optional"].items() if state != "passed"},
         # Originating report and id, which name the finding within this PR.
         "findings": {":".join(item["key"].split(":")[-2:]): item["state"]
-                     for item in facts.get("items") or () if item["state"] not in _SETTLED},
+                     for item in facts.get("items") or () if item["state"] not in SETTLED},
         "gaps": facts.get("gaps"),
         "operations": [o["operation_id"] for o in result.get("operations") or ()],
         "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "compliance")}
@@ -50,5 +50,7 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         "acp_validation": ((result.get("acp_validation") or {}).get("status")
                            if (result.get("acp_validation") or {}).get("status") != "available" else None),
     }
+    if facts:  # zeros included: a finding that is not listed above is told to be settled, not left out
+        view["finding_counts"] = count_states(facts["items"])
     view.update({k: v for k, v in optional.items() if v})
     return view
