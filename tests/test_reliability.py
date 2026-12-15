@@ -8,7 +8,7 @@ import pytest
 from sawe.work_unit import ResourceRef
 from sawe import Action
 from sawe.journal import CapacityError, Journal, JournalError
-from orca_fixtures import shown
+from orca_fixtures import listing, shown, workers_answer
 from sawe.layout import default_config_root, default_state_root
 from sawe.profile import ProjectProfile
 from sawe_orca.adapter import OrcaDomain, operation_key, reconcile_operations
@@ -38,7 +38,7 @@ def orca_runner(workers=None, fail_start=False, calls=None):
         if 'worktree' in args:
             return shown(args)
         if 'worker-list' in args:
-            return {'ok': True, 'result': {'workers': workers or []}}
+            return workers_answer(args, workers or [])
         return {'ok': True, 'result': {}}
     return run
 
@@ -50,13 +50,13 @@ def github_runner(_):
 # --- Inventário inválido -------------------------------------------------
 
 def test_invalid_inventory_is_rejected():
-    orca = Orca(runner=lambda args: {'ok': True, 'result': {'workers': [{'dispatchId': 'x'}]}})
+    orca = Orca(runner=listing([{'dispatchId': 'x'}]))
     with pytest.raises(OrcaError, match='invalid worker inventory'):
-        orca.workers()
+        orca.inventory()
 
 
 def test_invalid_inventory_blocks_capacity(tmp_path):
-    orca = Orca(runner=lambda args: {'ok': True, 'result': {'workers': [{'state': 'working'}]}})
+    orca = Orca(runner=listing([{'state': 'working'}]))
     domain = OrcaDomain(cfg(), Journal(tmp_path / 'j.db'), orca, GitHub(runner=github_runner))
     facts = domain.observe(Action('dispatch_developer', 'demo/repo#1'))
     assert facts['orca_available'] is False
@@ -169,10 +169,9 @@ def test_ambiguous_reconciliation_does_not_pick(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
     domain.execute(Action('dispatch_developer', 'demo/repo#1'))
-    workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'},
-               {'dispatchId': 'd1', 'taskId': 't2', 'state': 'failed', 'liveness': 'exited'}]
-    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
-    assert observations[0]['orca'] == 'ambiguous'
+    another = {'dispatchId': 'd2', 'taskId': 't2', 'state': 'failed', 'liveness': 'exited'}
+    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': another}))
+    assert observations[0]['orca'] == 'unavailable' and 'another dispatch' in observations[0]['detail']
     assert 'reconciled' not in observations[0]
     assert journal.get(observations[0]['operation_id'])['state'] == 'submitted'
 
@@ -187,7 +186,7 @@ def test_recovery_after_interruption(tmp_path):
     reopened = Journal(tmp_path / 'j.db')
     assert reopened.pending()[0]['state'] == 'uncertain'
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
-    observations = reconcile_operations(reopened, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    observations = reconcile_operations(reopened, Orca(runner=listing(workers)))
     assert observations[0]['reconciled'] == 'worker_completed'
 
 
@@ -197,7 +196,7 @@ def test_uncertain_without_receipt_is_not_matched(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         domain.execute(Action('dispatch_developer', 'demo/repo#1'))
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
-    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    observations = reconcile_operations(journal, Orca(runner=listing(workers)))
     # No exact dispatch identity was observed: nothing is selected.
     assert observations[0]['orca'] == 'not_found'
     assert journal.pending()[0]['state'] == 'uncertain'
@@ -253,7 +252,7 @@ def test_worker_completed_releases_the_slot(tmp_path):
                        Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
     first.execute(Action('dispatch_developer', 'demo/repo#1'))
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
-    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    reconcile_operations(journal, Orca(runner=listing(workers)))
     second = OrcaDomain(cfg(issue=2, worktree='identity:b'), journal,
                         Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
     assert second.execute(Action('dispatch_developer', 'demo/repo#2'))['dispatchId'] == 'd1'
@@ -334,7 +333,7 @@ def test_reconcile_requires_exited_worker(tmp_path, liveness, expected):
     domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
     domain.execute(Action('dispatch_developer', 'demo/repo#1'))
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': liveness}]
-    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    reconcile_operations(journal, Orca(runner=listing(workers)))
     assert journal.pending()[0]['state'] == expected
 
 
@@ -397,17 +396,16 @@ def test_transaction_rolls_back_between_updates(tmp_path):
 
 def test_terminal_state_with_running_liveness_is_active():
     workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'running'}]
-    orca = Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}})
-    assert orca.active_workers() == workers
+    assert Orca(runner=listing(workers)).inventory().active == workers
     exited = [{'dispatchId': 'd2', 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}]
-    assert Orca(runner=lambda args: {'ok': True, 'result': {'workers': exited}}).active_workers() == []
+    assert Orca(runner=listing(exited)).inventory().active == []
 
 
 def test_failed_worker_not_exited_keeps_resources(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     recorded_dispatch(journal, 1, 'd1')
     workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'failed', 'liveness': 'running'}]
-    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    reconcile_operations(journal, Orca(runner=listing(workers)))
     assert journal.pending()[0]['state'] == 'submitted'
 
 
@@ -419,7 +417,7 @@ def test_reconcile_legacy_worker_completed(tmp_path):
     journal.record_receipt(operation, attempt, {'dispatchId': 'd9'}, dispatch_id='d9')
     journal.mark(operation, 'worker_completed', detail='legacy')
     workers = [{'dispatchId': 'd9', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
-    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    observations = reconcile_operations(journal, Orca(runner=listing(workers)))
     assert journal.get(operation)['state'] == 'worker_completed'
     assert observations[0]['dispatch_id'] == 'd9'
 
@@ -439,7 +437,7 @@ def test_reconcile_leaves_the_operations_of_another_executor(tmp_path):
     journal = Journal(tmp_path / 'j.db')
     journal.adopt(operation_key='k', capability='c', target='t', dispatch_id='d1', expectation={}, executor='local')
     workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
-    assert reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}})) == []
+    assert reconcile_operations(journal, Orca(runner=listing(workers))) == []
     assert journal.pending()[0]['state'] == 'submitted'
 
 

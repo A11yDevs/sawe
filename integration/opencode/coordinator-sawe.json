@@ -1,0 +1,21 @@
+[
+  { "action": "shell", "resource": "sawe --help", "effect": "allow" },
+  { "action": "shell", "resource": "sawe -h", "effect": "allow" },
+  { "action": "shell", "resource": "sawe status", "effect": "allow" },
+  { "action": "shell", "resource": "sawe doctor", "effect": "allow" },
+  { "action": "shell", "resource": "sawe reconcile", "effect": "allow" },
+  { "action": "shell", "resource": "sawe next *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe check *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe domain *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe profile *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe operation register *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe operation track *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe operation associate *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe operation show *", "effect": "allow" },
+  { "action": "shell", "resource": "sawe dispatch*", "effect": "deny" },
+  { "action": "shell", "resource": "sawe operation close*", "effect": "deny" },
+  { "action": "shell", "resource": "sawe *--authorization*", "effect": "deny" },
+  { "action": "shell", "resource": "sawe *--config*", "effect": "deny" },
+  { "action": "shell", "resource": "sawe *--state-dir*", "effect": "deny" },
+  { "action": "shell", "resource": "sawe *>*", "effect": "deny" }
+]

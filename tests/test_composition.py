@@ -5,6 +5,7 @@ import shutil
 import pytest
 
 from acp_fixtures import PR, REPO, define_domain
+from orca_fixtures import listing
 from sawe.cli import COMMANDS, main
 from sawe.composition import CompositionError
 from sawe.journal import Journal
@@ -68,7 +69,9 @@ def test_each_domain_is_chosen_by_the_profile(both):
 
 def test_a_profile_position_does_not_matter_and_an_abbreviation_is_refused(both):
     assert both.run('next', *DOCUMENTS, 'report')['next'] == both.run('next', '--profile=documents', 'report')['next']
-    assert 'in full' in both.run('next', 'report', '--prof', 'documents', code=1)['message']
+    with pytest.raises(SystemExit) as refused:
+        both.run('next', 'report', '--prof', 'documents')
+    assert refused.value.code == 2
 
 
 @needs_opa
@@ -84,7 +87,7 @@ def test_an_operation_is_only_followed_by_its_own_domain(both, capsys):
         assert both.run('operation', 'track', operation, *right)['operation_id'] == operation
         assert both.run('operation', 'show', operation)['operation_id'] == operation  # it needs no profile
     assert 'does not support' in both.run('operation', 'close', document, *DOCUMENTS, '--reason', 'r', code=1)['message']
-    idle = OrcaRuntime(orca=Orca(runner=lambda args: {'ok': True, 'result': {'workers': []}}))
+    idle = OrcaRuntime(orca=Orca(runner=listing()))
     capsys.readouterr()
     assert main(['--config-dir', str(both.path), '--state-dir', str(both.path / 'state'), 'status'],
                 **both.composition(idle)) == 0
@@ -235,3 +238,74 @@ def test_the_installed_command_keeps_its_interface(capsys):
         text = capsys.readouterr().out
         assert done.value.code == 0 and all(o in text for o in options.split()), command
         assert all(o in text for o in ('--config-dir', '--state-dir', '--authorization')), command
+
+
+# --- options only by their whole name (spec 0.2.1, section 2.1) ----------------
+
+def commands(parser, path=()):
+    """Every command of a parser, with its own."""
+    import argparse
+    yield path, parser
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, found in action.choices.items():
+                yield from commands(found, (*path, name))
+
+
+class Loose(Commands):
+    """An extension that asks for abbreviations, also below its own commands."""
+
+    def register_commands(self, subparsers, parents):
+        import argparse
+        one = subparsers.add_parser('one', parents=parents, allow_abbrev=True)
+        two = one.add_subparsers(parser_class=argparse.ArgumentParser).add_parser('two')
+        for found in (one, two):
+            found.set_defaults(handler=self.handler)
+            found.add_argument('--live', action='store_true')
+
+
+def test_no_command_takes_an_abbreviation():
+    from sawe.cli import _parser
+    from sawe.composition import Composition
+    domains = [OrcaRuntime(), demo.DocumentsHost()]
+    composition = Composition(domains, [demo.DocumentCommands(), Loose()], COMMANDS)
+    found = [(path, p) for domain in domains for path, p in commands(_parser(composition, domain))]
+    assert len(found) > 40
+    for path, parser in found:
+        for option in [o for a in parser._actions for o in a.option_strings if o.startswith('--')]:
+            for end in range(3, len(option)):
+                short = option[:end]
+                if short not in parser._option_string_actions:
+                    assert not parser._get_option_tuples(short) or not parser.allow_abbrev, (path, short)
+        assert parser.allow_abbrev is False, path
+
+
+@pytest.mark.parametrize('argv', [
+    ['dispatch', f'{REPO}#1', '--profile', 'p', '--liv'], ['dispatch', f'{REPO}#1', '--profile', 'p', '--l'],
+    ['dispatch', f'{REPO}#1', '--profile', 'p', '--live=1'], ['dispatch', f'{REPO}#1', '--prof', 'p', '--live'],
+    ['--conf', 'x', 'dispatch', f'{REPO}#1', '--profile', 'p', '--live'], ['--state', 'x', 'status'],
+    ['check', f'{REPO}#1', '--profile', 'p', '--author', 'x'], ['operation', 'close', 'o', '--profile', 'p', '--reas', 'r'],
+    ['document', 'export', 'report', '--profile', 'documents', '--liv'], ['extra', 'one', '--liv'],
+    ['extra', 'one', 'two', '--liv'],
+])
+def test_an_abbreviation_is_refused_before_anything_happens(both, capsys, argv):
+    used = Inert('next', 'capability', 'close', 'status', 'parameters', 'doctor')
+    used.domain = 'd'  # the one of the profile
+    used.options = lambda command, parser: None
+    for composed in (both.composition(OrcaRuntime()), {'runtimes': [used, demo.DocumentsHost()],
+                                                      'extensions': [demo.DocumentCommands()]}):
+        composed['extensions'] = [*composed['extensions'], Loose(handler=used.used)]
+        with pytest.raises(SystemExit) as refused:
+            main(['--config-dir', str(both.path), '--state-dir', str(both.path / 'state'), *argv], **composed)
+        assert refused.value.code == 2
+    assert not (both.path / 'state').exists() and not (both.path / 'x').exists()
+
+
+def test_whole_options_keep_every_form(both, capsys):
+    target = f'{REPO}#{PR}'
+    said = [both.run(*argv)['next'] for argv in (
+        ('next', target, '--profile', 'p', '--compact'), ('next', '--compact', '--profile=p', target),
+        ('next', '--config-dir', str(both.path), target, '--profile', 'p'),
+        ('--config', 'absent.json', 'next', target, '--profile', 'p'),
+        ('next', target, '--profile', 'p', '--config=absent.json'))]
+    assert len(set(said)) == 1

@@ -8,7 +8,7 @@ from sawe.opa import OPA
 from sawe_orca.adapter import OrcaDomain, load_config, operation_key, reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca
-from orca_fixtures import shown
+from orca_fixtures import listing, shown, workers_answer
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def clients(cfg, workers=None, calls=None):
         if 'worktree' in args:
             return shown(args)
         if 'worker-list' in args:
-            return {'ok': True, 'result': {'workers': workers}}
+            return workers_answer(args, workers)
         return {'ok': True, 'result': {}}
 
     def gh_runner(args):
@@ -62,7 +62,7 @@ def test_uncertain_fence(tmp_path, cfg):
         if 'worktree' in args:
             return shown(args)
         if 'worker-list' in args:
-            return {'ok': True, 'result': {'workers': []}}
+            return workers_answer(args)
         raise subprocess.TimeoutExpired('orca', 1)
 
     journal = Journal(tmp_path / 'journal.db')
@@ -104,7 +104,7 @@ def test_reconcile_marks_worker_completed(tmp_path, cfg):
     domain = OrcaDomain(cfg, journal, orca, github)
     domain.execute(Action('dispatch_developer', domain.target))
     workers = [{'dispatchId': 'd1', 'taskId': cfg['task_id'], 'state': 'succeeded', 'liveness': 'exited'}]
-    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    observations = reconcile_operations(journal, Orca(runner=listing(workers)))
     assert observations[0]['reconciled'] == 'worker_completed'
     assert journal.pending()[0]['state'] == 'worker_completed'
 

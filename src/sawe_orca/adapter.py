@@ -86,9 +86,6 @@ class OrcaDomain:
             raise ValueError(f"unsupported capability: {name}")
         return Capability(self.observe, self.execute)
 
-    def _active(self, workers) -> int:
-        return len(self.orca.active_workers(workers))
-
     def observe(self, action: Action) -> dict:
         cfg = self.cfg
         facts = {"authorized": False, "issue_open": False, "orca_available": False,
@@ -99,10 +96,11 @@ class OrcaDomain:
         except GitHubError:
             return facts
         try:
-            workers = self.orca.workers()
+            inventory = self.orca.inventory()
             facts["orca_available"] = True
-            observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
-            facts["capacity_available"] = self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit
+            observed = tuple(w["dispatchId"] for w in inventory.active)
+            facts["capacity_available"] = (inventory.incomplete is None and
+                                           self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
         except OrcaError:
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
@@ -137,9 +135,12 @@ class OrcaDomain:
         except GitHubError as exc:
             problems.append(f"github unavailable: {exc}")
         try:
-            active = self._active(self.orca.workers())
+            inventory = self.orca.inventory()
+            active = len(inventory.active)
             if active >= self.worker_limit:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
+            elif inventory.incomplete:
+                problems.append(f"capacity not proven: {inventory.incomplete}")
         except OrcaError as exc:
             problems.append(f"orca unavailable: {exc}")
         try:
@@ -152,10 +153,12 @@ class OrcaDomain:
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
         try:
-            workers = self.orca.workers()
+            inventory = self.orca.inventory()
         except OrcaError as exc:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
-        observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
+        if inventory.incomplete:
+            raise JournalError(f"orca inventory incomplete: {inventory.incomplete}")
+        observed = tuple(w["dispatchId"] for w in inventory.active)
         try:  # without knowing which one it is, nobody can say that it is free
             resource = self._worktree()
         except OrcaError as exc:
@@ -178,13 +181,12 @@ class OrcaDomain:
 
 
 def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
-    """Compare pending records with Orca by exact dispatch identity.
+    """Compare pending records with Orca, asking for each dispatch by its id.
 
     A worker completing is not proof of the task result: success becomes
-    ``worker_completed``, never ``committed``. Ambiguous matches are reported
-    and left untouched.
+    ``worker_completed``, never ``committed``. What Orca does not know, or could not
+    answer, is reported and left untouched.
     """
-    workers = orca.workers()
     observations = []
     for record in journal.pending():
         if record["executor"] not in ("", EXECUTOR):
@@ -193,12 +195,11 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
         observation = {"operation_id": record["operation_id"], "state": record["state"],
                        "dispatch_id": dispatch or None, "orca": "not_found"}
         if dispatch:
-            matches = [w for w in workers if w.get("dispatchId") == dispatch]
-            if len(matches) > 1:
-                observation["orca"] = "ambiguous"
-                observation["matches"] = [w.get("terminal") for w in matches]
-            elif matches:
-                worker = matches[0]
+            try:
+                worker = orca.seen(dispatch)
+            except OrcaError as exc:
+                worker, observation["orca"], observation["detail"] = None, "unavailable", str(exc)
+            if worker:
                 observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
                 if worker.get("state") == "succeeded" and worker.get("liveness") == "exited":
                     # Worker ended: release computational resources. Success of the

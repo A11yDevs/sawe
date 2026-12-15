@@ -779,11 +779,10 @@ class OrcaRuntime:
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}
         try:
-            workers = self.orca.workers()
-            active = self.orca.active_workers(workers)
-            result["workers"] = {"total": len(workers), "active": len(active),
-                                 "items": [{k: w.get(k) for k in ("dispatchId", "taskId", "state", "liveness")}
-                                           for w in active[:20]]}
+            inventory = self.orca.inventory()
+            # The ones known to run come first; the others may be many, and old.
+            result["workers"] = {**inventory.summary(), "items": sorted(
+                inventory.active, key=lambda w: w["liveness"] == "unverifiable")[:20]}
         except OrcaError as exc:
             result["workers"] = {"error": str(exc)}
         return result
@@ -805,8 +804,9 @@ class OrcaRuntime:
         except GitHubError as exc:
             checks.append({"check": "gh-auth", "ok": False, "detail": str(exc)})
         try:
-            workers = self.orca.workers()
-            checks.append({"check": "orca-workers", "ok": True, "count": len(workers)})
+            summary = self.orca.inventory().summary()
+            checks.append({"check": "orca-workers", "ok": summary["complete"], "count": summary["total"],
+                           **{k: summary[k] for k in ("pages", "unverifiable", "detail") if k in summary}})
         except OrcaError as exc:
             checks.append({"check": "orca-workers", "ok": False, "detail": str(exc)})
         return checks

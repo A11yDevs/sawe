@@ -225,6 +225,19 @@ def _doctor(ctx: Context) -> Mapping[str, Any]:
     return {"checks": checks}
 
 
+def _exact(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Options only by their whole name, in every command, whoever made its parser.
+
+    An abbreviation would pass any rule that looks for the name, such as a permission.
+    """
+    parser.allow_abbrev = False
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for command in action.choices.values():
+                _exact(command)
+    return parser
+
+
 def _parser(composition: Composition, selected: Runtime | None) -> argparse.ArgumentParser:
     """The commands of this composition, with the options that ``selected`` adds to the common ones."""
     def extend(command: str, parser: argparse.ArgumentParser) -> None:
@@ -323,12 +336,12 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
             extension.register_commands(own.add_subparsers(dest="extension_cmd", required=True), [common])
         except (argparse.ArgumentError, ValueError) as exc:  # which one depends on the Python
             raise CompositionError(f"{extension.namespace}: {exc}") from None
-    return parser
+    return _exact(parser)
 
 
 def _chosen(argv: list[str]) -> argparse.Namespace:
     """Profile and configuration of an invocation, before knowing which options its domain adds."""
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)  # or --pr would be taken for --profile
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--profile")
     parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     return parser.parse_known_args(argv)[0]
@@ -359,7 +372,7 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
     args = _parser(composition, selected).parse_args(argv)
     try:
         if chosen is not None and (getattr(args, "profile", None), args.config_dir) != (chosen.profile, chosen.config_dir):
-            raise ValueError("write --profile and --config-dir in full: they choose the domain")
+            raise ValueError("--profile and --config-dir are ambiguous here: they choose the domain")
         if not callable(getattr(args, "handler", None)):
             raise CompositionError(f"{args.cmd}: the command has no handler")
         result = args.handler(Context(args, composition))

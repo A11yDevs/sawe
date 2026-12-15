@@ -1,6 +1,6 @@
 # SAWE — Symbolic Agentic Workflow Engine
 
-Domain-independent, library-first orchestration kernel. v0.2.0 is an execution/policy pilot, not yet a PDDL planner.
+Domain-independent, library-first orchestration kernel. v0.2 is an execution/policy pilot, not yet a PDDL planner.
 
 ## Quick start (macOS/Linux, Python 3.11+)
 
@@ -70,16 +70,27 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 ### Operations, XDG and overrides
 
 - `XDG_CONFIG_HOME` (default `~/.config`) holds `sawe/` configuration; `XDG_STATE_HOME` (default `~/.local/state`) holds `sawe/journal.db`. `--config-dir` and `--state-dir` override.
-- `--config <file>` is an alias of `--authorization <file>`.
+- `--config <file>` is an alias of `--authorization <file>`. Options are only taken by their whole name, in every command and extension: an abbreviation would pass a permission that looks for the name.
 - A profile keeps stable project settings (`repository`, `worker_limit`, default `agent`/`model`). Per-operation values override them: `sawe check OWNER/REPO#N --profile NAME --task task_x --worktree identity:y --model m`. The target also overrides the profile's repository and issue.
 - Authorization may bind itself to a profile, target, parameters digest and capacity limit; a mismatched authorization is refused.
-- The journal is a multi-operation SQLite record: semantic key (independent of model/agent), attempts, and states `intended → submitted → worker_completed → committed/failed`, with `uncertain` fenced against automatic retries. `sawe reconcile` matches by exact dispatch identity and never turns worker completion into task success.
+- The journal is a multi-operation SQLite record: semantic key (independent of model/agent), attempts, and states `intended → submitted → worker_completed → committed/failed`, with `uncertain` fenced against automatic retries. `sawe reconcile` asks Orca for each dispatch by its id and never turns worker completion into task success; one that could not be read is `unavailable` and keeps its reservation.
+- Capacity is counted over every page of Orca's worker list, whatever the state of each worker: only `exited` frees a slot. If a page fails, repeats or contradicts another, or if Orca listed a single Run because it was called from a terminal bound to one, the inventory is incomplete: it proves who is there, never that nobody else is, and nothing is dispatched. `sawe status` and `sawe doctor` show the pages read and whether they were all. Pages are read one after another, so it is not a picture of a single moment. `sawe next` and `sawe operation` do not read it.
 - A journal has a format: its version and its structure. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Earlier releases also fail to open the new format, but that is only a guard: give each release its own state directory and never run two on the same one.
 - An exclusive resource has one writer, whether SAWE dispatched it or the Coordinator did and registered it. For Orca it is a directory of a host, whatever selector named it, so two workspaces in one directory are the same resource. A dispatch whose worktree Orca cannot identify is refused, and so is any dispatch while a registered writer is in an unknown worktree. A registration is never refused for that: the work already started, so `resource_conflict` lists who else may be writing there. This covers what is in the journal, not what nobody registered.
 
 ### Moving to 0.2.0
 
 Only with the maintainer's authorization; the whole procedure is in section 8.4 of `docs/architecture/f17-domain-independence.md`. In short: no new dispatches, every worker ended and reconciled, nothing using the journal; then rename the whole state directory, with its `-wal` and `-shm`, keeping an inventory with hashes and an installation that can read it; install, and check `sawe doctor` and an empty `sawe status`. Going back means putting the new directory aside the same way and restoring the old one. Neither undoes what workers already did.
+
+### Moving to 0.2.1
+
+The journal does not change, and stays where it is. Only with the maintainer's authorization, with the pilots still suspended:
+
+1. Back up the installed profiles, the skill, the Coordinator's instructions and its OpenCode configuration. Install the release and check `sawe doctor` and `sawe status`: same journal, nothing lost.
+2. In each installed profile, add `config.operations` from `integration/profiles/`. Keep everything else, such as the local `acp_validator`.
+3. In the permissions of the Coordinator, replace the rules about `sawe` with `integration/opencode/coordinator-sawe.json`, in the same place: after the one that denies every command. Copy `integration/SKILL.md`, and tell the instructions what changed: `register`, `track`, `associate` and `show` are allowed, `dispatch` is not.
+4. Restart the Coordinator when it is idle and no worker depends on it: finish its session, keep it for reference, and open a new one. In the new one, confirm the instructions, the workflow, the skill and the rules it loaded (`opencode debug agents`), that `sawe status` runs, and that `sawe dispatch` is denied before `sawe` starts.
+5. Read again the PR, its reports and its workers before resuming, instead of trusting the last handoff. Register dispatches from then on. Registering old ones is not needed, and one whose delivery cannot be confirmed holds the transitions of its PR.
 
 ## PR lifecycle (`sawe next`, shadow mode)
 
@@ -180,7 +191,7 @@ sawe --authorization FILE operation close ctx_… --profile NAME --reason "…" 
 
 `N` is the PR, or the issue while there is no PR. The Work Unit of an issue keeps its identity when its PR appears: `track` associates the PR that the worker itself created, and `associate` records one that somebody names. A Work Unit has one PR; a second one is refused. How it is known is kept, and only new evidence makes it stronger: `declared` (somebody said so), `closes_issue` (GitHub links them) or `created_by_operation` (GitHub dates the PR while the worker's `gh pr create` ran). `sawe next` shows it as `issue_association`, where GitHub's link reads `verified`.
 
-Register right after the dispatch: the current HEAD and base become the starting snapshot, and the permissions of the expected profile are kept with their date. One dispatch is one operation. Registering it again returns the first record, and is refused if the target, purpose, findings, snapshot or authorization differ. A role that `writes` holds its worktree.
+Register right after the dispatch: the current HEAD and base become the starting snapshot, and the permissions of the expected profile are kept with their date. One dispatch is one operation. Registering it again returns the first record, and is refused if the target, purpose, findings, snapshot or authorization differ. A role that `writes` holds its worktree. If registering fails, register again: never repeat the dispatch.
 
 `config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
 
@@ -253,7 +264,7 @@ To run the acceptance cycle against the installed validator: `SAWE_ACP_PYTHON=/p
 1. Register this Git checkout in Orca with Add Repo. `orca.yaml` optionally prepares a per-worktree venv. No automatic agent launches.
 2. In the existing Coordinator environment, run `orca status --json`, `orca skills get orchestration --full`, `orca orchestration worker-start --help` and `gh auth status`. Verify the installed CLI supports the documented flags and returns the expected JSON envelope. See https://orca.dev/docs/cli/orchestration.
 3. The human creates an existing supervised task with the correct brief, issue URL, role skill, ACP and authorization; identifies the exact existing worktree; verifies dependencies, exclusive writer, current global worker budget (at most seven occupied), selected account, installed environment/model and sufficient quota. The pilot does not create tasks, choose models or derive authorization from GitHub. Do not proceed if another writer or launch could race.
-4. Create a profile under `~/.config/sawe/profiles/` with the target fields (`repository`, `issue`, `task_id`, `worktree`, `agent`, `model`) and keep authorization separate: copy `examples/pilot.json` to `~/.config/sawe/pilot.json`, fill in a short expiry with timezone, and only the human changes the four approval/attestation fields after verification. The example is deliberately expired and denied. Protect the config, the executable, policies and journal from agent modification. For the pilot, do not give the Coordinator live launch permission.
+4. Create a profile under `~/.config/sawe/profiles/` with the target fields (`repository`, `issue`, `task_id`, `worktree`, `agent`, `model`) and keep authorization separate: copy `examples/pilot.json` to `~/.config/sawe/pilot.json`, fill in a short expiry with timezone, and only the human changes the four approval/attestation fields after verification. The example is deliberately expired and denied. Protect the config, the executable, policies and journal from agent modification. For the pilot, do not give the Coordinator live launch permission: `integration/opencode/coordinator-sawe.json` has its rules for OpenCode. They deny the whole `sawe dispatch`, because a rule sees the command as it was written and the shell may still turn `--li""ve` into `--live`. `sawe check` evaluates the same without executing.
 
 ```sh
 sawe status
@@ -265,9 +276,9 @@ sawe dispatch 'OWNER/REPO#1' --live
 
 The CLI issues `orca orchestration worker-start --task ... --worktree identity:... --agent ... --model ... --full --json` only after OPA allows the action. Actual receipt shape may vary by Orca version; no completion is inferred. `gh issue view` confirms the issue is open. No GH writes. No polling. Continue using native Orca events and ACP outside SAWE.
 
-The journal (`~/.local/state/sawe/journal.db`) is written before launch, in one transaction. **One launch attempt per operation**, even on timeout or error. A receipt does not prove effective model, completion or exit. `sawe status` reports only this journal, not global workers. Never clear it to retry an uncertain launch. Inspect Orca task/dispatch, GitHub and worktree; only a human may archive the journal after confirming the outcome and absence of conflicting activity, then configure a new pilot. It serializes cooperating local SAWE calls only, not external launches.
+The journal (`~/.local/state/sawe/journal.db`) is written before launch, in one transaction. **One launch attempt per operation**, even on timeout or error. A receipt does not prove effective model, completion or exit. `sawe status` reports this journal and the workers Orca lists. Never clear it to retry an uncertain launch. Inspect Orca task/dispatch, GitHub and worktree; only a human may archive the journal after confirming the outcome and absence of conflicting activity, then configure a new pilot. It serializes cooperating local SAWE calls only, not external launches.
 
-The config and journal are not a privilege boundary: a same-user process with arbitrary shell/file access can bypass them or call Orca directly. The CLI accepts a config path for development; it must not be treated as human authentication. The Coordinator skill in `integration/SKILL.md` is read-only guidance; install only after reviewing permissions. Do not enable autonomous enforcement until the trusted configuration, inventory, authorization and runtime boundaries are implemented and tested. Live Orca integration has not been tested in the packaging environment.
+The config and journal are not a privilege boundary: a same-user process with arbitrary shell/file access can bypass them or call Orca directly. The rules of the Coordinator restrain an agent, not a process; OpenCode does not check where the output of an allowed command is redirected (the rules about `sawe` deny it for `sawe` only). The CLI accepts a config path for development; it must not be treated as human authentication. The Coordinator skill in `integration/SKILL.md` is read-only guidance; install only after reviewing permissions. Do not enable autonomous enforcement until the trusted configuration, inventory, authorization and runtime boundaries are implemented and tested. Live Orca integration has not been tested in the packaging environment.
 
 ## CI
 
