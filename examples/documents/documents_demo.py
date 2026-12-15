@@ -11,6 +11,7 @@ Try it on a copy, because it writes next to the source:
 
     cp -r examples/documents /tmp/documents && cd /tmp/documents
     python documents_demo.py --config-dir . --state-dir state next report --profile documents
+    python documents_demo.py --config-dir . --state-dir state context report --profile documents
     python documents_demo.py --config-dir . document inspect report --profile documents
 """
 from __future__ import annotations
@@ -21,11 +22,12 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from sawe import context as contexts
 from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
 from sawe.cli import main
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
-from sawe.journal import Journal
+from sawe.journal import ACTIVE, Journal, JournalReading
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.snapshot import matches
 from sawe.transitions import evaluate, propose
@@ -164,8 +166,12 @@ class DocumentsHost:
         return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=holds), records
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
+        journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
+        return self._state(journal, profile, target)
+
+    def _state(self, journal: Journal, profile, target: str) -> dict[str, Any]:
+        """What ``next`` answers. It writes nothing."""
         folder = self._folder(profile, target)
-        unit = journal.register_unit(self._unit(target, profile), locator=str(folder / "source.txt"))
         facts, evaluated, records = self._evaluated(journal, profile, target)
         settled = journal.settled([target])
         proven = any(r["capability"] == "export_document" and r["state"] == "committed" and matches(
@@ -175,13 +181,54 @@ class DocumentsHost:
         else:
             label, kind = propose(evaluated, facts, uncertain=None in (
                 facts["source_available"], facts["structure_available"], facts["validated"], facts["exported"]))
-        return {"work_unit": unit["unit_id"], "goal": {"name": unit["goal"], "proven": proven}, "next": label,
+        return {"work_unit": target, "goal": {"name": GOAL, "proven": proven}, "next": label,
                 "next_kind": kind, "snapshot": _revisions(folder), "facts": facts, "transitions": evaluated,
                 "decision": {"capability": "export_document", "parameters_digest": self._digest(folder, target)},
                 "operations": [{k: r[k] for k in ("operation_id", "capability", "state")} for r in [*records, *settled]]}
 
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
+
+    def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
+        """What is known of one document: its folder is opened by its name, the library is not listed."""
+        folder, now = self._folder(profile, target), self._state(journal, profile, target)
+        executor, library = contexts.Lookup(OSError), contexts.Lookup(OSError)
+        there = library(target, lambda: {} if folder.is_dir() else None)
+        artifacts = {name: _artifact(folder, name) for name in ("structure", "validation", "export")}
+        unread = sorted(name for name, (found, _) in artifacts.items() if found is None)
+        operations = []
+        for row in contexts.operations(journal, DOMAIN, [target]):
+            view = contexts.recorded(journal, row)
+            if row["state"] in ACTIVE:
+                last = (journal.attempts(row["operation_id"]) or [{"attempt_id": None}])[-1]["attempt_id"]
+                view["observed_now"] = executor(last, lambda: self._logged(folder, last)) if last else None
+            operations.append(view)
+        fresh = now["facts"]["validated"]
+        findings = [{"key": f"{target}:{_revision(folder / 'validation.json')}:{f['id']}", "origin": "validation",
+                     "state": "open" if fresh else "revalidate" if fresh is False else "unknown", "settled": False,
+                     "quote": contexts.quoted(f["problem"])} for f in artifacts["validation"][1].get("findings", ())]
+        return contexts.assemble(
+            journal, domain=DOMAIN, work_unit=target, profile=profile.name, goal=now["goal"], snapshot=now["snapshot"],
+            now={k: now[k] for k in ("next", "next_kind")},
+            records=[{"ref": name, "by": content.get("producer"), "about": content.get("of"),
+                      "current": matches(content.get("of") or {}, {k: now["snapshot"][k] for k in content.get("of") or {}})}
+                     for name, (found, content) in artifacts.items() if found],
+            findings={"counts": {state: sum(f["state"] == state for f in findings)
+                                 for state in ("open", "revalidate", "unknown")}, "items": findings},
+            resources=[{"kind": "document", "id": target, **there}], operations=operations,
+            decisions=[{"decision": "export", "capability": "export_document"}] if now["next"] == "decide_export" else [],
+            needed=("library",), sources={
+                "library": contexts.source(contexts.UNAVAILABLE, "the document is not there") if there["answer"] != contexts.FOUND
+                else contexts.source(contexts.PARTIAL, f"unreadable: {', '.join(unread)}") if unread
+                else contexts.source(contexts.READ, scope="this document only"),
+                "executor": executor.source("no operation is open")})
+
+    @staticmethod
+    def _logged(folder: Path, attempt_id: str) -> dict[str, Any] | None:
+        found, log = _artifact(folder / "executions", attempt_id)
+        if found is None:
+            raise OSError(f"unreadable log of {attempt_id}")
+        return {"claimed": log.get("outcome")} if found else None
 
     def inspect(self, profile, target: str) -> dict[str, Any]:
         """What is in the document now. It records nothing and needs no journal."""

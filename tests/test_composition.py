@@ -60,6 +60,10 @@ def test_each_domain_is_chosen_by_the_profile(both):
     software = both.run('next', f'{REPO}#{PR}', *SOFTWARE)
     assert document['goal'] == {'name': 'accessible_export', 'proven': False} and document['next'] == 'extract'
     assert software['pr_ref'] == f'{REPO}#pr{PR}' and 'merge_ready' in software and 'merge_ready' not in document
+    contexts = both.run('context', 'report', *DOCUMENTS), both.run('context', f'{REPO}#{PR}', *SOFTWARE)
+    assert [c['now']['next'] for c in contexts] == [document['next'], software['next']]
+    assert {'domain', 'work_unit', 'profile', 'now', 'snapshot', 'records', 'findings', 'resources', 'decisions',
+            'operations', 'sources', 'gaps'} <= set(contexts[0]) & set(contexts[1])
     assert set(both.run('next', 'report', *DOCUMENTS, '--compact')) == {
         'work_unit', 'goal', 'next', 'next_kind', 'operations'}
     assert both.run('document', 'inspect', 'report', *DOCUMENTS)['facts']['source_available'] is True

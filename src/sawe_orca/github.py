@@ -51,7 +51,7 @@ class GitHub:
         pull = self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
-                           "changedFiles"])
+                           "changedFiles,headRefName,milestone"])
         reviews = pull.get("reviews") or []
         if any(not review.get("url") for review in reviews):
             # ``gh pr view`` exposes only the node id of a review; reports refer to
@@ -63,6 +63,27 @@ class GitHub:
             pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
                                for review in reviews]
         return pull
+
+    def issue_state(self, repository: str, number: int) -> dict[str, Any]:
+        """An issue and the PRs that GitHub says close it."""
+        item = self._json(["issue", "view", str(number), "--repo", repository,
+                           "--json", "number,state,url,title,milestone,closedByPullRequestsReferences"])
+        if not isinstance(item, dict) or item.get("number") != number:
+            raise GitHubError(f"invalid issue from gh: {repository}#{number}")
+        return item
+
+    def pulls_mentioning(self, repository: str, number: int) -> list[dict[str, Any]]:
+        """PRs of the same repository that mention an issue. A mention says nothing else."""
+        pages = self._json(["api", f"repos/{repository}/issues/{number}/timeline?per_page=100", "--paginate", "--slurp"])
+        found: dict[int, dict[str, Any]] = {}
+        try:
+            for event in (event for page in pages for event in page):
+                item = ((event.get("source") or {}).get("issue") or {}) if event.get("event") == "cross-referenced" else {}
+                if item.get("pull_request") and (item.get("repository") or {}).get("full_name") == repository:
+                    found[item["number"]] = {"pr": item["number"], "state": item.get("state")}
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid timeline from gh: {type(exc).__name__}") from None
+        return [found[n] for n in sorted(found)]
 
     def is_pull_request(self, repository: str, number: int) -> bool:
         """Issues and PRs share one numbering; only GitHub tells which one a number is."""

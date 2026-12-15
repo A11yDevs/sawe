@@ -12,7 +12,7 @@ from typing import Any, Collection, Iterable, Mapping, Protocol, Sequence
 
 from .domain import Domain
 from .engine import Capability
-from .journal import Journal
+from .journal import Journal, JournalReading
 from .layout import ConfigLayout
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 
@@ -54,6 +54,9 @@ class Runtime(Protocol):
     def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
 
     def next(self, journal: Journal, profile: ProjectProfile, target: str) -> Mapping[str, Any]: ...
+
+    def context(self, journal: JournalReading, profile: ProjectProfile, target: str, **parameters: Any) -> Mapping[str, Any]:
+        """What ``sawe.context.assemble`` makes of what the domain reads. It writes nowhere."""
 
     def compact(self, result: Mapping[str, Any]) -> Mapping[str, Any]: ...
 

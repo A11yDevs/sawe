@@ -783,6 +783,12 @@ class Journal:
         finally:
             connection.close()
 
+    def of_unit(self, domain: str, unit_id: str) -> list[dict[str, Any]]:
+        """Every operation recorded for a Work Unit, whatever its state, oldest first."""
+        with closing(self._connect()) as connection:
+            return [dict(r) for r in connection.execute(
+                "select * from operations where domain=? and unit_id=? order by created_at, rowid", (domain, unit_id))]
+
     def settled(self, targets: Iterable[str]) -> list[dict[str, Any]]:
         """Operations on these targets that ended for good, oldest first."""
         names = sorted(set(targets))
@@ -808,3 +814,66 @@ class Journal:
             )]
         finally:
             connection.close()
+
+
+class _Kept(sqlite3.Connection):
+    """Serves every read of a copy: the methods of the journal close what they open."""
+
+    def close(self) -> None:
+        pass
+
+
+class JournalReading(Journal):
+    """What a journal said at one moment, copied to memory: it can be read for as long as needed.
+
+    The file is opened read-only, in one transaction that ends before anything else is
+    read. SQLite may create or update its own ``-shm`` and an empty ``-wal``, which a
+    journal in WAL mode needs to be read; nothing recorded changes, and a journal that is
+    not there is not created. One that cannot be read answers as if it were empty:
+    ``available`` tells them apart, and ``detail`` says why.
+    """
+
+    def __init__(self, path: Path):
+        self.path, self.at = Path(path), time.time()
+        self.exists, self.detail = False, None
+        try:
+            # A broken link is not the absence of a journal.
+            self.exists = self.path.is_symlink() or self.path.exists()
+            self._copy = self._read() if self.exists else self._empty()
+        except (sqlite3.Error, OSError, FormatError) as exc:
+            self.exists, self.detail, self._copy = True, f"{type(exc).__name__}: {exc}", self._empty()
+        self._copy.row_factory = sqlite3.Row
+        self._copy.execute("pragma query_only=on")
+
+    @property
+    def available(self) -> bool:
+        return self.detail is None
+
+    @staticmethod
+    def _empty() -> sqlite3.Connection:
+        copy = sqlite3.connect(":memory:", isolation_level=None, factory=_Kept)
+        _create(copy)
+        return copy
+
+    def _read(self) -> sqlite3.Connection:
+        copy = sqlite3.connect(":memory:", isolation_level=None, factory=_Kept)
+        try:
+            with closing(sqlite3.connect(f"file:{quote(str(self.path.resolve()))}?mode=ro", uri=True, timeout=5,
+                                         isolation_level=None)) as source:
+                source.execute("pragma query_only=on")
+                source.execute("begin")
+                source.execute("select count(*) from sqlite_master").fetchone()  # the moment that is read
+                source.backup(copy)
+                source.execute("commit")
+            if _format(copy) != _expected():
+                raise FormatError(f"not a journal of format {VERSION}")
+        except BaseException:
+            sqlite3.Connection.close(copy)
+            raise
+        return copy
+
+    def _connect(self) -> sqlite3.Connection:
+        return self._copy
+
+    def close(self) -> None:
+        sqlite3.Connection.close(self._copy)
