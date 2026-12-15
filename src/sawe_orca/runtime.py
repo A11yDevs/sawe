@@ -2,9 +2,14 @@
 
 Supplies adapters and environment probes; the kernel keeps parsing, policy
 evaluation and the durable journal.
+
+Authorization is checked against the *effective* operation (profile merged with
+per-operation overrides), never against a partial view that later overrides can
+change. Bindings are mandatory for real operations.
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 from typing import Any, Mapping
@@ -18,7 +23,8 @@ from .adapter import OrcaDomain, reconcile_operations, validate_config
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError
 
-AUTHORIZATION_ONLY = ("profile", "target", "parameters_digest", "capacity_limit")
+CAPABILITIES = frozenset({"dispatch_developer"})
+_OPERATIONAL = ("repository", "issue", "task_id", "worktree", "agent", "model", "worker_limit")
 
 
 def parameters_digest(parameters: Mapping[str, Any]) -> str:
@@ -27,46 +33,62 @@ def parameters_digest(parameters: Mapping[str, Any]) -> str:
     ).hexdigest()
 
 
+def _target(config: Mapping[str, Any]) -> str:
+    return f'{config.get("repository")}#{config.get("issue")}'
+
+
+def _target_matches(pattern: str, target: str) -> bool:
+    return pattern == target or fnmatch.fnmatchcase(target, pattern)
+
+
 class OrcaRuntime:
     def __init__(self, orca: Orca | None = None, github: GitHub | None = None,
                  worker_limit: int = 8):
         self.orca, self.github = orca or Orca(), github or GitHub()
+        # Hard ceiling authorized on this host; a profile may not exceed it.
         self.worker_limit = worker_limit
 
-    def _bind(self, profile: ProjectProfile, authorization: Mapping[str, Any],
-              parameters: Mapping[str, Any], capacity: int) -> int:
-        target = f'{profile.config.get("repository")}#{profile.config.get("issue")}'
-        if "profile" in authorization and authorization["profile"] != profile.name:
-            raise ValueError(f"authorization bound to another profile: {authorization['profile']}")
-        if "target" in authorization and authorization["target"] != target:
-            raise ValueError(f"authorization bound to another target: {authorization['target']}")
-        if "parameters_digest" in authorization and authorization["parameters_digest"] != parameters_digest(parameters):
+    def _effective(self, profile: ProjectProfile, parameters: Mapping[str, Any]) -> dict[str, Any]:
+        return {**profile.config, **parameters}
+
+    def _authorize(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
+                   parameters: Mapping[str, Any], effective: Mapping[str, Any]) -> int:
+        for field in _OPERATIONAL:
+            if field in authorization:
+                raise ValueError(f"authorization must not set operational field: {field}")
+        if authorization.get("profile") != profile.name:
+            raise ValueError(f"authorization not bound to profile {profile.name}")
+        target = _target(effective)
+        pattern = authorization.get("target")
+        if not isinstance(pattern, str) or not _target_matches(pattern, target):
+            raise ValueError(f"authorization not bound to target {target}")
+        capabilities = authorization.get("capabilities")
+        if not isinstance(capabilities, list) or name not in capabilities:
+            raise ValueError(f"authorization does not cover capability {name}")
+        digest = authorization.get("parameters_digest")
+        if digest is not None and digest != parameters_digest(parameters):
             raise ValueError("authorization bound to other parameters")
+        limit = profile.config.get("worker_limit", self.worker_limit)
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("worker_limit must be a positive integer")
+        capacity = min(limit, self.worker_limit)
         if "capacity_limit" in authorization:
-            limit = authorization["capacity_limit"]
-            if type(limit) is not int or limit <= 0:
+            bound = authorization["capacity_limit"]
+            if type(bound) is not int or bound <= 0:
                 raise ValueError("capacity_limit must be a positive integer")
-            capacity = min(capacity, limit)
+            capacity = min(capacity, bound)
         return capacity
 
     def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
                    authorization: Mapping[str, Any], parameters: Mapping[str, Any],
                    journal: Journal) -> Capability:
+        if name not in CAPABILITIES:
+            raise ValueError(f"unsupported capability: {name}")
         if adapter != "orca":
             raise ValueError(f"unsupported adapter: {adapter}")
-        overlap = sorted(set(profile.config) & set(authorization))
-        if overlap:
-            raise ValueError(f"authorization must not redefine profile configuration: {', '.join(overlap)}")
-        bad = sorted(set(parameters) & set(AUTHORIZATION_ONLY) | (set(parameters) & {
-            "approved", "expires_at", "single_launch_within_global_limit",
-            "model_and_account_verified", "dependencies_and_exclusive_worktree_verified"}))
-        if bad:
-            raise ValueError(f"parameters must not carry authorization fields: {', '.join(bad)}")
-        limit = profile.config.get("worker_limit", self.worker_limit)
-        if type(limit) is not int or limit <= 0:
-            raise ValueError("worker_limit must be a positive integer")
-        capacity = self._bind(profile, authorization, parameters, limit)
-        config = validate_config({**profile.config, **parameters, **authorization})
+        effective = self._effective(profile, parameters)
+        capacity = self._authorize(name, profile, authorization, parameters, effective)
+        config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
 

@@ -34,7 +34,10 @@ class Orca:
 
     def _json(self, args: list[str]) -> dict[str, Any]:
         raw = self.runner([self.executable, *args])
-        data = json.loads(raw) if isinstance(raw, str) else raw
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except json.JSONDecodeError as exc:
+            raise OrcaError(f"invalid JSON from orca: {exc}") from None
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaError("unconfirmed Orca response")
         return data["result"]
@@ -74,4 +77,7 @@ class Orca:
         args = ["orchestration", "worker-start", "--task", task, "--worktree", worktree, "--agent", agent]
         if model:
             args += ["--model", model]
-        return self._json([*args, "--full", "--json"])
+        result = self._json([*args, "--full", "--json"])
+        if not isinstance(result.get("dispatchId"), str) or not result["dispatchId"]:
+            raise OrcaError("invalid dispatch receipt: dispatchId missing")
+        return result
