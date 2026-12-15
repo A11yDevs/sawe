@@ -1,0 +1,241 @@
+"""Contracts of expected effects in the kernel: form, identity, three values and one witness at a time."""
+import copy
+import itertools
+import json
+
+import pytest
+
+from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, all_of, any_of, bind, brief, digest, evaluate,
+                            requirements, unsupported, witness)
+from sawe.managed import assess, next_state
+
+CATALOG = {'made': {1: {'what': ('a', 'b')}, 2: {'what': ('a', 'b'), 'how': ('x',)}}, 'known': {1: {}}}
+BINDING = {'domain': 'd', 'work_unit': 'u', 'target': 't', 'snapshot': {'revision': 'r1'}, 'attempt': 'a1'}
+T, F, U = True, False, None
+
+
+def made(what='a', **more):
+    return {'effect': 'made', 'version': 1, 'with': {'what': what}, **more}
+
+
+def bound(requires, binding=BINDING, catalog=CATALOG, **more):
+    return bind({'id': 'c', 'version': 1, 'requires': requires, **more}, catalog, binding)
+
+
+def seen(ref='w', *, realization=T, reference=T, attribution='confirmed', applicability=CURRENT, **more):
+    return witness(ref, realization=realization, reference=reference, attribution=attribution,
+                   applicability=applicability, evidence={'at': ref}, **more)
+
+
+def judged(requires, answers, before=None, catalog=CATALOG):
+    """``answers``: {effect id: (witnesses, complete)}; the rest was not looked at."""
+    return evaluate(bound(requires), catalog, lambda leaf: (*answers.get(leaf['id'], ((), False)), None), before)
+
+
+# --- three values ------------------------------------------------------------
+
+@pytest.mark.parametrize('a, b, both, either', [
+    (T, T, T, T), (T, F, F, T), (T, U, U, T), (F, F, F, F), (F, U, F, U), (U, U, U, U)])
+def test_C05_the_three_valued_table(a, b, both, either):
+    for pair in {(a, b), (b, a)}:
+        assert (all_of(pair), any_of(pair)) == (both, either)
+        answers = {f'made@{n}': (() if v is U else (seen(),) if v else (), v is not U) for n, v in enumerate(pair)}
+        for operator, expected in (('all_of', both), ('any_of', either)):
+            assert judged({operator: [made('a'), made('b')]}, answers)['satisfaction'] is expected
+
+
+def test_C05_nested_expressions_say_what_satisfied_and_what_impeded_them():
+    requires = {'all_of': [made('a'), {'any_of': [made('b'), {'effect': 'known', 'version': 1}]}]}
+    result = judged(requires, {'made@0': ((seen('w0'),), True), 'made@1.0': ((), True), 'known@1.1': ((seen('w1'),), True)})
+    assert result['satisfaction'] is True and result['satisfied_by'] == ['made@0', 'known@1.1']
+    assert result['impeded_by'] == [] and result['evidence'] == {'w0': {'at': 'w0'}, 'w1': {'at': 'w1'}}
+    result = judged(requires, {'made@0': ((seen(),), True), 'made@1.0': ((), True)})
+    assert result['satisfaction'] is None and result['impeded_by'] == ['made@1.0', 'known@1.1']
+    assert brief(result)['impeded_by']['made@1.0'] == {'satisfaction': False, 'reasons': ['nothing_found']}
+    assert brief(result)['impeded_by']['known@1.1'] == {'satisfaction': None, 'reasons': ['not_fully_observed']}
+
+
+# --- the form ----------------------------------------------------------------
+
+def deep(levels):
+    return {'all_of': [deep(levels - 1)]} if levels else made()
+
+
+@pytest.mark.parametrize('requires, message', [
+    ({}, 'starts with'), ({'all_of': []}, 'needs requirements'), ({'any_of': []}, 'needs requirements'),
+    ({'all_of': [{'any_of': []}]}, 'needs requirements'), (made(), 'starts with'), ([made()], 'is an object'),
+    ({'all_of': [made()], 'any_of': [made()]}, 'one operator'), ({'not': [made()]}, 'starts with'),
+    ({'all_of': [{'not': [made()]}]}, 'unknown terms: not'), ({'all_of': made()}, 'needs requirements'),
+    ({'all_of': [{'effect': 'other', 'version': 1}]}, 'unknown effect'), ({'all_of': [made(version=9)]}, 'unknown version'),
+    ({'all_of': [made(version=True)]}, 'unknown version'), ({'all_of': [made(version='1')]}, 'unknown version'),
+    ({'all_of': [{'effect': 'made', 'version': 1}]}, 'needs exactly: what'),
+    ({'all_of': [{'effect': 'known', 'version': 1, 'with': {'x': 'y'}}]}, 'no parameters'),
+    ({'all_of': [made('c')]}, 'cannot be c'), ({'all_of': [made(['a'])]}, 'cannot be'),
+    ({'all_of': [made(attribution='sure')]}, 'unknown attribution'), ({'all_of': [made(run='rm')]}, 'unknown terms: run'),
+    (deep(DEPTH), 'deeper'), ({'all_of': [made()] * (LEAVES + 1)}, 'more than')])
+def test_C05_a_wrong_expression_is_refused_and_is_no_answer_about_an_effect(requires, message):
+    with pytest.raises(ContractError, match=message):
+        bound(requires)
+
+
+def test_a_cycle_ends_as_too_deep():
+    node = {'all_of': []}
+    node['all_of'].append(node)
+    with pytest.raises(ContractError, match='deeper'):
+        bound(node)
+
+
+@pytest.mark.parametrize('missing', ['domain', 'work_unit', 'target', 'snapshot'])
+def test_a_contract_is_bound_to_one_piece_of_work(missing):
+    with pytest.raises(ContractError, match=missing):
+        bound({'all_of': [made()]}, {k: v for k, v in BINDING.items() if k != missing})
+
+
+@pytest.mark.parametrize('definition', [
+    {}, {'id': 'c', 'version': 1}, {'id': '', 'version': 1, 'requires': {'all_of': [made()]}},
+    {'id': 'c', 'version': 0, 'requires': {'all_of': [made()]}}, {'id': 'c', 'version': True, 'requires': {'all_of': [made()]}},
+    {'id': 'c', 'version': 1, 'requires': {'all_of': [made()]}, 'note': 'x'}])
+def test_a_contract_has_an_identity_and_a_version(definition):
+    with pytest.raises(ContractError):
+        bind(definition, CATALOG, BINDING)
+
+
+def test_C02_the_digest_is_stable_and_covers_everything_material():
+    contract = bound({'all_of': [made('a'), made('b')]})
+    again = bind({'requires': {'all_of': [{'with': {'what': 'a'}, 'version': 1, 'effect': 'made', 'attribution': 'confirmed'},
+                                          made('b')]}, 'version': 1, 'id': 'c'}, CATALOG, dict(reversed(BINDING.items())))
+    assert again == contract and len(contract['digest']) == 64
+    # A fixed value: whoever changes the encoding has to change the version of the form.
+    assert contract['digest'] == '8ebeb1513cdf2d4ded1ac9bdc1b1f5a3e7937b466eecb113c726903eb973dc33'
+    assert digest(json.loads(json.dumps(contract))) == contract['digest'] and unsupported(contract, CATALOG) is None
+    different = [bound({'any_of': [made('a'), made('b')]}), bound({'all_of': [made('b'), made('a')]}),
+                 bound({'all_of': [made('a')]}), bound({'all_of': [made('a', attribution='associated'), made('b')]}),
+                 bind({'id': 'c', 'version': 2, 'requires': {'all_of': [made('a'), made('b')]}}, CATALOG, BINDING),
+                 bind({'id': 'e', 'version': 1, 'requires': {'all_of': [made('a'), made('b')]}}, CATALOG, BINDING)]
+    different += [bound({'all_of': [made('a'), made('b')]}, {**BINDING, k: 'other'}) for k in BINDING]
+    assert len({c['digest'] for c in (contract, *different)}) == len(different) + 1
+
+
+def test_C02_the_definition_comes_back_from_the_contract_alone():
+    contract = json.loads(json.dumps(bound({'any_of': [made('a'), {'all_of': [made('a'), made('b')]}]})))
+    assert [leaf['id'] for leaf in requirements(contract['requires'])] == ['made@0', 'made@1.0', 'made@1.1']
+    assert all(set(leaf) == {'id', 'effect', 'version', 'attribution', 'with'} for leaf in requirements(contract['requires']))
+
+
+@pytest.mark.parametrize('change, catalog, why', [
+    ({'schema': 2}, CATALOG, 'contract_form_not_supported'), ({'id': 'other'}, CATALOG, 'contract_altered'),
+    ({}, {'made': {2: CATALOG['made'][2]}}, 'effect_not_supported'), ({}, {}, 'effect_not_supported'),
+    ({}, {'made': {1: {'what': ('b',)}}}, 'effect_not_supported')])
+def test_C02_what_cannot_be_judged_is_said_and_nothing_stands_in_for_it(change, catalog, why):
+    contract, answers = {**bound({'all_of': [made()]}), **change}, ((seen(),), True, None)
+    proven = evaluate(bound({'all_of': [made()]}), CATALOG, lambda leaf: answers)
+    result = evaluate(contract, catalog, lambda leaf: pytest.fail('nothing is looked at'), proven)
+    assert result['unsupported'] == why and result['satisfaction'] is None and result['last'] == proven
+    assert brief(result) == {'contract': None, 'not_judged': why}
+    over = assess(ended=True, claimed='failed', confirmed=[], associated=[], consistent=[], evaluation=result)
+    assert over['objective']['status'] == 'unproven' and next_state('submitted', over, True) == 'worker_completed'
+    # Judged again by whoever knows it, what had been shown is still there.
+    back = evaluate(bound({'all_of': [made()]}), CATALOG, lambda leaf: ((), False, None), result)
+    assert back['satisfaction'] is True and back['requirements'][0]['later']['reasons'] == ['not_fully_observed']
+
+
+def test_C02_a_contract_whose_parts_do_not_have_their_own_identity_is_not_judged():
+    contract = bound({'any_of': [made('a'), made('b')]})
+    contract['requires']['any_of'][1]['id'] = 'made@0'  # two effects would share one answer
+    assert unsupported({**contract, 'digest': digest(contract)}, CATALOG) == 'effect_not_supported'
+
+
+# --- one effect, one witness at a time ------------------------------------------
+
+@pytest.mark.parametrize('shown, complete, expected, reasons', [
+    ({}, True, True, []),
+    ({'attribution': 'none'}, True, None, ['attribution_none']),
+    ({'attribution': 'consistent'}, True, None, ['attribution_consistent']),
+    ({'attribution': 'associated'}, True, None, ['attribution_associated']),
+    ({'realization': U}, True, None, ['realization_not_known']), ({'reference': U}, True, None, ['reference_not_known']),
+    ({'reference': F}, True, False, ['another_reference']),
+    ({'reference': F}, False, None, ['another_reference', 'not_fully_observed']),
+    ({'realization': F, 'why': ['wrong']}, True, False, ['wrong']),
+    ({'attribution': 'none', 'elsewhere': 'op'}, True, False, ['made_by_another_operation']),
+    ({'applicability': HISTORICAL}, True, True, []), ({'conflict': ['op']}, True, None, ['conflicting_evidence'])])
+def test_C04_the_dimensions_of_an_effect_are_kept_apart(shown, complete, expected, reasons):
+    leaf, = judged({'all_of': [made()]}, {'made@0': ((seen(**shown),), complete)})['requirements']
+    assert (leaf['satisfaction'], leaf['reasons']) == (expected, reasons)
+    assert leaf['realization'] is shown.get('realization', True) and leaf['attribution'] == shown.get('attribution', 'confirmed')
+    assert leaf['applicability'] == ('not_applicable' if shown.get('reference') is False else shown.get('applicability', CURRENT))
+
+
+def test_C07_what_one_witness_lacks_is_not_taken_from_another():
+    parts = [{'realization': F, 'why': ['x']}, {'reference': F}, {'attribution': 'none'}, {'reference': U}, {'realization': U}]
+    for one, other in itertools.combinations(parts, 2):
+        result = judged({'all_of': [made()]}, {'made@0': ((seen('1', **one), seen('2', **other)), True)})
+        assert result['satisfaction'] is not True, (one, other)
+    result = judged({'all_of': [made()]}, {'made@0': ((seen('1', attribution='none'), seen('2')), True)})
+    assert result['satisfaction'] is True and result['requirements'][0]['evidence'] == ['2']
+
+
+def test_C13_the_same_effect_twice_keeps_its_parameters_and_witnesses_apart():
+    result = judged({'all_of': [made('a'), made('b')]}, {'made@0': ((seen('a'),), True), 'made@1': ((), True)})
+    assert result['satisfaction'] is False and result['impeded_by'] == ['made@1']
+    assert [leaf['evidence'] for leaf in result['requirements']] == [['a'], []]
+
+
+def test_a_conflict_outside_the_chosen_alternative_is_told():
+    result = judged({'any_of': [made('a'), made('b')]}, {
+        'made@0': ((seen('a'),), True), 'made@1': ((seen('b', conflict=['op']),), True)})
+    assert result['satisfaction'] is True and result['conflicts'] == ['made@1'] == brief(result)['conflicts']
+
+
+def test_an_effect_that_asks_for_no_attribution_is_satisfied_by_whoever_made_it():
+    result = judged({'all_of': [made(attribution='none')]}, {'made@0': ((seen(attribution='none', elsewhere='op'),), True)})
+    assert result['satisfaction'] is True
+
+
+def test_R25_a_later_look_that_sees_less_does_not_undo_what_was_shown():
+    requires = {'all_of': [made()]}
+    proven = judged(requires, {'made@0': ((seen('w'),), True)})
+    for answers in ({}, {'made@0': ((), True)}, {'made@0': ((seen('w2', attribution='none'),), True)}):
+        later = judged(requires, answers, json.loads(json.dumps(proven)))
+        leaf, = later['requirements']
+        assert later['satisfaction'] is True and leaf['applicability'] == HISTORICAL and leaf['evidence'] == ['w']
+        assert leaf['later']['satisfaction'] is not True and later['evidence']['w'] == {'at': 'w'}
+    for against in ({'conflict': ['op']}, {'elsewhere': 'op', 'attribution': 'none'}):
+        assert judged(requires, {'made@0': ((seen('w', **against),), True)}, proven)['satisfaction'] is not True
+    other = copy.deepcopy(proven)
+    other['digest'] = '0' * 64  # the proof of another contract is not the proof of this one
+    assert judged(requires, {}, other)['satisfaction'] is None
+
+
+# --- the objective ---------------------------------------------------------------
+
+def objective(value, *, ended=True, claimed='succeeded', confirmed=()):
+    complete = value is not U
+    evaluation = judged({'all_of': [made()]}, {'made@0': ((seen(),) if value else (), complete)})
+    return assess(ended=ended, claimed=claimed, confirmed=confirmed, associated=(), consistent=(), evaluation=evaluation)
+
+
+@pytest.mark.parametrize('value, ended, status', [
+    (T, True, 'proven'), (T, False, 'proven'), (T, None, 'proven'), (F, False, 'pending'), (F, None, 'pending'),
+    (U, None, 'pending'), (F, True, 'unmet'), (U, True, 'unproven')])
+def test_C15_the_objective_follows_the_expression_and_the_end_of_the_worker(value, ended, status):
+    result = objective(value, ended=ended)
+    assert result['objective']['status'] == status and 'confirmed_delivery' not in result['objective']['missing']
+    assert next_state('submitted', result, True) == (
+        'submitted' if ended is not True else 'committed' if status == 'proven' else 'worker_completed')
+    assert next_state('submitted', result, False) != 'committed'
+
+
+@pytest.mark.parametrize('value, claimed, confirmed, state', [
+    (F, 'failed', (), 'failed'), (F, None, (), 'worker_completed'), (F, 'ready', (), 'worker_completed'),
+    (F, 'succeeded', (), 'worker_completed'), (U, 'failed', (), 'worker_completed'), (F, 'failed', ('r',), 'worker_completed')])
+def test_C08_no_claim_proves_an_effect_or_its_absence(value, claimed, confirmed, state):
+    assert next_state('submitted', objective(value, claimed=claimed, confirmed=confirmed), True) == state
+
+
+def test_C14_an_effect_needs_no_publication_unless_the_contract_is_not_versioned():
+    legacy = dict(ended=True, claimed='succeeded', effects={'made': True}, confirmed=(), associated=(), consistent=())
+    assert assess(**legacy)['objective'] == {'status': 'unproven', 'effects': {'made': True}, 'missing': ['confirmed_delivery']}
+    assert 'evaluation' not in assess(**legacy) and objective(T)['objective']['status'] == 'proven'
+    # Silence still counts as giving up there: those operations keep the rules they were judged by.
+    silent = assess(**{**legacy, 'claimed': None, 'effects': {'made': False}})
+    assert next_state('submitted', silent, True) == 'failed'
