@@ -6,7 +6,7 @@ from threading import Barrier
 
 import pytest
 
-from orca_fixtures import shown, worktree
+from orca_fixtures import shown, workers_answer, worktree
 from sawe import Action
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.work_unit import ResourceRef
@@ -43,7 +43,7 @@ class Sawe:
             return {'ok': True, 'result': {'dispatchId': f'd{len(self.started)}', 'taskId': 't'}}
         if 'worktree' in args:
             return shown(args, self.worktrees)
-        return {'ok': True, 'result': {'workers': []}}
+        return workers_answer(args)
 
     def dispatch(self, issue=7, name=KEY):
         config = cfg(issue=issue, worktree=f'identity:{name}')
@@ -162,7 +162,11 @@ def test_adoption_and_dispatch_compete_through_their_own_connections(desk, own, 
         adopted, started = pool.submit(adopt), pool.submit(start)
         adopted, started = adopted.result(), started.result()
     # Either the dispatch was refused, or it was first and the adoption says so. Never both in silence.
-    assert bool(conflict(journal, adopted)) == bool(started) == bool(own.started)
+    seen = conflict(journal, adopted)
+    assert bool(started) == bool(own.started) and (seen or not started)
+    if seen and not started:  # it had only reserved: the adoption saw that, and its start was refused
+        (reserved,), = [c['operations'] for c in seen]
+        assert journal.get(reserved)['state'] == 'not_committed' and journal.attempts(reserved) == []
 
 
 def test_uncertainty_keeps_the_worktree_across_a_restart(desk):

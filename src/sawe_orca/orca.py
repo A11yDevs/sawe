@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
+from dataclasses import dataclass
 from typing import Any, Callable
 
 
@@ -17,13 +19,55 @@ def directory(worktree: str) -> str:
 
 
 class OrcaError(RuntimeError):
-    """Orca is unavailable or answered without confirmation."""
+    """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Inventory:
+    """The workers Orca listed, one per dispatch.
+
+    With ``incomplete``, they prove who is there, never that nobody else is. Pages
+    are read one after another: it is not a picture of a single moment.
+    """
+
+    workers: list[dict[str, Any]]
+    pages: int
+    incomplete: str | None = None
+
+    @property
+    def active(self) -> list[dict[str, Any]]:
+        """Workers that may still hold resources: a terminal state is not proof of exit, only ``exited`` is."""
+        return [w for w in self.workers if w["liveness"] != "exited"]
+
+    def summary(self) -> dict[str, Any]:
+        active = self.active
+        return {"total": len(self.workers), "active": len(active),
+                "unverifiable": sum(w["liveness"] == "unverifiable" for w in active), "pages": self.pages,
+                "complete": self.incomplete is None, **({"detail": self.incomplete} if self.incomplete else {})}
+
+
+_IDENTITY = ("dispatchId", "taskId", "state", "liveness")
 
 
 Runner = Callable[[list[str]], Any]
 
 
+def _worker(found: Any) -> dict[str, Any]:
+    if not isinstance(found, dict):
+        raise OrcaError("invalid worker inventory: entry must be an object")
+    for key in _IDENTITY:
+        if not isinstance(found.get(key), str) or not found[key]:
+            raise OrcaError(f"invalid worker inventory: {key} missing")
+    return {key: found[key] for key in _IDENTITY}
+
+
 class Orca:
+    PAGES, SECONDS = 200, 120  # more than this is not read: the inventory is then incomplete
+
     def __init__(self, executable: str = "orca", timeout: int = 90, runner: Runner | None = None):
         self.executable, self.timeout = executable, timeout
         self.runner = runner or self._run
@@ -34,7 +78,11 @@ class Orca:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise OrcaError(f"orca unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}")
+            try:  # the same envelope tells why
+                code = json.loads(proc.stdout)["error"]["code"]
+            except (ValueError, KeyError, TypeError):
+                code = None
+            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}", code)
         return proc.stdout
 
     def _json(self, args: list[str]) -> dict[str, Any]:
@@ -44,7 +92,9 @@ class Orca:
         except json.JSONDecodeError as exc:
             raise OrcaError(f"invalid JSON from orca: {exc}") from None
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
-            raise OrcaError("unconfirmed Orca response")
+            error = data.get("error") if isinstance(data, dict) else None
+            code = error.get("code") if isinstance(error, dict) else None
+            raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code)
         return data["result"]
 
     def status(self) -> dict[str, Any]:
@@ -57,27 +107,71 @@ class Orca:
             raise OrcaError("invalid Orca status: runtime must be an object")
         return result
 
-    def workers(self) -> list[dict[str, Any]]:
-        result = self._json(["orchestration", "worker-list", "--json"])
-        workers = result.get("workers")
+    def inventory(self) -> Inventory:
+        """Every worker, whatever its state: no filter of Orca keeps all those that may be running.
+
+        Raises if not even the first page can be used. Any failure or doubt after it
+        leaves the inventory incomplete.
+        """
+        found: dict[str, dict[str, Any]] = {}
+        pages, cursors, cursor, total, deadline = 0, set(), None, None, time.monotonic() + self.SECONDS
+        while True:
+            try:
+                total, cursor = self._page(cursor, total, found)
+                pages += 1
+                if cursor is None:
+                    problem = None if len(found) == total else f"{len(found)} workers were listed of {total}"
+                elif cursor in cursors:
+                    problem = "Orca repeated a page"
+                elif pages >= self.PAGES or time.monotonic() > deadline:
+                    problem = f"only {len(found)} workers of {total} were read"
+                else:
+                    cursors.add(cursor)
+                    continue
+            except OrcaError as exc:
+                if not pages:
+                    raise
+                problem = str(exc)
+            return Inventory(list(found.values()), pages, problem)
+
+    def _page(self, cursor: str | None, total: int | None, found: dict[str, dict[str, Any]]) -> tuple[int, str | None]:
+        """Read one page into ``found``; how many workers there are, and where the next page starts."""
+        result = self._json(["orchestration", "worker-list", "--limit", "100", "--full", "--json",
+                             *(["--cursor", cursor] if cursor else [])])
+        workers, page, scope = result.get("workers"), result.get("page"), result.get("scope")
         if not isinstance(workers, list):
             raise OrcaError("invalid worker inventory: workers must be a list")
-        for worker in workers:
-            if not isinstance(worker, dict):
-                raise OrcaError("invalid worker inventory: entry must be an object")
-            for key in ("dispatchId", "taskId", "state", "liveness"):
-                if not isinstance(worker.get(key), str) or not worker[key]:
-                    raise OrcaError(f"invalid worker inventory: {key} missing")
-        return workers
+        if not isinstance(page, dict) or type(page.get("total")) is not int or type(page.get("hasMore")) is not bool:
+            raise OrcaError("invalid worker inventory: Orca does not say how many there are")
+        # All are read before any is kept: one of them not understood must not hide the others.
+        listed = [_worker({**w, "state": w.get("workerState"), "liveness": (
+            (w.get("projection") or {}).get("liveness") or {}).get("verdict")} if isinstance(w, dict) else w)
+            for w in workers]
+        for worker in listed:
+            known = found.setdefault(worker["dispatchId"], worker)
+            if known != worker:
+                if known["liveness"] == "exited":
+                    found[worker["dispatchId"]] = worker
+                raise OrcaError(f"Orca listed {worker['dispatchId']} twice, and not the same")
+        if not isinstance(scope, dict) or scope.get("source") != "all":
+            # Called from a terminal bound to a Run, Orca lists that Run alone.
+            raise OrcaError("Orca listed the workers of one Run, not all")
+        following = page.get("nextCursor")
+        if page["hasMore"] != (isinstance(following, str) and bool(following)) or total not in (None, page["total"]):
+            raise OrcaError("the pages of the worker inventory contradict each other")
+        return page["total"], following or None
 
-    TERMINAL_STATES = ("succeeded", "failed", "stopped", "cancelled")
-
-    def active_workers(self, workers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """Workers that may still hold resources: not terminal and not exited."""
-        inventory = self.workers() if workers is None else workers
-        # Conservative: a terminal state is not proof of exit. Only liveness
-        # "exited" releases resources; anything else may still be running.
-        return [w for w in inventory if w.get("liveness") != "exited"]
+    def seen(self, dispatch: str) -> dict[str, Any] | None:
+        """State and liveness of one dispatch, read by its id; None if Orca says there is none."""
+        try:
+            worker = _worker(self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--json"]))
+        except OrcaError as exc:
+            if exc.code == "dispatch_not_found":
+                return None
+            raise
+        if worker["dispatchId"] != dispatch:
+            raise OrcaError(f"Orca answered with another dispatch than {dispatch}")
+        return worker
 
     def worker(self, dispatch: str) -> dict[str, Any]:
         """One dispatch as Orca recorded it: identifiers, launch settings and state.

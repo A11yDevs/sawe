@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from orca_fixtures import listing
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.profile import load_profile
@@ -339,6 +340,6 @@ def test_both_domains_share_one_journal_without_meeting(library):
                             resource=ResourceRef('n', 'k', 'a'), executor='orca', capacity_limit=1)[0]
     assert outcome(library.do('extract_structure')) == ('committed', 'proven')  # not held by the other domain
     library.do('validate_structure', track=False)
-    seen = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': []}}))
+    seen = reconcile_operations(journal, Orca(runner=listing()))
     assert [o['operation_id'] for o in seen] == [other['operation_id']]
     assert units.record(journal, 'report') is None and journal.unit('documents-demo', f'{REPO}#1') is None
