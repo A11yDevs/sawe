@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .journal import SLOT_STATES, Journal, JournalError
+from .journal import SLOT_STATES, Journal, JournalError, ResourceBusyError
 from .managed import PROVEN, UNKNOWN, unaccepted
 
 
@@ -51,7 +51,11 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
     if problems:
         journal.mark(operation_id, "not_committed", detail="; ".join(problems)[:500])
         raise JournalError("preconditions failed: " + "; ".join(problems))
-    attempt_id = journal.begin_attempt(operation_id)
+    try:
+        attempt_id = journal.begin_attempt(operation_id)
+    except ResourceBusyError as exc:  # nothing was started: it keeps nobody else out
+        journal.mark(operation_id, "not_committed", detail=str(exc)[:500])
+        raise
     try:
         receipt = start(attempt_id)
     except BaseException as exc:

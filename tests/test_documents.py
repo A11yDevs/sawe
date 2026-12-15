@@ -47,7 +47,8 @@ class Library:
         return load_profile(self.path / 'profiles/documents.json')
 
     def run(self, *args, code=0):
-        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args], runtime=self.host)
+        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],
+                   runtimes=[self.host], extensions=[demo.DocumentCommands()])
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out
@@ -201,7 +202,7 @@ def dies(folder, producer):
     os._exit(9)
 host = demo.DocumentsHost({{**demo.TOOLS, 'extract_structure': dies}})
 demo.main(['--config-dir', {root!r}, '--state-dir', {root!r} + '/state', 'dispatch', 'report', '--profile',
-           'documents', '--capability', 'extract_structure', '--live'], runtime=host)
+           'documents', '--capability', 'extract_structure', '--live'], runtimes=[host])
 '''
 
 
@@ -308,18 +309,22 @@ for name in ("sawe_dev", "sawe_orca", "http", "http.client", "urllib.request"):
     sys.modules[name] = None
 sys.path[:0] = {paths!r}
 import documents_demo as demo
-base = ["--config-dir", {root!r}, "--state-dir", {root!r} + "/state"]
-for capability in ("extract_structure", "validate_structure", "correct_structure"):
-    assert demo.main([*base, "dispatch", "report", "--profile", "documents", "--capability", capability, "--live"],
-                     runtime=demo.DocumentsHost()) == 0
+composition = dict(runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
+def sawe(*args, code=0):
+    got = demo.main(["--config-dir", {root!r}, "--state-dir", {root!r} + "/state", *args], **composition)
+    assert got == code, (args, got)
+for capability in ("extract_structure", "validate_structure", "correct_structure", "validate_structure"):
+    sawe("dispatch", "report", "--profile", "documents", "--capability", capability, "--live")
     journal = demo.Journal({root!r} + "/state/journal.db")
-    assert demo.main([*base, "operation", "track", journal.pending()[0]["operation_id"], "--profile", "documents"],
-                     runtime=demo.DocumentsHost()) == 0
-assert demo.main([*base, "doctor"], runtime=demo.DocumentsHost()) == 0
+    sawe("operation", "track", journal.pending()[0]["operation_id"], "--profile", "documents")
+sawe("document", "inspect", "report", "--profile", "documents")
+sawe("document", "export", "report", "--profile", "documents", "--live", code=2)
+sawe("doctor")
+sawe("status")
 '''.format(paths=[str(ROOT / 'src'), str(SOURCE)], root=str(library.path))
     done = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert library.next()['next'] == 'validate'
+    assert library.next()['next'] == 'decide_export'
 
 
 @needs_opa

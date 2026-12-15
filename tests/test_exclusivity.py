@@ -12,6 +12,7 @@ from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.work_unit import ResourceRef
 from sawe_orca.adapter import OrcaDomain, reconcile_operations, worktree_ref
 from sawe_orca.orca import Orca, OrcaError
+from acp_fixtures import PR, REPO
 from test_managed import TREE, Desk
 from test_reliability import GitHub, cfg, github_runner
 
@@ -70,6 +71,42 @@ def test_a_registered_operation_keeps_its_worktree_from_a_dispatch(desk, own):
     desk.host.finish(dispatch)
     desk.track(dispatch)
     assert own.dispatch()['dispatchId'] == 'd1'
+
+
+def test_who_is_registered_between_the_reservation_and_the_start_prevents_it(desk, own):
+    """The last read before the attempt finds nobody; the registration comes right after it."""
+    dispatch, registered, look = desk.host.dispatch(1, 'developer'), [], own._orca
+
+    def orca(args):
+        answer = look(args)
+        if 'worktree' in args and not registered and own.journal.pending():  # it is already reserved
+            registered.append(desk.register(dispatch))
+        return answer
+    own._orca = orca
+    with pytest.raises(ResourceBusyError, match='resource busy'):
+        own.dispatch()
+    theirs, = registered
+    mine, = theirs['resource_conflict']
+    assert not own.started and own.journal.attempts(mine) == []
+    assert own.journal.get(mine)['state'] == 'not_committed'  # known: it keeps nobody else out
+    assert own.journal.contenders(theirs['operation_id']) == []
+    with pytest.raises(ResourceBusyError):
+        own.journal.reopen(mine, 'again')
+    desk.host.finish(dispatch)
+    desk.track(dispatch)
+    own.journal.reopen(mine, 'the other one ended')
+
+
+def test_next_tells_who_else_may_be_writing(desk, own):
+    options = 'next', f'{REPO}#{PR}', '--profile', 'p'
+    own.dispatch()  # some other work, in the same worktree
+    other, = (r['operation_id'] for r in own.journal.pending())
+    mine = desk.register(desk.host.dispatch(1, 'developer'))['operation_id']
+    both = desk.run(*options, '--compact')
+    assert both.pop('resource_conflicts') == desk.run(*options)['resource_conflicts'] == {mine: [other]}
+    own.journal.mark(other, 'worker_completed')
+    assert desk.run(*options)['resource_conflicts'] == {}
+    assert desk.run(*options, '--compact') == both  # without a conflict, the field is not there, and nothing else moved
 
 
 def test_a_dispatch_does_not_hide_who_was_registered_later(desk, own):
@@ -228,6 +265,19 @@ def test_an_unknown_resource_only_affects_its_kind(tmp_path):
     with pytest.raises(ValueError, match='known subject'):
         from sawe.work_unit import WorkUnit
         WorkUnit('d', 'u', unknown, 'g')
+
+
+@pytest.mark.parametrize('identifier', ['a', None])
+def test_an_attempt_asks_for_the_resource_again(tmp_path, identifier):
+    journal, ref = Journal(tmp_path / 'j.db'), ResourceRef('n', 'k', 'a')
+    mine = journal.reserve(operation_key='1', capability='c', target='1', resource=ref)[0]['operation_id']
+    journal.adopt(operation_key='2', capability='c', target='2', dispatch_id='d', expectation={},
+                  resource=ResourceRef('n', 'k', identifier))
+    with pytest.raises(ResourceBusyError):
+        journal.begin_attempt(mine)
+    assert journal.attempts(mine) == [] and journal.get(mine)['attempt'] == 0
+    free = journal.reserve(operation_key='3', capability='c', target='3', resource=ResourceRef('n', 'z', 'a'))[0]
+    assert journal.begin_attempt(free['operation_id'])
 
 
 def test_reopening_asks_for_the_resource_again(tmp_path):

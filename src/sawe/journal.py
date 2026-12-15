@@ -156,10 +156,14 @@ class FormatError(JournalError):
 
 
 def _structure(connection: sqlite3.Connection) -> dict[str, Any]:
-    """What SQLite says it enforces, by object; not how it was written."""
+    """What SQLite says it enforces, by object; not how it was written.
+
+    It is for telling this schema from any other, not for comparing two schemas in
+    general: what no pragma tells is looked for by its words, and refused if found.
+    """
     found: dict[str, Any] = {}
     for kind, name, sql in connection.execute(
-            "select type, name, sql from sqlite_master where name not like 'sqlite_%'").fetchall():
+            "select type, name, sql from sqlite_master where lower(substr(name, 1, 7)) <> 'sqlite_'").fetchall():
         if kind == "index":
             # Its predicate is only in the text; the columns are with the table.
             found[name] = (kind, " ".join(sql.partition(" where ")[2].split()))
@@ -168,14 +172,18 @@ def _structure(connection: sqlite3.Connection) -> dict[str, Any]:
                 "select name, desc, coll from pragma_index_xinfo(?) where key order by seqno", (index,)).fetchall()))
                 for index, unique, origin, partial in connection.execute(
                     'select name, "unique", origin, partial from pragma_index_list(?)', (name,)).fetchall()]
+            keys: dict[int, list[tuple]] = {}  # the columns of one key stay together
+            for number, *column in connection.execute(
+                    'select id, "table", "from", coalesce("to", \'\'), on_update, on_delete, "match"'
+                    " from pragma_foreign_key_list(?) order by id, seq", (name,)).fetchall():
+                keys.setdefault(number, []).append(tuple(column))
             found[name] = (
                 kind, connection.execute('select name, upper(type), "notnull", dflt_value, pk, hidden'
                                          " from pragma_table_xinfo(?) order by cid", (name,)).fetchall(),
-                sorted(connection.execute('select "table", "from", "to", on_update, on_delete'
-                                          " from pragma_foreign_key_list(?)", (name,)).fetchall()),
+                sorted(keys.values()),
                 sorted(indexes, key=repr),
                 # No pragma tells these.
-                sorted(re.findall(r"\b(?:check|collate|conflict|strict|without|autoincrement)\b", sql.lower())))
+                sorted(re.findall(r"\b(?:check|collate|conflict|strict|without|autoincrement|deferrable|deferred)\b", sql.lower())))
         else:
             found[name] = (kind,)
     return found
@@ -635,11 +643,13 @@ class Journal:
     def begin_attempt(self, operation_id: str) -> str:
         """Register a new attempt for the same semantic operation.
 
-        Refused for terminal, uncertain or already-running operations.
+        Refused for terminal, uncertain or already-running operations, and when
+        somebody else is known to be acting on its resource: one registered after the
+        reservation was not refused, so what the reservation found may be outdated.
         """
         with self.transaction() as connection:
             row = connection.execute(
-                "select state, attempt from operations where operation_id=?", (operation_id,)
+                "select state, attempt, resource from operations where operation_id=?", (operation_id,)
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
@@ -655,6 +665,7 @@ class Journal:
                 raise JournalError(
                     f"attempt {latest['attempt_id']} is {latest['state']}: reconcile before a new attempt"
                 )
+            self._hold(connection, row["resource"], operation_id)
             number = row["attempt"] + 1
             attempt_id = "at_" + uuid.uuid4().hex
             now = time.time()

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, finding, proposal,
+from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, define_domain, finding, proposal,
                           responds_to)
 from sawe.authorization import parameters_digest
 from sawe.cli import main
@@ -140,7 +140,8 @@ class Desk:
     def __init__(self, path, capsys, pull=None, **config):
         self.path, self.capsys, self.pull, self.host = path, capsys, pull or PullRequest(), Host(path)
         self.commits, self.dates, self.opened = [], {}, '2026-01-01T00:00:00Z'
-        (path / 'profiles').mkdir()
+        define_domain(path)
+        (path / 'profiles').mkdir(exist_ok=True)
         (path / 'profiles/p.json').write_text(json.dumps({
             'schema_version': 1, 'name': 'p', 'domain': 'd',
             'config': {**PROFILE, 'operations': OPERATIONS, **config}}))
@@ -156,12 +157,16 @@ class Desk:
                 {'oid': c, 'committedDate': self.dates.get(c)} for c in self.commits]})
         return self.pull.gh(args)
 
+    def composition(self, runtime):
+        return {'runtimes': [runtime]}
+
     def run(self, *args, code=0):
         self.host.save_pi()
         runtime = OrcaRuntime(orca=Orca(runner=self.host.orca), github=GitHub(runner=self.gh),
                               validator=lambda report: True,
                               runtimes={'opencode': OpenCode(runner=self.host.opencode), 'pi': Pi(self.host.pi)})
-        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args], runtime=runtime)
+        got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],
+                   **self.composition(runtime))
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out

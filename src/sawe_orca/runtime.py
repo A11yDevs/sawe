@@ -128,6 +128,7 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
 class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
+    domain = DOMAIN
     attestations = ATTESTATIONS
 
     @staticmethod
@@ -748,6 +749,8 @@ class OrcaRuntime:
         result["required_checks"]["detail"] = checks_detail
         result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
         result["operations"] = operations
+        result["resource_conflicts"] = {r["operation_id"]: others for r in running
+                                        if (others := journal.contenders(r["operation_id"]))}
         # They hold nothing any more, but how they ended is not forgotten.
         result["settled_operations"] = [
             {k: o[k] for k in ("operation_id", "capability", "purpose", "state", "objective", "compliance") if k in o}

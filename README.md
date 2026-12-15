@@ -205,7 +205,7 @@ A delivery can be proven while its compliance is unknown: the two are never merg
 
 Accepting `unknown` lets the work go on; the record still says `unknown`. The profiles shipped here accept what the runtimes cannot show and nothing violated, for every transition: the workflow keeps role and tool apart, and records what cannot be verified as such.
 
-`settled_operations` of `sawe next` lists the operations that are over, with how they ended; `--compact` shows those that failed, were given up or are not known to be compliant. They hold nothing.
+`settled_operations` of `sawe next` lists the operations that are over, with how they ended; `--compact` shows those that failed, were given up or are not known to be compliant. They hold nothing. `resource_conflicts`, in both outputs, lists who else may be writing where an operation of this PR may be; `--compact` leaves it out when there is none.
 
 A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
 
@@ -285,7 +285,12 @@ Dependencies point to the kernel, and tests check it:
 | `sawe_orca` | Orca, GitHub, ACP and agent runtimes, and their composition with `sawe_dev` behind the `sawe` command. |
 | `examples/documents` | A second domain, local and synthetic: extract, validate, correct and export a document. It uses only `sawe`. |
 
-A host gives the kernel what is particular through the `Runtime` protocol of `sawe.cli`: what a target means, its options, its observers and the capabilities that can be executed, registered explicitly by adapter and name. Nothing is imported by a configured name. Domain facts are not inferred by an LLM, and a receipt is never taken for an effect. See `docs/architecture/f17-domain-independence.md`.
+A host gives the kernel what is particular through `main(runtimes=[...], extensions=[...])`, with objects already built (`sawe.composition`):
+
+- A `Runtime` is one domain: what a target means, its options, its observers and the capabilities that can be executed, registered explicitly by adapter and name.
+- An `Extension` is a namespace with commands of its own, such as `sawe document inspect report --profile documents` of the example. A repeated or reserved namespace is refused when the host is put together. An effect goes through `Context.perform`, the same path as `sawe dispatch`.
+
+The profile chooses the domain: the runtime with the name of its domain definition or, failing that, the only one that can execute something the definition declares. None or several is an error; there is no default. Choosing authorizes nothing. So every command that takes `--profile` needs the domain definition to be installed, `sawe next` included. A followed operation only accepts a profile of its own domain. The installed `sawe` has the software domain alone. Nothing is imported by a configured name. Domain facts are not inferred by an LLM, and a receipt is never taken for an effect. See `docs/architecture/f17-domain-independence.md`.
 
 The narrow policy is derived from workflow v1.6.8 §§2, 4.2, 6, 7.1, 7.3; full workflow enforcement is outside scope. Human attestations are temporary pilot preconditions, not automatic verification. The developer-only one-shot design intentionally avoids inventing an Orca worker inventory schema. No Reviewer/Planner/Architect dispatch, automatic global worker limit, PDDL, HTTP/MCP, or recovery of notification routing yet.
 

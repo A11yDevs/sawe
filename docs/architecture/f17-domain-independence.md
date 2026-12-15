@@ -1,8 +1,8 @@
 # SAWE — F17: Domain Independence & Kernel Boundary
 
-**Status:** Revisão 2 — proposta para ratificação pelo mantenedor (baseline limpa 0.2.0)  
+**Status:** Revisão 3 — proposta para ratificação pelo mantenedor (baseline limpa 0.2.0 e CLI extensível)  
 **Baseline:** PR A11yDevs/sawe #13, HEAD `c0e3dbfd537d43ab86456d757576f9489041b9c1`, base `acc724d51c04b0a2fc503426bdd0195af8685fc4`  
-**Implementação de referência:** PR #14 empilhada sobre #13, commit `f0f997a` informado pelo Developer; delta de simplificação ainda não ratificado.
+**Implementação de referência:** PR #14, HEAD auditado `ab9b2a1de25f680a86d9a3db87b21533606f69cb`; revisão focal e extensão da CLI pendentes. Reconciliar a base após o merge da #13.
 **Escopo:** refatoração incremental do kernel e das fronteiras de integração; baseline persistente limpa 0.2.0; preparação para F10  
 **Modo de operação:** Shadow / Managed Observation. Sem habilitação de execução autônoma.
 
@@ -227,6 +227,44 @@ Manter `sawe next OWNER/REPO#N --profile ... --compact`, `operation register/tra
 
 As projeções de software preservam campos utilizados pela skill sawe-pilot e pelos consumidores existentes. Campos adicionais devem ser compatíveis ou versionados. Uma projeção compacta não pode esconder impedimentos necessários para a decisão. A API genérica deve funcionar sem importar ou inicializar Orca, GitHub ou ACP. A CLI geral pode compartilhar parser e comandos; não é obrigatório criar outro executável.
 
+### 9.1 Extensibilidade da CLI
+
+A CLI é uma camada de apresentação e composição, não parte da semântica do kernel. O SAWE DEVE distinguir comandos universais, comandos específicos de domínio e comandos específicos de infraestrutura. Comandos universais operam sobre contratos genéricos; comandos especializados são registrados pelas respectivas integrações, sem modificar o kernel ou seu parser universal para cada novo domínio.
+
+#### Composição e registro
+
+- O host DEVE fornecer explicitamente as extensões disponíveis e as implementações de domínio e capacidade. O perfil seleciona um domínio previamente registrado; não importa código nem concede autorização.
+- Cada extensão DEVE possuir namespace próprio. Colisões de namespaces, comandos reservados ou registros duplicados DEVEM ser recusadas de forma determinística na composição, sem sobrescrita silenciosa.
+- A extensão DEVE poder registrar subcomandos, argumentos, ajuda e handlers. O parser universal NÃO DEVE conter condicionais para reconhecer cada domínio novo. Reutilizar os hooks `options` e `parameters` existentes quando úteis, sem manter dois mecanismos concorrentes de despacho.
+- O comando `--help` DEVE mostrar somente comandos disponíveis na composição corrente, sem inicializar executores, acessar rede ou abrir o journal apenas para apresentar ajuda.
+- A CLI DEVE resolver o runtime/domínio dos comandos universais a partir do perfil quando o comando depender de domínio. Operações identificadas por ID devem respeitar seu domínio persistido e rejeitar perfil incompatível. Comandos globais que não dependem de domínio não devem exigir um perfil artificial. Se uma resolução necessária for ausente ou ambígua, recusar com diagnóstico, sem recorrer silenciosamente a Orca.
+- Uma composição documental isolada DEVE funcionar sem importar ou inicializar `sawe_dev`, `sawe_orca`, GitHub ou ACP. Uma composição de teste com ambos os domínios DEVE permitir selecionar cada um por perfil sem alterar o parser universal.
+
+#### Semântica e segurança
+
+Os handlers DEVEM delegar às interfaces apropriadas. NÃO DEVEM implementar regras de negócio, avaliação de efeitos, políticas, autorização ou persistência diretamente. Registrar um comando, selecionar um perfil ou listar uma capacidade não autoriza execução. Comandos com efeitos externos DEVEM utilizar o mesmo caminho de autorização, idempotência, reserva de recursos, tentativa, evidência e reconciliação que a API do motor. Comandos somente leitura não devem acionar executores. A introdução de comandos não habilita execução autônoma nem novos despachos reais.
+
+#### Compatibilidade
+
+Preservar o executável `sawe`, os comandos, argumentos, códigos de saída e formatos JSON relevantes ao Coordinator e à skill `sawe-pilot`, incluindo `--config`, `--compact` e opções especializadas existentes. A compatibilidade deve residir na composição ou na integração pertinente, não em regras de software incorporadas ao parser universal. Não exigir migração dos snippets do Coordinator. Campos novos devem ser aditivos ou explicitamente versionados conforme seção 9.
+
+#### Contrato ilustrativo (não normativo)
+
+```python
+class CLIExtension(Protocol):
+    namespace: str
+    def register_commands(self, subparsers) -> None: ...
+
+# O host fornece extensões e serviços previamente construídos.
+main(argv, extensions=[document_cli, dev_cli], runtimes=registered_runtimes)
+```
+
+Os nomes e assinaturas acima são ilustrativos. Um registro explícito de funções ou objetos e o `argparse` existente são suficientes. Não é necessário criar quatro classes Registry, descoberta automática via entry points, novas distribuições Python, carregamento arbitrário de módulos ou framework de plugins. A composição de produção pode continuar fornecendo a integração Orca; o mecanismo universal não deve depender dela.
+
+#### Qualificação mínima
+
+Exemplos de comandos (nomes não normativos): `sawe document inspect DOC --profile documents`, `sawe next DOC --profile documents` e os comandos de software já existentes. O comando documental especializado deve ser registrado pela extensão e exercitar um serviço real do demo, não apenas imprimir uma mensagem. Demonstrar também um comando com efeito simulado autorizado através do caminho comum e sua recusa sem autorização, sem despachos reais. Testar ajuda, namespace duplicado/reservado, domínio inexistente, perfil incompatível, coexistência de dois domínios e compatibilidade das invocações anteriores. Usar fixtures locais e journal temporário.
+
 ## 10. Segundo domínio: documents-demo
 
 O demo deve ser pequeno, determinístico e local, baseado em fixtures. Não usa Docling, MinerU, veraPDF real, rede, GitHub, Orca, ACP ou modelos de linguagem. Pode estender `files-demo` ou ser um novo exemplo. Não usar nomes de PR/issue fictícios para contornar as APIs.
@@ -282,8 +320,9 @@ A ordem pode ser ajustada por dependências técnicas documentadas. Introduzir o
 | A09 | Regressões de perfil incompatível, efeito sem conformidade comprovada, entrega histórica, tentativa distinta, abandono e autorização; nenhuma redução de gates. |
 | A10 | Testes arquiteturais verificam direção de dependências e contratos; testes comportamentais demonstram substituição real de domínio. |
 | A11 | Execução autônoma continua desabilitada; testes/CI não disparam workers live; ACP e workflow normativo não alterados. |
+| A12 | CLI extensível conforme 9.1: novo comando documental registrado fora do parser universal, comandos universais resolvidos por perfil em composição com dois domínios, composição documental isolada, rejeição de colisões e perfis incompatíveis, ajuda sem efeitos, execução simulada pelo caminho comum com teste negativo de autorização e compatibilidade do Coordinator. |
 
-Executar a suíte Python completa e os comandos OPA indicados no `AGENTS.md`, além dos testes de schema, inicialização/rollback em cópias, exclusividade entre origens, compatibilidade e demo. Reexecutar cenários representativos dos pilotos #1066 e #643/#1232 em fixtures/replay ou observação autorizada e somente leitura; identificar claramente dados reais e simulados. Reportar lacunas de validação normativa ACP se o validador local não estiver disponível. Não alegar economia de tokens sem medição.
+Executar a suíte Python completa e os comandos OPA indicados no `AGENTS.md`, além dos testes de schema, inicialização/rollback em cópias, exclusividade entre origens, compatibilidade, CLI extensível (A12) e demo. Reexecutar cenários representativos dos pilotos #1066 e #643/#1232 em fixtures/replay ou observação autorizada e somente leitura; identificar claramente dados reais e simulados. Reportar lacunas de validação normativa ACP se o validador local não estiver disponível. Não alegar economia de tokens sem medição.
 
 ## 13. Rastreabilidade e limites da baseline
 
@@ -303,4 +342,4 @@ O mantenedor deve ratificar: (a) fronteira kernel/domínio/infraestrutura; (b) p
 
 O Developer pode decidir nomes de módulos, dataclasses versus estruturas existentes, representação interna, organização de testes e ordem de extrações, desde que satisfaça os contratos e invariantes. Não precisa reproduzir os pseudocódigos literalmente. Quando duas alternativas satisfizerem os requisitos, preferir a menor alteração que demonstre independência real. Não introduzir uma abstração apenas para completar uma taxonomia.
 
-**Saída esperada:** código e testes; disposição sucinta de DI-01 a DI-12 e A01 a A11 na descrição da PR, evidências de CI e limitações remanescentes. Não produzir relatórios ou documentos paralelos sem necessidade. F10 só deve avançar sobre a fronteira qualificada e ratificada.
+**Saída esperada:** código e testes; disposição sucinta de DI-01 a DI-12 e A01 a A12 na descrição da PR, evidências de CI e limitações remanescentes. Não produzir relatórios ou documentos paralelos sem necessidade. A extensão da CLI da seção 9.1 integra o escopo de conclusão do F17 (DI-07/P2-55); não é débito aceito nesta revisão. F10 só deve avançar sobre a fronteira qualificada e ratificada.

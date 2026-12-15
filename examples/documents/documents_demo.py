@@ -11,6 +11,7 @@ Try it on a copy, because it writes next to the source:
 
     cp -r examples/documents /tmp/documents && cd /tmp/documents
     python documents_demo.py --config-dir . --state-dir state next report --profile documents
+    python documents_demo.py --config-dir . document inspect report --profile documents
 """
 from __future__ import annotations
 
@@ -134,10 +135,11 @@ def document_facts(folder: Path) -> dict[str, bool | None]:
 class DocumentsHost:
     """Composition of this domain with local files. ``tools`` is the explicit registry of what can run."""
 
-    attestations = ()
+    domain = DOMAIN
 
     def __init__(self, tools: Mapping[str, Callable[[Path, str], None]] = TOOLS):
         self.tools = dict(tools)
+        self.capabilities = {("local", name) for name in self.tools if name in PRODUCES}
 
     # What a target means.
 
@@ -181,6 +183,17 @@ class DocumentsHost:
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
 
+    def inspect(self, profile, target: str) -> dict[str, Any]:
+        """What is in the document now. It records nothing and needs no journal."""
+        folder = self._folder(profile, target)
+        _, structure = _artifact(folder, "structure")
+        _, validation = _artifact(folder, "validation")
+        facts = document_facts(folder)
+        return {"document": target, "snapshot": _revisions(folder), "facts": facts,
+                "outline": [b["text"] for b in structure.get("blocks", ()) if b["type"] == "heading"],
+                # Of another revision, they would say nothing of this one.
+                "findings": validation.get("findings", []) if facts["validated"] else None}
+
     # Who may do it.
 
     @staticmethod
@@ -201,7 +214,7 @@ class DocumentsHost:
     # Doing it.
 
     def capability(self, adapter: str, name: str, spec, *, profile, authorization, parameters, journal) -> Capability:
-        if adapter != "local" or name not in self.tools or name not in PRODUCES:
+        if (adapter, name) not in self.capabilities:
             raise ValueError(f"unsupported capability: {adapter}/{name}")
 
         def observe(action: Action) -> dict[str, Any]:
@@ -299,9 +312,6 @@ class DocumentsHost:
                                             states=("worker_completed", state) if ended and state != record["state"] else ())
         return {"operation_id": record["operation_id"], "state": record["state"], "observation": observation}
 
-    def reconcile(self, journal: Journal) -> list[dict[str, Any]]:
-        raise ValueError("track each operation with its profile: the library belongs to it")
-
     def status(self, journal: Journal) -> dict[str, Any]:
         return {"executor": EXECUTOR}
 
@@ -309,5 +319,23 @@ class DocumentsHost:
         return [{"check": "tools", "ok": set(self.tools) == set(PRODUCES)}]
 
 
+class DocumentCommands:
+    """``sawe document``: what only documents have. Each command delegates; none decides."""
+
+    namespace, help, domain = "document", "inspect and export documents", DOMAIN
+
+    def register_commands(self, commands, parents) -> None:
+        for name, handler, text in (
+                ("inspect", lambda ctx: ctx.runtime.inspect(ctx.profile, ctx.args.document), "structure and findings"),
+                ("export", lambda ctx: ctx.perform("export_document", ctx.args.document, live=ctx.args.live),
+                 "evaluate an export and, with --live and an authorization, do it")):
+            command = commands.add_parser(name, parents=parents, help=text)
+            command.set_defaults(handler=handler)
+            command.add_argument("document")
+            command.add_argument("--profile", required=True, help="project profile name")
+            if name == "export":
+                command.add_argument("--live", action="store_true", help="operator-only; default is observe")
+
+
 if __name__ == "__main__":
-    raise SystemExit(main(runtime=DocumentsHost()))
+    raise SystemExit(main(runtimes=[DocumentsHost()], extensions=[DocumentCommands()]))

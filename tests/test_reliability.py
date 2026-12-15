@@ -296,10 +296,12 @@ def test_doctor_returns_nonzero_on_failure(tmp_path, capsys):
     from sawe.cli import main
 
     class Runtime:
+        domain, capabilities = 'd', ()
+
         def doctor(self, layout):
             return [{'check': 'failing', 'ok': False}]
 
-    assert main(['--config-dir', str(tmp_path), 'doctor'], runtime=Runtime()) == 1
+    assert main(['--config-dir', str(tmp_path), 'doctor'], runtimes=[Runtime()]) == 1
 
 
 def test_receipt_persistence_is_atomic(tmp_path):
