@@ -439,3 +439,65 @@ def test_transaction_rolls_back_between_updates(tmp_path):
     # The attempt update ran first and was rolled back with the invalid operation transition.
     assert journal.attempts(operation)[0]['state'] == 'started'
     assert journal.get(operation)['state'] == 'uncertain'
+
+
+# --- P1-15/16/17/18 ------------------------------------------------------
+
+def test_terminal_state_with_running_liveness_is_active():
+    workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'running'}]
+    orca = Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}})
+    assert orca.active_workers() == workers
+    exited = [{'dispatchId': 'd2', 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}]
+    assert Orca(runner=lambda args: {'ok': True, 'result': {'workers': exited}}).active_workers() == []
+
+
+def test_failed_worker_not_exited_keeps_resources(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    recorded_dispatch(journal, 1, 'd1')
+    workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'failed', 'liveness': 'running'}]
+    reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    assert journal.pending()[0]['state'] == 'submitted'
+
+
+def test_attach_dispatch_never_transitions(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    operation = record['operation_id']
+    journal.mark(operation, 'uncertain', detail='fenced')
+    journal.attach_dispatch(operation, 'd9', {'dispatchId': 'd9'})
+    current = journal.get(operation)
+    assert current['state'] == 'uncertain'
+    assert current['dispatch_id'] == 'd9'
+
+
+def test_reconcile_legacy_worker_completed(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    operation = record['operation_id']
+    attempt = journal.begin_attempt(operation)
+    journal.record_receipt(operation, attempt, {'dispatchId': 'd9'}, dispatch_id='d9')
+    journal.mark(operation, 'worker_completed', detail='legacy')
+    workers = [{'dispatchId': 'd9', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
+    observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': {'workers': workers}}))
+    assert journal.get(operation)['state'] == 'worker_completed'
+    assert observations[0]['dispatch_id'] == 'd9'
+
+
+def test_legacy_identity_blocks_duplicate(tmp_path):
+    from sawe_orca.adapter import legacy_operation_key
+    journal = Journal(tmp_path / 'j.db')
+    config = cfg()
+    legacy = legacy_operation_key(config, 'dispatch_developer', {})
+    journal.reserve(operation_key=legacy, capability='dispatch_developer', target='demo/repo#1')
+    domain = OrcaDomain(config, journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
+    with pytest.raises(JournalError, match='legacy identity'):
+        domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+
+
+def test_no_attempt_after_submitted(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    attempt = journal.begin_attempt(record['operation_id'])
+    journal.record_receipt(record['operation_id'], attempt, {'dispatchId': 'd1'}, dispatch_id='d1')
+    with pytest.raises(JournalError, match='reconcile the previous dispatch'):
+        journal.begin_attempt(record['operation_id'])

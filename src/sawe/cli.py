@@ -32,6 +32,8 @@ class Runtime(Protocol):
 
     def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
 
+    def next(self, journal: Journal, profile: ProjectProfile, pr: int) -> Mapping[str, Any]: ...
+
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
 
 
@@ -129,6 +131,9 @@ def _parser() -> argparse.ArgumentParser:
     pshow = profile_sub.add_parser("show", parents=[common])
     pshow.add_argument("name")
 
+    nxt = sub.add_parser("next", parents=[common], help="read-only next transition for one PR")
+    nxt.add_argument("target", help="owner/repo#pr")
+    nxt.add_argument("--profile", required=True, help="project profile name")
     sub.add_parser("status", parents=[common], help="operations in the journal")
     sub.add_parser("doctor", parents=[common], help="check installation, configuration and dependencies")
     sub.add_parser("reconcile", parents=[common], help="reconcile pending operations with the environment")
@@ -177,6 +182,15 @@ def main(argv=None, *, runtime: Runtime | None = None) -> int:
             if args.cmd == "status":
                 result = {"journal": journal.summary(), "pending": journal.pending(),
                           **({"runtime": runtime.status(journal)} if runtime else {})}
+            elif args.cmd == "next":
+                if runtime is None:
+                    raise ValueError("next requires an integration runtime")
+                match = _TARGET.fullmatch(args.target)
+                if not match:
+                    raise ValueError("target must be owner/repo#pr")
+                layout_local = _layout(args)
+                profile = load_profile(layout_local.profile(args.profile))
+                result = runtime.next(journal, profile, int(match.group(2)))
             elif args.cmd == "reconcile":
                 if runtime is None:
                     raise ValueError("reconcile requires an integration runtime")

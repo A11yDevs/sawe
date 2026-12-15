@@ -45,6 +45,12 @@ class GitHub:
         return self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,headRefOid,baseRefName,mergeable,isDraft"])
 
+    def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
+        """PR identity, merge state, comments, reviews and checks in one read."""
+        return self._json(["pr", "view", str(number), "--repo", repository,
+                           "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefName,"
+                           "mergeable,comments,reviews,statusCheckRollup"])
+
     def auth_status(self) -> str:
         raw = self.runner([self.executable, "auth", "status"])
         return raw if isinstance(raw, str) else str(raw)
