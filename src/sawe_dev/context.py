@@ -36,6 +36,22 @@ def now(result: Mapping[str, Any], addresses: Mapping[str, str]) -> dict[str, An
                                "historical_stages": result["historical_stages"]}}
 
 
+# What ``now`` concludes, and cannot if something it needs was not read. The rest was observed.
+CONCLUDED = ("transition", "merge_ready", "pending_stage", "engaged", "transitions")
+
+
+def stands_without_checks(result: Mapping[str, Any]) -> bool:
+    """Whether the conclusion is the same whatever the checks that could not be read say.
+
+    A transition is eligible only over proven facts, so the one selected does not need
+    them; but one that comes before it may be waiting for them alone.
+    """
+    if result["selected_transition"] is None:
+        return not result["merge_ready"]
+    before = [t["name"] for t in result["transitions"]].index(result["selected_transition"])
+    return not any(t["unmet"] == ["required_checks_passed"] for t in result["transitions"][:before])
+
+
 def check_addresses(pull: Mapping[str, Any]) -> dict[str, str]:
     found = {}
     for check in pull.get("statusCheckRollup") or ():

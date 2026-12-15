@@ -373,7 +373,7 @@ def test_a_document_has_a_context_along_its_whole_cycle(library):
     assert {r['ref']: r['current'] for r in found['records']} == {'structure': True, 'validation': False}
     assert found['findings']['counts'] == {'open': 0, 'revalidate': 1, 'unknown': 0}
     library.do('validate_structure')
-    assert seen(library)['decisions'] == [{'decision': 'export', 'capability': 'export_document'}]
+    assert seen(library)['decisions'] == [{'decision': 'export', 'capability': 'export_document', 'ready': True}]
     library.do('export_document', options=library.authorize())
     found = seen(library)
     assert (found['goal']['proven'], found['now']['next_kind'], len(found['operations']['items'])) == (True, 'terminal', 5)
@@ -399,8 +399,7 @@ def test_what_cannot_be_read_of_a_document_is_told_and_the_library_is_not_listed
     found = seen(library)
     source = found['sources']['library']
     assert (source['status'], source['why'], source['scope']) == ('partial', 'unreadable: structure', 'this document only')
-    assert source['at']
-    assert found['now']['partly_read'] == ['library'] and found['now']['next_kind'] != 'action'
+    assert source['at'] and found['now']['partly_read'] == ['library'] and found['now']['next_kind'] == 'unavailable'
     (library.path / 'library/other').mkdir()
     listed = []
     real = Path.iterdir

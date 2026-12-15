@@ -217,7 +217,11 @@ def assert_same_answer(context, result):
     """``sawe context`` says what ``sawe next`` does, or says that it could not read what that needs."""
     now = context['now']
     if now['next_kind'] == 'unavailable':
-        assert now['unread'] and all(context['sources'][name]['status'] == 'unavailable' for name in now['unread'])
+        short = [*now.get('unread', ()), *now.get('partly_read', ())]
+        assert short and all(context['sources'][name]['status'] != 'read' for name in short)
+        # What is known stays; what would be acted upon does not.
+        assert now.get('transition') is None and now.get('merge_ready') is None and 'transitions' not in now.get('detail', {})
+        assert not any(d.get('ready') for d in context['decisions'])
         return
     assert {k: now[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')} == {
         k: result[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')}

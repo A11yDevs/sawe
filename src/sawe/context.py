@@ -150,26 +150,34 @@ def references(journal: JournalReading, domain: str, unit_id: str) -> list[dict[
 
 def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: str, now: Mapping[str, Any],
              sources: Mapping[str, Mapping[str, Any]], operations: Sequence[Mapping[str, Any]],
-             gaps: Iterable[Mapping[str, Any]] = (), needed: Iterable[str] = (), **parts: Any) -> dict[str, Any]:
+             gaps: Iterable[Mapping[str, Any]] = (), needed: Iterable[str] = (), apart: Iterable[str] = (),
+             concluded: Iterable[str] = (), decisions: Iterable[Mapping[str, Any]] = (), **parts: Any) -> dict[str, Any]:
     """One context, in the form every domain has.
 
     ``now`` is what the domain calculated for ``next``. It needs the journal and the
-    sources in ``needed``: if one could not be read it is withheld, and if one was read
-    in part it says so. Nothing else is lost because a source failed.
+    sources in ``needed``. If one was not read, or only in part, the next step is
+    withheld, with everything in ``now`` that the domain says is ``concluded`` from it,
+    and no decision is ``ready``. What was observed stays, and why the rest is missing.
+    ``apart`` are the sources of which the domain can tell that the part nobody read
+    does not matter to this conclusion; the answer still says they were partly read.
     """
     sources = {"journal": source(READ if journal.available else UNAVAILABLE, journal.detail or (
         None if journal.exists else "there is no journal yet"), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
     inputs = {name: sources[name]["status"] for name in ("journal", *needed)}
-    missing = [name for name, status in inputs.items() if status == UNAVAILABLE]
+    missing = [name for name, status in inputs.items() if status in (UNAVAILABLE, NOT_CONSULTED)]
     incomplete = [name for name, status in inputs.items() if status == PARTIAL]
-    if missing:
-        now = {"next": None, "next_kind": WITHHELD, "unread": missing}
-    elif incomplete:
-        now = {**now, "partly_read": incomplete}
+    if missing or set(incomplete) - set(apart):
+        gone = set(concluded)
+        now = {**{k: None if k in gone else v for k, v in now.items()}, "next": None, "next_kind": WITHHELD}
+        if isinstance(now.get("detail"), Mapping):
+            now["detail"] = {k: v for k, v in now["detail"].items() if k not in gone}
+        decisions = [{**d, "ready": None} if d.get("ready") else d for d in decisions]  # not proven, nor denied
+    now = {**now, **({"unread": missing} if missing else {}), **({"partly_read": incomplete} if incomplete else {})}
     return {
         "domain": domain, "work_unit": work_unit, "profile": profile, "now": dict(now), **parts,
         "operations": {"status": UNKNOWN if not journal.available else RECORDED if operations else NONE_RECORDED,
                        "items": list(operations)},
+        "decisions": [dict(d) for d in decisions],
         "sources": {name: dict(found) for name, found in sources.items()},
         "gaps": [*(gap(name, found["status"], "read it again") for name, found in sources.items()
                    if found["status"] in (UNAVAILABLE, PARTIAL)), *gaps,
@@ -211,7 +219,7 @@ def _finished(operation: Mapping[str, Any]) -> bool:
     return (operation["recorded_state"], seen["objective"], seen["compliance"]) == ("committed", "proven", "compliant")
 
 
-# What is left of a settled finding: it still says which, what became of it, who said so and about what.
+# What is left of a settled finding: it still says which, what became of it and why, who said so and about what.
 # One that the domain marks ``divergent`` keeps everything: what was declared is not what was calculated.
 _SETTLED = ("key", "state", "why", "origin", "by", "about")
 

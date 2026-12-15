@@ -709,8 +709,8 @@ class OrcaRuntime:
         return {"unit": identifier, "issue": linked, "configured": issue, "observed": observed, "basis": basis}
 
     def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: tuple,
-               link: Mapping[str, Any]) -> tuple[dict[str, Any], acp.Normalized, list[str]]:
-        """The calculation itself, which writes nothing; what the reports say, and what GitHub did not tell."""
+               link: Mapping[str, Any]) -> tuple[dict[str, Any], acp.Normalized, dict[str, str]]:
+        """The calculation itself, which writes nothing; what the reports say, and what GitHub did not tell, by what it is about."""
         repository, pull, artifacts, versions, validation, accepted, rejected = read
         identifier, linked, issue, basis = (link[k] for k in ("unit", "issue", "configured", "basis"))
         # Operations target an issue; every issue this PR closes belongs to it.
@@ -792,9 +792,9 @@ class OrcaRuntime:
                                        "unverified" if issue else "none")
         result["work_unit_record"] = units.record(journal, identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
-        untold = [checks_detail] if checks_detail else []
+        untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
-            untold.append("the files of the PR are not fully known")
+            untold["classification"] = "the files of the PR are not fully known"
         return result, normalized, untold
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
@@ -812,17 +812,20 @@ class OrcaRuntime:
         identifier, pr, read = found["unit"], found["pr"], found["read"]
         sources = {"github": found["github"], "acp_validator": contexts.source(contexts.NOT_CONSULTED, "no PR was read")}
         result = reports = normalized = None
+        # Without a PR there is no calculation to withhold, unless GitHub did not say that there is none.
+        needed, apart = ["github"] if pr is not None or found["github"]["status"] != contexts.READ else [], []
         if read is not None:
             link = self._link(journal, profile, repository, pr, read[1])
             identifier = link["unit"]
             result, normalized, untold = self._state(journal, profile, pr, read, link)
-            if untold and sources["github"]["status"] == contexts.READ:
-                sources["github"] = contexts.source(contexts.PARTIAL, "; ".join(untold))
-            judged = result["acp_validation"]
-            sources["acp_validator"] = contexts.source(
-                {"available": contexts.READ, "unavailable": contexts.UNAVAILABLE}.get(judged["status"], contexts.NOT_CONSULTED),
-                judged["detail"] or (None if judged["status"] == "available" else judged["status"]),
-                asked=read[4].asked, scope=f"{len(read[5]) + len(read[6])} published reports")
+            # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
+            if "classification" not in untold and ("checks" not in untold or projected.stands_without_checks(result)):
+                apart.append("github")
+            if untold:
+                sources["github"] = contexts.source(contexts.PARTIAL, "; ".join(filter(
+                    None, (sources["github"].get("why"), *untold.values()))))
+            sources["acp_validator"], judged = self._judged(read[4], len(read[5]) + len(read[6]))
+            needed += ["acp_validator"] if judged else []
             reports = projected.Reports(read[5], normalized, Snapshot(read[1].get("headRefOid"), read[1].get("baseRefOid")))
 
         rows = contexts.operations(journal, DOMAIN, (identifier, found["unit"]), also=[
@@ -865,9 +868,19 @@ class OrcaRuntime:
             **({"unclassified": projected.unclassified(read[1], {
                 a.get("url") for r in read[5] for a in r["artifacts"]} | {r["url"] for r in read[6]})} if read else {}),
             decisions=projected.decisions(result, records, findings["items"], operations, resources),
-            # Without a PR there is no calculation to withhold.
-            needed=("github", "acp_validator") if pr is not None or found["github"]["status"] != contexts.READ else (),
-            sources=sources, gaps=gaps)
+            needed=needed, apart=apart, concluded=projected.CONCLUDED, sources=sources, gaps=gaps)
+
+    @staticmethod
+    def _judged(validation: NormativeValidation, reports: int) -> tuple[dict[str, Any], bool]:
+        """What became of the validator, and whether the calculation needed it: not if there was nothing to judge."""
+        scope = f"{reports} published reports"
+        if validation.status == "unavailable":
+            return contexts.source(contexts.UNAVAILABLE, validation.detail, asked=validation.asked, scope=scope), True
+        if validation.status != "available":
+            return contexts.source(contexts.NOT_CONSULTED, validation.status, scope=scope), reports > 0
+        if validation.asked.began is None:
+            return contexts.source(contexts.NOT_CONSULTED, "no report to judge"), False
+        return contexts.source(contexts.READ, asked=validation.asked, scope=scope), True
 
     def _targeted(self, journal: JournalReading, profile: ProjectProfile, repository: str, number: int) -> dict[str, Any]:
         """What a number names, and the one PR to read, if it is known which: a mention never tells."""

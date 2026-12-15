@@ -219,7 +219,7 @@ class DocumentsHost:
             findings={"counts": {state: sum(f["state"] == state for f in findings)
                                  for state in ("open", "revalidate", "unknown")}, "items": findings},
             resources=[{"kind": "document", "id": target, **there}], operations=operations,
-            decisions=[{"decision": "export", "capability": "export_document"}] if now["next"] == "decide_export" else [],
+            decisions=[{"decision": "export", "capability": "export_document", "ready": True}] if now["next"] == "decide_export" else [],
             needed=("library",), sources={
                 "library": contexts.source(contexts.UNAVAILABLE, "the document is not there", asked=asked) if there["answer"] != contexts.FOUND
                 else contexts.source(contexts.PARTIAL if unread else contexts.READ,

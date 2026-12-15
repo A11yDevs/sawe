@@ -1,4 +1,4 @@
-"""``sawe context`` (docs/architecture/f10-operational-context.md): C01-C22, over fixtures.
+"""``sawe context`` (docs/architecture/f10-operational-context.md): C01-C28, over fixtures.
 
 ``Room`` answers as Orca 1.4.310 and GitHub do. Nothing here starts a worker or
 reads a real one. That the answer is the one of ``sawe next`` is checked in every
@@ -25,6 +25,7 @@ from sawe_orca.orca import Orca, OrcaError, OrcaUnreachable
 from sawe_orca.pi import Pi
 from sawe_orca.runtime import OrcaRuntime, ValidatorUnavailable
 from test_managed import ISSUE, MODEL, TARGET, TREE, Desk
+from test_variants import VARIANTS
 
 BRANCH = 'me/topic'
 TREE_ID = f'repo::{TREE}'
@@ -400,6 +401,190 @@ def test_an_association_that_was_only_declared_does_not_prove_the_same_work(room
     assert why(result) == {('request_reassessment', 'operation_overlap_unknown', 'association_not_proven')}
 
 
+# --- C24: what was not read supports no action and no readiness ---
+
+def ready(room):
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review')
+    room.pull.report('architectural-review', [], [considers(review)])
+    assert room.next()['merge_ready'] is True
+
+
+def break_journal(room):
+    (room.path / 'state/journal.db').write_text('damaged' * 200)
+    for extra in (room.path / 'state').glob('journal.db-*'):
+        extra.unlink()
+
+
+def break_validator(room):
+    def down(report):
+        raise ValidatorUnavailable('no interpreter')
+    room.validate = down
+
+
+def break_checks(room):
+    room.pull.ruleset = None
+
+
+@pytest.mark.parametrize('before', [ready, needing])
+@pytest.mark.parametrize('broken, name', [(break_journal, 'journal'), (break_validator, 'acp_validator')])
+def test_a_missing_source_gives_no_action_and_no_readiness_and_hides_no_fact(room, before, broken, name):
+    before(room)
+    broken(room)
+    for found in (room.context(), room.context('--compact')):
+        now = found['now']
+        assert (now['next'], now['next_kind'], now['unread']) == (None, 'unavailable', [name])
+        assert now['transition'] is None and now['merge_ready'] is None and 'transitions' not in now.get('detail', {})
+        assert now['required_checks'] == 'passed' and found['records'] and found['snapshot']['head']
+        assert (name, 'unavailable') in gaps(found)
+        # What a report recommends is still shown, as a recommendation.
+        merge = [d for d in found['decisions'] if d['decision'] == 'merge']
+        assert all(not d['ready'] for d in merge)
+        if before is ready and name == 'journal':
+            assert only(merge)['ready'] is None and only(merge)['recommended_by']
+
+
+def test_readiness_is_not_confirmed_without_the_checks_and_the_waiting_is(room):
+    ready(room)
+    break_checks(room)
+    found = room.context('--compact')
+    assert (found['now']['next_kind'], found['now']['merge_ready'], found['now']['partly_read']) == ('waiting', False, ['github'])
+    merge = only([d for d in found['decisions'] if d['decision'] == 'merge'])
+    assert merge['ready'] is False and merge['recommended_by']
+
+
+def test_an_action_that_does_not_need_the_checks_stands_without_them(room):
+    needing(room)
+    break_checks(room)
+    found = room.context()
+    assert found['sources']['github']['status'] == 'partial' and found['now']['partly_read'] == ['github']
+    assert (found['now']['next_kind'], found['now']['transition']) == ('action', 'request_reassessment')
+
+
+def test_an_action_is_withheld_if_one_before_it_waits_only_for_the_checks_nobody_read(tmp_path, capsys):
+    first, second = ({'name': n, 'stage': n, 'requires': {f: True}} for n, f in (
+        ('publish', 'required_checks_passed'), ('reassess', 'reassessment_required')))
+    for name, order, kind in (('a', [first, second], 'unavailable'), ('b', [second, first], 'action')):
+        (tmp_path / name).mkdir()
+        room = Room(tmp_path / name, capsys, transitions=order)
+        needing(room)
+        break_checks(room)
+        assert room.context()['now']['next_kind'] == kind
+
+
+def test_an_action_is_withheld_when_the_kind_of_work_could_not_be_told(tmp_path, capsys):
+    room = Room(tmp_path, capsys, variants=VARIANTS)
+    needing(room)
+    answer = room.pull.gh
+
+    def gh(args):
+        if args[1] == 'api' and '/files' in args[2]:
+            raise GitHubError('down')
+        return answer(args)
+    room.pull.gh = gh
+    found = room.context()
+    assert (found['now']['next_kind'], found['now']['partly_read']) == ('unavailable', ['github'])
+    assert found['now']['transition'] is None and found['findings']['counts']['awaiting_reassessment'] == 2
+
+
+def test_reports_nobody_validates_support_no_action(room):
+    needing(room)
+    room.validate = None
+    found = room.context('--compact')
+    assert (found['now']['next_kind'], found['now']['unread']) == ('unavailable', ['acp_validator'])
+    assert found['sources']['acp_validator'] == {'status': 'not_consulted', 'why': 'not_configured', 'scope': '3 published reports'}
+
+
+# --- C25, C26, C27 ---
+
+@pytest.mark.parametrize('around', [0, 40])
+def test_a_divergence_survives_the_compaction_of_settled_findings(room, around):
+    """Simulated: the Developer disputes what was settled, in a small context and in one above the target."""
+    many = [finding(f'RV-{n:02d}') for n in range(1, around + 3)]
+    review = room.pull.report('technical-review', many)
+    room.pull.head = H2
+    fix = room.pull.report('correction-report', [proposal('RV-01', 'DISPUTED'), *(proposal(f['id']) for f in many[1:])],
+                           [responds_to(review)])
+    room.pull.report('architectural-review', [finding(f['id'], 'RESOLVED') for f in many], [considers(review), considers(fix)])
+    whole, small = room.context(), room.context('--compact')
+    first, kept, agreed = (only([f for f in c['findings']['items'] if f['key'].endswith(name)])
+                           for c, name in ((whole, ':RV-01'), (small, ':RV-01'), (small, ':RV-02')))
+    assert first['state'] == 'resolved' and first['divergent'] is True
+    for name in ('key', 'state', 'why', 'origin', 'by', 'about', 'declared', 'answers', 'severity', 'blocking'):
+        assert kept[name] == first[name]
+    assert kept['answers'][0]['proposal'] == 'DISPUTED' and 'divergent' not in agreed and agreed['why']
+    assert ('declared' in agreed) is (not around)
+    assert small['findings']['counts'] == whole['findings']['counts']
+    if around:
+        assert small['reduced']['settled_findings'] == around + 1
+
+
+def test_a_settled_finding_that_a_current_report_still_declares_open_is_divergent(room):
+    review = room.pull.report('technical-review', [finding('RV-01')])
+    room.pull.report('architectural-review', [finding('RV-01', 'RESOLVED')], [considers(review)])
+    item = only(room.context('--compact')['findings']['items'])
+    assert (item['state'], item['divergent']) == ('resolved', True)
+    assert {d['status'] for d in item['declared']} == {'OPEN', 'RESOLVED'}
+
+
+def test_when_it_was_read_is_not_when_it_was_published_or_recorded(room, monkeypatch):
+    dispatch, *_ = room.reassessed()
+    clock = iter(range(2_000_000_000, 2_000_100_000, 10))
+    monkeypatch.setattr(contexts.time, 'time', lambda: next(clock))
+    found = room.context('--compact')
+    read = {name: (s['at'], s.get('until')) for name, s in found['sources'].items()}
+    assert all(at.startswith('2033-05-18') for at, _ in read.values())
+    assert len({at for at, _ in read.values()}) == 4  # four readings, not one moment
+    assert read['journal'][1] is None and read['github'][1] > read['github'][0]  # several calls: an interval
+    assert all(s['scope'] for s in found['sources'].values())
+    assert all(r['published_at'] and not r['published_at'].startswith('2033') for r in found['records'])
+    assert not only(found['operations']['items'])['recorded_at'].startswith('2033')
+
+    room.broken['github'] = GitHubError('down')
+    failed = room.context('--compact')['sources']
+    assert failed['github']['status'] == 'unavailable' and failed['github']['at'] and failed['github']['scope']
+    assert failed['acp_validator'] == {'status': 'not_consulted', 'why': 'no PR was read'}  # and no moment is invented
+
+
+def test_each_context_dates_its_own_reading(tmp_path, monkeypatch):
+    observer = Observer(PullRequest(), tmp_path)
+    runtime = OrcaRuntime(github=GitHub(runner=observer.pull.gh), validator=lambda report: True)
+    first = observer.context(runtime)['sources']['github']
+    monkeypatch.setattr(contexts.time, 'time', lambda: 2_000_000_000)
+    assert observer.context(runtime)['sources']['github']['at'] > first['at']
+
+
+@pytest.mark.parametrize('runtime', ['opencode', 'pi', 'claude'])
+def test_a_session_does_not_attest_which_runtime_ran(room, runtime):
+    dispatch = room.host.dispatch(1, 'architect', runtime=runtime)
+    room.register(dispatch, 'architectural_review')
+    before = only(room.context()['operations']['items'])
+    assert before['runtime'] == {'requested': runtime, 'launched': runtime, 'observed': None}
+    assert before['model']['observed'] is None and before['acts_as']['observed'] is None
+    room.track(dispatch)
+    found = room.context('--compact')
+    view = only(found['operations']['items'])
+    assert view['runtime']['observed'] is None and view['runtime'].get('session_read_as') == (
+        None if runtime == 'claude' else runtime)
+    # Models and profiles are in the messages of the session, when there is one to read.
+    assert (view['model']['observed'], view['model'].get('observed_in')) == (
+        (None, None) if runtime == 'claude' else ([MODEL], 'session'))
+    assert view['acts_as']['observed'] == (['architect'] if runtime == 'opencode' else None)
+    assert (('delivery_attribution', 'runtime_not_supported') in gaps(found)) is (runtime == 'claude')
+
+
+def test_what_was_asked_launched_and_observed_may_all_differ(room):
+    dispatch = room.host.dispatch(1, 'architect', asked='a/one', model='a/two')
+    room.host.workers[dispatch]['worker']['startOptions']['launch']['requested']['agent'] = 'claude'
+    room.host.sessions[dispatch]['model'] = 'a/three'
+    room.host.say(dispatch, 'Another model answers.')
+    room.register(dispatch, 'architectural_review')
+    room.track(dispatch)
+    view = only(room.context()['operations']['items'])
+    assert view['model'] == {'requested': 'a/one', 'launched': 'a/two', 'observed': ['a/three', 'a/two'], 'observed_in': 'session'}
+    assert view['runtime'] == {'requested': 'claude', 'launched': 'opencode', 'observed': None, 'session_read_as': 'opencode'}
+
+
 # --- C01: what had to be looked up ---
 
 def test_what_the_coordinator_had_to_look_up_is_there(room):
@@ -559,7 +744,8 @@ def test_each_source_may_fail_alone(room):
     dispatch, key, *_ = room.reassessed()
     room.broken['github'] = GitHubError('gh unavailable: TimeoutExpired')
     found = room.context()
-    assert found['now'] == {'next': None, 'next_kind': 'unavailable', 'unread': ['github']}
+    assert {k: found['now'][k] for k in ('next', 'next_kind', 'unread')} == {
+        'next': None, 'next_kind': 'unavailable', 'unread': ['github']}
     assert found['findings'] == {'counts': None, 'items': [], 'complete': False}
     assert only(found['operations']['items'])['observed_now']['answer'] == 'found'
     assert ('kind_of_target', 'taken_as_a_pr_without_an_answer') in gaps(found)
@@ -583,7 +769,7 @@ def test_each_source_may_fail_alone(room):
         extra.unlink()
     found = room.context()
     assert found['operations'] == {'status': 'unknown', 'items': []}
-    assert found['now'] == {'next': None, 'next_kind': 'unavailable', 'unread': ['journal']}
+    assert (found['now']['next_kind'], found['now']['unread']) == ('unavailable', ['journal'])
     assert {f['key'] for f in found['findings']['items']} >= {key}
 
 
@@ -686,94 +872,6 @@ def test_a_long_report_does_not_make_the_context_long(room):
     assert abs(len(json.dumps(found)) - before) < 10 and before < 1.25 * contexts.TARGET_SIZE
     kept = record(found, 'architectural-review')
     assert kept['declares'] == 'MERGE_RECOMMENDED' and kept['considers']
-
-
-@pytest.mark.parametrize('around', [0, 40])
-def test_a_divergence_survives_the_compaction_of_settled_findings(room, around):
-    """Simulated: the Developer disputes what was settled, in a small context and in one above the target."""
-    many = [finding(f'RV-{n:02d}') for n in range(1, around + 3)]
-    review = room.pull.report('technical-review', many)
-    room.pull.head = H2
-    fix = room.pull.report('correction-report', [proposal('RV-01', 'DISPUTED'), *(proposal(f['id']) for f in many[1:])],
-                           [responds_to(review)])
-    room.pull.report('architectural-review', [finding(f['id'], 'RESOLVED') for f in many], [considers(review), considers(fix)])
-    whole, small = room.context(), room.context('--compact')
-    first, kept, agreed = (only([f for f in c['findings']['items'] if f['key'].endswith(name)])
-                           for c, name in ((whole, ':RV-01'), (small, ':RV-01'), (small, ':RV-02')))
-    assert first['state'] == 'resolved' and first['divergent'] is True
-    for name in ('key', 'state', 'why', 'origin', 'by', 'about', 'declared', 'answers', 'severity', 'blocking'):
-        assert kept[name] == first[name]
-    assert kept['answers'][0]['proposal'] == 'DISPUTED' and 'divergent' not in agreed and agreed['why']
-    assert ('declared' in agreed) is (not around)
-    assert small['findings']['counts'] == whole['findings']['counts']
-    if around:
-        assert small['reduced']['settled_findings'] == around + 1
-
-
-def test_a_settled_finding_that_a_current_report_still_declares_open_is_divergent(room):
-    review = room.pull.report('technical-review', [finding('RV-01')])
-    room.pull.report('architectural-review', [finding('RV-01', 'RESOLVED')], [considers(review)])
-    item = only(room.context('--compact')['findings']['items'])
-    assert (item['state'], item['divergent']) == ('resolved', True)
-    assert {d['status'] for d in item['declared']} == {'OPEN', 'RESOLVED'}
-
-
-@pytest.mark.parametrize('runtime', ['opencode', 'pi', 'claude'])
-def test_a_session_does_not_attest_which_runtime_ran(room, runtime):
-    dispatch = room.host.dispatch(1, 'architect', runtime=runtime)
-    room.register(dispatch, 'architectural_review')
-    before = only(room.context()['operations']['items'])
-    assert before['runtime'] == {'requested': runtime, 'launched': runtime, 'observed': None}
-    assert before['model']['observed'] is None and before['acts_as']['observed'] is None
-    room.track(dispatch)
-    found = room.context('--compact')
-    view = only(found['operations']['items'])
-    assert view['runtime']['observed'] is None and view['runtime'].get('session_read_as') == (
-        None if runtime == 'claude' else runtime)
-    # Models and profiles are in the messages of the session, when there is one to read.
-    assert (view['model']['observed'], view['model'].get('observed_in')) == (
-        (None, None) if runtime == 'claude' else ([MODEL], 'session'))
-    assert view['acts_as']['observed'] == (['architect'] if runtime == 'opencode' else None)
-    assert (('delivery_attribution', 'runtime_not_supported') in gaps(found)) is (runtime == 'claude')
-
-
-def test_what_was_asked_launched_and_observed_may_all_differ(room):
-    dispatch = room.host.dispatch(1, 'architect', asked='a/one', model='a/two')
-    room.host.workers[dispatch]['worker']['startOptions']['launch']['requested']['agent'] = 'claude'
-    room.host.sessions[dispatch]['model'] = 'a/three'
-    room.host.say(dispatch, 'Another model answers.')
-    room.register(dispatch, 'architectural_review')
-    room.track(dispatch)
-    view = only(room.context()['operations']['items'])
-    assert view['model'] == {'requested': 'a/one', 'launched': 'a/two', 'observed': ['a/three', 'a/two'], 'observed_in': 'session'}
-    assert view['runtime'] == {'requested': 'claude', 'launched': 'opencode', 'observed': None, 'session_read_as': 'opencode'}
-
-
-def test_when_it_was_read_is_not_when_it_was_published_or_recorded(room, monkeypatch):
-    dispatch, *_ = room.reassessed()
-    clock = iter(range(2_000_000_000, 2_000_100_000, 10))
-    monkeypatch.setattr(contexts.time, 'time', lambda: next(clock))
-    found = room.context('--compact')
-    read = {name: (s['at'], s.get('until')) for name, s in found['sources'].items()}
-    assert all(at.startswith('2033-05-18') for at, _ in read.values())
-    assert len({at for at, _ in read.values()}) == 4  # four readings, not one moment
-    assert read['journal'][1] is None and read['github'][1] > read['github'][0]  # several calls: an interval
-    assert all(s['scope'] for s in found['sources'].values())
-    assert all(r['published_at'] and not r['published_at'].startswith('2033') for r in found['records'])
-    assert not only(found['operations']['items'])['recorded_at'].startswith('2033')
-
-    room.broken['github'] = GitHubError('down')
-    failed = room.context('--compact')['sources']
-    assert failed['github']['status'] == 'unavailable' and failed['github']['at'] and failed['github']['scope']
-    assert failed['acp_validator'] == {'status': 'not_consulted', 'why': 'no PR was read'}  # and no moment is invented
-
-
-def test_each_context_dates_its_own_reading(tmp_path, monkeypatch):
-    observer = Observer(PullRequest(), tmp_path)
-    runtime = OrcaRuntime(github=GitHub(runner=observer.pull.gh), validator=lambda report: True)
-    first = observer.context(runtime)['sources']['github']
-    monkeypatch.setattr(contexts.time, 'time', lambda: 2_000_000_000)
-    assert observer.context(runtime)['sources']['github']['at'] > first['at']
 
 
 # --- the form the kernel gives to any domain ---
