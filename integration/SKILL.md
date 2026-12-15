@@ -6,24 +6,26 @@ SAWE is in shadow mode: it informs, the workflow decides. It never authorizes an
 
 ## PR lifecycle
 
-Run `sawe next OWNER/REPO#PR --profile acessilia-observe` (the profile fixes the repository) at lifecycle moments only: a report was published, HEAD or base changed, checks finished, before asking for a merge decision, after a merge, or when a session starts. Never poll.
+Run `sawe next OWNER/REPO#PR --profile PROFILE --compact`, with `acessilia-observe` for the Core or `acessilia-toolbox-observe` for the Toolbox, at lifecycle moments only: a report was published, HEAD or base changed, checks finished, before asking for a merge decision, after a merge, or when a session starts. Never poll.
 
-Read in this order:
+Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in this order:
 
-1. `acp_validation.status`: if not `available`, SAWE proves nothing; use the workflow alone and report it.
+1. `acp_validation`: if shown with any status but `available`, SAWE proves nothing; use the workflow alone and report it.
 2. `next_kind`, then `next`:
    - `action`: the only operational recommendation. Confirm it against the workflow and the current authorization before acting. `maintainer_review` means asking the maintainer to decide, never merging.
    - `pending_stage`: names what has not been reported; not a recommendation to dispatch.
-   - `waiting`: do nothing new; `blocked` says why.
-   - `reconciliation`: settle the evidence in `findings.gaps` or the operation in `operations` first.
+   - `waiting`: do nothing new; `impediments` says why.
+   - `reconciliation`: settle `gaps` or `operations` first; with `classification_unresolved`, ask the maintainer for the class of the PR.
    - `terminal`: the PR is merged or closed.
-3. `blocked`: what still prevents readiness.
-4. `transitions`: eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
-5. `findings.items`: state of each finding. `null` facts are unknown, never false.
+3. `impediments`: what still prevents readiness and what removes it: `human`, `correction`, `report`, `wait` or `evidence` (unknown). `checks_approval_required` means the maintainer has to allow the CI run.
+4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
+5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
 
 If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `next`/`next_kind`, what was done and why. Do not edit reports or configuration to make SAWE agree.
 
-Known limits: every PR is expected to go through implementation, technical review and architectural review, so classes the workflow shortens (for example `docs` and `fix`) stay at a `pending_stage`; a follow-up PR whose implementation-report cites findings of another PR shows `reconciliation` with `correction_finding_not_linked`.
+`transition` identifies the recommended transition; use it, not the stage label, when recording a decision. `required_checks: not_required` means the branch requires none; look at `optional_checks` before asking for a merge decision.
+
+`class` is the class of work read from the title and the changed files; it decides which reviews are expected. The Architect is dispensed only if the PR description has the line `Architectural impact: none` and the files do not contradict it. With `impact_unknown`, request the architectural review or ask the maintainer; never add that line yourself. `merge_ready` without an Architect report is normal for classes whose path has none. It still only means that the maintainer can be asked.
 
 ## Operations
 

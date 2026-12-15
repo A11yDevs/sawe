@@ -102,6 +102,7 @@ class Assessment:
     complete: bool = True  # every finding it carries could be read
     decisive: bool = False  # it concludes on the whole change, not only on findings
     additional_review: bool | None = None
+    recommends: bool | None = None  # a decisive report's conclusion on the merge
 
     @property
     def accounts_for(self) -> frozenset[str]:
@@ -225,6 +226,7 @@ def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Cor
     delivered = any(c.report_id in unassessed and c.fixed & waiting for c in corrections)
     absent = None if hidden_delivery else False
     additional = {a.additional_review for a in decisive}
+    recommends = {a.recommends for a in decisive}
 
     by_state = lambda state: [item["key"] for item in items if item["state"] == state]  # noqa: E731
     return {
@@ -238,6 +240,7 @@ def derive_facts(*, assessments: Sequence[Assessment], corrections: Sequence[Cor
         "required_reviews_current": known(bool(consolidated)),
         "additional_review_required": known(
             True if True in additional else (False if additional == {False} else None)),
+        "merge_recommended": known(False if False in recommends else (True if recommends == {True} else None)),
         "all_required_findings_resolved": known(resolved),
         "reconciliation_required": bool(open_gaps) or any(
             item["reason"] in ("conflicting_observations", "no_prevailing_observation",
@@ -272,6 +275,15 @@ MERGE_READINESS: Mapping[str, bool] = {
     "required_checks_passed": True,
     "administrative_ready": True,
     "conflicting_operation_pending": False,
+    "operation_outcome_unproven": False,
+}
+
+# A correction that may still be written, or whose result nobody proved, comes
+# first: no transition is recommended over it unless its configuration says so.
+# Other pending operations hold only readiness: they need not conflict.
+GUARDS: Mapping[str, bool] = {
+    "correction_in_progress": False,
+    "operation_outcome_unproven": False,
 }
 
 
@@ -296,20 +308,28 @@ def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
     return tuple(transitions)
 
 
-def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]]) -> list[dict]:
+def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
+    """Conditions still required once the ones that do not apply are waived."""
+    return {name: expected for name, expected in MERGE_READINESS.items() if name not in set(waived)}
+
+
+def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+                         waived: Iterable[str] = ()) -> list[dict]:
     """Declarative preconditions: each one must be positively proven.
 
+    ``GUARDS`` apply to every transition that does not state them itself.
     ``human_only`` transitions ask for the merge decision, so they always carry
-    the readiness preconditions; configuration can add to them, not remove.
+    the readiness preconditions; configuration can add to them, not remove. Only
+    the caller may waive some, for work that has no review to prove them.
     """
     evaluated = []
     for transition in validate_transitions(list(transitions)):
         human = transition.get("human_only", False)
-        requires = dict(transition["requires"])
+        requires = {**{k: v for k, v in GUARDS.items() if k in facts}, **transition["requires"]}
         if human:
             if any(requires.get(name, expected) is not expected for name, expected in MERGE_READINESS.items()):
                 raise ValueError(f"transition {transition['name']} contradicts merge readiness")
-            requires.update(MERGE_READINESS)
+            requires.update(readiness(waived))
         unknown = sorted(set(requires) - set(facts))
         if unknown:
             raise ValueError(f"transition {transition['name']} requires unknown facts: {', '.join(unknown)}")

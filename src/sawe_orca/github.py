@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 from typing import Any, Callable, Mapping
+from urllib.parse import quote
 
 
 class GitHubError(RuntimeError):
@@ -48,8 +49,9 @@ class GitHub:
     def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
         """PR identity, merge state, comments, reviews and checks."""
         pull = self._json(["pr", "view", str(number), "--repo", repository,
-                           "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
-                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences"])
+                           "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
+                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
+                           "changedFiles"])
         reviews = pull.get("reviews") or []
         if any(not review.get("url") for review in reviews):
             # ``gh pr view`` exposes only the node id of a review; reports refer to
@@ -61,6 +63,60 @@ class GitHub:
             pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
                                for review in reviews]
         return pull
+
+    def pull_request_paths(self, repository: str, number: int, expected: Any) -> list[str] | None:
+        """Every path the PR touches, old names of renamed files included; None if incomplete."""
+        pages = self._json(["api", f"repos/{repository}/pulls/{number}/files?per_page=100", "--paginate", "--slurp"])
+        try:
+            files = [item for page in pages for item in page]
+            paths = {item["filename"] for item in files} | {
+                item["previous_filename"] for item in files if item.get("previous_filename")}
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid changed files from gh: {type(exc).__name__}") from None
+        return sorted(paths) if files and len(files) == expected else None
+
+    def check_applications(self, repository: str, head: str) -> dict[int, int]:
+        """Application of each check run of ``head``, which the PR view does not publish."""
+        pages = self._json(["api", f"repos/{repository}/commits/{head}/check-runs?per_page=100",
+                            "--paginate", "--slurp"])
+        try:
+            return {run["id"]: run["app"]["id"] for page in pages for run in page["check_runs"] if run.get("app")}
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid check runs from gh: {type(exc).__name__}") from None
+
+    def required_checks(self, repository: str, branch: str) -> list[dict[str, Any]]:
+        """Checks GitHub requires now to merge into ``branch``: rulesets and classic protection."""
+        name = quote(branch, safe="")
+        pages = self._json(["api", f"repos/{repository}/rules/branches/{name}?per_page=100",
+                            "--paginate", "--slurp"])
+        protection = self._json(["api", f"repos/{repository}/branches/{name}"])
+        try:
+            found = {(check["context"], check.get("integration_id")) for page in pages for rule in page
+                     if rule["type"] == "required_status_checks"
+                     for check in rule["parameters"]["required_status_checks"]}
+            classic = (protection.get("protection") or {}).get("required_status_checks") or {}
+            pinned = {(check["context"], check.get("app_id")) for check in classic.get("checks") or ()}
+            found |= pinned | {(name, None) for name in classic.get("contexts") or ()
+                               if name not in {context for context, _ in pinned}}
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise GitHubError(f"invalid branch rules from gh: {type(exc).__name__}") from None
+        # -1 is how classic protection spells "any application".
+        return [{"name": name, "app": app if type(app) is int and app > 0 else None}
+                for name, app in sorted(found, key=str)]
+
+    def runs_awaiting_approval(self, repository: str, head: str) -> list[str]:
+        """Workflows of ``head`` whose latest run GitHub holds until a maintainer approves it.
+
+        Not the ``action_required`` conclusion of a check run, which did execute.
+        """
+        data = self._json(["api", f"repos/{repository}/actions/runs?head_sha={head}&per_page=100"])
+        runs = data.get("workflow_runs") if isinstance(data, dict) else None
+        if not isinstance(runs, list):
+            raise GitHubError("invalid workflow runs from gh")
+        latest: dict[Any, dict[str, Any]] = {}
+        for run in sorted(runs, key=lambda r: str(r.get("created_at") or "")):
+            latest[run.get("workflow_id") or run.get("name"), run.get("event")] = run
+        return sorted({str(run.get("name")) for run in latest.values() if run.get("conclusion") == "action_required"})
 
     @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:

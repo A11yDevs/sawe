@@ -13,6 +13,8 @@ what ``sawe.evidence.collect_reports`` accepted or rejected.
 | references[].relation = responds_to         | Correction.responds_to               |
 | assessment.verdict                          | Assessment.decisive                  |
 | assessment.additional_reviewer_required     | Assessment.additional_review         |
+| assessment.technical (reviewer)             | conclusion, only where the class of  |
+|                                             | work has no architectural review     |
 | head_sha + base.sha                         | Snapshot                             |
 
 ACP scopes a finding id to the PR and lets later reports repeat it. A repeated
@@ -31,7 +33,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe.findings import Assessment, Correction, EvidenceGap, Finding, Observation, Snapshot
 
@@ -45,8 +47,10 @@ ROLE_TYPES = {
 # NOT_VERIFIABLE, or any other value, proves neither resolution nor its absence.
 _RESOLVED = {"RESOLVED": True, "WITHDRAWN": True,
              "OPEN": False, "PARTIALLY_RESOLVED": False, "REOPENED": False}
+_RECOMMENDS = {"MERGE_RECOMMENDED": True, "MERGE_NOT_RECOMMENDED": False}
 _PUBLICATION = re.compile(r"#(issuecomment|pullrequestreview)-(\d+)$")
 _KINDS = {"issuecomment": "issue_comment", "pullrequestreview": "review"}
+_MENTION = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+")  # prose: shown for tracing, proves nothing
 _FOREIGN = {"repository_mismatch", "pr_mismatch"}
 
 _RELATIONS = ("supersedes", "considers", "responds_to")
@@ -59,6 +63,8 @@ class Normalized:
     assessments: tuple[Assessment, ...]
     corrections: tuple[Correction, ...]
     gaps: tuple[EvidenceGap, ...]
+    # What reports cite and no publication of this PR explains: traceable, never facts.
+    cited: tuple[Mapping[str, Any], ...] = ()
 
 
 def snapshot(data: Mapping[str, Any]) -> Snapshot:
@@ -102,13 +108,26 @@ def _links(value: Any, name: str) -> Mapping[str, Any]:
 
 
 def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[str, Any]] = (), *,
-              report_links: Any = None, finding_links: Any = None) -> Normalized:
+              report_links: Any = None, finding_links: Any = None,
+              reviewer_concludes: bool = False,
+              located: Iterable[Publication | None] = (),
+              locate: Callable[[str, Sequence[str], set[Publication]], Mapping[str, Any] | None] | None = None,
+              ) -> Normalized:
     """Assessments, corrections and gaps of one PR.
 
     Two explicit reconciliations are accepted from the maintainer, for relations
     the published reports do not state: ``report_links`` ({report id: {relation:
     [report ids]}}, with the ACP relations) and ``finding_links`` ({finding key:
     finding key it duplicates}).
+
+    ``reviewer_concludes``: this class of work has no architectural review, so
+    the technical review concludes, unless the Architect assessed it anyway or a
+    finding was corrected, blocking or not (workflow W07 leads to W08, which is
+    the Architect's).
+
+    ``located``: every publication of this PR, conforming report or not.
+    ``locate(id, mentions, publications)``: where another PR verifiably states a
+    finding, or None.
     """
     report_links = _links(report_links, "report_links")
     finding_links = _links(finding_links, "finding_links")
@@ -124,6 +143,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     contents = {r["report_id"]: r["content"] for r in accepted}
     published = {publication(a): r["report_id"] for r in accepted for a in r["artifacts"]}
     published.pop(None, None)
+    here = set(published) | set(located)
     gaps: list[EvidenceGap] = []
     for report in unverified:  # no reference to it can be trusted to settle it
         gaps.append(EvidenceGap("not_normatively_verified", report.get("url"), snapshot(report["content"])))
@@ -201,7 +221,38 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
             result.add(finding)
         return result
 
+    def untraced(report_id: str, item: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        """(record, whether it leaves a gap) of an answered id no assessment here explains.
+
+        ACP references always name this PR. So a delivery that responds to a
+        publication we cannot find may answer a finding we do not see: a gap. One
+        that responds to nothing claims no relation to this PR, and only informs.
+        Another PR is its origin only when ``locate`` finds the finding there.
+        """
+        content = contents[report_id]
+        answered = _references(content, "responds_to")
+        mentions = sorted(set(_MENTION.findall(str(item.get("reason") or ""))))
+        record = {"kind": "finding", "report": report_id, "id": item["id"], "proposal": item["proposal"],
+                  "mentions": mentions}
+        stated_later = any(i.get("id") == item["id"] and report_id not in lineage[r]
+                           for r, items in stated.items() for i in items)
+        if (content["report_type"] != "implementation-report" or answered & here or stated_later
+                or targets(report_id, "responds_to")):
+            return {**record, "status": "unknown"}, True
+        source = locate(item["id"], mentions, answered) if locate and mentions else None
+        if source:
+            return {**record, "status": "external", "source": dict(source)}, False
+        return {**record, "status": "unknown" if answered else "informative"}, bool(answered)
+
     assessments, corrections = [], []
+    cited: list[dict[str, Any]] = []
+    if here:
+        for report_id, content in contents.items():
+            # Not found is not foreign: it may have been deleted or be mistyped.
+            cited += [{"kind": "publication", "status": "unknown", "report": report_id, "relation": r["relation"],
+                          "target": f'{r["kind"]}:{r["id"]}'}
+                         for r in content.get("references") or () if isinstance(r, Mapping)
+                         and r.get("kind") in _KINDS.values() and (r["kind"], r.get("id")) not in here]
     for report_id, content in contents.items():
         at = snapshot(content)
         if report_id in stated:
@@ -222,6 +273,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                 report_id, at, tuple(observations),
                 supersedes=superseded[report_id], considers=considered[report_id],
                 complete=_complete(content), decisive=isinstance(detail.get("verdict"), str),
+                recommends=_RECOMMENDS.get(detail.get("verdict")),
                 additional_review=additional if type(additional) is bool else None))
         elif content["role"] == "developer":
             correction = Correction(report_id, at, responds_to=frozenset(
@@ -237,13 +289,28 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                 findings = canonical(report_id, item["id"])
                 if len(findings) == 1:
                     answered[item["proposal"]].add(findings.pop().key)
-                else:
+                    continue
+                gap = True
+                if not findings:
+                    record, gap = untraced(report_id, item)
+                    cited.append(record)
+                if gap:
                     gaps.append(EvidenceGap(
                         "correction_finding_not_linked", f"{report_id}:{item['id']}", at,
                         frozenset(r for r in contents if report_id in considered[r])))
             corrections.append(replace(correction, fixed=frozenset(answered["FIX_REPORTED"]),
                                        disputed=frozenset(answered["DISPUTED"])))
-    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps))
+    if reviewer_concludes and not any(a.decisive for a in assessments) and not any(c.answers for c in corrections):
+        assessments = [replace(a, decisive=True, additional_review=False,
+                               recommends=_reviewer_recommends(contents[a.report_id])) for a in assessments]
+    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited))
+
+
+def _reviewer_recommends(content: Mapping[str, Any]) -> bool | None:
+    detail = content.get("assessment")
+    detail = detail if isinstance(detail, Mapping) else {}
+    # The checks are observed, not read from the report: they may finish after it.
+    return {"NO_BLOCKERS": True, "CHANGES_REQUIRED": False}.get(detail.get("technical"))
 
 
 def _items(content: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -277,7 +344,7 @@ def _observation(finding: Finding, report_id: str, at: Snapshot, item: Mapping[s
 
 
 def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[str, str], *,
-                        consolidated_before: bool = True) -> list[dict[str, Any]]:
+                        consolidated_before: bool = True, reviewer_concludes: bool = False) -> list[dict[str, Any]]:
     """Correction cycle of the ACP flow, in order of precedence.
 
     Stage labels follow the profile vocabulary. These are recommendations: the
@@ -286,6 +353,8 @@ def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[
     reassessment = report_stages.get("architectural-reassessment", "reassessment")
     if not consolidated_before:
         reassessment = report_stages.get("architectural-review", reassessment)
+    # Whoever concluded is who brings the conclusion up to date.
+    renewal = report_stages.get("technical-review", "technical_review") if reviewer_concludes else reassessment
     idle = {"correction_in_progress": False}
     # A finished operation without a delivery is reconciled, not dispatched again.
     settled = {**idle, "operation_outcome_unproven": False}
@@ -295,12 +364,12 @@ def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[
          "requires": {"correctable_blocking_findings_present": True, "reassessment_required": False, **settled}},
         {"name": "request_reassessment", "stage": reassessment,
          "requires": {"reassessment_required": True, **idle}},
-        {"name": "request_revalidation", "stage": reassessment,
+        {"name": "request_revalidation", "stage": renewal,
          "requires": {"revalidation_required": True, **idle}},
-        {"name": "request_consolidation", "stage": reassessment,
+        {"name": "request_consolidation", "stage": renewal,
          "requires": {"consolidation_required": True, **idle}},
         {"name": "request_additional_review", "stage": report_stages.get("technical-review", "technical_review"),
          "requires": {"additional_review_required": True, "required_reviews_current": True, **idle}},
         {"name": "request_merge_decision", "stage": decision_map.get("MERGE_RECOMMENDED", "maintainer_review"),
-         "human_only": True, "requires": {"all_required_findings_resolved": True}},
+         "human_only": True, "requires": {"required_checks_passed": True}},
     ]

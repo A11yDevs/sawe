@@ -93,6 +93,8 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 3. **Facts** (`sawe.findings`): each finding is classified from its prevailing observation (`open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`). Facts are `true`, `false` or `null` (unknown); a precondition needs positive proof.
 4. **Decision** (`sawe.observation`): finding facts and PR gates form one fact base; `next`, `merge_ready`, `blocked` and `transitions` are read from the same evaluation. `transitions` is in order of precedence.
 
+A correction that may still be running, or that ended without a proven delivery, holds every transition and readiness (`operation_outcome_unproven`) until a human settles it. `selected_transition` names the eligible transition behind `next`.
+
 `next_kind` says how to read `next`. Only `action` is a recommendation:
 
 | `next_kind` | Meaning |
@@ -102,6 +104,52 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 | `waiting` | `await_operation`: an operation may still be running. `gates_pending`: the step the reports point to is not proven; see `blocked`. |
 | `reconciliation` | Evidence or an operation a human must settle. |
 | `terminal` | The PR is merged or closed. |
+
+`impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
+
+`--compact` prints only the decision, its impediments and references to the evidence. It is a deterministic projection (`sawe.projection`) of the detailed output, which stays the default and is the one to use for diagnosis.
+
+### Lifecycle variants
+
+`variants` in the profile says which stages each class of work omits, and which conditions bring one back. The kernel (`sawe.variants`) has one rule and knows no class; see `integration/profiles/` for the Acessilia workflow (section 4.1).
+
+```json
+{"classes": {"feat": {}, "fix": {"omits": ["architectural_review"]},
+             "docs": {"omits": ["technical_review", "architectural_review"], "paths": ["docs/*", "*.md"]}},
+ "conditions": [{"name": "architecture_or_contract", "paths": ["docs/adr/*"], "requires": ["architectural_review"]}]}
+```
+
+- The class is the Conventional Commits prefix of the title, checked against the changed files. `work_class` shows the outcome and why.
+- A path in the scope of another class keeps the stages that class needs (mixed work follows the most restrictive path). A condition applies whatever the class; `!` in the title is the flag `breaking_change`.
+- When the class cannot be verified (not declared, not configured, files not fully known, or files no scoped class explains) the full lifecycle is kept, and `next` is `reconciliation` with `classification_unresolved` only once the answer depends on the class.
+- Title and paths can prove an architectural impact, never its absence. With `variants.impact` (`{"declaration": "Architectural impact", "stages": ["architectural_review"]}`) those stages are omitted only when one line of the PR description says `Architectural impact: none` and no condition contradicts it. Otherwise they stay pending, with `impact_unknown` when nothing was stated. The statement is the author's; SAWE does not judge it.
+- Class, files (old names of renamed files included) and statement are read again on every call, so a scope that grows after a review changes the path.
+- Where the class omits the architectural review, the technical review concludes; after any correction the Architect reassesses. Where it omits both reviews, the review conditions are listed in `work_class.waived`.
+
+### Delivery of the current HEAD
+
+The stage of the `implementation-report` is proven only when published deliveries lead to the current HEAD: an `implementation-report` for it, or `correction-report`s that continue one another through `previous_head_sha` back to an `implementation-report`. An older report alone does not count. When only the base moves, no new delivery is asked.
+
+### Cited evidence
+
+`cited_evidence` lists what reports cite and no publication of this PR explains. None of it blocks or resolves a finding here.
+
+| `status` | Meaning |
+|---|---|
+| `external` | The delivery answers a finding that a verified report of another PR states; `source` names it. SAWE reads only the PRs the answer mentions, at most five. |
+| `informative` | The delivery answers an id nobody stated here, and responds to nothing: it only informs. |
+| `unknown` | A typed ACP reference, or an answer tied to one, that was not found. ACP references always name the same PR, so this is not proof of another origin. |
+
+Only an answer that claims a relation to this PR and cannot be traced is a gap (`correction_finding_not_linked`).
+
+### Required checks
+
+The checks required to merge are read from GitHub on every call (rulesets and classic protection of the target branch), with the application each one is pinned to. `required_checks` in the profile only adds to them, as a list or as `{branch pattern: [names]}`, and should hold only what the maintainer ratified.
+
+- `required_checks.status` is one answer: `passed`, `not_required` (the rules were read and require nothing), `failed`, `action_required`, `missing`, `pending` or `unknown`. Only the first two satisfy the gate. Rules that cannot be read give `required_checks_unknown`.
+- Other checks are `optional`: shown, never a gate. `gates.ci` is the general state of all of them.
+- Of several runs of the same check (name, workflow and application), the latest finished one counts, and any unfinished one keeps it pending. A run by another application does not satisfy a pinned check.
+- `action_required` is a check that ran and asks a human to act. A workflow GitHub holds until a maintainer allows it publishes no check, and gives `checks_approval_required`.
 
 ### Normative validation
 
@@ -128,6 +176,8 @@ Optional profile `config` keys:
 | `acp_validator`, `acp_validator_python` | Normative validator, and an interpreter that has its dependencies (`jsonschema`). See Normative validation. |
 | `report_links` | `{report id: {"supersedes"/"considers"/"responds_to": [report ids]}}`: relation confirmed by the maintainer but missing from `references`. |
 | `finding_links` | `{finding key: finding key it duplicates}`: duplicates with different ids. |
+| `variants` | Stages omitted per class of work. See Lifecycle variants. |
+| `required_checks` | Checks added to those GitHub requires. See Required checks. |
 | `human_stages` | Lifecycle stages decided by a human, not by a report (default `["merge"]`). |
 | `transitions` | Replaces the default transitions. Explicit preconditions are mandatory, and `human_only` ones always keep the full readiness set. |
 

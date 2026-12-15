@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "name": "acessilia-observe",
+  "domain": "acessilia-orca",
+  "config": {
+    "repository": "A11yDevs/acessilia",
+    "lifecycle": [
+      "implementation",
+      "technical_review",
+      "architectural_review",
+      "reassessment",
+      "merge"
+    ],
+    "variants": {
+      "impact": {
+        "declaration": "Architectural impact",
+        "stages": [
+          "architectural_review"
+        ]
+      },
+      "classes": {
+        "feat": {},
+        "security": {},
+        "fix": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "refactor": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "perf": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "chore": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "revert": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "test": {
+          "omits": [
+            "architectural_review"
+          ],
+          "paths": [
+            "tests/*",
+            "*/tests/*",
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "docs": {
+          "omits": [
+            "technical_review",
+            "architectural_review"
+          ],
+          "paths": [
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "ci": {
+          "omits": [
+            "technical_review"
+          ],
+          "paths": [
+            ".github/*",
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "plan": {
+          "omits": [
+            "technical_review"
+          ],
+          "paths": [
+            "docs/*",
+            "*.md"
+          ]
+        }
+      },
+      "conditions": [
+        {
+          "name": "architecture_or_contract",
+          "paths": [
+            "docs/adr/*",
+            "docs/aep/*",
+            "docs/architecture/*",
+            "docs/constitution*",
+            "design-proposals/*",
+            "schemas/*",
+            "*/schemas/*",
+            ".github/rulesets/*"
+          ],
+          "requires": [
+            "architectural_review"
+          ]
+        },
+        {
+          "name": "security",
+          "paths": [
+            "SECURITY*",
+            ".github/workflows/security.yml",
+            ".github/workflows/codeql.yml"
+          ],
+          "requires": [
+            "technical_review",
+            "architectural_review"
+          ]
+        },
+        {
+          "name": "breaking_change",
+          "flags": [
+            "breaking_change"
+          ],
+          "requires": [
+            "technical_review",
+            "architectural_review"
+          ]
+        }
+      ]
+    },
+    "report_stages": {
+      "implementation-report": "implementation",
+      "technical-review": "technical_review",
+      "architectural-review": "architectural_review",
+      "architectural-reassessment": "reassessment"
+    },
+    "decision_map": {
+      "MERGE_NOT_RECOMMENDED": "corrections",
+      "AWAITING_VALIDATION": "validation",
+      "MERGE_RECOMMENDED": "maintainer_review"
+    },
+    "acp_versions": [
+      "1.0"
+    ]
+  }
+}
