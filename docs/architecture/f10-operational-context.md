@@ -1,6 +1,6 @@
 # SAWE — F10: Operational Context Reconstruction
 
-**Status:** Revisão 2.1 — candidata, com aquisição focalizada (5.6). Direção aprovada preliminarmente pelo mantenedor; **não ratificada, e a implementação não está autorizada**. Os requisitos fecham depois do próximo ciclo do piloto #643/#1232 (seção 11).
+**Status:** Revisão 3 — candidata para ratificação humana; **implementação não autorizada**. Consolida a candidata 2.1, a revisão 3 proposta pelo mantenedor e a investigação da seção 2.3.
 **Baseline:** `v0.2.1` (`ef20671adb65fbb4cec5b8fe4def1c64758cca87`), sobre as fronteiras do F17 (`f17-domain-independence.md`).
 **Versão proposta:** 0.3.0.
 **Modo de operação:** Managed Observation. Sem execução autônoma.
@@ -11,7 +11,7 @@ Uma sessão nova do Coordinator, ou uma sessão que perdeu o contexto, precisa s
 
 F10 responde a uma pergunta, em uma consulta somente leitura: **o que se sabe agora sobre esta Work Unit, de onde se sabe, a que revisão se refere e o que não se sabe.**
 
-O contexto reconstruído é uma visão calculada das fontes existentes. Não é uma nova fonte, não é armazenado, não autoriza e não substitui `sawe next`, o workflow ou o ACP.
+O contexto reconstruído é uma visão calculada das fontes existentes, refeita a cada consulta. Não é uma nova fonte e não é armazenado. Não substitui o workflow canônico v1.6.8, o ACP, as AEPs, o GitHub Projects, a autorização humana ou `sawe next`, e nunca promove observação ou declaração a autorização. Preserva o F17 e a qualificação 0.2.1 (Q01–Q06).
 
 Os termos **DEVE** e **NÃO DEVE** passam a ser normativos para o F10 com a ratificação. Nomes de módulos, campos e assinaturas são propostas.
 
@@ -34,6 +34,19 @@ Todas são reais, lidas sem alterar nada, em 2026-12-15. Os tamanhos foram medid
 | E11 | O inventário do Orca tem 836 registros em 9 páginas, lidos em cerca de 4 s; 328 são `unverifiable` | Não varrer o inventário a cada consulta |
 | E12 | No ciclo seguinte, para achar uma worktree, o Coordinator listou todas. O contexto cresceu 14,1 mil tokens nessa etapa. A listagem devolve 46 mil caracteres; a consulta direta da mesma worktree, 4,2 mil | Consultar o recurso conhecido, não o inventário (5.6) |
 
+E13 a E18 vêm do ciclo do Architect e foram relatadas pelo Coordinator. Conferi-as nos registros, somente leitura; as correções estão indicadas.
+
+| ID | Evidência | Consequência |
+|---|---|---|
+| E13 | Primeira operação registrada: `op_ccd882549cbc43088e37112a034778ae`, dispatch `ctx_1e2b5d0ba282`, finalidade `reassessment`, no HEAD `91b6aa2` e base `b2df5be`. Modelo pedido e lançado: Claude Sonnet 5.5. O perfil que atuou não foi comprovado pelo SAWE | Distinguir pedido, lançamento e observação (S01) |
+| E14 | Antes do despacho, o Coordinator usou `next` compacto e detalhado (o segundo para obter as chaves dos achados), `gh pr view`, listagem de worktrees e catálogo de agentes e modelos. O Git local foi negado | Chaves completas na saída compacta. Escolher modelo e despachar não são do F10 |
+| E15 | Às 14:22, o worker se declarou `succeeded` e o Orca o via `live`. `track` manteve a operação `submitted`, entrega `none`, objetivo `pending` e compatibilidade `unverified`, porque não lê evidência do runtime Claude Code | As dimensões divergem e devem aparecer separadas |
+| E16 | Parecer `pullrequestreview-6356454977`, no HEAD atual, com 22.461 caracteres: `MERGE_RECOMMENDED`, RV-01 a RV-03 `RESOLVED` e AR-01 (P3) aberto e não bloqueante. `next` o reconheceu; nada o liga ao dispatch | Parecer válido não é entrega atribuída (S02) |
+| E17 | `next` respondeu `waiting` / `await_operation`, com `merge_ready=false` e `pending_operations`. O Coordinator relatou RV-01 como `awaiting_reassessment`. **Correção:** o SAWE não respondeu isso (2.3) | Omissão silenciosa é lida como estado antigo |
+| E18 | Para ler o parecer, o relato cita três `gh pr view`. **Correção:** o registro mostra quatro, o primeiro sem resultado, e um `gh api` negado. Merge, abandono, cleanup e a proposta AR-01 seguem com o mantenedor | Mostrar conclusão e achados do parecer |
+| E19 | A operação foi registrada esperando `architectural-reassessment`; o Architect publicou `architectural-review`. O `next` indicava a etapa `architectural_review`, pela transição `request_reassessment` | Mostrar o relatório esperado ao lado do publicado (S02) |
+| E20 | Em leitura única às 14:31, o Orca via o worker `exited` e o terminal liberado. O journal seguia `submitted`, porque ninguém consultou de novo com `track` | A observação fresca não é o estado gravado (S04) |
+
 ### 2.1 Medidas
 
 Quatro medidas diferentes, que não se substituem:
@@ -43,17 +56,17 @@ Quatro medidas diferentes, que não se substituem:
 - **Volume textual:** caracteres devolvidos ao modelo.
 - **Tokens:** crescimento do contexto entre etapas, informado pelo provedor. Inclui o texto, o raciocínio e as chamadas escritos pelo próprio modelo. É um limite superior do que a leitura acrescentou, não o consumo das ferramentas.
 
-| Medida, na #1232 | E1 | E2 | `next --compact` hoje |
-|---|---|---|---|
-| Invocações | 3 | 8 | 1 |
-| Chamadas aos adaptadores | não medido | não medido | 9: 6 ao `gh` e 3 ao validador ACP |
-| Volume textual | 20,7 mil | 19,7 mil | 0,8 mil |
-| Crescimento do contexto, em tokens (limite superior) | 7,1 mil | 9,2 mil | 0,5 mil |
-| Tempo | não medido | não medido | 4,7 s |
+| Medida, na #1232 | E1 | E2 | Após o parecer (E15–E18) | `next --compact` |
+|---|---|---|---|---|
+| Invocações | 3 | 8 | 8, uma negada | 1 |
+| Chamadas aos adaptadores | não medido | não medido | não medido | 9: 6 ao `gh` e 3 ao validador ACP |
+| Volume textual | 20,7 mil | 19,7 mil | 7,1 mil | 0,8 mil |
+| Crescimento do contexto, em tokens (limite superior) | 7,1 mil | 9,2 mil | 4,2 mil | 0,5 mil |
+| Tempo | não medido | não medido | não medido | 4,7 s |
 
-As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `next` detalhado devolve 7,8 mil caracteres com as mesmas chamadas. Cada valor, incluídos os de E12, é uma única observação, de sessões e momentos diferentes. Serve de referência; não é média, e não permite calcular uma economia esperada.
+A coluna `next --compact` foi medida antes do parecer. As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `next` detalhado devolve 7,8 mil caracteres com as mesmas chamadas. Cada valor, incluídos os de E12, é uma única observação, de sessões e momentos diferentes. As consultas após o parecer respondiam a outra pergunta que E1 e E2, então as colunas não são comparáveis entre si. Serve de referência; não é média, e não permite calcular uma economia esperada.
 
-### Reconciliação com o que já existe
+### 2.2 Reconciliação com o que já existe
 
 | Necessidade | Já existe | Falta |
 |---|---|---|
@@ -62,6 +75,36 @@ As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `nex
 | Operações, quatro dimensões, reservas e eventos | Journal e `operation show`, um por vez | Consulta por Work Unit |
 | Associação issue–PR e sua força | `unit_references` | Entrada pela issue |
 | Falha de uma fonte | Erro que interrompe `next` | Resposta parcial com a lacuna declarada |
+
+### 2.3 Investigação: RV-01 `RESOLVED` e `awaiting_reassessment`
+
+Feita com a 0.2.1 instalada, as publicações reais e cópias do journal. Nada foi alterado.
+
+**Conclusão: não há divergência de cálculo nem erro de normalização.** Com o parecer publicado, a 0.2.1 calcula RV-01, RV-02 e RV-03 como `resolved`, tanto com journal vazio quanto com a cópia do operacional.
+
+| Verificação | Resultado |
+|---|---|
+| Envelope e validação ACP | Aceito, validador disponível, nenhum relatório rejeitado |
+| Referências | `considers` ao parecer técnico, à implementação e à correção: ligam os RVs às chaves de origem |
+| Snapshot | HEAD e base do parecer iguais aos atuais |
+| Classificação de RV-01 | `resolved`, motivo `assessed_at_snapshot` |
+| Prontidão sem operação no journal | `merge_ready=true`, `maintainer_review` |
+| Prontidão com a operação registrada | `merge_ready=false`; único impedimento, `pending_operations` |
+
+Cronologia: às 14:12:52 o `next` mostrou `awaiting_reassessment`, corretamente, porque o parecer ainda não existia. Às 14:21:40 o parecer foi publicado. Às 14:22:42 a saída compacta **não trouxe o campo `findings`**, pois só lista achados não resolvidos e não conta os demais. O Coordinator repetiu o valor antigo e supôs que ele mudaria quando a operação assentasse. O estado do achado não depende da operação.
+
+A causa é de projeção. O F10 a evita com a contagem obrigatória da seção 5.5.
+
+**Achado separado: a operação não será comprovada como está.** Simulações de `track` em cópias, com o worker já `exited`:
+
+| Finalidade | Entrega | Objetivo | `next` |
+|---|---|---|---|
+| `reassessment`, a registrada | `none` | `unmet` | `reconciliation`, depende de uma pessoa |
+| `architectural_review`, hipotética | `consistent` | `unproven` | `reconciliation`, depende de uma pessoa |
+
+São duas causas independentes: o tipo de relatório esperado não é o publicado (E19) e o SAWE não lê o runtime Claude Code. O Architect escolheu o tipo de forma coerente com o ACP, que exige para a reavaliação um `supersedes` a um parecer anterior do Architect, e não havia nenhum. A operação **não está encerrada nem comprovada**; a simulação não é evidência sobre ela.
+
+A correção proposta é focal e fica fora do F10 (seção 7).
 
 ## 3. Escopo
 
@@ -73,13 +116,15 @@ As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `nex
 - Nova tabela, arquivo, cache, daemon ou índice. O schema do journal NÃO DEVE mudar.
 - Resumo por modelo de linguagem. A saída é determinística.
 - Busca de conversas ou transcripts para completar lacunas.
+- Escolha de modelo, adaptador de evidências do Claude Code e novas regras de liveness, atribuição ou autorização.
+- Correção incidental da semântica de achados ou de operações.
 - Despacho, retomada, reparo, mudança de liveness e cleanup.
 - PDDL, MCP e HTTP.
 
 ## 4. Arquitetura
 
 ```text
-sawe context TARGET --profile NAME
+sawe context TARGET --profile NAME [--compact]
         │
         ▼
 kernel: parte do journal (unidade, referências, operações, reservas) e forma comum
@@ -95,9 +140,10 @@ projeção única, com fontes e lacunas
 - **Domínio (`sawe_dev`):** decide o que é relevante e o que se aplica ao snapshot atual. Reutiliza `derive_facts` e `reconstruct`; NÃO DEVE ter um segundo cálculo de achados, gates ou próximo passo.
 - **Integração (`sawe_orca`):** lê GitHub, ACP e Orca com os adaptadores atuais.
 - **Reutilização:** a parte "Agora" e os achados vêm da reconstrução lógica que `next` já faz. `context` acrescenta proveniência, histórico, operações e lacunas; não decide nada que `next` não decida.
+- **Interface:** `--compact`, como em `next`. A saída compacta é a da seção 5.5; a detalhada traz o que ela reduziu. As duas saem do mesmo resultado. A opção de ID externo pertence ao domínio. Opções só pelo nome inteiro, como na 0.2.1.
 - **CLI:** comando universal, oferecido quando algum runtime tem o método `context`, como já ocorre com `next`.
 
-O `next` de software hoje calcula e grava na mesma função. O F10 DEVE separar o cálculo da gravação. A saída e o efeito de `next` NÃO DEVEM mudar.
+O `next` de software hoje calcula e grava na mesma função. O F10 DEVE separar o cálculo da gravação. A saída e o efeito de `next` NÃO DEVEM mudar. `context` NÃO DEVE chamar `track`, `reconcile` ou `register`, nem qualquer função que grave. Uma observação fresca do executor aparece ao lado do estado gravado e nunca o substitui. As fontes são lidas uma após a outra: o contexto informa o momento de cada leitura e não se apresenta como retrato atômico.
 
 `examples/documents` DEVE oferecer o mesmo comando, sem alteração específica no kernel e sem importar `sawe_dev`, `sawe_orca`, GitHub ou ACP. A tabela mostra que a forma é comum:
 
@@ -117,40 +163,51 @@ O `next` de software hoje calcula e grava na mesma função. O F10 DEVE separar 
 
 | Parte | Conteúdo | Origem |
 |---|---|---|
-| Identidade | Work Unit, objetivo, perfil, referências com a força da associação | Journal e domínio |
-| Agora | Snapshot atual, `next`, `next_kind`, impedimentos, checks exigidos que não passaram | O mesmo cálculo de `next` |
-| Registros | Em ordem: cada relatório aceito, com tipo, papel, conclusão, revisão avaliada, se vale para o snapshot atual e endereço | ACP validado |
-| Pendências | Achados não resolvidos, com estado, severidade e motivo curto | `derive_facts` |
-| Operações | Abertas e encerradas: finalidade, quatro dimensões, executor, recurso e conflito de escrita | Journal |
-| Fontes | Cada fonte: lida, parcial, indisponível ou não consultada, com o motivo | Kernel e domínio |
+| Identidade | Domínio, Work Unit, objetivo, perfil, referências com a força da associação | Journal e domínio |
+| Agora | Snapshot atual, `next`, `next_kind`, transição, prontidão, impedimentos, checks exigidos que não passaram | O mesmo cálculo de `next` |
+| Registros | Em ordem: cada relatório aceito, com tipo, papel, conclusão declarada, revisão avaliada, relação com correções, se vale para o snapshot atual e endereço | ACP validado |
+| Achados | Chave canônica completa, origem, severidade, bloqueio, disposição declarada, estado normalizado e motivo curto | `derive_facts` |
+| Operações | Abertas e encerradas: finalidade, relatório esperado, quatro dimensões, executor e evidências | Journal |
+| Recursos | Identidade, branch e worktree quando houver, reservas e conflitos conhecidos, sem afirmar exclusividade externa | Journal e executor |
+| Autoridade | O que está gravado nas operações e os limites conhecidos | Journal |
+| Decisões humanas | As que a avaliação ou um registro sustenta: merge, abandono, cleanup e proposta de issue, cada uma separada | Domínio |
+| Fontes | Cada fonte: lida, parcial, indisponível ou não consultada, com escopo, momento e motivo | Kernel e domínio |
 | Lacunas | O que não se sabe, por quê e quem pode resolver | Kernel e domínio |
 
-Exemplo ilustrativo, com os dados reais da #1232:
+Exemplo ilustrativo, com valores reais da #1232 em 2026-12-15, 14:31 (SHAs abreviados aqui, não na saída):
 
 ```json
 {"work_unit": "A11yDevs/acessilia#pr1232",
  "snapshot": {"head": "91b6aa2…", "base": "b2df5be…"},
- "now": {"next": "architectural_review", "next_kind": "action", "transition": "request_reassessment"},
+ "now": {"next": "await_operation", "next_kind": "waiting", "merge_ready": false, "impediments": {"pending_operations": "wait"}},
  "records": [
   {"type": "technical-review", "role": "reviewer", "about": "c78bcfc…", "current": false, "ref": "pullrequestreview-6346236919"},
-  {"type": "correction-report", "role": "developer", "about": "91b6aa2…", "current": true, "ref": "issuecomment-7734597655"}],
- "open": [{"finding": "RV-01", "state": "awaiting_reassessment", "severity": "P2", "quoted": "Required CI is red at this HEAD…"}],
- "operations": {"status": "none_recorded", "items": []},
- "sources": {"journal": "read", "github": "read", "acp_validator": "read", "orca": "not_read"},
- "gaps": [{"what": "unregistered_operations", "why": "not_searched", "needs": "dispatch id"}]}
+  {"type": "correction-report", "role": "developer", "about": "91b6aa2…", "current": true, "ref": "issuecomment-7734597655"},
+  {"type": "architectural-review", "role": "architect", "about": "91b6aa2…", "current": true, "declares": "MERGE_RECOMMENDED", "ref": "pullrequestreview-6356454977"}],
+ "findings": {"resolved": 3, "not_blocking": 1, "unresolved": []},
+ "operations": {"status": "recorded", "items": [
+  {"id": "op_ccd882549cbc43088e37112a034778ae", "dispatch": "ctx_1e2b5d0ba282", "purpose": "reassessment",
+   "expects": ["architectural-reassessment"], "recorded_state": "submitted",
+   "recorded": {"worker": "running", "delivery": "none", "objective": "pending", "compliance": "unknown"},
+   "observed_now": {"claimed": "succeeded", "liveness": "exited"}}]},
+ "sources": {"journal": "read", "github": "read", "acp_validator": "read", "orca": "read"},
+ "gaps": [{"what": "delivery_attribution", "why": "runtime_not_supported", "needs": "human"},
+          {"what": "unregistered_operations", "why": "not_searched", "needs": "dispatch id"}]}
 ```
+
+Milestone é informação de planejamento, não autorização. Logs de CI, catálogo de modelos e a situação de outras PRs não são buscados. O exemplo não é regra especial para a #1232.
 
 ### 5.2 Invariantes
 
-- **K01 — Somente leitura.** NÃO DEVE escrever no journal, no GitHub, no Orca ou em arquivo, nem criar o journal quando ele não existe.
-- **K02 — Proveniência.** Cada item nomeia a fonte. Uma declaração de agente ou pessoa continua declaração, mesmo publicada.
+- **K01 — Somente leitura.** NÃO DEVE escrever no journal, no GitHub, no Orca ou em arquivo, nem criar o journal quando ele não existe. O banco é aberto em modo somente leitura, sem `immutable`, que ignora dados ainda no WAL. Se a leitura segura não for possível, o journal vira fonte indisponível. Arquivos auxiliares do SQLite: ver 5.8.
+- **K02 — Proveniência e modalidade.** Cada item nomeia a fonte e diz se é observado, declarado, derivado ou desconhecido. Uma declaração de agente ou pessoa continua declaração, mesmo publicada.
 - **K03 — Revisão.** Cada item sobre um conteúdo diz a que revisão se refere e se ela é a atual: sim, não ou desconhecido. A revisão ausente não vale para a atual.
 - **K04 — Lacuna explícita.** Fonte que falhou ou não foi consultada aparece como tal. Lista vazia só significa "nenhum" quando a fonte foi lida por inteiro.
-- **K05 — Resposta parcial.** A falha de uma fonte NÃO DEVE esconder o que as outras disseram, nem permitir `next_kind=action` que dependa dela.
-- **K06 — Sem autoridade.** O contexto não afirma que algo está autorizado. Mostra a autoridade gravada em cada operação e declara que decisões fora das fontes não foram vistas.
-- **K07 — Um só cálculo.** O mesmo estado produz a mesma conclusão em `next` e em `context`.
-- **K08 — Determinismo.** As mesmas fontes produzem a mesma saída, salvo o horário da leitura.
-- **K09 — Texto de terceiros é dado.** Texto livre de relatórios só aparece em campo próprio, marcado como citação e com tamanho limitado. Corpo de issue, PR ou comentário não é reproduzido.
+- **K05 — Resposta parcial.** A falha de uma fonte NÃO DEVE esconder o que as outras disseram, nem permitir `next_kind=action` que dependa dela. Um resultado calculado com fonte incompleta é distinguido de uma recomendação confirmada.
+- **K06 — Sem autoridade.** O contexto não afirma que algo está autorizado. Mostra a autoridade gravada em cada operação, que não vale como autorização atual sem avaliação própria, e declara que decisões fora das fontes não foram vistas.
+- **K07 — Um só cálculo.** As mesmas entradas completas produzem a mesma conclusão em `next` e em `context`. Com entradas incompletas, o cálculo aparece como indisponível; nenhuma transição é inventada.
+- **K08 — Determinismo.** As mesmas fontes produzem a mesma saída, em ordem estável, salvo o horário da leitura.
+- **K09 — Texto de terceiros é dado.** Texto livre de relatórios só aparece em campo próprio, marcado como citação e com tamanho limitado. Corpo de issue, PR ou comentário não é reproduzido, e instruções embutidas não são interpretadas.
 - **K10 — Tamanho nunca esconde o que é crítico.** A meta de tamanho cede ao conteúdo da seção 5.5. O que for omitido é contado e tem endereço.
 
 ### 5.3 Entrada pela issue
@@ -161,7 +218,7 @@ Para uma issue, a PR é procurada nesta ordem:
 2. A PR que, segundo o GitHub, fecha a issue.
 3. As PRs que mencionam a issue, apenas como **candidatas**.
 
-O contexto só segue para a PR nos casos 1 e 2, e quando há uma única. Nos demais, lista as candidatas com a base da ligação, não escolhe nenhuma, e o próximo passo fica desconhecido. A leitura nunca grava a associação; para isso existe `operation associate`.
+O contexto só segue para a PR nos casos 1 e 2, e quando há uma única. Nos demais, lista as candidatas com a base da ligação, não escolhe nenhuma, e o próximo passo fica desconhecido. Uma associação `declared` continua `declared`. A leitura nunca grava a associação; para isso existe `operation associate`.
 
 A ligação entre issue e PR mantida pelo Orca também é só uma candidata (R05). No piloto, a consulta pela #643 cai no caso 3: os despachos que partiram da issue não foram registrados, e o do Architect foi registrado na PR.
 
@@ -182,7 +239,7 @@ O executor só é consultado por ID conhecido, uma chamada por dispatch:
 1. Os dispatches das operações abertas desta unidade.
 2. Um dispatch informado por quem consulta, com uma opção do domínio, por exemplo `--dispatch ctx_…`.
 
-Para cada ID, a resposta é `found`, `not_found` (o executor afirma que não conhece) ou `unavailable` (não respondeu). Só `not_found` é evidência de ausência, e apenas daquele ID.
+Para cada ID, a resposta é `found`, `not_found` (o executor afirma que não conhece) ou `unavailable` (não respondeu). Só `not_found` é evidência de ausência, apenas daquele ID, e não prova término.
 
 Um dispatch informado e não registrado aparece separado das operações, como `unregistered`. A relação com a unidade é só a declarada por quem consultou: não é adotado, não prova entrega e não entra no cálculo do próximo passo, mas o contexto avisa que pode haver um escritor. Registrar continua sendo `operation register`.
 
@@ -192,18 +249,20 @@ Não há varredura automática do inventário nem do histórico.
 
 A meta é de 5 mil caracteres. É uma meta de projeto, não um corte.
 
-**Nunca omitido**, mesmo que a meta seja ultrapassada: identidade e snapshot; próximo passo e impedimentos; achados bloqueantes não resolvidos; operações abertas, incertas ou não conformes; conflitos de escrita; fontes indisponíveis ou parciais; lacunas.
+**Nunca omitido**, mesmo que a meta seja ultrapassada: identidade e snapshot; próximo passo e impedimentos; achados bloqueantes não resolvidos, com a chave completa; a relação entre parecer e achado, mesmo histórica; operações abertas, incertas ou não conformes; conflitos de escrita; fontes indisponíveis ou parciais; lacunas; decisões humanas pendentes sustentadas por evidência.
+
+**Sempre contado**, mesmo quando zero: achados por estado. Um achado que sai da lista precisa aparecer na contagem, para que ninguém complete a ausência com um valor antigo (2.3).
 
 **Pode ser reduzido**, nesta ordem, sempre com a contagem: citações; registros que não valem para o snapshot atual e já foram sucedidos; operações encerradas, comprovadas e conformes; achados resolvidos.
 
-Um achado reduzido mantém identidade completa, estado, relatório de origem e revisão avaliada. A redução atinge só o texto citado.
+Um achado reduzido mantém identidade completa, estado, relatório de origem e revisão avaliada. A redução atinge só o texto citado. O JSON nunca é cortado no meio.
 
 ### 5.6 Aquisição focalizada de recursos
 
 O contexto parte do que já se conhece e pergunta por aquilo, em vez de listar tudo e filtrar.
 
 - **R01 — Partir do conhecido.** As identidades vêm, nesta ordem: dos `ResourceRef` e associações da Work Unit; do recurso e da execução gravados nas operações; do que quem consulta informou.
-- **R02 — Consulta direta.** Cada worktree, worker ou outro recurso conhecido é consultado pela identidade, uma chamada por recurso, quando a infraestrutura permite.
+- **R02 — Consulta direta.** Cada worktree, worker ou outro recurso conhecido é consultado pela identidade, uma chamada por recurso em cada invocação, quando a infraestrutura permite. O resultado é reutilizado na mesma invocação, sem cache entre elas.
 - **R03 — Sem substituição silenciosa.** Se a infraestrutura não permite a consulta direta, ou se ela falha, o contexto declara a lacuna. NÃO DEVE recorrer a uma listagem global.
 - **R04 — Conferir a resposta.** O recurso devolvido precisa ser o pedido, no mesmo escopo. Uma resposta ambígua ou diferente não é usada como identidade.
 - **R05 — Ligação não é prova.** Uma ligação mantida pela infraestrutura é uma associação com essa origem. Pode indicar uma candidata; não prova entrega, escrita nem exclusividade.
@@ -222,6 +281,28 @@ São tamanhos lidos pelo adaptador, não os devolvidos ao modelo (R06).
 A consulta por issue encontrou a worktree da #643, ligada também à PR #1232. O seletor de issue não leva o repositório, e dois repositórios podem ter o mesmo número: aplica-se R04, pelo repositório da worktree devolvida. O resultado com mais de uma correspondência ainda não foi observado.
 
 No `documents-demo`, a regra é a mesma: abrir a pasta do documento conhecido, sem percorrer a biblioteca.
+
+### 5.7 Separação de dimensões
+
+- **S01 — Dimensões independentes.** Aparecem em campos próprios: o que o worker declarou, a liveness observada, o estado gravado da operação, a entrega e sua atribuição, o objetivo e a conformidade. Nenhuma é inferida de outra. Para perfil, modelo e runtime, pedido, lançamento e observação são distintos.
+- **S02 — Declarado e calculado.** Um parecer válido para o snapshot não é entrega atribuída a um dispatch. A disposição declarada pelo autor e o estado normalizado do achado são propriedades distintas. Se diferirem, o contexto mostra o motivo conhecido ou declara a lacuna, e nunca promove o estado calculado. O relatório que a operação esperava aparece ao lado do que foi publicado.
+- **S03 — Prontidão explicada.** Quando há `MERGE_RECOMMENDED` e a prontidão é falsa, os impedimentos reais de `next` dizem por quê. Nada disso autoriza merge nem libera a operação.
+- **S04 — Refeito sob demanda.** O contexto muda quando alguém consulta de novo. Sem polling, assinatura de eventos ou persistência. O conteúdo de um `worker_done` só aparece se houver fonte legível.
+- **S05 — Decisões humanas separadas.** Merge, abandono, cleanup e issue proposta são decisões distintas. AR-01 é um achado, não uma issue criada. Prioridade, milestone e decisões não são extraídas de texto livre.
+- **S06 — Limite do adaptador não é falta de evidência.** Quando o SAWE não sabe ler um runtime, como o Claude Code, a lacuna é `runtime_not_supported`, diferente de "procurado e não encontrado". A capacidade global não consultada é desconhecida.
+
+### 5.8 Leitura do journal em WAL
+
+O journal usa WAL. Em bancos descartáveis, com o Python da instalação (SQLite 3.50.4):
+
+| Abertura | Resultado |
+|---|---|
+| `mode=ro`, sem auxiliares | Lê certo. Cria `-shm` e `-wal`, que permanecem; o banco não muda |
+| `mode=ro`, com escritor ativo | Lê certo. Altera só o `-shm` |
+| `mode=ro`, diretório sem escrita e sem auxiliares | Falha |
+| `immutable=1`, com dados no WAL | Não vê os dados confirmados |
+
+Portanto, não há leitura correta em WAL que garanta nenhum arquivo auxiliar tocado. **Proposta:** usar `mode=ro`, garantir que o banco e o conteúdo do WAL não mudam, e aceitar que o SQLite crie ou atualize `-shm` e um `-wal` vazio, só quando o journal já existe. O `-shm` é coordenação de leitura, não dado. É uma exceção à letra de K01 e precisa de ratificação (seção 10).
 
 ## 6. O que continua fora das fontes
 
@@ -245,16 +326,28 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | Gerar o handoff em Markdown | Volta a congelar estado em texto |
 | Comparar com uma leitura anterior | Sem evidência de necessidade nos pilotos; reavaliar depois do uso |
 
+### Propostas focais separadas, não incluídas no F10
+
+| Tema | Proposta | Autorização |
+|---|---|---|
+| Finalidade e etapa (E19) | Skill: registrar com a finalidade igual à etapa de `next` (`architectural_review`), não ao nome da transição. No código, `register` pode avisar quando as duas diferirem | Pendente |
+| `unmet` com outro tipo de relatório do mesmo papel | Avaliar se o efeito deveria ser desconhecido, e não falso. Muda semântica | Decisão do mantenedor |
+| `next --compact` sem contagem de achados (2.3) | Acrescentar a contagem por estado, campo aditivo. Muda a saída que C09 preserva | Decisão do mantenedor |
+
+### Débitos que continuam
+
+Atribuição de entregas do Claude Code; os 328 workers `unverifiable` e a política de término; identidade de hosts; resolução explícita de domínio; segurança das permissões. Todos antecedem uma execução supervisionada, que o F10 não habilita. Nenhum limite é flexibilizado para liberar capacidade.
+
 ## 8. Critérios de aceitação
 
 | ID | Critério | Evidência exigida |
 |---|---|---|
 | C01 | Todo fato sobre a #1232 que as reconstruções E1 e E2 tiraram do GitHub, do ACP ou do SAWE está no contexto ou declarado como lacuna | Fixture dos dois momentos da PR e comparação real |
-| C02 | Invocações, chamadas aos adaptadores, caracteres e tokens relatados em separado, comparados à seção 2.1. Uma invocação; meta de 5 mil caracteres na #1232 | Medição real. Tokens só quando informados pelo provedor |
-| C03 | Nada da lista "nunca omitido" desaparece, mesmo com muitos achados e operações | Teste com unidade grande, acima da meta |
+| C02 | Invocações, chamadas aos adaptadores, caracteres, tempo e tokens relatados em separado, comparados à seção 2.1. Uma invocação; meta de 5 mil caracteres na #1232 | Medição real. Tokens só quando informados pelo provedor |
+| C03 | Nada da lista "nunca omitido" desaparece, mesmo com muitos achados e operações; todo o reduzido é contado e tem referência | Teste com unidade grande, acima da meta |
 | C04 | No máximo as chamadas de `next`, mais uma por dispatch ou recurso conhecido e as necessárias à entrada pela issue. Nenhuma listagem global, nem quando a consulta direta falha | Teste que conta as chamadas |
 | C05 | Issue sem PR, com PR associada, com PR que a fecha, e com uma ou mais PRs que só a mencionam | Fixtures; #643 real |
-| C06 | Nenhuma escrita: journal idêntico byte a byte e não criado quando ausente | Teste |
+| C06 | Nenhuma escrita: banco e conteúdo do WAL idênticos, journal não criado quando ausente, nenhum executor acionado, inclusive em falha. Auxiliares conforme 5.8 | Testes com e sem escritor ativo |
 | C07 | Cada fonte falhando sozinha: resposta parcial, lacuna correta e nenhuma `action` indevida | Testes |
 | C08 | Conclusão igual à de `next` em todos os cenários da suíte | Teste |
 | C09 | Saída e gravação de `next` idênticas às da `v0.2.1` | Comparação em fixtures e leitura real |
@@ -266,6 +359,13 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | C15 | Suíte Python, OPA e CI aprovadas; nenhum worker iniciado | CI |
 | C16 | Recurso conhecido consultado pela identidade, com as quatro respostas distintas; resposta de outro recurso, de outro repositório ou ambígua recusada | Testes; worktree e dispatch do piloto em leitura real |
 | C17 | A mesma regra no `documents-demo`, sem o kernel conhecer o tipo de recurso | Teste |
+| C18 | E15–E17: `succeeded`, `live`, `submitted`, `pending`, `none`, `unverified`, parecer reconhecido e prontidão falsa ao mesmo tempo, sem promover nenhum estado | Fixture do caso real |
+| C19 | Disposição declarada diferente da calculada: chaves completas, referências e snapshots preservados, causa conhecida ou lacuna. Relatório esperado diferente do publicado também é visível | Fixture **simulada** para o achado, porque o caso real não divergiu (2.3); fixture real para E19 |
+| C20 | Evento conhecido e observação fresca distintos do journal; consulta antes, durante e depois sem escrita, polling ou atribuição inventada | Testes; E20 |
+| C21 | Decisões humanas separadas; lacunas de autorização e de observabilidade explícitas; AR-01 não é tratado como issue | Teste |
+| C22 | Relatório longo e histórico relevante: a projeção limitada preserva conclusão declarada, impedimentos, origem, relações e contagem por estado, sem inventário global | Fixture com o parecer de 22.461 caracteres |
+
+A #1232 é qualificada em três momentos reais: antes do despacho, com a operação registrada, e após a publicação com o worker `live`. O término sem atribuição é uma fixture separada, baseada em E20, sem afirmar que a operação assentou. Leitura real, fixture, simulação e medida ausente são relatadas separadamente. As fixtures são versionadas sem segredos.
 
 O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A implementação mede uma consulta, não uma sessão.
 
@@ -273,39 +373,29 @@ O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A i
 
 | Lote | Resultado |
 |---|---|
-| A | Separar cálculo e gravação em `next`; leitura de operações por Work Unit |
-| B | Forma comum no kernel, comando e domínio documental |
-| C | Contexto de software, entrada pela issue e respostas parciais |
-| D | Comparação com E1 e E2, skill, README e qualificação |
+| A | Separar cálculo e gravação em `next`; leitura somente leitura das operações por Work Unit. A investigação focal está concluída (2.3) |
+| B | Forma comum no kernel, comando e `documents-demo` |
+| C | Contexto de software: entrada pela issue, recursos, dimensões e respostas parciais |
+| D | Regressões, medidas, README, skill candidata e qualificação |
 
-Uma única PR, que inclui esta especificação. Merge, tag, instalação, regra `sawe context *` nas permissões do Coordinator e atualização da skill instalada são etapas separadas, com autorização do mantenedor. Até lá o Coordinator continua na 0.2.1.
+Uma única PR, que inclui esta especificação, aberta só depois da qualificação. Merge, tag, instalação, regra `sawe context *` nas permissões do Coordinator e atualização da skill instalada são etapas separadas, com autorização do mantenedor. Até lá o Coordinator continua na 0.2.1.
 
 ## 10. Decisões
 
 | Tema | Situação |
 |---|---|
-| Uma Work Unit por consulta, sem gestão de release | Concordância do mantenedor |
-| Comando universal `sawe context`, distinto de `next` e somente leitura | Concordância do mantenedor |
-| Sem varredura global do Orca a cada consulta | Concordância do mantenedor |
-| Motivo do achado limitado, com identidade e proveniência preservadas | Concordância do mantenedor |
-| Distinção entre falta de informação e falta de operação; consulta por ID (5.4) | Redigida a pedido do mantenedor; a ratificar |
-| Meta de tamanho e conteúdo nunca omitido (5.5) | Redigida a pedido do mantenedor; a ratificar |
-| Aquisição focalizada de recursos (5.6) | Pedida pelo mantenedor; redação a ratificar |
-| Especificação definitiva e início da implementação | **Pendentes** |
+| Uma Work Unit por consulta; comando universal somente leitura; sem varredura global; meta flexível com conteúdo crítico preservado; aquisição focalizada | Concordância do mantenedor |
+| K01–K10, R01–R07, S01–S06 e C01–C22 | A ratificar com esta revisão |
+| Arquivos auxiliares do SQLite (5.8) | **Decisão nova, a ratificar** |
+| `--compact` como em `next` (seção 4) | A ratificar |
+| Versão 0.3.0 como alvo de desenvolvimento | A ratificar; a tag é decisão posterior |
+| Propostas focais da seção 7 | Fora do F10; decisão separada |
+| Início da implementação | **Pendente** |
 
 Após a ratificação, alterações no escopo, no schema ou nas invariantes voltam ao mantenedor. O restante é margem de implementação.
 
-## 11. Evidências a consolidar antes de fechar os requisitos
+## 11. Estado do piloto
 
-O ciclo em curso do piloto é o primeiro com operação registrada. Em 2026-12-15, 14:15, o Coordinator registrou o despacho do Architect, `ctx_1e2b5d0ba282`, com a finalidade `reassessment`.
+O ciclo demonstrou registro, acompanhamento, parecer publicado e reconciliação pelo Coordinator. Ele **não** demonstrou entrega atribuída nem operação assentada. O piloto não está concluído, e a operação `op_ccd882549cbc43088e37112a034778ae` continua `submitted` no journal.
 
-| Pergunta | O que pode mudar |
-|---|---|
-| O que o Coordinator leu fora do SAWE antes de despachar? | Seções 5.1 e 5.6. Observação parcial: a listagem de worktrees de E12 |
-| O registro deu executor, worktree e autoridade suficientes? | Seções 5.4 e 6 |
-| `track` reconheceu a entrega do Architect? | O que o contexto pode afirmar sobre a operação |
-| Alguma sessão precisou de um dispatch não registrado? | Se a consulta por ID informado é necessária |
-| O que faltou depois do parecer, para decidir a etapa seguinte? | Lista "nunca omitido" |
-| Invocações, caracteres e tokens do ciclo | Referência da seção 2.1 |
-
-A consolidação ocorre após o despacho, o registro, o acompanhamento, a publicação do parecer e a reconciliação pelo Coordinator. Uma evidência que contrarie esta candidata muda a candidata.
+A consolidação do F10 usa essa incerteza como evidência. Uma observação nova que mude a situação entra com fonte e snapshot, sem polling.
