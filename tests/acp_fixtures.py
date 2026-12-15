@@ -1,0 +1,174 @@
+"""Synthetic PR published as ``gh`` returns it, with complete ACP 1.0 envelopes."""
+import json
+import os
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sawe.journal import Journal
+from sawe.profile import ProjectProfile
+from sawe_orca.github import GitHub
+from sawe_orca.runtime import OrcaRuntime
+
+REPO, PR = 'A11yDevs/acessilia', 999999
+H1, H2, H3, BASE = 'a' * 40, 'c' * 40, 'd' * 40, 'b' * 40
+SKILLS = {'developer': 'acessilia-developer@1.2', 'reviewer': 'acessilia-reviewer@1.1',
+          'architect': 'acessilia-architecture-review@1.2'}
+ROLES = {'implementation-report': 'developer', 'correction-report': 'developer',
+         'technical-review': 'reviewer', 'architectural-review': 'architect',
+         'architectural-reassessment': 'architect'}
+PASSED = [{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]
+PENDING = [{'name': 'tests', 'status': 'IN_PROGRESS', 'conclusion': None}]
+PROFILE = {
+    'repository': REPO,
+    'lifecycle': ['implementation', 'technical_review', 'architectural_review', 'reassessment', 'merge'],
+    'report_stages': {'implementation-report': 'implementation', 'technical-review': 'technical_review',
+                      'architectural-review': 'architectural_review',
+                      'architectural-reassessment': 'reassessment'},
+    'decision_map': {'MERGE_NOT_RECOMMENDED': 'corrections', 'AWAITING_VALIDATION': 'validation',
+                     'MERGE_RECOMMENDED': 'maintainer_review'},
+    'required_checks': ['tests'],
+}
+
+
+def now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # as GitHub: whole seconds
+
+
+def finding(fid='RV-01', status='OPEN', blocking=None):
+    if blocking is None:
+        blocking = status not in ('RESOLVED', 'WITHDRAWN')
+    return {'id': fid, 'origin': 'reviewer' if fid.startswith('RV') else 'architect',
+            'original_severity': 'P1', 'assessed_severity': 'P1', 'status': status,
+            'blocking': blocking, 'reason': 'Synthetic.', 'evidence_ids': ['E-01']}
+
+
+def proposal(fid='RV-01', value='FIX_REPORTED'):
+    return {'id': fid, 'proposal': value, 'reason': 'Synthetic.', 'evidence_ids': ['E-01']}
+
+
+def supersedes(ref):
+    return {'kind': ref[0], 'id': ref[1], 'relation': 'supersedes'}
+
+
+def considers(ref):
+    return {'kind': ref[0], 'id': ref[1], 'relation': 'considers'}
+
+
+def responds_to(ref):
+    return {'kind': ref[0], 'id': ref[1], 'relation': 'responds_to'}
+
+
+class PullRequest:
+    """Mutable published state of one PR; ``gh`` is the read-only runner over it."""
+
+    def __init__(self, head=H1, base=BASE):
+        self.head, self.base, self.checks = head, base, PASSED
+        self.draft, self.mergeable, self.state = False, 'MERGEABLE', 'OPEN'
+        self.closing, self.comments, self.reviews, self.reports = [], [], [], []
+        self.calls = []
+        self._number = 100
+
+    def post(self, body, channel='comment'):
+        self._number += 1
+        n = self._number
+        if channel == 'review':
+            self.reviews.append({'id': f'PRR_{n}', 'state': 'COMMENTED', 'submittedAt': now(), 'body': body})
+            return 'review', n
+        self.comments.append({'id': f'IC_{n}', 'createdAt': now(), 'body': body,
+                              'url': f'https://github.com/{REPO}/pull/{PR}#issuecomment-{n}'})
+        return 'issue_comment', n
+
+    def report(self, report_type, findings=(), references=(), *, verdict=None, channel=None, **changes):
+        """Publish a conforming report; ``changes`` deliberately break or vary it."""
+        role = ROLES[report_type]
+        data = {'protocol_version': '1.0', 'report_id': str(uuid.uuid4()), 'role': role,
+                'skill': SKILLS[role], 'report_type': report_type, 'repository': REPO, 'pr': PR,
+                'head_sha': self.head, 'base': {'ref': 'develop', 'sha': self.base},
+                'references': list(references), 'findings': list(findings),
+                'evidence': [{'id': 'E-01', 'kind': 'CODE', 'provenance': 'OBSERVED', 'sha': self.head,
+                              'source': 'Synthetic.', 'summary': 'Synthetic.'},
+                             {'id': 'E-02', 'kind': 'CI', 'provenance': 'OBSERVED', 'sha': self.head,
+                              'source': 'Synthetic.', 'summary': 'Synthetic.'}],
+                'limitations': ['Synthetic example; not a real publication.']}
+        if report_type in ('correction-report', 'architectural-reassessment'):
+            data['previous_head_sha'] = H1
+        if role == 'developer':
+            data['delivery'] = {'state': 'PUBLISHED', 'ci': 'PASSED'}
+        else:
+            blocking = any(f['blocking'] for f in data['findings'])
+            data['assessment'] = {'technical': 'CHANGES_REQUIRED' if blocking else 'NO_BLOCKERS', 'ci': 'PASSED'}
+            if role == 'architect':
+                data['assessment'].update(
+                    administrative='READY', additional_reviewer_required=False, reviewer_reason='Synthetic.',
+                    verdict=verdict or ('MERGE_NOT_RECOMMENDED' if blocking else 'MERGE_RECOMMENDED'))
+        data.update(changes)
+        self.reports.append(data)
+        return self.post(envelope(data), channel or ('review' if role == 'reviewer' else 'comment'))
+
+    def gh(self, args):
+        self.calls.append(args[1:])
+        if args[1] == 'api':
+            assert args[2].startswith(f'repos/{REPO}/pulls/{PR}/reviews')
+            return json.dumps([[{'id': int(r['id'][4:]), 'node_id': r['id'],
+                                 'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{r["id"][4:]}'}
+                                for r in self.reviews]])
+        assert args[1:3] == ['pr', 'view']
+        return json.dumps({
+            'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': 't',
+            'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,
+            'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
+            'reviews': self.reviews, 'statusCheckRollup': self.checks,
+            'closingIssuesReferences': [{'number': n} for n in self.closing]})
+
+
+def envelope(data, marker='acessilia-agent-report'):
+    return f'<!-- {marker}: json\n{json.dumps(data, indent=2)}\n-->\n\n## Report\n'
+
+
+class Observer:
+    """``sawe next`` through the real runtime; a new instance is a restart."""
+
+    def __init__(self, pull, path: Path, **config):
+        self.pull, self.path = pull, path
+        self.profile = ProjectProfile(name='p', file=path / 'p.json', domain='d', config={**PROFILE, **config})
+
+    @property
+    def journal(self):
+        return Journal(self.path / 'journal.db')
+
+    def next(self):
+        # Fixtures are conforming by construction; a configured validator takes over.
+        stub = None if 'acp_validator' in self.profile.config else (lambda report: True)
+        result = OrcaRuntime(github=GitHub(runner=self.pull.gh), validator=stub).next(self.journal, self.profile, PR)
+        assert_coherent(result)
+        return result
+
+
+def assert_coherent(result):
+    """The decision can never contradict the facts published next to it."""
+    facts = result['findings']
+    eligible = [t for t in result['transitions'] if t['eligible']]
+    if result['merge_ready']:
+        assert facts['all_required_findings_resolved'] is True
+        assert facts['correctable_blocking_findings_present'] is False
+        assert result['blocked'] == []
+        assert [t['name'] for t in eligible] == ['request_merge_decision']
+    else:
+        assert not any(t['human_only'] for t in eligible)
+        assert result['blocked'] or result['merged'] or not result['transitions']
+    assert (result['next_kind'] == 'action') is bool(eligible)
+    if eligible:
+        assert result['next'] == eligible[0]['stage']
+
+
+def installed_validator():
+    """(script, interpreter) of the normative validator, when this host has one."""
+    script = Path(os.environ.get('SAWE_ACP_VALIDATOR',
+                                 '~/.config/coding-agents/protocols/validate_report.py')).expanduser()
+    python = os.environ.get('SAWE_ACP_PYTHON')
+    if not python or not script.is_file():
+        return None
+    probe = subprocess.run([python, '-c', 'import jsonschema'], capture_output=True)
+    return (str(script), python) if probe.returncode == 0 else None

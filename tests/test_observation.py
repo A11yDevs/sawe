@@ -81,13 +81,14 @@ def test_work_unit_survives_restart(tmp_path):
     def runner(_):
         return pull([{'body': envelope('technical-review'), 'url': 'u1'}])
 
-    runtime = OrcaRuntime(github=GitHub(runner=runner))
+    runtime = OrcaRuntime(github=GitHub(runner=runner), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'lifecycle': ['technical_review'],
                                      'report_stages': {'technical-review': 'technical_review'}})
     journal = Journal(tmp_path / 'j.db')
     result = runtime.next(journal, profile, 7)
-    assert result['next'] == 'maintainer_review'
+    assert result['pending_stage'] is None  # the stage is reported, but nothing is proven ready
+    assert (result['next'], result['next_kind'], result['merge_ready']) == ('gates_pending', 'waiting', False)
     reopened = Journal(tmp_path / 'j.db')
     record = reopened.get_work_unit('demo/repo#pr7')
     assert record and record['pr'] == 7 and record['profile'] == 'p'
@@ -122,7 +123,7 @@ def test_cli_forwards_target_repository(tmp_path):
 def test_review_channel_is_recognized(tmp_path):
     reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
                 'body': envelope('technical-review')}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)))
+    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo',
                                      'lifecycle': ['technical_review', 'architectural_review'],

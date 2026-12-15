@@ -46,10 +46,21 @@ class GitHub:
                            "--json", "number,state,url,title,headRefOid,baseRefName,mergeable,isDraft"])
 
     def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
-        """PR identity, merge state, comments, reviews and checks in one read."""
-        return self._json(["pr", "view", str(number), "--repo", repository,
+        """PR identity, merge state, comments, reviews and checks."""
+        pull = self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences"])
+        reviews = pull.get("reviews") or []
+        if any(not review.get("url") for review in reviews):
+            # ``gh pr view`` exposes only the node id of a review; reports refer to
+            # reviews by the numeric id that REST publishes.
+            pages = self._json(["api", f"repos/{repository}/pulls/{number}/reviews?per_page=100",
+                                "--paginate", "--slurp"])
+            urls = {item.get("node_id"): item.get("html_url")
+                    for page in pages for item in (page if isinstance(page, list) else [page])}
+            pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
+                               for review in reviews]
+        return pull
 
     @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
