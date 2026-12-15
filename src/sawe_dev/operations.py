@@ -9,11 +9,13 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe.contracts import brief, semantics
 from sawe.journal import SLOT_STATES
 from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
 from sawe.snapshot import matches
 
 from .findings import Normalized
+from .projection import reference
 
 # Capabilities whose worker may be writing a correction.
 CORRECTING = frozenset({"dispatch_developer"})
@@ -45,7 +47,9 @@ def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
         raise ValueError(f"purpose {name} needs reports and effects ({', '.join(EFFECTS)})")
     return {"purpose": name, "role": spec["role"], "capability": role["capability"],
             "profiles": list(role["profiles"]), "requires": [dict(r) for r in requires],
-            "writes": role.get("writes") is True, "reports": list(spec["reports"]), "effects": list(spec["effects"])}
+            "writes": role.get("writes") is True, "reports": list(spec["reports"]), "effects": list(spec["effects"]),
+            # Optional: without it the operation is judged by ``reports`` and ``effects``, as it always was.
+            **({"contract": spec["contract"]} if "contract" in spec else {})}
 
 
 def stage_mismatch(config: Mapping[str, Any], spec: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -198,6 +202,15 @@ def published_since(artifact: Mapping[str, Any], moment: float) -> bool:
     return published.tzinfo is not None and published.timestamp() >= int(moment)  # GitHub truncates to seconds
 
 
+def explained(seen: Mapping[str, Any]) -> dict[str, Any]:
+    """Why the objective of an observed operation is not proven, if a versioned contract judged it."""
+    evaluation = seen.get("evaluation")
+    if not evaluation or (seen.get("objective") or {}).get("status") == PROVEN and not evaluation.get("conflicts"):
+        return {}
+    told = brief(evaluation, lambda ref, record: reference(record.get("url")) or ref)
+    return {k: told[k] for k in ("impeded_by", "conflicts", "not_judged") if k in told}
+
+
 def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
                normalized: Normalized) -> dict[str, Any]:
     """Associate one operation of this Work Unit with the deliveries it may explain.
@@ -220,7 +233,8 @@ def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
         followed = {"purpose": expectation["purpose"], "role": expectation["role"],
                     "compliance": (seen.get("compliance") or {}).get("status", "unknown"),
                     "checks": (seen.get("compliance") or {}).get("checks") or dict.fromkeys(CHECKS, UNKNOWN),
-                    "delivery": delivery.get("status", "none"),
+                    "delivery": delivery.get("status", "none"), "judged_by": semantics(expectation),
+                    **explained(seen),
                     # Once its slot is free, only a worker known to have ended and a proven
                     # objective let the next transition go; compliance is judged for each one.
                     "unresolved": finished and not (ended and objective == PROVEN)}

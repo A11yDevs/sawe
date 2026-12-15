@@ -10,9 +10,10 @@ import json
 from typing import Any, Iterable, Mapping, Sequence
 
 from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
+from sawe.contracts import semantics
 
 from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
-from .operations import moment
+from .operations import explained, moment
 from .projection import reference
 
 # Fixed words of an assessment. Its reasons are free text, and stay out.
@@ -185,6 +186,8 @@ def operation(view: Mapping[str, Any], row: Mapping[str, Any], reports: Reports 
     since = reports.same_role_since(expected["role"], expected["started_at"]) if reports else None
     return {
         **view, "purpose": expected["purpose"], "role": expected["role"], "expects": expected["reports"],
+        # Why its objective is not proven, effect by effect, as it was last judged.
+        **explained(seen),
         # Published by the same role since it started: whose they are is what ``delivery`` says.
         **({"published_since": since} if since is not None else {}),
         "started_from": start.get("head"),
@@ -197,7 +200,8 @@ def operation(view: Mapping[str, Any], row: Mapping[str, Any], reports: Reports 
         "acts_as": {"expected": expected["profiles"], "observed": session.get("profiles") or None,
                     "status": (seen.get("compatibility") or {}).get("status", NOT_OBSERVED)},
         "authority": {k: v for k, v in (expected.get("authority") or {}).items() if k in ("status", "id", "expires_at")},
-        "detail": {"effects": expected["effects"], "missing": (seen.get("objective") or {}).get("missing"),
+        "detail": {"judged_by": semantics(expected), "evaluation": seen.get("evaluation"),
+                   "effects": expected["effects"], "missing": (seen.get("objective") or {}).get("missing"),
                    "findings": expected["findings"], "run": execution["run"], "task": execution["task"],
                    "snapshots": seen.get("snapshots"), "checks": (seen.get("compliance") or {}).get("checks"),
                    "notes": seen.get("notes"), "divergences": seen.get("divergences")}}
