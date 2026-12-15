@@ -688,6 +688,36 @@ def test_a_long_report_does_not_make_the_context_long(room):
     assert kept['declares'] == 'MERGE_RECOMMENDED' and kept['considers']
 
 
+@pytest.mark.parametrize('around', [0, 40])
+def test_a_divergence_survives_the_compaction_of_settled_findings(room, around):
+    """Simulated: the Developer disputes what was settled, in a small context and in one above the target."""
+    many = [finding(f'RV-{n:02d}') for n in range(1, around + 3)]
+    review = room.pull.report('technical-review', many)
+    room.pull.head = H2
+    fix = room.pull.report('correction-report', [proposal('RV-01', 'DISPUTED'), *(proposal(f['id']) for f in many[1:])],
+                           [responds_to(review)])
+    room.pull.report('architectural-review', [finding(f['id'], 'RESOLVED') for f in many], [considers(review), considers(fix)])
+    whole, small = room.context(), room.context('--compact')
+    first, kept, agreed = (only([f for f in c['findings']['items'] if f['key'].endswith(name)])
+                           for c, name in ((whole, ':RV-01'), (small, ':RV-01'), (small, ':RV-02')))
+    assert first['state'] == 'resolved' and first['divergent'] is True
+    for name in ('key', 'state', 'why', 'origin', 'by', 'about', 'declared', 'answers', 'severity', 'blocking'):
+        assert kept[name] == first[name]
+    assert kept['answers'][0]['proposal'] == 'DISPUTED' and 'divergent' not in agreed and agreed['why']
+    assert ('declared' in agreed) is (not around)
+    assert small['findings']['counts'] == whole['findings']['counts']
+    if around:
+        assert small['reduced']['settled_findings'] == around + 1
+
+
+def test_a_settled_finding_that_a_current_report_still_declares_open_is_divergent(room):
+    review = room.pull.report('technical-review', [finding('RV-01')])
+    room.pull.report('architectural-review', [finding('RV-01', 'RESOLVED')], [considers(review)])
+    item = only(room.context('--compact')['findings']['items'])
+    assert (item['state'], item['divergent']) == ('resolved', True)
+    assert {d['status'] for d in item['declared']} == {'OPEN', 'RESOLVED'}
+
+
 # --- the form the kernel gives to any domain ---
 
 def test_finished_operations_give_way_only_when_proven_and_compliant(tmp_path):

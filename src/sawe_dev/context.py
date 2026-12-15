@@ -11,7 +11,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
 
-from .findings import SETTLED, Assessment, Normalized, Snapshot, count_states
+from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
 from .operations import moment
 from .projection import reference
 
@@ -96,6 +96,18 @@ class Reports:
         content = next(r["content"] for r in self.accepted if r["report_id"] == report_id)
         return next((i.get("reason") for i in content["findings"] if isinstance(i, Mapping) and i.get("id") == local_id), None)
 
+    def _divergent(self, item: Mapping[str, Any], observations: Sequence[Any], answers: Sequence[Mapping[str, Any]]) -> bool:
+        """Whether something still in force declares of a settled finding other than what was calculated.
+
+        An older report that it was open is how it began, not a divergence.
+        """
+        if item["state"] not in SETTLED:
+            return False
+        said = {o.status for o in observations
+                if o.report_id not in item["history"] or o.snapshot.matches(self.snapshot) is not False}
+        expected = said == {"RESOLVED"} if item["state"] == RESOLVED else len(said) == 1 and "RESOLVED" not in said
+        return not expected or any(a["proposal"] == "DISPUTED" for a in answers)
+
     def findings(self, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """What each report declares of a finding, next to the state that was calculated, and why."""
         said: dict[str, list] = {}
@@ -113,6 +125,7 @@ class Reports:
                 "blocking": last.blocking, "severity": last.assessed_severity,
                 "origin": self.refs.get(last.finding.report_id), "by": self.refs[last.report_id],
                 "about": last.snapshot.head,
+                **({"divergent": True} if self._divergent(item, observations, answers) else {}),
                 "declared": [{"by": self.refs[o.report_id], "status": o.status, "blocking": o.blocking}
                              for o in observations],
                 **({"answers": answers} if answers else {}),

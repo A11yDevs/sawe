@@ -186,13 +186,14 @@ def _finished(operation: Mapping[str, Any]) -> bool:
 
 
 # What is left of a settled finding: it still says which, what became of it, who said so and about what.
-_SETTLED = ("key", "state", "origin", "by", "about")
+# One that the domain marks ``divergent`` keeps everything: what was declared is not what was calculated.
+_SETTLED = ("key", "state", "why", "origin", "by", "about")
 
 
 def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, Any]:
     """A deterministic projection, without ``detail``; above ``limit`` it also leaves out, in order,
     quotes, records that no longer apply and were succeeded, finished operations and what
-    surrounds settled findings. Each reduction is counted and names what it left out.
+    surrounds settled findings, unless somebody declares otherwise. Each reduction is counted and names what it left out.
     Nothing else is, so the result may be longer than ``limit``.
     """
     view, _ = _without(context, "detail")
@@ -212,7 +213,8 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
     for part, flag in (("operations", "open"), ("findings", "settled")):
         if view.get(part):
             view[part] = {**view[part], "items": [{k: v for k, v in i.items() if k != flag} for i in view[part]["items"]]}
-    settled = {f["key"] for f in (context.get("findings") or {}).get("items", ()) if f.get("settled")}
+    settled = {f["key"] for f in (context.get("findings") or {}).get("items", ())
+               if f.get("settled") and not f.get("divergent")}
     if over() and (gone := [r["ref"] for r in view.get("records") or () if _succeeded(r)]):
         view["records"] = [r for r in view["records"] if not _succeeded(r)]
         reduced["records"] = gone
