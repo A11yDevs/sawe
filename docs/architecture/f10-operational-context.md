@@ -1,6 +1,6 @@
 # SAWE — F10: Operational Context Reconstruction
 
-**Status:** Revisão 2 — candidata. Direção aprovada preliminarmente pelo mantenedor; **não ratificada, e a implementação não está autorizada**. Os requisitos fecham depois do próximo ciclo do piloto #643/#1232 (seção 11).
+**Status:** Revisão 2.1 — candidata, com aquisição focalizada (5.6). Direção aprovada preliminarmente pelo mantenedor; **não ratificada, e a implementação não está autorizada**. Os requisitos fecham depois do próximo ciclo do piloto #643/#1232 (seção 11).
 **Baseline:** `v0.2.1` (`ef20671adb65fbb4cec5b8fe4def1c64758cca87`), sobre as fronteiras do F17 (`f17-domain-independence.md`).
 **Versão proposta:** 0.3.0.
 **Modo de operação:** Managed Observation. Sem execução autônoma.
@@ -32,6 +32,7 @@ Todas são reais, lidas sem alterar nada, em 2026-12-15. Os tamanhos foram medid
 | E9 | Os três primeiros despachos do piloto não estão no journal, por decisão do mantenedor. A sessão os achou listando workers do Orca | Nada registrado não significa que ninguém trabalhou |
 | E10 | `sawe next` grava a Work Unit no journal. Uma consulta de reconciliação criou o registro da Toolbox #144 | Reconstruir não pode escrever |
 | E11 | O inventário do Orca tem 836 registros em 9 páginas, lidos em cerca de 4 s; 328 são `unverifiable` | Não varrer o inventário a cada consulta |
+| E12 | No ciclo seguinte, para achar uma worktree, o Coordinator listou todas. O contexto cresceu 14,1 mil tokens nessa etapa. A listagem devolve 46 mil caracteres; a consulta direta da mesma worktree, 4,2 mil | Consultar o recurso conhecido, não o inventário (5.6) |
 
 ### 2.1 Medidas
 
@@ -40,17 +41,17 @@ Quatro medidas diferentes, que não se substituem:
 - **Invocações:** comandos que o Coordinator executa.
 - **Chamadas aos adaptadores:** processos que o SAWE inicia para ler cada fonte. Custam tempo e cota de API, não contexto do modelo.
 - **Volume textual:** caracteres devolvidos ao modelo.
-- **Tokens:** crescimento do contexto entre etapas, informado pelo provedor. Inclui o que o próprio modelo escreveu na etapa, então é um limite superior do custo da leitura.
+- **Tokens:** crescimento do contexto entre etapas, informado pelo provedor. Inclui o texto, o raciocínio e as chamadas escritos pelo próprio modelo. É um limite superior do que a leitura acrescentou, não o consumo das ferramentas.
 
 | Medida, na #1232 | E1 | E2 | `next --compact` hoje |
 |---|---|---|---|
 | Invocações | 3 | 8 | 1 |
 | Chamadas aos adaptadores | não medido | não medido | 9: 6 ao `gh` e 3 ao validador ACP |
 | Volume textual | 20,7 mil | 19,7 mil | 0,8 mil |
-| Tokens | 7,1 mil | 9,2 mil | até 0,5 mil |
+| Crescimento do contexto, em tokens (limite superior) | 7,1 mil | 9,2 mil | 0,5 mil |
 | Tempo | não medido | não medido | 4,7 s |
 
-As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `next` detalhado devolve 7,8 mil caracteres com as mesmas chamadas. E1 e E2 são uma observação cada, de sessões e momentos diferentes: servem de referência, não de média.
+As 9 chamadas leem cerca de 287 mil caracteres que não chegam ao modelo. O `next` detalhado devolve 7,8 mil caracteres com as mesmas chamadas. Cada valor, incluídos os de E12, é uma única observação, de sessões e momentos diferentes. Serve de referência; não é média, e não permite calcular uma economia esperada.
 
 ### Reconciliação com o que já existe
 
@@ -162,7 +163,7 @@ Para uma issue, a PR é procurada nesta ordem:
 
 O contexto só segue para a PR nos casos 1 e 2, e quando há uma única. Nos demais, lista as candidatas com a base da ligação, não escolhe nenhuma, e o próximo passo fica desconhecido. A leitura nunca grava a associação; para isso existe `operation associate`.
 
-No piloto, a consulta pela #643 cairia no caso 3, porque seus despachos não foram registrados. Com o registro dos próximos despachos, cai no caso 1.
+A ligação entre issue e PR mantida pelo Orca também é só uma candidata (R05). No piloto, a consulta pela #643 cai no caso 3: os despachos que partiram da issue não foram registrados, e o do Architect foi registrado na PR.
 
 ### 5.4 Operações e executor
 
@@ -197,12 +198,37 @@ A meta é de 5 mil caracteres. É uma meta de projeto, não um corte.
 
 Um achado reduzido mantém identidade completa, estado, relatório de origem e revisão avaliada. A redução atinge só o texto citado.
 
+### 5.6 Aquisição focalizada de recursos
+
+O contexto parte do que já se conhece e pergunta por aquilo, em vez de listar tudo e filtrar.
+
+- **R01 — Partir do conhecido.** As identidades vêm, nesta ordem: dos `ResourceRef` e associações da Work Unit; do recurso e da execução gravados nas operações; do que quem consulta informou.
+- **R02 — Consulta direta.** Cada worktree, worker ou outro recurso conhecido é consultado pela identidade, uma chamada por recurso, quando a infraestrutura permite.
+- **R03 — Sem substituição silenciosa.** Se a infraestrutura não permite a consulta direta, ou se ela falha, o contexto declara a lacuna. NÃO DEVE recorrer a uma listagem global.
+- **R04 — Conferir a resposta.** O recurso devolvido precisa ser o pedido, no mesmo escopo. Uma resposta ambígua ou diferente não é usada como identidade.
+- **R05 — Ligação não é prova.** Uma ligação mantida pela infraestrutura é uma associação com essa origem. Pode indicar uma candidata; não prova entrega, escrita nem exclusividade.
+- **R06 — Projeção mínima.** Só entram os campos necessários à decisão. A resposta inteira do recurso não é repassada.
+- **R07 — Fronteira do F17.** O kernel fornece as referências e as palavras da resposta: `found`, `not_found`, `unavailable` e `not_supported`. Como consultar cada tipo de recurso pertence ao adaptador.
+
+O que o Orca 1.4.310 permite, verificado em leitura real:
+
+| Recurso | Consulta direta | Caracteres | Listagem equivalente |
+|---|---|---|---|
+| Worktree | `worktree show`, por identidade, caminho, branch ou issue | 4,2 mil | 46 mil (`worktree ps`) ou 33 mil (`worktree list`), com 14 worktrees |
+| Dispatch | `worker-show`, por ID | 0,6 mil | 9 páginas, 836 registros |
+
+São tamanhos lidos pelo adaptador, não os devolvidos ao modelo (R06).
+
+A consulta por issue encontrou a worktree da #643, ligada também à PR #1232. O seletor de issue não leva o repositório, e dois repositórios podem ter o mesmo número: aplica-se R04, pelo repositório da worktree devolvida. O resultado com mais de uma correspondência ainda não foi observado.
+
+No `documents-demo`, a regra é a mesma: abrir a pasta do documento conhecido, sem percorrer a biblioteca.
+
 ## 6. O que continua fora das fontes
 
 | Item de E3 | Disposição |
 |---|---|
 | Perfis e modelos usados | Aparecem quando a operação está registrada |
-| Caminho da worktree | Idem |
+| Caminho da worktree | Operação registrada ou consulta direta (5.6) |
 | Falhas de CI | Nome e endereço do check. O log não é lido |
 | Milestone | Campo da PR ou da issue, mostrado como planejamento, sem efeito no próximo passo |
 | Autorizações e escopo dados pelo mantenedor | Lacuna declarada. Só aparecem se gravadas na operação |
@@ -226,7 +252,7 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | C01 | Todo fato sobre a #1232 que as reconstruções E1 e E2 tiraram do GitHub, do ACP ou do SAWE está no contexto ou declarado como lacuna | Fixture dos dois momentos da PR e comparação real |
 | C02 | Invocações, chamadas aos adaptadores, caracteres e tokens relatados em separado, comparados à seção 2.1. Uma invocação; meta de 5 mil caracteres na #1232 | Medição real. Tokens só quando informados pelo provedor |
 | C03 | Nada da lista "nunca omitido" desaparece, mesmo com muitos achados e operações | Teste com unidade grande, acima da meta |
-| C04 | No máximo as chamadas de `next`, mais uma por dispatch consultado e as necessárias à entrada pela issue. Nenhuma página de inventário | Teste que conta as chamadas |
+| C04 | No máximo as chamadas de `next`, mais uma por dispatch ou recurso conhecido e as necessárias à entrada pela issue. Nenhuma listagem global, nem quando a consulta direta falha | Teste que conta as chamadas |
 | C05 | Issue sem PR, com PR associada, com PR que a fecha, e com uma ou mais PRs que só a mencionam | Fixtures; #643 real |
 | C06 | Nenhuma escrita: journal idêntico byte a byte e não criado quando ausente | Teste |
 | C07 | Cada fonte falhando sozinha: resposta parcial, lacuna correta e nenhuma `action` indevida | Testes |
@@ -238,6 +264,8 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | C13 | Worker encerrado sem entrega, operação incerta, conformidade desconhecida e conflito de escrita não são suavizados | Testes |
 | C14 | `recorded`, `none_recorded`, `unknown`, `found`, `not_found` e `unavailable` distintos; dispatch não registrado nunca vira operação nem altera `next` | Testes |
 | C15 | Suíte Python, OPA e CI aprovadas; nenhum worker iniciado | CI |
+| C16 | Recurso conhecido consultado pela identidade, com as quatro respostas distintas; resposta de outro recurso, de outro repositório ou ambígua recusada | Testes; worktree e dispatch do piloto em leitura real |
+| C17 | A mesma regra no `documents-demo`, sem o kernel conhecer o tipo de recurso | Teste |
 
 O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A implementação mede uma consulta, não uma sessão.
 
@@ -262,6 +290,7 @@ Uma única PR, que inclui esta especificação. Merge, tag, instalação, regra 
 | Motivo do achado limitado, com identidade e proveniência preservadas | Concordância do mantenedor |
 | Distinção entre falta de informação e falta de operação; consulta por ID (5.4) | Redigida a pedido do mantenedor; a ratificar |
 | Meta de tamanho e conteúdo nunca omitido (5.5) | Redigida a pedido do mantenedor; a ratificar |
+| Aquisição focalizada de recursos (5.6) | Pedida pelo mantenedor; redação a ratificar |
 | Especificação definitiva e início da implementação | **Pendentes** |
 
 Após a ratificação, alterações no escopo, no schema ou nas invariantes voltam ao mantenedor. O restante é margem de implementação.
@@ -272,7 +301,7 @@ O ciclo em curso do piloto é o primeiro com operação registrada. Em 2026-12-1
 
 | Pergunta | O que pode mudar |
 |---|---|
-| O que o Coordinator leu fora do SAWE antes de despachar? | Conteúdo da seção 5.1. Observação parcial: uma listagem de worktrees custou 14 mil tokens, mais que toda a reconstrução da PR |
+| O que o Coordinator leu fora do SAWE antes de despachar? | Seções 5.1 e 5.6. Observação parcial: a listagem de worktrees de E12 |
 | O registro deu executor, worktree e autoridade suficientes? | Seções 5.4 e 6 |
 | `track` reconheceu a entrega do Architect? | O que o contexto pode afirmar sobre a operação |
 | Alguma sessão precisou de um dispatch não registrado? | Se a consulta por ID informado é necessária |
