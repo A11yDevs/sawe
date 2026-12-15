@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "name": "documents",
+  "domain": "documents-demo",
+  "config": {"library": "../library"}
+}

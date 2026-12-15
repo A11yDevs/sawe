@@ -189,7 +189,7 @@ def _parser(runtime: Runtime | None = None) -> argparse.ArgumentParser:
         extend(name, p)
         if name == "dispatch":
             p.add_argument("--live", action="store_true", help="operator-only; default is observe")
-    p = sub.add_parser("demo", parents=[common], help="local file domain; no Orca or OPA required")
+    p = sub.add_parser("demo", parents=[common], help="local file domain; no executor or OPA required")
     p.add_argument("path", type=Path)
     return parser
 

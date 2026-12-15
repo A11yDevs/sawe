@@ -27,6 +27,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
+from urllib.parse import quote
 
 from .work_unit import ResourceRef, WorkUnit
 
@@ -175,6 +176,10 @@ def _name(resource: ResourceRef | str | None) -> str | None:
     return resource.key if isinstance(resource, ResourceRef) else resource
 
 
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True, timeout=5)
+
+
 def _version(connection: sqlite3.Connection) -> int | None:
     """None for a file without a journal."""
     alone = not connection.in_transaction
@@ -235,7 +240,7 @@ class Journal:
         """Format of a journal, without changing it; None if there is none."""
         if not Path(path).is_file():
             return None
-        with closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as connection:
+        with closing(_read_only(path)) as connection:
             return _version(connection)
 
     @classmethod
@@ -267,7 +272,7 @@ class Journal:
 
     @staticmethod
     def _copy(source: Path, target: Path) -> None:
-        with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as origin, \
+        with closing(_read_only(source)) as origin, \
                 closing(sqlite3.connect(target)) as copy:
             origin.backup(copy)
             if copy.execute("pragma integrity_check").fetchone()[0] != "ok":

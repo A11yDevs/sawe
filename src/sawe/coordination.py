@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .journal import SLOT_STATES, Journal, JournalError
-from .managed import PROVEN
+from .managed import PROVEN, UNKNOWN, unaccepted
 
 
 def operation_key(capability: str, target: str, parameters: Mapping[str, Any]) -> str:
@@ -83,3 +83,14 @@ def pending_facts(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
     """What the operations of one piece of work say to every transition about it."""
     return {"conflicting_operation_pending": any(r["state"] in SLOT_STATES for r in records),
             "operation_outcome_unproven": any(unresolved(r) for r in records)}
+
+
+def held(records: Sequence[Mapping[str, Any]], rules: Mapping[str, Mapping[str, Sequence[str]]],
+         names: Iterable[str], checks: Iterable[str]) -> dict[str, list[str]]:
+    """Ended operations whose compliance the rules do not accept, by transition or stage.
+
+    ``checks`` are the ones the domain makes; a check nobody made is unknown.
+    """
+    ended = {r["operation_id"]: (json.loads(r["observation"] or "{}").get("compliance") or {}).get("checks")
+             or dict.fromkeys(checks, UNKNOWN) for r in records if r["state"] == "worker_completed"}
+    return {name: [o for o, found in ended.items() if unaccepted(rules, found, name)] for name in names}

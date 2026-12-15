@@ -54,3 +54,25 @@ def test_only_adapters_and_the_policy_engine_run_programs():
 def test_nothing_is_imported_by_a_configured_name():
     for file in SRC.rglob("*.py"):
         assert not re.search(r"import_module|__import__|entry_points|\bexec\(|\beval\(", file.read_text()), file
+
+
+def test_the_second_domain_only_knows_the_kernel():
+    extra = {m for m in _imports(ROOT / "examples/documents/documents_demo.py") if m not in sys.stdlib_module_names}
+    assert extra == {"sawe"}
+
+
+def test_the_kernel_has_no_words_of_a_domain():
+    """Names and strings of the code; prose may give an example."""
+    words = re.compile(r"(?:^|[^a-z])(pull|pr|issue|merge|worktree|github|orca|acp|reviewer|developer|architect|head_sha|"
+                       r"document|export)(?:$|[^a-z])")
+    for file in (SRC / "sawe").glob("*.py"):
+        tree = ast.parse(file.read_text(encoding="utf-8"))
+        prose = {id(n.body[0].value) for n in ast.walk(tree)
+                 if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
+                 and isinstance(n.body[0], ast.Expr)}
+        for node in ast.walk(tree):
+            text = (node.id if isinstance(node, ast.Name) else node.arg if isinstance(node, (ast.arg, ast.keyword)) else
+                    node.attr if isinstance(node, ast.Attribute) else node.name if isinstance(node, ast.FunctionDef) else
+                    node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose
+                    else None)
+            assert not (text and words.search(text.lower())), f"{file}:{node.lineno}: {text}"

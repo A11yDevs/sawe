@@ -20,6 +20,7 @@ import time
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe.authorization import check_binding, valid_at
+from sawe.coordination import held
 from sawe.engine import Capability
 from sawe.journal import SLOT_STATES, Journal, JournalError
 from sawe.layout import ConfigLayout
@@ -31,7 +32,7 @@ from sawe.snapshot import matches
 from sawe_dev import DOMAIN, legacy, lifecycle, units
 from sawe_dev.findings import Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CORRECTING, compliance_rules, deliveries, describe, effects, moment,
+from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, moment,
                                  published_since)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
@@ -734,7 +735,7 @@ class OrcaRuntime:
             required_checks=required, awaiting_approval=awaiting, undecided=work["undecided"],
             unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
-            held=self._held(profile, operations, [t["name"] for t in validate_transitions(transitions)]),
+            held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
         )
         result["findings"] = facts
         result["work_class"] = {**work, "waived": list(waived)}
@@ -758,15 +759,14 @@ class OrcaRuntime:
     def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         return compact(result)
 
-    def _held(self, profile: ProjectProfile, operations: Sequence[Mapping[str, Any]],
+    def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]],
               transitions: Sequence[str]) -> dict[str, list[str]]:
-        """Ended operations whose compliance the project does not accept, by transition and stage."""
-        followed = [o for o in operations if "purpose" in o and o["worker"] == "finished"]
+        """Followed operations whose compliance the project does not accept, by transition and stage."""
+        followed = [r for r in records if r["origin"] == "external"]
         if not followed:
             return {}
-        rules = compliance_rules(profile.config, self._names(profile))
-        return {name: [o["operation_id"] for o in followed if unaccepted(rules, o["checks"], name)]
-                for name in [*transitions, *(profile.config.get("lifecycle") or ())]}
+        return held(followed, compliance_rules(profile.config, self._names(profile)),
+                    [*transitions, *(profile.config.get("lifecycle") or ())], CHECKS)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

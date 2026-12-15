@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "documents-demo",
+  "version": "0.1.0",
+  "description": "Local, deterministic document workflow: extract, validate, correct and export.",
+  "policy": {"file": "policies/guard.rego", "query": "data.sawe.documents.decision"},
+  "capabilities": {
+    "extract_structure": {"adapter": "local"},
+    "validate_structure": {"adapter": "local"},
+    "correct_structure": {"adapter": "local"},
+    "export_document": {"adapter": "local"}
+  }
+}

@@ -21,6 +21,8 @@ Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in t
 4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
 5. `findings`: the ones not settled. In the detail, `null` facts are unknown, never false, and `cited_evidence` lists what reports cite from outside this PR; it never blocks.
 
+`settled` lists operations that are over but failed, were given up or are not known to have been done as asked. It holds nothing; mention it when you ask for a decision.
+
 If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `next`/`next_kind`, what was done and why. Do not edit reports or configuration to make SAWE agree.
 
 `transition` identifies the recommended transition; use it, not the stage label, when recording a decision. `required_checks: not_required` means the branch requires none; look at `optional_checks` before asking for a merge decision.
@@ -41,4 +43,4 @@ Registering and tracking are records. They never dispatch, and they do not autho
 
 ## Journal and preconditions
 
-Use `sawe status` for the durable journal and Orca worker summary, `sawe doctor` for installation/configuration/dependencies, and `sawe check OWNER/REPO#ISSUE --profile NAME` to evaluate preconditions. `sawe dispatch ... --profile NAME` without `--live` only evaluates; `sawe reconcile` compares pending operations with Orca and never infers success. Never run `--live`, edit `~/.config/sawe/`, or clear the journal. A human performs the initial controlled live test; continue to use the existing workflow for other operations. A successful observation is not authorization to bypass the existing workflow.
+Use `sawe status` for the durable journal and Orca worker summary, `sawe doctor` for installation/configuration/dependencies, and `sawe check OWNER/REPO#ISSUE --profile NAME` to evaluate preconditions. `sawe dispatch ... --profile NAME` without `--live` only evaluates; `sawe reconcile` compares pending operations with Orca and never infers success. Never run `--live` or `sawe journal migrate`, edit `~/.config/sawe/`, or clear the journal. If SAWE says that the journal needs another format, stop and tell the maintainer. A human performs the initial controlled live test; continue to use the existing workflow for other operations. A successful observation is not authorization to bypass the existing workflow.

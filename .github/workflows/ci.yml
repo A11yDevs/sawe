@@ -32,8 +32,8 @@ jobs:
           python --version
           python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"
           opa version
-      - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies
-      - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies -v
+      - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies
+      - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
       - run: sawe demo README.md
 
