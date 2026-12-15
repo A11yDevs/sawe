@@ -83,10 +83,11 @@ sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a   # fails
 `sawe context TARGET --profile NAME [--compact]` answers, in one query, what is known of one piece of work: what `sawe next` says, the reports and the revision each one is about, findings, operations, resources, decisions only a human takes, and which source said what. It is for whoever resumes the work. It is calculated each time, kept nowhere, and authorizes nothing (`docs/architecture/f10-operational-context.md`).
 
 - It writes nothing. The journal is copied to memory in one read-only transaction and is not created if it does not exist; SQLite may leave its `-shm` and an empty `-wal` next to it. `sawe next`, instead, records the Work Unit it saw.
-- `now` is the answer of `sawe next`. If the journal, GitHub or the ACP validator could not be read, `next_kind` is `unavailable` and `unread` says which. With `partly_read`, something was missing.
-- Each operation has what the journal recorded (`recorded`) next to what the executor says now (`observed_now`). One never replaces the other. `published_since` lists reports by the same role since the dispatch: it does not attribute them.
+- `now` is the answer of `sawe next`. If something it needs from the journal, GitHub or the ACP validator was not read, `next_kind` is `unavailable`, and there is no transition and no readiness: `unread` and `partly_read` say which source. What was observed stays. `partly_read` next to an answer means that the missing part does not change it.
+- `sources` say what each one was asked about and when (`at`, and `until` if it took several calls). They are not one snapshot. `published_at`, `recorded_at` and `about` are when a report was published, when the journal was written, and the revision.
+- Each operation has what the journal recorded (`recorded`) next to what the executor says now (`observed_now`). One never replaces the other. `published_since` lists reports by the same role since the dispatch: it does not attribute them. `runtime.observed` is empty because no reader attests which runtime ran; `session_read_as` only says whose sessions were searched.
 - `operations.status: none_recorded` means that nobody registered one, not that nobody is working. `--dispatch ctx_…` looks up one you know of, without registering it.
-- A finding shows what each report `declared` and the `state` that was calculated. `counts` covers every state, zeros included.
+- A finding shows what each report `declared` and the `state` that was calculated. `counts` covers every state, zeros included. A settled finding marked `divergent`, because something still in force declares otherwise, is never shortened.
 - Dispatches and worktrees are asked for by their identity, once each. If Orca does not answer, that is a gap; nothing is listed instead.
 - For an issue, the PR is the one recorded in the journal or the only one GitHub says closes it. A PR that only mentions it is a candidate, and is not followed.
 - `--compact` leaves out what only a diagnosis needs, and aims at 5 thousand characters. Above that it leaves out, in order, quotes, records another one replaced, proven and compliant operations, and what surrounds settled findings: `reduced` counts them. It never cuts anything else, so it may be longer.
@@ -128,6 +129,8 @@ A correction that may still be running, or that ended without a proven delivery,
 | `waiting` | `await_operation`: an operation may still be running. `gates_pending`: the step the reports point to is not proven; see `blocked`. |
 | `reconciliation` | Evidence or an operation a human must settle. |
 | `terminal` | The PR is merged or closed. |
+
+A transition whose work a known open operation already does is not eligible (`operation_in_progress`, wait); if it only may be doing it, somebody has to tell (`operation_overlap_unknown`, reconciliation). `engaged` names the operation and the reason. The need stays in the facts. This covers registered operations only: it is not a lock.
 
 `impediments` repeats `blocked` and says what removes each one: `human` (a decision or approval), `correction`, `report` (a report is due), `wait`, or `evidence` (unknown, and nobody is known to owe an action).
 

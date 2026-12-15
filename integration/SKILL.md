@@ -8,7 +8,7 @@ SAWE is in shadow mode: it informs, the workflow decides. It never authorizes an
 
 When a session starts, or you lost track of a PR or an issue, run `sawe context OWNER/REPO#N --profile PROFILE --compact` once, instead of reading the PR and listing workers. It writes nothing and authorizes nothing. At each later moment of the lifecycle `sawe next` is enough.
 
-- `gaps` and `sources` say what is not known. `next_kind: unavailable` is not "nothing to do": a source was not read. `none_recorded` means that nobody registered an operation, not that nobody works.
+- `gaps` and `sources` say what is not known. `next_kind: unavailable` is not "nothing to do": a source it needs was not read, so read again before acting. A report that recommends the merge does not make it `ready`. `none_recorded` means that nobody registered an operation, not that nobody works.
 - In each operation, `recorded` is what `track` last wrote and `observed_now` what Orca says now. They may differ: run `sawe operation track`, do not conclude. `published_since` does not prove that the report came from that dispatch.
 - `declared` is what a report says of a finding; `state` is what SAWE calculated. Never repeat a state from an earlier answer: `counts` has all of them.
 - `decisions` are the maintainer's, one by one. A `follow_up` finding is not an issue that exists.
@@ -25,8 +25,8 @@ Drop `--compact` only to diagnose: it adds the fields marked (detail). Read in t
 2. `next_kind`, then `next`:
    - `action`: the only operational recommendation. Confirm it against the workflow and the current authorization before acting. `maintainer_review` means asking the maintainer to decide, never merging.
    - `pending_stage`: names what has not been reported; not a recommendation to dispatch.
-   - `waiting`: do nothing new; `impediments` says why.
-   - `reconciliation`: settle `gaps` or `operations` first; with `classification_unresolved`, ask the maintainer for the class of the PR.
+   - `waiting`: do nothing new; `impediments` says why. With `engaged`, the operation it names already does what is needed: do not dispatch it again.
+   - `reconciliation`: settle `gaps` or `operations` first; with `operation_overlap_unknown`, find out whether the operation in `engaged` covers the need before any new dispatch; with `classification_unresolved`, ask the maintainer for the class of the PR.
    - `terminal`: the PR is merged or closed.
 3. `impediments`: what still prevents readiness and what removes it: `human`, `correction`, `report`, `wait` or `evidence` (unknown). `checks_approval_required` means the maintainer has to allow the CI run.
 4. `transitions` (detail): eligible ones in order of precedence, and `unmet` for the others. Act on one at a time.
