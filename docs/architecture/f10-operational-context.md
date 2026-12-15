@@ -1,8 +1,8 @@
 # SAWE — F10: Operational Context Reconstruction
 
-**Status:** Revisão 3 — candidata para ratificação humana; **implementação não autorizada**. Consolida a candidata 2.1, a revisão 3 proposta pelo mantenedor e a investigação da seção 2.3.
+**Status:** Revisão 3, **ratificada pelo mantenedor em 2026-12-15**, com os esclarecimentos da seção 10. Implementação dos lotes A–D autorizada na branch `feat/context-reconstruction`. Merge, tag, instalação e ativação são decisões posteriores.
 **Baseline:** `v0.2.1` (`ef20671adb65fbb4cec5b8fe4def1c64758cca87`), sobre as fronteiras do F17 (`f17-domain-independence.md`).
-**Versão proposta:** 0.3.0.
+**Versão alvo:** 0.3.0.
 **Modo de operação:** Managed Observation. Sem execução autônoma.
 
 ## 1. Propósito
@@ -13,7 +13,7 @@ F10 responde a uma pergunta, em uma consulta somente leitura: **o que se sabe ag
 
 O contexto reconstruído é uma visão calculada das fontes existentes, refeita a cada consulta. Não é uma nova fonte e não é armazenado. Não substitui o workflow canônico v1.6.8, o ACP, as AEPs, o GitHub Projects, a autorização humana ou `sawe next`, e nunca promove observação ou declaração a autorização. Preserva o F17 e a qualificação 0.2.1 (Q01–Q06).
 
-Os termos **DEVE** e **NÃO DEVE** passam a ser normativos para o F10 com a ratificação. Nomes de módulos, campos e assinaturas são propostas.
+Os termos **DEVE** e **NÃO DEVE** são normativos para o F10. Nomes de módulos, campos e assinaturas são propostas.
 
 ## 2. Evidências
 
@@ -104,7 +104,7 @@ A causa é de projeção. O F10 a evita com a contagem obrigatória da seção 5
 
 São duas causas independentes: o tipo de relatório esperado não é o publicado (E19) e o SAWE não lê o runtime Claude Code. O Architect escolheu o tipo de forma coerente com o ACP, que exige para a reavaliação um `supersedes` a um parecer anterior do Architect, e não havia nenhum. A operação **não está encerrada nem comprovada**; a simulação não é evidência sobre ela.
 
-A correção proposta é focal e fica fora do F10 (seção 7).
+O tratamento de cada causa está na seção 7.
 
 ## 3. Escopo
 
@@ -178,21 +178,23 @@ Exemplo ilustrativo, com valores reais da #1232 em 2026-12-15, 14:31 (SHAs abrev
 
 ```json
 {"work_unit": "A11yDevs/acessilia#pr1232",
- "snapshot": {"head": "91b6aa2…", "base": "b2df5be…"},
  "now": {"next": "await_operation", "next_kind": "waiting", "merge_ready": false, "impediments": {"pending_operations": "wait"}},
+ "snapshot": {"head": "91b6aa2…", "base": "b2df5be…"},
  "records": [
-  {"type": "technical-review", "role": "reviewer", "about": "c78bcfc…", "current": false, "ref": "pullrequestreview-6346236919"},
-  {"type": "correction-report", "role": "developer", "about": "91b6aa2…", "current": true, "ref": "issuecomment-7734597655"},
-  {"type": "architectural-review", "role": "architect", "about": "91b6aa2…", "current": true, "declares": "MERGE_RECOMMENDED", "ref": "pullrequestreview-6356454977"}],
- "findings": {"resolved": 3, "not_blocking": 1, "unresolved": []},
+  {"ref": "issuecomment-7734597655", "type": "correction-report", "role": "developer", "about": "91b6aa2…", "current": true},
+  {"ref": "pullrequestreview-6356454977", "type": "architectural-review", "role": "architect", "about": "91b6aa2…", "current": true, "declares": "MERGE_RECOMMENDED"}],
+ "findings": {"counts": {"open": 0, "awaiting_reassessment": 0, "revalidation_required": 0, "unknown": 0, "not_blocking": 1, "resolved": 3},
+  "items": [{"key": "A11yDevs/acessilia:pr1232:cc2acaea-…:RV-01", "state": "resolved", "origin": "pullrequestreview-6346236919", "by": "pullrequestreview-6356454977", "about": "91b6aa2…"}]},
  "operations": {"status": "recorded", "items": [
-  {"id": "op_ccd882549cbc43088e37112a034778ae", "dispatch": "ctx_1e2b5d0ba282", "purpose": "reassessment",
-   "expects": ["architectural-reassessment"], "recorded_state": "submitted",
-   "recorded": {"worker": "running", "delivery": "none", "objective": "pending", "compliance": "unknown"},
-   "observed_now": {"claimed": "succeeded", "liveness": "exited"}}]},
- "sources": {"journal": "read", "github": "read", "acp_validator": "read", "orca": "read"},
- "gaps": [{"what": "delivery_attribution", "why": "runtime_not_supported", "needs": "human"},
-          {"what": "unregistered_operations", "why": "not_searched", "needs": "dispatch id"}]}
+  {"id": "op_ccd882549cbc43088e37112a034778ae", "execution": "ctx_1e2b5d0ba282", "purpose": "reassessment",
+   "expects": ["architectural-reassessment"], "published_since": [{"ref": "pullrequestreview-6356454977", "type": "architectural-review"}],
+   "recorded_state": "submitted",
+   "recorded": {"worker": "running", "claimed": "succeeded", "delivery": "none", "objective": "pending", "compliance": "unknown"},
+   "observed_now": {"answer": "found", "claimed": "succeeded", "liveness": "exited"}}]},
+ "decisions": [{"decision": "merge", "ready": false, "recommended_by": ["pullrequestreview-6356454977"]}],
+ "sources": {"journal": {"status": "read"}, "github": {"status": "read"}, "acp_validator": {"status": "read"}, "orca": {"status": "read"}},
+ "gaps": [{"what": "delivery_attribution", "operation": "op_ccd882549cbc43088e37112a034778ae", "runtime": "claude", "why": "runtime_not_supported", "needs": "human"},
+          {"what": "unregistered_operations", "why": "not_searched", "needs": "the id of the execution"}]}
 ```
 
 Milestone é informação de planejamento, não autorização. Logs de CI, catálogo de modelos e a situação de outras PRs não são buscados. O exemplo não é regra especial para a #1232.
@@ -203,9 +205,9 @@ Milestone é informação de planejamento, não autorização. Logs de CI, catá
 - **K02 — Proveniência e modalidade.** Cada item nomeia a fonte e diz se é observado, declarado, derivado ou desconhecido. Uma declaração de agente ou pessoa continua declaração, mesmo publicada.
 - **K03 — Revisão.** Cada item sobre um conteúdo diz a que revisão se refere e se ela é a atual: sim, não ou desconhecido. A revisão ausente não vale para a atual.
 - **K04 — Lacuna explícita.** Fonte que falhou ou não foi consultada aparece como tal. Lista vazia só significa "nenhum" quando a fonte foi lida por inteiro.
-- **K05 — Resposta parcial.** A falha de uma fonte NÃO DEVE esconder o que as outras disseram, nem permitir `next_kind=action` que dependa dela. Um resultado calculado com fonte incompleta é distinguido de uma recomendação confirmada.
+- **K05 — Resposta parcial.** A falha de uma fonte NÃO DEVE esconder o que as outras disseram, nem permitir `next_kind=action` que dependa dela. Uma fonte lida em parte marca o resultado com `partly_read`; uma que não pôde ser lida retira o resultado (K07).
 - **K06 — Sem autoridade.** O contexto não afirma que algo está autorizado. Mostra a autoridade gravada em cada operação, que não vale como autorização atual sem avaliação própria, e declara que decisões fora das fontes não foram vistas.
-- **K07 — Um só cálculo.** As mesmas entradas completas produzem a mesma conclusão em `next` e em `context`. Com entradas incompletas, o cálculo aparece como indisponível; nenhuma transição é inventada.
+- **K07 — Um só cálculo.** As mesmas entradas completas produzem a mesma conclusão em `next` e em `context`. Quando o journal, o GitHub ou o validador ACP não pôde ser lido, o cálculo aparece como indisponível; nenhuma transição é inventada.
 - **K08 — Determinismo.** As mesmas fontes produzem a mesma saída, em ordem estável, salvo o horário da leitura.
 - **K09 — Texto de terceiros é dado.** Texto livre de relatórios só aparece em campo próprio, marcado como citação e com tamanho limitado. Corpo de issue, PR ou comentário não é reproduzido, e instruções embutidas não são interpretadas.
 - **K10 — Tamanho nunca esconde o que é crítico.** A meta de tamanho cede ao conteúdo da seção 5.5. O que for omitido é contado e tem endereço.
@@ -302,7 +304,16 @@ O journal usa WAL. Em bancos descartáveis, com o Python da instalação (SQLite
 | `mode=ro`, diretório sem escrita e sem auxiliares | Falha |
 | `immutable=1`, com dados no WAL | Não vê os dados confirmados |
 
-Portanto, não há leitura correta em WAL que garanta nenhum arquivo auxiliar tocado. **Proposta:** usar `mode=ro`, garantir que o banco e o conteúdo do WAL não mudam, e aceitar que o SQLite crie ou atualize `-shm` e um `-wal` vazio, só quando o journal já existe. O `-shm` é coordenação de leitura, não dado. É uma exceção à letra de K01 e precisa de ratificação (seção 10).
+Portanto, não há leitura correta em WAL que garanta nenhum arquivo auxiliar tocado.
+
+**Decisão ratificada:**
+
+- Abrir com `mode=ro` e `PRAGMA query_only=ON`. Nunca usar `immutable`.
+- Aceitar que o SQLite crie ou atualize `-shm` e um `-wal` vazio, só quando o journal já existe.
+- Não criar banco, não executar checkpoint, não alterar schema nem modo do journal, e não remover arquivos auxiliares.
+- Ler tudo numa única transação, encerrada antes de qualquer consulta externa.
+
+A implementação copia o journal para a memória dentro dessa transação e trabalha na cópia. O retrato do journal é de um só momento, e nenhum caminho do comando alcança o arquivo original para escrita.
 
 ## 6. O que continua fora das fontes
 
@@ -326,13 +337,20 @@ O handoff deixa de carregar estado. Continua útil para o que não tem fonte: in
 | Gerar o handoff em Markdown | Volta a congelar estado em texto |
 | Comparar com uma leitura anterior | Sem evidência de necessidade nos pilotos; reavaliar depois do uso |
 
-### Propostas focais separadas, não incluídas no F10
+### Correções focais autorizadas com o F10
 
-| Tema | Proposta | Autorização |
-|---|---|---|
-| Finalidade e etapa (E19) | Skill: registrar com a finalidade igual à etapa de `next` (`architectural_review`), não ao nome da transição. No código, `register` pode avisar quando as duas diferirem | Pendente |
-| `unmet` com outro tipo de relatório do mesmo papel | Avaliar se o efeito deveria ser desconhecido, e não falso. Muda semântica | Decisão do mantenedor |
-| `next --compact` sem contagem de achados (2.3) | Acrescentar a contagem por estado, campo aditivo. Muda a saída que C09 preserva | Decisão do mantenedor |
+Cada uma tem o seu commit na mesma PR.
+
+| Tema | Decisão |
+|---|---|
+| Finalidade e etapa (E19) | A skill candidata distingue etapa, transição, finalidade e efeito esperado. `operation register` responde com `purpose_mismatch`, um aviso que não bloqueia, quando a etapa recomendada espera outro relatório e o mesmo papel tem uma finalidade que o produz. Usa a leitura que `register` já faz. Operações históricas não mudam |
+| `next --compact` (2.3) | Campo aditivo `finding_counts`, com todos os estados, inclusive zero. Não altera a elegibilidade de transições |
+
+### Remetido ao F03 — Expected Effect Contracts
+
+`unmet`, `unproven` e as regras de equivalência entre tipos de relatório **não mudam** neste incremento. O caso E19 mostra o que o F03 precisa qualificar: ausência comprovada de um efeito é diferente de evidência insuficiente sobre ele. Hoje, quando o papel esperado publica um relatório de outro tipo, o efeito é tratado como ausente (`unmet`), e não como indeterminado.
+
+Também fica registrado, sem mudança: com uma reavaliação já despachada e registrada, e antes da publicação do parecer, `next` continua a recomendar `request_reassessment`. Só uma correção em andamento suspende essa transição. `context` repete a resposta (K07) e mostra a operação aberta ao lado.
 
 ### Débitos que continuam
 
@@ -347,10 +365,10 @@ Atribuição de entregas do Claude Code; os 328 workers `unverifiable` e a polí
 | C03 | Nada da lista "nunca omitido" desaparece, mesmo com muitos achados e operações; todo o reduzido é contado e tem referência | Teste com unidade grande, acima da meta |
 | C04 | No máximo as chamadas de `next`, mais uma por dispatch ou recurso conhecido e as necessárias à entrada pela issue. Nenhuma listagem global, nem quando a consulta direta falha | Teste que conta as chamadas |
 | C05 | Issue sem PR, com PR associada, com PR que a fecha, e com uma ou mais PRs que só a mencionam | Fixtures; #643 real |
-| C06 | Nenhuma escrita: banco e conteúdo do WAL idênticos, journal não criado quando ausente, nenhum executor acionado, inclusive em falha. Auxiliares conforme 5.8 | Testes com e sem escritor ativo |
+| C06 | `context` não causa nenhuma modificação nos dados persistentes: banco e conteúdo do WAL idênticos, journal não criado quando ausente, nenhum executor acionado, inclusive em falha. Alterações legítimas de escritores concorrentes não violam o critério. Auxiliares conforme 5.8 | Testes com e sem escritor ativo |
 | C07 | Cada fonte falhando sozinha: resposta parcial, lacuna correta e nenhuma `action` indevida | Testes |
 | C08 | Conclusão igual à de `next` em todos os cenários da suíte | Teste |
-| C09 | Saída e gravação de `next` idênticas às da `v0.2.1` | Comparação em fixtures e leitura real |
+| C09 | Saída e gravação de `next` idênticas às da `v0.2.1`, salvo o campo aditivo `finding_counts` em `next --compact` | Comparação em fixtures e leitura real |
 | C10 | `examples/documents` usa o comando no ciclo completo: validação que deixa de valer após a correção, operação interrompida e arquivo ilegível; kernel sem vocabulário de software; `documents` sem importar integrações | Testes de arquitetura |
 | C11 | Schema do journal inalterado | Teste de formato existente |
 | C12 | Texto hostil em relatório aparece só como citação limitada | Teste |
@@ -365,7 +383,7 @@ Atribuição de entregas do Claude Code; os 328 workers `unverifiable` e a polí
 | C21 | Decisões humanas separadas; lacunas de autorização e de observabilidade explícitas; AR-01 não é tratado como issue | Teste |
 | C22 | Relatório longo e histórico relevante: a projeção limitada preserva conclusão declarada, impedimentos, origem, relações e contagem por estado, sem inventário global | Fixture com o parecer de 22.461 caracteres |
 
-A #1232 é qualificada em três momentos reais: antes do despacho, com a operação registrada, e após a publicação com o worker `live`. O término sem atribuição é uma fixture separada, baseada em E20, sem afirmar que a operação assentou. Leitura real, fixture, simulação e medida ausente são relatadas separadamente. As fixtures são versionadas sem segredos.
+A #1232 seria qualificada em três momentos: antes do despacho, com a operação registrada, e após a publicação com o worker `live`. Quando a implementação foi autorizada, esses momentos já tinham passado: eles são fixtures, e a leitura real é a do estado atual, com o worker `exited` e a operação `submitted`. Isso não afirma que a operação assentou. Leitura real, fixture, simulação e medida ausente são relatadas separadamente. As fixtures são versionadas sem segredos.
 
 O ganho no trabalho do Coordinator só pode ser afirmado depois de uso real. A implementação mede uma consulta, não uma sessão.
 
@@ -385,12 +403,14 @@ Uma única PR, que inclui esta especificação, aberta só depois da qualificaç
 | Tema | Situação |
 |---|---|
 | Uma Work Unit por consulta; comando universal somente leitura; sem varredura global; meta flexível com conteúdo crítico preservado; aquisição focalizada | Concordância do mantenedor |
-| K01–K10, R01–R07, S01–S06 e C01–C22 | A ratificar com esta revisão |
-| Arquivos auxiliares do SQLite (5.8) | **Decisão nova, a ratificar** |
-| `--compact` como em `next` (seção 4) | A ratificar |
-| Versão 0.3.0 como alvo de desenvolvimento | A ratificar; a tag é decisão posterior |
-| Propostas focais da seção 7 | Fora do F10; decisão separada |
-| Início da implementação | **Pendente** |
+| K01–K10, R01–R07, S01–S06 e C01–C22 | Ratificado em 2026-12-15, com C06 e C09 esclarecidos |
+| Arquivos auxiliares do SQLite (5.8) | Ratificado, com as condições da seção 5.8 |
+| `--compact` como em `next` (seção 4) | Ratificado |
+| Versão 0.3.0 como alvo de desenvolvimento | Ratificado; a tag é decisão posterior |
+| Finalidade da operação e contagem de achados (seção 7) | Autorizados, em commits separados na mesma PR |
+| Semântica de `unmet`, `unproven` e equivalência de relatórios | **Não autorizada**; remetida ao F03 |
+| Implementação dos lotes A–D | Autorizada |
+| Merge, tag, instalação, skill instalada e permissões do Coordinator | Decisões posteriores do mantenedor |
 
 Após a ratificação, alterações no escopo, no schema ou nas invariantes voltam ao mantenedor. O restante é margem de implementação.
 
