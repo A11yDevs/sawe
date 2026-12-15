@@ -16,11 +16,12 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Any, Iterable, Mapping, Sequence
 
-from sawe.contracts import CURRENT, HISTORICAL, STRENGTHS, UNDETERMINED, ContractError, all_of, requirements, witness
+from sawe.contracts import CURRENT, HISTORICAL, STRENGTHS, UNDETERMINED, ContractError, against, all_of, requirements, witness
 from sawe.snapshot import matches
 
-from .findings import Normalized
+from .findings import Assessment, Normalized
 from .operations import moment
+from .projection import reference
 
 _TYPES = ("implementation-report", "correction-report", "technical-review", "architectural-review", "architectural-reassessment")
 # ``start``: the snapshot the operation was registered with. ``produced``: a revision this
@@ -246,22 +247,26 @@ def _published(binding: Mapping[str, Any], leaf: Mapping[str, Any], seen: Seen, 
         (report["report_type"] == wanted["type"], f"another_type:{report['report_type']}"),
         (True if valid else None, "not_validated"), (True if found["at"] is not None else None, "publication_date_not_known"),
         (report["role"] != "developer" or _state(report) == "PUBLISHED", "delivery_not_published")]
+    evidence = {"kind": "publication", "origin": artifact.get("channel"), "modality": "observed", "target": seen.target,
+                "report": report["report_id"], "type": report["report_type"], "role": report["role"], "url": artifact.get("url"),
+                "head": found["head"], "base": found["base"], "published_at": artifact.get("snapshot"), "seen_at": seen.at,
+                "edited": artifact.get("edited"), "validated": True if valid else None,
+                "link": {"strength": strength, **{k: v for k, v in link.items() if k != "strength"}}}
+    contrary: list[dict[str, Any]] = []
     if conditions[0][0] and valid:
         if leaf["effect"] == "findings_answered":
             conditions.append(_answers(binding, seen, report))
         elif leaf["effect"] == "findings_assessed":
-            conditions += _assesses(binding, seen, report, found["at"], wanted["previous"])
-    reference, differs = _about(binding, seen, found, wanted["reference"])
+            more, contrary = _assesses(binding, seen, report, evidence, wanted["previous"])
+            conditions += more
+    asked, differs = _about(binding, seen, found, wanted["reference"])
     others = sorted(seen.others.get(report["report_id"], ()))
     return witness(
-        ref, realization=all_of(value for value, _ in conditions), reference=reference, attribution=strength,
+        ref, realization=all_of(value for value, _ in conditions), reference=asked, attribution=strength,
         applicability=_applies(found["head"], found["base"], seen), why=[why for value, why in conditions if value is not True],
         differs=differs, elsewhere=others[0] if others and not _claims(link) else None, conflict=others if _claims(link) else (),
-        evidence={"kind": "publication", "origin": artifact.get("channel"), "modality": "observed", "target": seen.target,
-                  "report": report["report_id"], "type": report["report_type"], "role": report["role"], "url": artifact.get("url"),
-                  "head": found["head"], "base": found["base"], "published_at": artifact.get("snapshot"), "seen_at": seen.at,
-                  "edited": artifact.get("edited"), "validated": True if valid else None,
-                  "link": {"strength": strength, **{k: v for k, v in link.items() if k != "strength"}}})
+        against=contrary, basis=_in_sight(seen, report["report_id"]) if leaf["effect"] != "report_published" else (),
+        evidence=evidence)
 
 
 def _about(binding: Mapping[str, Any], seen: Seen, found: Mapping[str, Any], reference: str) -> tuple[bool | None, list[str]]:
@@ -296,52 +301,125 @@ def _answers(binding: Mapping[str, Any], seen: Seen, report: Mapping[str, Any]) 
     return _covers(binding, seen, report["report_id"], correction.answers, _UNANSWERED)
 
 
-def _assesses(binding: Mapping[str, Any], seen: Seen, report: Mapping[str, Any], at: float | None,
-              previous: str) -> list[tuple[bool | None, str]]:
-    """What the protocol and the contract ask of an assessment. Leaving a finding open is assessing it."""
-    identity, reports = report["report_id"], {r["report_id"]: r for r in seen.accepted}
-    assessment = next((a for a in seen.normalized.assessments if a.report_id == identity), None)
-    if assessment is None:
-        return [(None, "assessment_not_known")]
+def _names(publication: Mapping[str, Any]) -> set[str]:
+    """What identifies a publication, whatever its content comes to say."""
+    artifacts = publication.get("artifacts") or [publication["artifact"]]
+    return {str(reference(a.get("url")) or publication.get("report_id")) for a in artifacts}
 
-    def earlier(other: Mapping[str, Any]) -> bool | None:
-        """Published before this one; None if the dates, which come in seconds, cannot tell."""
-        moments = [m for a in other.get("artifacts") or [other["artifact"]] if (m := moment(a.get("snapshot"))) is not None]
-        return None if not moments or at in (None, min(moments)) else min(moments) < at
 
-    conditions = [(True if assessment.complete else None, "assessment_not_complete"),
-                  _covers(binding, seen, identity, (o.finding.key for o in assessment.observations if o.status), "findings_not_assessed")]
-    unresolved = _unresolved(seen.normalized, identity)
-    considered = {g.source for g in seen.normalized.gaps if identity in g.acknowledged_by}
-    same_role = [r for r in seen.accepted if r["role"] == report["role"] and r["report_id"] != identity]
+def _in_sight(seen: Seen, report_id: str) -> list[str]:
+    """Every publication there is now; with ``?`` those not read or validated, and those this report cites and nobody finds."""
+    return [*(("?" if r.get("unverified") else "") + n for r in seen.accepted for n in _names(r)),
+            *("?" + n for r in seen.unread for n in _names(r)),
+            *(f"?{c['target']}" for c in seen.normalized.cited if c.get("report") == report_id and "target" in c)]
 
-    def unseen(types: Sequence[str], but: Iterable[str | None] = ()) -> bool:
-        """A publication that may be of these types, could not be read or validated, and may have been there."""
-        return any(earlier(r) is not False for r in (
-            *(u for u in seen.unread if _may_be(u, types) and u.get("url") not in but),
-            *(r for r in seen.accepted if r.get("unverified") and r["report_type"] in types)))
+
+def _earlier(other: Mapping[str, Any], at: float | None) -> bool | None:
+    """Published before that moment; None if the dates, which come in seconds, cannot tell."""
+    moments = [m for a in other.get("artifacts") or [other["artifact"]] if (m := moment(a.get("snapshot"))) is not None]
+    return None if not moments or at in (None, min(moments)) else min(moments) < at
+
+
+def _premises(binding: Mapping[str, Any], seen: Seen, previous: str, record: Mapping[str, Any],
+              assessment: Assessment | None, basis: Iterable[str] = ()) -> list[dict[str, Any]]:
+    """What is against an assessment having considered all there was and, if it is the initial one, against there being none.
+
+    ``basis`` is what was in sight when this was shown to be so: it was judged then, and
+    a later edit of it, or not being able to read it now, says nothing of that moment.
+    """
+    identity, at, judged = record["report"], moment(record["published_at"]), {b.lstrip("?") for b in basis}
+    reports = {r["report_id"]: r for r in seen.accepted}
+    considers = assessment.considers if assessment else frozenset()
+    acknowledged = {g.source for g in seen.normalized.gaps if assessment and identity in g.acknowledged_by}
+    # What it cites and nobody found may be what it seems not to have considered.
+    unresolved = _unresolved(seen.normalized, identity) if assessment else any(b.startswith("?") and ":" in b for b in basis)
+
+    def there(some: Iterable[Mapping[str, Any]]) -> list[tuple[bool | None, set[str]]]:
+        return [(when, names) for r in some if r.get("report_id") != identity and not (names := _names(r)) & judged
+                and (when := _earlier(r, at)) is not False]
+
+    def unseen(types: Sequence[str], but: Iterable[str | None] = ()) -> list[tuple[bool | None, set[str]]]:
+        """Publications that may be of these types, could not be read or validated, and may have been there."""
+        return there([*(u for u in seen.unread if _may_be(u, types) and u.get("url") not in but),
+                      *(r for r in seen.accepted if r.get("unverified") and r["report_type"] in types)])
+
+    def told(why: str, doubt: str, sure: list[set[str]], perhaps: list[set[str]]) -> list[dict[str, Any]]:
+        return ([against(why, set().union(*sure), conclusive=True)] if sure else
+                [against(doubt, set().union(*perhaps), conclusive=False)] if perhaps else [])
 
     # A correction of these findings that was already there has to have been considered.
-    due = [earlier(reports[c.report_id]) for c in seen.normalized.corrections
-           if c.answers & set(binding["findings"]) and c.report_id not in assessment.considers]
+    due = there(reports[c.report_id] for c in seen.normalized.corrections
+                if c.answers & set(binding["findings"]) and c.report_id not in considers)
     # One that could not be read, or tied to a finding, may be of these.
-    untied = [earlier(reports[source]) for g in seen.normalized.gaps if g.reason == "correction_finding_not_linked"
-              and identity not in g.acknowledged_by and (source := str(g.source).partition(":")[0]) in reports]
-    doubt = any(v is not False for v in untied) or unseen(("correction-report",), considered)
-    conditions.append((False if True in due and not unresolved else None if any(v is not False for v in due) or doubt else True,
-                       "correction_not_considered"))
-    assessed = {a.report_id for a in seen.normalized.assessments}
-    before = {r["report_id"]: earlier(r) for r in same_role if r["report_id"] in assessed}
-    hidden = unseen(_ASSESSMENTS)
+    untied = there(reports[source] for g in seen.normalized.gaps if g.reason == "correction_finding_not_linked"
+                   and not (assessment and identity in g.acknowledged_by)
+                   and (source := str(g.source).partition(":")[0]) in reports)
+    sure = [names for when, names in due if when and not unresolved]
+    found = told("correction_not_considered", "correction_not_considered", sure,
+                 [names for _, names in (*due, *untied, *unseen(("correction-report",), acknowledged))])
+    if previous == "absent":
+        assessed = {a.report_id for a in seen.normalized.assessments}
+        others = [r for r in seen.accepted if r["role"] == record["role"] and r["report_id"] in assessed]
+        replaces = [_names(r) for r in others if assessment and r["report_id"] in assessment.supersedes]  # it says so itself
+        before = there(others)
+        found += told("previous_assessment_exists", "previous_assessment_not_known", [*(n for when, n in before if when), *replaces],
+                      [n for _, n in (*before, *unseen(_ASSESSMENTS))])
+    return found
+
+
+def refuted(binding: Mapping[str, Any], seen: Seen, leaf: Mapping[str, Any], told: Mapping[str, Any],
+            record: Mapping[str, Any], now: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """What is now known against something that was proven, also if the publication itself is no longer there as it was.
+
+    Only a publication that was not in sight then and may have been there can be. Seeing
+    less than before is never against it.
+    """
+    basis = told.get("basis")
+    if not basis or seen.target is None:
+        return []
+    identity = record["report"]
+    if leaf["effect"] == "findings_assessed":
+        same = now is not None and now["evidence"]["validated"]
+        assessment = next((a for a in seen.normalized.assessments if a.report_id == identity), None) if same else None
+        found = _premises(binding, seen, leaf["with"]["previous"], record, assessment, basis)
+        if found:
+            return found
+    if now is None or now["realization"] is True:
+        return []
+    sight = {b for b in now["basis"] if not b.startswith("?")}
+    if not {b for b in basis if not b.startswith("?")} <= sight:
+        return []
+    # All it was judged from, itself included, can still be read, so what changes the answer is something new that was there before it.
+    at, judged = moment(record["published_at"]), {b.lstrip("?") for b in basis}
+    new = [n for r in seen.accepted if not r.get("unverified") and not _names(r) & judged and _earlier(r, at) is not False
+           for n in _names(r)]
+    return [against(why, new, conclusive=False) for why in now["why"]] if new else []
+
+
+def _assesses(binding: Mapping[str, Any], seen: Seen, report: Mapping[str, Any], record: Mapping[str, Any],
+              previous: str) -> tuple[list[tuple[bool | None, str]], list[dict[str, Any]]]:
+    """What the protocol and the contract ask of an assessment, and what is against it. Leaving a finding open is assessing it."""
+    identity = report["report_id"]
+    assessment = next((a for a in seen.normalized.assessments if a.report_id == identity), None)
+    if assessment is None:
+        return [(None, "assessment_not_known")], []
+    contrary = _premises(binding, seen, previous, record, assessment)
+    conditions: list[tuple[bool | None, str]] = [
+        (True if assessment.complete else None, "assessment_not_complete"),
+        _covers(binding, seen, identity, (o.finding.key for o in assessment.observations if o.status), "findings_not_assessed"),
+        *((False if a["conclusive"] else None, a["why"]) for a in contrary)]
     if previous == "superseded":
         # Only an assessment of the same role that was already there can be the one it replaces.
-        replaced = [before[r] for r in assessment.supersedes if r in before]
-        return [*conditions, (True if True in replaced else None if None in replaced or unresolved or hidden else False,
-                              "previous_assessment_not_superseded")]
+        at, assessed = moment(record["published_at"]), {a.report_id for a in seen.normalized.assessments}
+        others = [r for r in seen.accepted if r["role"] == report["role"] and r["report_id"] != identity]
+        replaced = [_earlier(r, at) for r in others if r["report_id"] in assessment.supersedes & assessed]
+        hidden = any(_earlier(r, at) is not False for r in (
+            *(u for u in seen.unread if _may_be(u, _ASSESSMENTS)),
+            *(r for r in seen.accepted if r.get("unverified") and r["report_type"] in _ASSESSMENTS)))
+        return [*conditions, (True if True in replaced else None if None in replaced or _unresolved(seen.normalized, identity)
+                              or hidden else False, "previous_assessment_not_superseded")], contrary
     if not binding["findings"]:  # nothing tells that it was these findings it had to look at
-        return [*conditions, (None, "no_findings_asked")]
-    exists = True in before.values() or bool(assessment.supersedes & set(before))  # or it says so itself
-    # What could not be read, validated or found may be that previous assessment.
-    missing = any(c.get("report") == identity and c.get("relation") == "supersedes" for c in seen.normalized.cited)
-    return [*conditions, (False if exists else None if None in before.values() or hidden or missing else True,
-                          "previous_assessment_exists" if exists else "previous_assessment_not_known")]
+        conditions.append((None, "no_findings_asked"))
+    if any(c.get("report") == identity and c.get("relation") == "supersedes" for c in seen.normalized.cited):
+        conditions.append((None, "previous_assessment_not_known"))  # the one it says it replaces was not found
+    return conditions, contrary

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, all_of, any_of, bind, brief, digest, evaluate,
+from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, all_of, any_of, against, bind, brief, digest, evaluate,
                             requirements, semantics, unsupported, witness)
 from sawe.managed import assess, next_state
 
@@ -213,6 +213,46 @@ def test_R25_a_later_look_that_sees_less_does_not_undo_what_was_shown():
     other = copy.deepcopy(proven)
     other['digest'] = '0' * 64  # the proof of another contract is not the proof of this one
     assert judged(requires, {}, other)['satisfaction'] is None
+
+
+def test_AR06_what_is_against_a_premise_decides_and_what_was_shown_is_kept():
+    """The kernel is told that a premise does not hold, and by what; never what the premise is."""
+    contract = bound({'all_of': [made()]})
+
+    def look(*witnesses):
+        return lambda leaf: (witnesses, True, None)
+
+    def now(before, *witnesses, refuted=lambda *told: ()):
+        return evaluate(contract, CATALOG, look(*witnesses), json.loads(json.dumps(before)), refuted=refuted)
+    first = evaluate(contract, CATALOG, look(seen('x', basis=['a'])))
+    doubt, refutation = (against('premise', ['b'], conclusive=c) for c in (False, True))
+    doubted = now(first, refuted=lambda *told: [doubt])
+    leaf, = doubted['requirements']
+    assert (leaf['satisfaction'], leaf['reasons'], leaf['against'], leaf['absent']) == (None, ['premise'], [doubt], False)
+    assert leaf['witnesses'][0]['proven'] is True and 'later' not in leaf
+    assert brief(doubted)['impeded_by']['made@0']['against'] == {'premise': ['b']}
+    # Only the same witness, shown again with that in sight, ends a doubt.
+    assert now(doubted)['satisfaction'] is None
+    assert now(doubted, seen('x', basis=['a']))['satisfaction'] is None
+    unsure = now(doubted, seen('x', realization=None, basis=['a', 'b']))
+    assert unsure['satisfaction'] is None and unsure['requirements'][0]['against'] == [doubt]
+    assert now(doubted, seen('x', basis=['a', 'b']))['satisfaction'] is True
+    # Nothing ends a refutation, and what else was in doubt does not matter any more.
+    gone = now(doubted, refuted=lambda *told: [refutation])
+    assert gone['requirements'][0]['against'] == [refutation] and gone['satisfaction'] is False
+    assert now(now(gone), seen('x', basis=['a', 'b']))['satisfaction'] is False
+    # It may be against one that was never proven, and then it is added up with what the witness of now says.
+    other = against('other', ['c'], conclusive=False)
+    never = evaluate(contract, CATALOG, look(seen('x', realization=None, against=[doubt])))
+    both = now(never, seen('x', realization=None, against=[other]))['requirements'][0]
+    assert both['against'] == [other, doubt] and 'proven' not in both['witnesses'][0]
+    assert now(never, seen('x', realization=F))['satisfaction'] is False
+    # What was in sight is added up only by a look that shows it again.
+    basis = lambda *looks: looks[-1]['requirements'][0]['witnesses'][0]['basis']
+    assert basis(now(first, seen('x', basis=['b']))) == ['a', 'b']
+    assert basis(now(first, seen('x', conflict=['op'], basis=['b']))) == ['a']
+    # Another witness is judged by itself.
+    assert now(gone, seen('y'))['satisfaction'] is True
 
 
 def test_the_order_of_the_witnesses_decides_nothing():

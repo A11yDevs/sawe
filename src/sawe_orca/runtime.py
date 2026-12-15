@@ -735,7 +735,8 @@ class OrcaRuntime:
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))
         evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier,
-                           contested=lambda record: catalogue.contested(record, others))
+                           contested=lambda record: catalogue.contested(record, others),
+                           refuted=lambda *witnessed: catalogue.refuted(binding, seen, *witnessed))
         catalogue.keep(evaluation, known)
         for ref, record in evaluation["evidence"].items():  # seen again, it was acquired when it was first seen
             was = known.get(ref)
