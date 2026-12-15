@@ -48,7 +48,7 @@ class GitHub:
     def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
         """PR identity, merge state, comments, reviews and checks in one read."""
         return self._json(["pr", "view", str(number), "--repo", repository,
-                           "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefName,"
+                           "--json", "number,state,url,title,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup"])
 
     @staticmethod

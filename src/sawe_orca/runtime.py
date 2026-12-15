@@ -70,6 +70,8 @@ class OrcaRuntime:
         if not isinstance(capabilities, list) or name not in capabilities:
             raise ValueError(f"authorization does not cover capability {name}")
         digest = authorization.get("parameters_digest")
+        if digest is None:
+            raise ValueError("authorization requires parameters_digest over the effective operation")
         if digest is not None:
             relevant = {k: effective[k] for k in ("repository", "issue", "task_id", "worktree", "agent", "model")
                         if k in effective}
@@ -108,20 +110,27 @@ class OrcaRuntime:
         if repository is not None and repository != profile_repository:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
+        issue = profile.config.get("issue")
+        issue = issue if type(issue) is int and issue > 0 else None
         pull = self.github.pull_request_state(repository, pr)
         artifacts = self.github.pull_artifacts(pull)
-        reports = acp_reports(artifacts, repository=repository, pr=pr)
-        invalid = invalid_envelopes(artifacts, repository=repository, pr=pr)
-        identifier = unit_id(repository, pr=pr)
-        journal.upsert_work_unit(identifier, repository, pr=pr, profile=profile.name,
+        versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
+        reports = acp_reports(artifacts, repository=repository, pr=pr,
+                              role_types=profile.config.get("acp_role_types"), versions=versions)
+        invalid = invalid_envelopes(artifacts, repository=repository, pr=pr, versions=versions)
+        # One stable identity per work: the root issue when known, otherwise the PR.
+        identifier = unit_id(repository, issue=issue) if issue else unit_id(repository, pr=pr)
+        journal.upsert_work_unit(identifier, repository, issue=issue, pr=pr, profile=profile.name,
                                  references=(pull.get("url") or "",))
-        operations = tuple(r["operation_id"] for r in journal.pending()
-                           if r.get("target") == f"{repository}#{pr}")
+        targets = {f"{repository}#{pr}"} | ({f"{repository}#{issue}"} if issue else set())
+        operations = tuple(r["operation_id"] for r in journal.pending() if r.get("target") in targets)
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=reports,
             invalid_envelopes=len(invalid),
             lifecycle=profile.config.get("lifecycle") or (),
             report_stages=profile.config.get("report_stages") or {},
+            decision_map=profile.config.get("decision_map") or {},
+            work_unit=identifier,
         )
         result["profile"] = profile.name
         result["work_unit_record"] = journal.get_work_unit(identifier)
@@ -132,8 +141,7 @@ class OrcaRuntime:
         result: dict[str, Any] = {"journal": journal.summary()}
         try:
             workers = self.orca.workers()
-            active = [w for w in workers if w.get("state") not in ("succeeded", "failed", "stopped", "cancelled")
-                      and w.get("liveness") != "exited"]
+            active = self.orca.active_workers(workers)
             result["workers"] = {"total": len(workers), "active": len(active),
                                  "items": [{k: w.get(k) for k in ("dispatchId", "taskId", "state", "liveness")}
                                            for w in active[:20]]}

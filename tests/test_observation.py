@@ -11,10 +11,14 @@ from sawe_orca.runtime import OrcaRuntime
 HEAD = 'a' * 40
 
 
-def envelope(report_type, head=HEAD, pr=7, repo='demo/repo'):
-    data = {'protocol_version': '1.0', 'report_id': '123e4567-e89b-42d3-a456-426614174000',
+def envelope(report_type, head=HEAD, pr=7, repo='demo/repo', report_id=None, decision=None):
+    import uuid
+    data = {'protocol_version': '1.0',
+            'report_id': report_id or str(uuid.uuid5(uuid.NAMESPACE_URL, report_type + head + str(pr))),
             'report_type': report_type, 'role': 'reviewer', 'repository': repo, 'pr': pr,
             'head_sha': head}
+    if decision:
+        data['decision'] = decision
     return f'<!-- {json.dumps(data)} -->\n\nParecer.'
 
 
@@ -120,13 +124,72 @@ def test_review_channel_is_recognized(tmp_path):
     result = runtime.next(Journal(tmp_path / 'j.db'), profile, 7)
     assert result['completed_stages'] == ['technical_review']
     assert result['next'] == 'architectural_review'
-    assert result['reports'][0]['channel'] == 'review'
+    assert result['publication'][0]['channel'] == 'review'
+
+
+def test_conflicting_duplicate_uuid_is_dropped():
+    same_id = '123e4567-e89b-42d3-a456-426614174000'
+    artifacts = [{'body': envelope('technical-review', report_id=same_id), 'url': 'u1'},
+                 {'body': envelope('architectural-review', report_id=same_id), 'url': 'u2'}]
+    assert acp_reports(artifacts, repository='demo/repo', pr=7) == []
 
 
 def test_invalid_envelopes_report_reasons():
     artifacts = [{'body': envelope('technical-review', pr=8), 'url': 'u1', 'channel': 'comment'},
-                 {'body': envelope('technical-review').replace('123e4567', 'zzzzzzzz'), 'url': 'u2'}]
+                 {'body': envelope('technical-review', report_id='zzzzzzzz-e89b-42d3-a456-426614174000'), 'url': 'u2'}]
     invalid = invalid_envelopes(artifacts, repository='demo/repo', pr=7)
     assert len(invalid) == 2
     assert 'pr_mismatch' in invalid[0]['reasons']
     assert 'report_id' in invalid[1]['reasons']
+
+
+def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
+    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([])))
+    profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
+                             config={'repository': 'demo/repo', 'issue': 42})
+    journal = Journal(tmp_path / 'j.db')
+    record = journal.reserve(operation_key='k42', capability='dispatch_developer',
+                             target='demo/repo#42', worktree='identity:a')[0]
+    result = runtime.next(journal, profile, 100)
+    assert result['work_unit'] == 'demo/repo#42'
+    assert result['pr_ref'] == 'demo/repo#pr100'
+    assert record['operation_id'] in result['pending_operations']
+    reopened = Journal(tmp_path / 'j.db')
+    unit = reopened.get_work_unit('demo/repo#42')
+    assert unit['issue'] == 42 and unit['pr'] == 100 and unit['profile'] == 'p'
+
+
+def test_blocking_decision_routes_to_corrections():
+    reports = acp_reports([{'body': envelope('architectural-reassessment', decision='MERGE_NOT_RECOMMENDED'), 'url': 'u'}],
+                          repository='demo/repo', pr=7)
+    result = reconstruct(repository='demo/repo', pr=7, pull=pull([]), reports=reports,
+                         lifecycle=('technical_review',),
+                         report_stages={'architectural-reassessment': 'reassessment'},
+                         decision_map={'MERGE_NOT_RECOMMENDED': 'corrections'})
+    assert result['assessment']['blocking'] is True
+    assert result['next'] == 'corrections'
+    assert result['merge_ready'] is False
+
+
+def test_checks_and_draft_gate_merge_readiness():
+    pending = pull([])
+    pending['statusCheckRollup'] = [{'name': 'tests', 'status': 'IN_PROGRESS', 'conclusion': None}]
+    result = reconstruct(repository='demo/repo', pr=7, pull=pending, reports=[],
+                         lifecycle=('technical_review',))
+    assert result['gates']['ci'] == 'pending'
+    assert 'checks_pending' in result['blocked']
+    assert result['merge_ready'] is False
+    assert result['next'] == 'technical_review'
+
+    passing = pull([])
+    passing['statusCheckRollup'] = [{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]
+    ready = reconstruct(repository='demo/repo', pr=7, pull=passing, reports=[],
+                        lifecycle=(), decision_map={})
+    assert ready['gates']['ci'] == 'passed'
+    assert ready['merge_ready'] is True
+
+
+def test_closed_without_merge_is_explicit():
+    result = reconstruct(repository='demo/repo', pr=7, pull=pull([], state='CLOSED'), reports=[])
+    assert result['next'] == 'closed_unmerged'
+    assert 'closed_unmerged' in result['blocked']

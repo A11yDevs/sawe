@@ -490,7 +490,7 @@ def test_legacy_identity_blocks_duplicate(tmp_path):
     legacy = legacy_operation_key(config, 'dispatch_developer', {})
     journal.reserve(operation_key=legacy, capability='dispatch_developer', target='demo/repo#1')
     domain = OrcaDomain(config, journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    with pytest.raises(JournalError, match='legacy identity'):
+    with pytest.raises(JournalError, match='another identity'):
         domain.execute(Action('dispatch_developer', 'demo/repo#1'))
 
 

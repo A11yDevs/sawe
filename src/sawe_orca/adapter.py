@@ -103,7 +103,8 @@ class OrcaDomain:
         try:
             workers = self.orca.workers()
             facts["orca_available"] = True
-            facts["capacity_available"] = self._active(workers) < self.worker_limit
+            observed = tuple(w["dispatchId"] for w in self.orca.active_workers(workers) if w.get("dispatchId"))
+            facts["capacity_available"] = self.journal.occupied_slots(observed) < self.worker_limit
         except OrcaError:
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
@@ -151,10 +152,10 @@ class OrcaDomain:
             raise JournalError(f"orca inventory unavailable: {exc}") from None
         active = self.orca.active_workers(workers)
         observed = tuple(w["dispatchId"] for w in active if w.get("dispatchId"))
-        prior = self.journal.by_key(legacy_operation_key(cfg, action.name, action.parameters))
-        if prior is not None:
+        prior = self.journal.find_active(action.target, action.name, action.parameters)
+        if prior is not None and prior["operation_key"] != operation_key(cfg, action.name, action.parameters):
             raise JournalError(
-                f"operation already recorded under legacy identity: {prior['operation_id']} ({prior['state']})"
+                f"operation already recorded under another identity: {prior['operation_id']} ({prior['state']})"
             )
         record, created = self.journal.reserve(
             operation_key=operation_key(cfg, action.name, action.parameters),
@@ -175,15 +176,12 @@ class OrcaDomain:
                 task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"],
             )
         except BaseException as exc:
-            detail = f"{type(exc).__name__}: {exc}"[:500]
-            self.journal.finish_attempt(attempt_id, "uncertain", detail=detail)
-            self.journal.mark(operation_id, "uncertain", detail=detail)
+            self.journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
             raise
         dispatch_id = receipt.get("dispatchId") if isinstance(receipt, dict) else None
         if not isinstance(dispatch_id, str) or not dispatch_id:
             detail = "invalid dispatch receipt: dispatchId missing"
-            self.journal.finish_attempt(attempt_id, "uncertain", detail=detail)
-            self.journal.mark(operation_id, "uncertain", detail=detail)
+            self.journal.record_failure(operation_id, attempt_id, detail)
             raise JournalError(detail)
         self.journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=dispatch_id)
         return receipt

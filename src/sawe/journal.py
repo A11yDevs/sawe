@@ -88,6 +88,13 @@ create index if not exists events_operation on events(operation_id, id);
 """
 
 
+def occupied_slots(observed_dispatch_ids, rows) -> int:
+    """Union of observed dispatch identities and reservations not represented."""
+    observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
+    represented = sum(1 for r in rows if r["dispatch_id"] and r["dispatch_id"] in observed)
+    return len(observed) + len(rows) - represented
+
+
 class JournalError(RuntimeError):
     """Invalid journal transition or corrupted record."""
 
@@ -209,12 +216,10 @@ class Journal:
             if capacity_limit is not None:
                 if type(capacity_limit) is not int or capacity_limit <= 0:
                     raise JournalError("capacity_limit must be a positive integer")
-                observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
                 rows = connection.execute(
                     "select dispatch_id from operations where state in ('intended','submitted','uncertain')"
                 ).fetchall()
-                represented = sum(1 for r in rows if r["dispatch_id"] and r["dispatch_id"] in observed)
-                occupied = len(observed) + len(rows) - represented
+                occupied = occupied_slots(observed_dispatch_ids, rows)
                 if occupied >= capacity_limit:
                     raise CapacityError(
                         f"worker capacity exhausted: {occupied} occupied >= {capacity_limit}"
@@ -474,7 +479,6 @@ class Journal:
 
     def occupied_slots(self, observed_dispatch_ids: tuple[str, ...] = ()) -> int:
         """Union of observed dispatch identities and unrepresented reservations."""
-        observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
         connection = self._connect()
         try:
             rows = connection.execute(
@@ -482,8 +486,21 @@ class Journal:
             ).fetchall()
         finally:
             connection.close()
-        represented = sum(1 for r in rows if r["dispatch_id"] and r["dispatch_id"] in observed)
-        return len(observed) + len(rows) - represented
+        return occupied_slots(observed_dispatch_ids, rows)
+
+    def find_active(self, target: str, capability: str,
+                    parameters: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        """An active operation for the same work, whatever key algorithm recorded it."""
+        encoded = json.dumps(dict(parameters or {}), sort_keys=True, ensure_ascii=False)
+        connection = self._connect()
+        try:
+            return _row(connection.execute(
+                "select * from operations where target=? and capability=? and parameters=?"
+                " and state in ('intended','submitted','worker_completed','uncertain')"
+                " order by created_at limit 1", (target, capability, encoded)
+            ).fetchone())
+        finally:
+            connection.close()
 
     def get(self, operation_id: str) -> dict[str, Any] | None:
         connection = self._connect()
