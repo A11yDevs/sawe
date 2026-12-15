@@ -212,7 +212,22 @@ sawe --authorization FILE operation close ctx_… --profile NAME --reason "…" 
 
 Register right after the dispatch: the current HEAD and base become the starting snapshot, and the permissions of the expected profile are kept with their date. One dispatch is one operation. Registering it again returns the first record, and is refused if the target, purpose, findings, snapshot or authorization differ. A role that `writes` holds its worktree. If registering fails, register again: never repeat the dispatch.
 
+### Moving to 0.4.0
+
+Only with the maintainer's authorization. The journal keeps its format and its place. Installing changes no judgement: contracts are used by the operations registered after a profile names them, so adding `contract` to the purposes of the installed profiles, from `integration/profiles/`, is the step that activates them. Back up the journal with its `-wal` and `-shm`, and never let two versions write to it. Going back to 0.3.0 is possible for reading: `next`, `context` and `operation show` work, but `track` and `close` of an operation with a contract fail and write nothing, so settle those operations first.
+
 `config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
+
+A purpose may also name a `contract`, as `{"id": "dev.reassessment", "version": 1}`. Registering then freezes it whole in the operation, with what it is bound to and a digest: later changes of the profile or of SAWE do not redefine it, and a version that is not supported is not judged by another. A contract is `all_of` and `any_of` over effects, each proven by evidence of its own (`src/sawe_dev/effects.py` has the catalogue). Without one, an operation is `legacy` and keeps the rules it always had; `judged_by` says which. `observation.evaluation` has, for each effect:
+
+| Field | Meaning |
+|---|---|
+| `realization` | `true`, `false` or `null`, unknown: whether what the evidence shows is the effect. `false` needs a contrary proof or a complete reading; what could not be read is `null`. |
+| `attribution` | `confirmed`, `associated`, `consistent` or `none`: how surely this operation did it. `none` does not say that another one did. |
+| `applicability` | `current`, `historical`, `unknown` or `not_applicable`: that evidence next to today's HEAD and base. |
+| `satisfaction` | Whether one single piece of evidence shows all that the contract asks: the effect, the reference state and the attribution. `reasons` says what is missing. |
+
+What was proven stays proven after a later edit or an incomplete reading, marked `historical` and with the `later` answer next to it. An Architect's `architectural-review` satisfies `dev.reassessment@1` only where no previous assessment of the Architect exists, since ACP gives a reassessment one to supersede; it has to be about the same HEAD and base, assess every finding asked and consider their corrections. The two types are not equivalent anywhere else. `sawe next` and `sawe context` show `impeded_by`, also compact.
 
 `track` keeps these answers apart:
 
@@ -224,7 +239,7 @@ Register right after the dispatch: the current HEAD and base become the starting
 | `worker` | `running`, `ended` or `unknown`. `claimed` is its own outcome, kept as a claim. |
 | `delivery` | `confirmed`: every item of its `evidence` is true (below). `associated`: something links the report to this dispatch, but an item is false or unknown, or the report is about a HEAD it did not deliver. `consistent`: only type and date fit. |
 | `snapshots` | `initial`, `delivered` (by this operation) and `current`. `delivered.source` says who names that HEAD: `git`, `github` (the commit of a review) or only the `report`. `applies_to_current` says whether the proof is about today's HEAD and base. |
-| `objective` | `proven`: every effect comes from this operation, with a confirmed delivery. `unmet`, `unproven` (evidence cannot tell) or `pending`. `missing` says what is not proven. Who acted is not part of it. |
+| `objective` | `proven`: every effect comes from this operation, with a confirmed delivery. `unmet`, `unproven` (evidence cannot tell) or `pending`. `missing` says what is not proven. Who acted is not part of it. Under a contract it follows its expression instead, and no general delivery is asked for. |
 | `compliance` | Whether it was done as asked: `profile`, `permissions`, `runtime`, `model` and `authorization`, each `satisfied`, `violated`, `conditional` or `unknown`. `compliant` needs all of them satisfied; one violated is `non_compliant`; anything else is `unknown`. |
 
 A delivery can be proven while its compliance is unknown: the two are never merged. `operations.compliance` of the profile says which answers each transition or stage accepts, over those of `*`; a check it does not mention needs `satisfied`, and another profile is never accepted:
@@ -237,7 +252,7 @@ Accepting `unknown` lets the work go on; the record still says `unknown`. The pr
 
 `settled_operations` of `sawe next` lists the operations that are over, with how they ended; `--compact` shows those that failed, were given up or are not known to be compliant. They hold nothing. `resource_conflicts`, in both outputs, lists who else may be writing where an operation of this PR may be; `--compact` leaves it out when there is none.
 
-A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
+A proven operation accepted everywhere becomes `committed`, and stays so when HEAD moves: it is history, not readiness. A worker that reports failure with no effect observed becomes `failed`; under a contract the absence has to be demonstrated and the failure said, not just success left unsaid. Anything else stays `worker_completed` and holds: every transition while the outcome is not proven or the worker may be acting (`operation_outcome_unproven`), or those that do not accept its compliance (`operation_not_accepted`).
 
 `close` observes the operation again. It refuses one whose worker is not known to have ended, or that is proven and accepted. It needs an authorization with an `authority_id` and the capability `abandon_operation`, bound to that task. The journal keeps the authorization, the reason and the last observation.
 
