@@ -14,7 +14,8 @@ class OPA:
         proc = subprocess.run(
             [self.executable, "eval", "--format", "json", "--data", str(self.policy),
              "--stdin-input", self.query],
-            input=json.dumps({"action": {"name": action.name, "target": action.target}, "facts": facts}, allow_nan=False),
+            input=json.dumps({"action": {"name": action.name, "target": action.target,
+                                         "parameters": dict(action.parameters)}, "facts": facts}, allow_nan=False),
             text=True, capture_output=True, check=True, timeout=15,
         )
         result = json.loads(proc.stdout)["result"]

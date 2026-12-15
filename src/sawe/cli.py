@@ -1,0 +1,187 @@
+"""Generic SAWE command line.
+
+The kernel owns parsing, domain/profile resolution, policy evaluation and the
+durable journal. Execution adapters and environment probes are supplied by an
+integration package through the small ``Runtime`` protocol below.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+from typing import Any, Mapping, Protocol
+
+from .domain import Domain, DomainError, load_domain
+from .engine import Action, Capability, Decision, Engine
+from .journal import Journal
+from .layout import ConfigLayout
+from .opa import OPA
+from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
+
+
+class Runtime(Protocol):
+    """What an integration provides. The kernel never imports an integration."""
+
+    def capability(self, adapter: str, name: str, spec: Mapping[str, Any], *, profile: ProjectProfile,
+                   authorization: Mapping[str, Any], journal: Journal) -> Capability: ...
+
+    def status(self, journal: Journal) -> Mapping[str, Any]: ...
+
+    def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
+
+    def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
+
+
+class DemoPolicy:
+    def evaluate(self, action, facts):
+        ok = action.name == "validate_file" and facts.get("exists") is True
+        return Decision(ok, () if ok else ("FILE_MISSING",))
+
+
+def demo(path: Path):
+    engine = Engine(DemoPolicy(), {"validate_file": Capability(
+        lambda _: {"exists": path.is_file()},
+        lambda _: {"bytes": len(path.read_bytes())})})
+    return engine.run(Action("validate_file", str(path)), execute=True)
+
+
+def _layout(args) -> ConfigLayout:
+    return ConfigLayout(Path(args.config_dir).expanduser())
+
+
+def _authorization(args, layout: ConfigLayout) -> dict[str, Any]:
+    chosen = args.authorization or args.config
+    path = Path(chosen).expanduser() if chosen else layout.authorization_file
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("authorization must be an object")
+    return data
+
+
+def _select(args) -> tuple[ProjectProfile, Domain]:
+    if not args.profile:
+        raise ValueError("informe --profile NAME (veja: sawe profile list)")
+    layout = _layout(args)
+    profile = load_profile(layout.profile(args.profile))
+    return profile, resolve_domain(profile, layout.domains_dir)
+
+
+def _domain_summary(domain: Domain) -> dict[str, Any]:
+    return {
+        "name": domain.name, "version": domain.version, "description": domain.description,
+        "directory": str(domain.directory),
+        "policy": {"file": str(domain.policy.file), "query": domain.policy.query},
+        "capabilities": {name: {"adapter": spec["adapter"]} for name, spec in sorted(domain.capabilities.items())},
+    }
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="sawe")
+    parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root,
+                        help="configuration root (default: ~/.config/sawe)")
+    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/sawe",
+                        help="journal directory (default: ~/.local/state/sawe)")
+    parser.add_argument("--authorization", type=Path, help="authorization file (default: <config-dir>/pilot.json)")
+    parser.add_argument("--config", type=Path, help=argparse.SUPPRESS)  # deprecated alias
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    domain = sub.add_parser("domain", help="list or show external domain definitions")
+    domain_sub = domain.add_subparsers(dest="domain_cmd", required=True)
+    domain_sub.add_parser("list")
+    show = domain_sub.add_parser("show")
+    show.add_argument("name")
+
+    profile = sub.add_parser("profile", help="list or show project profiles")
+    profile_sub = profile.add_subparsers(dest="profile_cmd", required=True)
+    profile_sub.add_parser("list")
+    pshow = profile_sub.add_parser("show")
+    pshow.add_argument("name")
+
+    sub.add_parser("status", help="operations in the journal")
+    sub.add_parser("doctor", help="check installation, configuration and dependencies")
+    sub.add_parser("reconcile", help="reconcile pending operations with the environment")
+    for name in ("check", "dispatch"):
+        p = sub.add_parser(name)
+        p.add_argument("target", help="owner/repo#issue")
+        p.add_argument("--profile", help="project profile name")
+        p.add_argument("--capability", help="capability when the domain declares several")
+        if name == "dispatch":
+            p.add_argument("--live", action="store_true", help="operator-only; default is observe")
+    p = sub.add_parser("demo", help="local file domain; no Orca or OPA required")
+    p.add_argument("path", type=Path)
+    return parser
+
+
+def main(argv=None, *, runtime: Runtime | None = None) -> int:
+    args = _parser().parse_args(argv)
+    layout = _layout(args)
+    try:
+        if args.cmd == "demo":
+            result = demo(args.path)
+        elif args.cmd == "domain":
+            result = ({"domains": layout.list_domains()} if args.domain_cmd == "list"
+                      else _domain_summary(load_domain(layout.domain(args.name))))
+        elif args.cmd == "profile":
+            if args.profile_cmd == "list":
+                result = {"profiles": layout.list_profiles()}
+            else:
+                profile = load_profile(layout.profile(args.name))
+                result = {"name": profile.name, "file": str(profile.file),
+                          "domain": resolve_domain(profile, layout.domains_dir).name,
+                          "config_keys": sorted(profile.config)}
+        elif args.cmd == "doctor":
+            result = {"checks": _doctor(layout, runtime)}
+        else:
+            journal = Journal(Path(args.state_dir).expanduser() / "journal.db")
+            if args.cmd == "status":
+                result = {"journal": journal.summary(), "pending": journal.pending(),
+                          **({"runtime": runtime.status(journal)} if runtime else {})}
+            elif args.cmd == "reconcile":
+                if runtime is None:
+                    raise ValueError("reconcile requires an integration runtime")
+                result = {"observations": runtime.reconcile(journal)}
+            else:
+                if runtime is None:
+                    raise ValueError("check/dispatch require an integration runtime")
+                profile, domain = _select(args)
+                authorization = _authorization(args, layout)
+                requested = args.capability or (next(iter(domain.capabilities)) if len(domain.capabilities) == 1 else None)
+                if requested is None or requested not in domain.capabilities:
+                    raise ValueError(f"informe --capability ({', '.join(sorted(domain.capabilities))})")
+                adapter = domain.capabilities[requested]["adapter"]
+                capability = runtime.capability(adapter, requested, domain.capabilities[requested],
+                                                profile=profile, authorization=authorization, journal=journal)
+                engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: capability})
+                result = engine.run(Action(requested, args.target), execute=getattr(args, "live", False))
+        print(json.dumps(result, ensure_ascii=False))
+        return 2 if isinstance(result, dict) and result.get("status") == "denied" else 0
+    except Exception as exc:
+        # Never retry a possibly dispatched action. Check journal and Orca manually.
+        print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
+                          "note": "Inspect journal and Orca before retrying."}))
+        return 1
+
+
+def _doctor(layout: ConfigLayout, runtime: Runtime | None) -> list[dict[str, Any]]:
+    checks = []
+    checks.append({"check": "config-dir", "ok": layout.root.is_dir(), "path": str(layout.root)})
+    for name in layout.list_domains():
+        try:
+            load_domain(layout.domain(name))
+            checks.append({"check": f"domain:{name}", "ok": True})
+        except DomainError as exc:
+            checks.append({"check": f"domain:{name}", "ok": False, "detail": str(exc)})
+    for name in layout.list_profiles():
+        try:
+            profile = load_profile(layout.profile(name))
+            resolve_domain(profile, layout.domains_dir)
+            checks.append({"check": f"profile:{name}", "ok": True})
+        except ProfileError as exc:
+            checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
+    checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
+    if runtime is not None:
+        checks.extend(runtime.doctor(layout))
+    return checks
