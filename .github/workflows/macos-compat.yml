@@ -1,0 +1,30 @@
+name: macOS compatibility
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# Compatibility only: this workflow is NOT a required check for merge.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install '.[dev]'
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: '1.23.2'
+      - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies
+      - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies -v
+      - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
+      - run: sawe demo README.md

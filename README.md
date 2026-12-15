@@ -105,6 +105,11 @@ The journal (`~/.local/state/sawe/journal.json`) is written before launch, under
 
 The config and journal are not a privilege boundary: a same-user process with arbitrary shell/file access can bypass them or call Orca directly. The CLI accepts a config path for development; it must not be treated as human authentication. The Coordinator skill in `integration/SKILL.md` is read-only guidance; install only after reviewing permissions. Do not enable autonomous enforcement until the trusted configuration, inventory, authorization and runtime boundaries are implemented and tested. Live Orca integration has not been tested in the packaging environment.
 
+## CI
+
+- Mandatory on pushes and pull requests: Ubuntu only, Python 3.11 and 3.13, OPA checks, pytest and packaging. Superseded runs of the same branch are cancelled.
+- macOS compatibility runs on demand (`workflow_dispatch`) and on release publication (`.github/workflows/macos-compat.yml`); it is not a required check for merge.
+
 ## Architecture
 
 `sawe` exports Action, Decision, Capability, Engine and the DecisionEngine protocol. Capabilities provide observed facts and execute a concrete action. The generic `sawe.opa` backend evaluates a policy given JSON input. `sawe_orca` supplies the domain, adapter, policy and CLI. The core does not import the integration package. Domain facts are not inferred by an LLM. The engine returns an observed decision or submission receipt, never an assumed effect.
