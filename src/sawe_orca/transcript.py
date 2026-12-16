@@ -94,7 +94,15 @@ _MUTE = frozenset("""cd pushd popd export set unset shopt echo printf true false
 _SHOWS = frozenset("log show diff grep cat-file blame annotate reflog shortlog whatchanged notes stash range-diff difftool".split())
 _READERS = frozenset("cat bat tail head less more grep rg sed awk tee jq yq diff sort uniq cut".split())
 _MOVES_HERE = frozenset("fetch pull clone remote submodule".split())
-_TELLS_REVISION = _SHOWS | frozenset("rev-parse rev-list branch describe for-each-ref show-ref ls-remote ls-tree name-rev status".split())
+# What may print a revision as the one that is looked for.
+_NAMES_REVISIONS = {f"git {name}" for name in _SHOWS | set("rev-parse rev-list branch describe for-each-ref show-ref ls-remote ls-tree name-rev merge-base".split())}
+# What does not move HEAD, nor takes the commands after it to another checkout.
+_STAYS = {"git status", "git add", "git push", "git tag", "echo", "printf", "true", "test", "[", "sleep", "date", "wait"}
+# A format that does not begin with the revision.
+_FORMATTED = re.compile(r"--(?:format|pretty)(?!=[\"']?(?:t?format:)?(?:%[Hh]|oneline|short|medium|fuller|full|reference))")
+_AS_HEAD = r"(?:\s+(?:--(?:no-)?(?:decorate|color|pager|patch|abbrev-commit)|--oneline|-s|--(?:format|pretty)(?:[= ]\S*)?))*"
+_READS_HEAD = re.compile(r"git rev-parse(?:\s+(?:--verify|--short(?:=\d+)?|-q))*\s+HEAD"
+                         rf"|git log{_AS_HEAD}\s+(?:-1|-n\s*1|--max-count=1){_AS_HEAD}(?:\s+HEAD)?|git show{_AS_HEAD}\s+(?:-s|--no-patch){_AS_HEAD}(?:\s+HEAD)?")
 _CAPTURED = re.compile(r"(?:\$\(|`)\s*([^()`]*)")
 _NOT_COMMITTED = re.compile(r"nothing (?:added )?to commit|no changes added to commit|^Aborting commit|^fatal: ", re.M)
 _TEXT = r'"(?:[^"\\]|\\.)*"'
@@ -544,19 +552,41 @@ def _returned(step: Step, remote_id: str, repository: str, pr: int) -> bool:
     return any(named.fullmatch(line) and not re.match(r"(?i)(?:http\b|gh:|error|fail|warn)", line) for line in (lines[-1:] if others else lines))
 
 
-def _read_after(pipelines: Sequence[_Pipeline], commit: int, written: str) -> bool:
-    """Whether the revisions that were told could only be read once this commit had been made."""
-    def tells(command: str) -> bool:
-        name, _ = _program(command)
-        return name.startswith("git ") and name[4:] in _TELLS_REVISION or name in _READERS or name == "gh"
-    alone = len(pipelines[commit].commands) == 1 and not pipelines[commit].commands[0].lstrip("( ").startswith("!")
-    chain = list(itertools.takewhile(lambda n: pipelines[n].after == "&&", range(commit + 1, len(pipelines))))
-    outside = [p for n, p in enumerate(pipelines) if n != commit and n not in chain]
-    after = pipelines[(chain or [commit])[-1] + 1:]
-    return (alone and any(tells(c) for n in chain for c in pipelines[n].commands)
-            and not any(tells(c) and not _mute(p, written) or _program(c)[0] in ("git " + t for t in _TELLS_REVISION - _SHOWS)
-                        for p in outside for c in p.commands)
-            and all(_mute(p, written) for p in after))
+def _head_told(step: Step, pipelines: Sequence[_Pipeline], commit: int) -> str | None:
+    """The revision that a quiet commit left, if what was read right after it names that one and no other.
+
+    Only the forms that always begin with HEAD count (``git rev-parse HEAD``, ``git log -1``,
+    ``git show -s``), in the same checkout, run only if the commit was made (``&&``) and with
+    nothing between them that could move it. And what they told has to be told apart from all
+    else that was printed: another reference, an ancestor or an older commit has a date too.
+    """
+    made, read = pipelines[commit].commands[0], None
+    if len(pipelines[commit].commands) != 1 or re.match(r"[\s({]*!", made) or _FORMATTED.search(step.script):
+        return None
+    for n in range(commit + 1, len(pipelines)):
+        if pipelines[n].after != "&&" or len(pipelines[n].commands) != 1:
+            return None
+        name, rest = _program(pipelines[n].commands[0])
+        if _READS_HEAD.fullmatch(f"{name}{rest}".strip()):
+            read = n
+            break
+        if name not in _STAYS:
+            return None
+    if read is None or any(re.search(r"[()]", c) for p in pipelines[commit:read + 1] for c in p.commands) or (
+            _checkout(made) != _checkout(pipelines[read].commands[0])):
+        return None
+    others = [p for n, p in enumerate(pipelines) if n not in (commit, read)]
+    quiet = [_mute(p, step.script) for p in others]
+    if any(name in _NAMES_REVISIONS or name in (*_READERS, "gh") and not mute for p, mute in zip(others, quiet)
+           for name, _ in map(_program, p.commands)) or not (all(quiet) or _certain(pipelines, step.ok)[read]):
+        return None
+    told = re.findall(r"^\s*(?:commit )?([0-9a-f]{7,40})(?=\s|$)", step.answer, re.M)
+    return told[0] if len(told) == 1 and told[0] not in step.script else None
+
+
+def _checkout(command: str) -> tuple[str, ...]:
+    """Which checkout a command of git is told to work on, if it is told."""
+    return tuple(re.findall(r"\bGIT_\w+=\S*|\s-C\s+\S+|\s--(?:git-dir|work-tree|namespace)[= ]\S+", command))
 
 
 @dataclass(frozen=True)
@@ -637,10 +667,9 @@ class Session:
     def created(self, head: str, at: float | None, known: Iterable[str] = ()) -> float | None:
         """When the command that created the commit began, if this dispatch did.
 
-        ``git commit`` named it or, when quiet, was running at the date of the commit,
-        which was then read by something that only runs if it did create one (``&&``).
-        That is all a list shows: the same one is read after a commit that failed. What
-        may be another one of those ``known`` names none.
+        ``git commit`` named it or, when quiet, was running at the date of the commit and
+        HEAD was read right after it (``_head_told``). Two commits may have one date, so the
+        date alone never tells which. What may be another one of those ``known`` names none.
         """
         others = [sha for sha in known if sha != head]
         names = lambda found: any(head.startswith(c) and not any(o.startswith(c) for o in others) for c in found)  # noqa: E731
@@ -655,9 +684,8 @@ class Session:
                     all(made[n] or _mute(p, step.script) for n, p in enumerate(pipelines))
                     or len(told) <= len(loud) and not _NOT_COMMITTED.search(step.answer)):
                 return step.began
-            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and names(
-                    _LISTED.findall(step.answer)) and not _NOT_COMMITTED.search(step.answer) and any(
-                        made[n] and _read_after(pipelines, n, step.script) for n in made):
+            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and not _NOT_COMMITTED.search(
+                    step.answer) and any(made[n] and (told := _head_told(step, pipelines, n)) and names([told]) for n in made):
                 return step.began
         return None
 

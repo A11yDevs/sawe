@@ -19,6 +19,7 @@ from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
 from sawe_orca import runtime, transcript
+from sawe_orca.github import GitHubError
 from test_context import Room, files, gaps, only
 from test_managed import BRANCH, ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
 
@@ -1857,6 +1858,11 @@ OF_OTHER = LINE.replace(BRANCH, 'other')
     ([REMOTE, (f'git push origin HEAD:other; git push mirror {NAMED} 2>&1 | tail -1', TO + OF_OTHER + LINE)], False),
     ([REMOTE, (f'./release.sh && git push mirror {NAMED} 2>&1 | tail -1', TO + OF_OTHER + LINE)], False),
     ([REMOTE, (f'git -c remote.origin.pushurl=https://github.com/o/other push origin {NAMED} 2>&1 | tail -1', LINE)], False),
+    # ``-c`` adds an address to those of a configuration nobody showed, and the push goes to all of them: only what git
+    # told of where it went counts, even if the one written there is the right one.
+    ([REMOTE, (f'git -c remote.origin.pushurl={HERE} push origin {NAMED} 2>&1 | tail -1', LINE)], False),
+    ([REMOTE, (f'git -c remote.origin.pushurl={HERE} push origin {NAMED}', TO + LINE)], True),
+    ([REMOTE, (f'git -c remote.origin.pushurl={HERE} push origin {NAMED}', ELSE + LINE)], False),
     # A value of more than one word may have an option in it.
     ([(f'DST="refs/heads/{BRANCH} --dry-run"; git push origin HEAD:$DST', TO + LINE)], False),
     ([(f'git push ${{MODE:---dry-run}} origin {NAMED}', TO + LINE)], False),
@@ -1913,7 +1919,22 @@ def created(command, answer, ran=None):
     ('git commit -F - <<EOF\ngit log\nEOF', MADE, True),
     ('rtk git commit -m change', f'ok {H2[:8]}', True),
     ('git commit --amend -q --no-edit && git rev-parse HEAD', H2, True),
-    ('git add -A && git commit -qm change && git log --oneline -2', f'{H2[:8]} change\n{H1[:8]} before', True),
+    ('cat > m <<EOF\nchange\nEOF\ngit commit -q -F m && git log --oneline -1; echo done', f'{H2[:8]} change\ndone', True),
+    ('python check.py && git commit -qm change && git push -q && git show -s --format="%h %s"', f'ok\n{H2[:8]} change', True),
+    ('git -C here commit -qm change && git -C here rev-parse --short HEAD', H2[:8], True),
+    # Something else was read, though it has the same date: another reference or checkout, or an older commit.
+    ('git commit -qm change && git rev-parse refs/heads/other', H2, False), ('git commit -qm change && git rev-parse HEAD^', H2, False),
+    ('git commit -qm change && git rev-parse HEAD~1', H2, False), ('git commit -qm change && git log -1 --format=%H other', H2, False),
+    ('git commit -qm change && git log -2 --format=%H', f'{H1}\n{H2}', False), ('git commit -qm change && git log --all --format=%H', H2, False),
+    ('git commit -qm change && git log -1 --skip=1 --format=%H', H2, False), ('git commit -qm change && git log -1 --format=%P', H2, False),
+    ('git commit -qm change && git log -1 --format="%an %H"', f'me {H2}', False), ('git commit -qm change && git show -s --format=%H notes.md', H2, False),
+    ('git commit -qm change && git -C there rev-parse HEAD', H2, False), ('git commit -qm change && cd there && git rev-parse HEAD', H2, False),
+    ('GIT_DIR=there git commit -qm change && git rev-parse HEAD', H2, False), ('(cd there && git commit -qm change) && git rev-parse HEAD', H2, False),
+    ('git commit -qm change && git checkout -q other && git rev-parse HEAD', H2, False),
+    ('git commit -qm change && git rev-parse HEAD && git rev-parse other', f'{H1}\n{H2}', False),
+    ('git rev-parse other; git commit -qm change && git rev-parse HEAD', H2, False),
+    (f'echo {H2}; git commit -qm change && git rev-parse HEAD', H2, False), ('./show.sh; git commit -qm change && git rev-parse HEAD', H2, True),
+    ('./show.sh; git commit -qm change && git rev-parse HEAD; ./more.sh', H2, False),
     ('git commit -qm change; git rev-parse HEAD', H2, False),
     ('git commit -qm change || true && git rev-parse HEAD', H2, False),
     ('git commit -qm change | tail -1 && git rev-parse HEAD', H2, False),
@@ -1983,9 +2004,13 @@ def losing(desk, monkeypatch, *lost, left=None):
 
     def gh(args):
         output = original(args)
-        if args[1:3] == ['pr', 'view'] and 'comments,reviews' in args[-1]:
-            data = {k: v for k, v in json.loads(output).items() if k not in lost}
-            return json.dumps({**data, **({} if left is None else dict.fromkeys(lost, json.loads(left)))})
+        if args[1:3] == ['api', 'graphql']:
+            told = json.loads(output)
+            pull = told['data']['repository']['pullRequest']
+            for channel in set(lost) & set(pull):
+                del pull[channel]
+                pull.update({} if left is None else {channel: json.loads(left)})
+            return json.dumps(told)
         return output
     monkeypatch.setattr(desk, 'gh', gh)
 
@@ -2039,19 +2064,136 @@ def test_what_was_proven_stays_when_its_list_is_not_read_again(desk, monkeypatch
 def test_the_next_step_and_the_context_say_what_was_not_read(room, monkeypatch, lost):
     room.pull.report('implementation-report')
     assert room.next()['next'] == 'technical_review'
-    original = room.pull.gh
-
-    def gh(args):
-        output = original(args)
-        if args[1:3] == ['pr', 'view'] and 'comments,reviews' in args[-1]:
-            return json.dumps({k: v for k, v in json.loads(output).items() if k != lost})
-        return output
-    monkeypatch.setattr(room.pull, 'gh', gh)
+    losing(room.pull, monkeypatch, lost)
     result = room.next()
     assert (result['next'], result['findings']['gaps']) == ('reconciliation', [{'reason': f'{lost}_not_read', 'source': None}])
     found = room.context()
     assert (found['now']['next_kind'], found['now']['partly_read'], found['findings']['complete']) == ('unavailable', ['github'], False)
     assert lost in found['sources']['github']['why'] and ('published_evidence', f'{lost}_not_read') in gaps(found)
+
+
+def failing_after(desk, monkeypatch, channel, page=1):
+    """GitHub gives the first pages of this list and not the others."""
+    original = desk.gh
+
+    def gh(args):
+        if args[1:3] == ['api', 'graphql'] and f'{{{channel}(' in args[-1] and f'after=page:{100 * page}' in args:
+            raise GitHubError('HTTP 502')
+        return original(args)
+    monkeypatch.setattr(desk, 'gh', gh)
+
+
+@pytest.mark.parametrize('role, purpose, kind, channel', [
+    ('architect', 'architectural_review', 'architectural-review', 'comment'), ('reviewer', 'technical_review', 'technical-review', 'review')])
+@pytest.mark.parametrize('before', [99, 100, 200])
+def test_a_publication_counts_on_whatever_page_it_is(desk, monkeypatch, role, purpose, kind, channel, before):
+    for _ in range(before):
+        desk.pull.post('Ordinary.', channel=channel)
+    age(desk)
+    dispatch = desk.host.dispatch(1, role)
+    desk.register(dispatch, purpose)
+    desk.pull.report(kind)
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch, 'failed')
+    if before >= 100:
+        with monkeypatch.context() as partly:
+            failing_after(desk, partly, channel + 's', before // 100)
+            found = leaf(desk.track(dispatch), 'report_published@0')
+            assert (found['absent'], found['satisfaction'], found['reasons']) == (False, None, ['publications_not_all_read'])
+    result = desk.track(dispatch)
+    assert (result['state'], leaf(result, 'report_published@0')['satisfaction']) == ('committed', True)
+
+
+@pytest.mark.parametrize('number, absent', [(100, True), (101, True)])
+def test_a_list_read_to_its_end_shows_that_there_is_no_report(desk, number, absent):
+    for _ in range(number):
+        desk.pull.post('Ordinary.')
+    dispatch = desk.host.dispatch(1, 'architect')
+    desk.register(dispatch, 'architectural_review')
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert (result['state'], leaf(result, 'report_published@0')['absent']) == ('failed', absent)
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_R19_an_earlier_assessment_on_another_page_is_one(desk, monkeypatch, runtime_name):
+    """Not known while that page is not read, refuted once it is, and neither is undone by reading less again."""
+    review, fix, keys = corrected(desk, ('RV-01',))
+    for _ in range(100):
+        desk.pull.post('Ordinary.', channel='review')
+    desk.pull.report('architectural-review', [finding('RV-01')], [considers(review), considers(fix)], channel='review')
+    age(desk)
+    dispatch = reassess(desk, keys.values(), runtime=runtime_name)
+    reviewed(desk, dispatch, findings=('RV-01',), references=[considers(review), considers(fix)])
+    with monkeypatch.context() as partly:
+        failing_after(desk, partly, 'reviews')
+        found = leaf(desk.track(dispatch), ALTERNATIVE)
+        assert (found['satisfaction'], 'publications_not_all_read' in found['reasons']) == (None, True)
+    assert leaf(desk.track(dispatch), ALTERNATIVE)['satisfaction'] is False
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert (result['state'], leaf(result, ALTERNATIVE)['reasons']) == ('worker_completed', ['previous_assessment_exists'])
+
+
+def test_the_same_gap_is_told_by_every_answer(room, monkeypatch):
+    for _ in range(100):
+        room.pull.post('Ordinary.')
+    dispatch = room.host.dispatch(1, 'architect')
+    room.register(dispatch, 'architectural_review')
+    room.pull.report('architectural-review')
+    room.host.publish(dispatch, room.pull)
+    room.host.finish(dispatch, 'failed')
+    failing_after(room, monkeypatch, 'comments')
+    assert leaf(room.track(dispatch), 'report_published@0')['reasons'] == ['publications_not_all_read']
+    for form in ((), ('--compact',)):
+        step, found = room.next(*form), room.context(*form)
+        assert step['next'] == 'reconciliation' and 'comments_not_read' in json.dumps(step)
+        assert found['now']['next_kind'] == 'unavailable' and ('published_evidence', 'comments_not_read') in gaps(found)
+
+
+@pytest.mark.parametrize('edited, sha, confirmed', [(False, None, True), (True, None, False), (None, None, False), (False, H2, False)])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_a_review_is_confirmed_as_it_was_published(desk, runtime_name, edited, sha, confirmed):
+    dispatch = desk.host.dispatch(1, 'reviewer', runtime=runtime_name)
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    desk.pull.reviews[-1].update({'includesCreatedEdit': edited}, **({'commit': {'oid': sha}} if sha else {}))
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['objective']['status']) == (PROVEN if confirmed else UNPROVEN)
+    link, = (r['link'] for r in evaluation(result)['evidence'].values() if r['kind'] == 'publication')
+    assert link['strength'] == ('confirmed' if confirmed else 'associated')
+    assert link['receipt']['unedited'] is (None if edited is None else not edited) and link['receipt']['snapshot'] is (sha is None)
+
+
+def test_a_review_told_in_two_ways_on_a_list_that_goes_on_is_not_confirmed(desk, monkeypatch):
+    """Two gaps at once: which text it has, and whether there are others. Once both are read it is proven, and stays so."""
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    original = desk.gh
+
+    def gh(args):
+        output = original([a for a in args if a != 'after=again'])
+        if args[1:3] != ['api', 'graphql'] or '{reviews(' not in args[-1]:
+            return output
+        told = json.loads(output)
+        page = told['data']['repository']['pullRequest']['reviews']
+        if 'after=again' in args:
+            page['nodes'][0]['body'] += 'changed'
+        else:
+            page['pageInfo'] = {'hasNextPage': True, 'endCursor': 'again'}
+        return json.dumps(told)
+    with monkeypatch.context() as changing:
+        changing.setattr(desk, 'gh', gh)
+        result = desk.track(dispatch)
+        assert (result['state'], result['observation']['delivery']['status']) == ('worker_completed', 'associated')
+    assert desk.track(dispatch)['state'] == 'committed'
+    losing(desk, monkeypatch, 'reviews')
+    assert desk.track(dispatch)['observation']['objective']['status'] == 'proven'
 
 
 # --- the rules that judge it ----------------------------------------------------------------------------
