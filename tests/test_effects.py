@@ -823,7 +823,8 @@ def again(desk, *, record=lambda evidence: None):
     return dispatch, delivered, then
 
 
-@pytest.mark.parametrize('commits, recorded', [([F], True), ([ONE, F], True), ([], True), ([F], False), ([], False)])
+@pytest.mark.parametrize('commits', [[F], [ONE, F], []])
+@pytest.mark.parametrize('recorded', [True, False])
 def test_AR11_an_older_push_of_the_same_revision_is_not_when_it_was_delivered(desk, commits, recorded):
     """Also when the journal does not have the time of that push: it was already delivered when it was seen."""
     dispatch, delivered, _ = again(desk, record=lambda e: None if recorded else e.pop('pushed_at'))
@@ -848,6 +849,96 @@ def test_AR11_a_push_after_that_one_is_the_last(desk, recorded):
     pushes(desk, dispatch, ONE, at=then + timedelta(seconds=2))
     desk.commits[:] = [ONE]
     assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == F
+
+
+def corrects_again(desk, *, forget=False):
+    """The same, in a correction, whose contract asks for no revision. ``forget``: the journal has no record of them."""
+    desk.pull.report('implementation-report')
+    desk.pull.report('technical-review', [finding('RV-01')])
+    key = desk.next()['findings']['items'][0]['key']
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', '--finding', key)
+    then = datetime.now(timezone.utc) - timedelta(seconds=15)
+    for n, head in enumerate((ONE, F, ONE)):
+        pushes(desk, dispatch, head, at=then + timedelta(seconds=n))
+    desk.commits[:], desk.pull.head = [ONE], ONE
+    first = desk.track(dispatch)
+    assert first['observation']['snapshots']['delivered']['head'] == ONE
+    if forget:
+        row = raw(desk, dispatch)
+        changed = json.loads(row['observation'])
+        changed['evaluation']['evidence'] = {
+            ref: r for ref, r in changed['evaluation']['evidence'].items() if r['kind'] != 'revision'}
+        with Journal(desk.path / 'state/journal.db').transaction() as connection:
+            connection.execute('update operations set observation=? where operation_id=?',
+                               (json.dumps(changed, sort_keys=True), row['operation_id']))
+    forgets(desk, dispatch)
+    for n, head in enumerate((ONE, F)):
+        pushes(desk, dispatch, head, at=then + timedelta(seconds=n))
+    desk.pull.head = F  # another actor restored it
+    return dispatch, first['observation']['snapshots']['delivered'], then
+
+
+@pytest.mark.parametrize('commits', [[ONE, F], [F], []])
+@pytest.mark.parametrize('forget', [False, True])
+def test_AR11_a_correction_keeps_its_last_delivery_too(desk, commits, forget):
+    dispatch, delivered, _ = corrects_again(desk, forget=forget)
+    desk.commits[:] = commits
+    for _ in range(2):
+        result = desk.track(dispatch)
+        after = result['observation']['snapshots']
+        assert after == {**after, 'delivered': delivered, 'current': {'head': F, 'base': BASE}, 'applies_to_current': False}
+    # It is kept as evidence of what was delivered, not as something the contract asks for.
+    assert [r['id'] for r in evaluation(result)['requirements']] == ['report_published@0', 'findings_answered@1']
+    assert not any('revision' in w['ref'] for r in evaluation(result)['requirements'] for w in r['witnesses'])
+
+
+@pytest.mark.parametrize('forget', [False, True])
+def test_AR11_a_later_push_of_a_correction_is_its_last_delivery(desk, forget):
+    dispatch, _, then = corrects_again(desk, forget=forget)
+    desk.commits[:] = [ONE, F]
+    desk.track(dispatch)
+    pushes(desk, dispatch, F, at=then + timedelta(seconds=25))
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert after['delivered'] == {'head': F, 'base': None, 'source': 'git'} and after['applies_to_current'] is None
+    desk.pull.report('correction-report', [proposal('RV-01')])
+    desk.host.publish(dispatch, desk.pull)
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert after['delivered'] == {'head': F, 'base': BASE, 'source': 'git'} and after['applies_to_current'] is True
+
+
+def test_AR11_a_correction_records_when_each_revision_was_pushed(desk):
+    """So one that was pushed later, but before the first reading, is its last delivery once it is seen."""
+    dispatch, _, then = corrects_again(desk)
+    desk.commits[:] = [ONE, F]
+    record = evaluation(desk.track(dispatch))['evidence'][f'revision:{ONE}']
+    assert abs(record['pushed_at'] - (then + timedelta(seconds=2)).timestamp()) < 1 and record['link']['how'] == 'pushed'
+    pushes(desk, dispatch, F, at=then + timedelta(seconds=4))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == F
+
+
+def test_AR11_a_delivery_without_a_record_gets_one(desk):
+    """Also with no session, and from then on its date is that of the record, not of the last thing that was observed."""
+    dispatch, delivered, _ = corrects_again(desk, forget=True)
+    desk.host.sessions.clear()
+    for _ in range(2):
+        result = desk.track(dispatch)
+        record = evaluation(result)['evidence'][f'revision:{ONE}']
+        assert record['link'] == {'strength': 'confirmed', 'how': 'pushed'} and 'pushed_at' not in record
+        assert result['observation']['snapshots']['delivered'] == delivered
+
+
+def test_AR11_that_a_revision_was_created_is_kept_without_the_session(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.host.say(dispatch, command='git commit -m x', answer=f'[{BRANCH} {H2[:8]}] x')
+    desk.deliver(dispatch)
+    first = desk.track(dispatch)
+    head = first['observation']['snapshots']['delivered']['head']
+    record = evaluation(first)['evidence'][f'revision:{head}']
+    assert record['link']['how'] == 'created'
+    desk.host.sessions.clear()
+    assert evaluation(desk.track(dispatch))['evidence'][f'revision:{head}'] == record
 
 
 def test_AR11_the_push_of_a_revision_first_seen_as_nobodys_is_recorded(desk):

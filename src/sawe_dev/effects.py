@@ -135,14 +135,26 @@ def _claims(link: Mapping[str, Any]) -> bool:
     return link.get("strength") == "confirmed" or all(receipt.get(k) is True for k in ("succeeded", "published", "exclusive"))
 
 
-def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]],
-         doubtful: Mapping[str, Mapping[str, Sequence[str]]]) -> None:
-    """What once proved something stays in the evaluation, also when nothing uses it any more, with what is in doubt of it."""
-    evaluation["evidence"] = {**{ref: r for ref, r in known.items() if r["kind"] in ("publication", "revision")
-                                 and _claims(r["link"])}, **evaluation["evidence"]}
+def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]], binding: Mapping[str, Any], seen: Seen) -> None:
+    """What once proved something stays in the evaluation, also when nothing uses it any more, with what is in doubt of it.
+
+    So do the revisions that were delivered, and when, whether or not the contract asks for any.
+    """
+    evaluation["evidence"] = {
+        **{ref: r for ref, r in known.items() if r["kind"] in ("publication", "revision") and _claims(r["link"])},
+        **{f"revision:{head}": _revision(binding, seen, head) for head in seen.revisions}, **evaluation["evidence"]}
     for ref, record in evaluation["evidence"].items():
         evaluation["evidence"][ref] = {**{k: v for k, v in record.items() if k != "doubts"},
-                                       **({"doubts": doubtful[ref]} if ref in doubtful else {})}
+                                       **({"doubts": seen.doubts[ref]} if ref in seen.doubts else {})}
+
+
+def _revision(binding: Mapping[str, Any], seen: Seen, head: str) -> dict[str, Any]:
+    """The record of a revision: whether this operation delivered it, how, and when its last known push began."""
+    link = ({"strength": "confirmed", "how": "created" if seen.revisions[head] else "pushed"} if head in seen.revisions
+            else {"strength": "none"})
+    return {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.at,
+            "since": binding["snapshot"].get("head"), "modality": "observed", "head": head, "link": link,
+            **({"pushed_at": seen.pushed[head]} if head in seen.pushed else {})}
 
 
 def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapping[str, Any]]) -> None:
@@ -326,21 +338,19 @@ def _applies(head: str | None, base: str | None, seen: Seen) -> str:
 
 def _advances(binding: Mapping[str, Any], seen: Seen) -> tuple[list[dict[str, Any]], bool, str | None]:
     start, current, own = binding["snapshot"], seen.current.get("head"), _delivered(binding, seen)
-    evidence = {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.at, "since": start.get("head")}
 
-    def one(head: str, value: bool | None, strength: str, why: Sequence[str], **how: Any) -> dict[str, Any]:
-        return witness(f"revision:{head}", realization=value, reference=None if value is None else True, attribution=strength,
-                       applicability=UNDETERMINED if current is None else CURRENT if head == current else HISTORICAL, why=why,
-                       evidence={**evidence, "modality": "observed", "head": head, "link": {"strength": strength, **how},
-                                 **({"pushed_at": seen.pushed[head]} if head in seen.pushed else {})})
+    def one(head: str, value: bool | None, why: Sequence[str]) -> dict[str, Any]:
+        evidence = _revision(binding, seen, head)
+        return witness(f"revision:{head}", realization=value, reference=None if value is None else True,
+                       attribution=evidence["link"]["strength"], why=why, evidence=evidence,
+                       applicability=UNDETERMINED if current is None else CURRENT if head == current else HISTORICAL)
 
     why: Mapping[bool | None, list[str]] = {True: [], None: ["start_not_known"], False: ["head_not_advanced"]}
-    found = [one(head, value, "confirmed", why[value], how="created" if seen.revisions[head] else "pushed")
-             for head, value in own.items()]
+    found = [one(head, value, why[value]) for head, value in own.items()]
     # Somebody advanced it and nothing says who: it may have been this operation.
     if current is not None and current not in own and current != start.get("head"):
         known = start.get("head") is not None or start.get("source") == "no_pull_request"
-        found.append(one(current, True if known else None, "none", ["advanced_by_somebody" if known else "start_not_known"]))
+        found.append(one(current, True if known else None, ["advanced_by_somebody" if known else "start_not_known"]))
     if current is None:
         return found, False, "head_not_read"
     return found, True, "head_not_advanced"

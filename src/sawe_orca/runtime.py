@@ -141,14 +141,15 @@ def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[st
 
     ``pushed``: the last push of each that was ever seen. ``created``: when the operation made
     ``head``, which it delivered later. ``known_at``: when ``other`` was already known to be
-    delivered, which is all there is if its push is not known. The order of the PR is that of its history, and only tells what no push does.
+    delivered, which is all there is if its push is not known: a push of ``head`` from before that
+    tells nothing. The order of the PR is that of its history, and only counts where no push does.
     """
     began = max((at for at in (pushed.get(head), created) if at is not None), default=None)
     until = pushed.get(other, known_at)
     if began is not None and until is not None and began > until:
         return True
-    if head in pushed and other in pushed and pushed[head] < pushed[other]:
-        return False
+    if head in pushed and until is not None and pushed[head] < until:
+        return False if other in pushed else None
     return order[head] > order[other] if head in order and other in order else None
 
 
@@ -726,6 +727,12 @@ class OrcaRuntime:
         revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
                      if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
         pushed = {r["head"]: r["pushed_at"] for r in known.values() if r["kind"] == "revision" and "pushed_at" in r}
+        known_at = {r["head"]: r["seen_at"] for r in known.values()
+                    if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
+        kept = snapshots.get("delivered") or {}
+        if kept.get("source") == "git" and kept["head"] not in known_at:  # recorded before its evidence was
+            known_at[kept["head"]] = operation["updated_at"]
+            revisions[kept["head"]] = False
         branch, commits = None, {}
         if session is not None:
             for ref, publication in found.items():
@@ -744,9 +751,9 @@ class OrcaRuntime:
                     if created or session.pushed(head, branch):
                         revisions[head] = revisions.pop(head, False) or created
                 for head in revisions:
-                    at_push, was = session.moved(head, branch), known.get(f"revision:{head}")
+                    at_push = session.moved(head, branch)
                     # Known without its push, one from before that may not be the one that delivered it.
-                    since = pushed.get(head, was["seen_at"] if was and was["link"]["strength"] == "confirmed" else None)
+                    since = pushed.get(head, known_at.get(head))
                     if at_push is not None and (since is None or at_push > since):
                         pushed[head] = at_push
         others: dict[str, set[str]] = {}
@@ -765,7 +772,7 @@ class OrcaRuntime:
         evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier,
                            contested=lambda record: catalogue.contested(record, seen),
                            refuted=lambda *witnessed: catalogue.refuted(binding, seen, *witnessed))
-        catalogue.keep(evaluation, known, seen.doubts)
+        catalogue.keep(evaluation, known, binding, seen)
         catalogue.acquired(evaluation["evidence"], known)
         delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
         for ref, publication in catalogue.deliveries(contract, found).items():
@@ -785,7 +792,7 @@ class OrcaRuntime:
             for other in own:
                 # The one that was kept only gives way to one shown to be later.
                 if head is None or _follows(other, head, order, pushed, moment(commits.get(other)) if revisions[other] else None,
-                                            (known.get(f"revision:{head}") or {}).get("seen_at")):
+                                            known_at.get(head)):
                     head = other
         # The same for what only a report says, by when the one it was kept from was published.
         then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"
