@@ -798,6 +798,70 @@ def test_AR11_a_later_report_about_the_start_does_not_take_the_revision_back(des
     assert desk.track(dispatch)['observation']['snapshots'] == before
 
 
+def again(desk, *, record=lambda evidence: None):
+    """The branch went to one revision, to another and back to the first, which is what was last delivered.
+
+    Then the session shows only the first two pushes. ``record`` changes what the journal has of that delivery.
+    """
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=15)
+    for n, head in enumerate((ONE, F, ONE)):
+        pushes(desk, dispatch, head, at=then + timedelta(seconds=n))
+    desk.commits[:], desk.pull.head = [ONE], ONE
+    delivered = desk.track(dispatch)['observation']['snapshots']['delivered']
+    assert delivered['head'] == ONE
+    row = raw(desk, dispatch)
+    changed = json.loads(row['observation'])
+    record(changed['evaluation']['evidence'][f'revision:{ONE}'])
+    with Journal(desk.path / 'state/journal.db').transaction() as connection:
+        connection.execute('update operations set observation=? where operation_id=?', (json.dumps(changed, sort_keys=True), row['operation_id']))
+    forgets(desk, dispatch)
+    for n, head in enumerate((ONE, F)):
+        pushes(desk, dispatch, head, at=then + timedelta(seconds=n))
+    desk.pull.head = F
+    return dispatch, delivered, then
+
+
+@pytest.mark.parametrize('commits, recorded', [([F], True), ([ONE, F], True), ([], True), ([F], False), ([], False)])
+def test_AR11_an_older_push_of_the_same_revision_is_not_when_it_was_delivered(desk, commits, recorded):
+    """Also when the journal does not have the time of that push: it was already delivered when it was seen."""
+    dispatch, delivered, _ = again(desk, record=lambda e: None if recorded else e.pop('pushed_at'))
+    desk.commits[:] = commits
+    for _ in range(2):
+        after = desk.track(dispatch)['observation']['snapshots']
+        assert (after['delivered'], after['current']['head'], after['applies_to_current']) == (delivered, F, False)
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_AR11_a_push_after_that_one_is_the_last(desk, recorded):
+    dispatch, _, then = again(desk, record=lambda e: None if recorded else e.pop('pushed_at'))
+    desk.commits[:] = [F]
+    first = evaluation(desk.track(dispatch))['evidence'][f'revision:{F}']
+    # Without the time of the previous one, it has to be after that one was known.
+    pushes(desk, dispatch, F, at=then + timedelta(seconds=3 if recorded else 25))
+    result = desk.track(dispatch)
+    assert result['observation']['snapshots']['delivered']['head'] == F
+    second = evaluation(result)['evidence'][f'revision:{F}']
+    assert second['pushed_at'] > first['pushed_at'] and second['seen_at'] == first['seen_at']  # the same evidence
+    forgets(desk, dispatch)  # and that is remembered too
+    pushes(desk, dispatch, ONE, at=then + timedelta(seconds=2))
+    desk.commits[:] = [ONE]
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == F
+
+
+def test_AR11_the_push_of_a_revision_first_seen_as_nobodys_is_recorded(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=3)
+    desk.commits.append(F)
+    desk.pull.head = F
+    assert leaf(desk.track(dispatch), 'head_advanced@0')['attribution'] == 'none'
+    pushes(desk, dispatch, F, at=then)
+    record = evaluation(desk.track(dispatch))['evidence'][f'revision:{F}']
+    assert record['link']['strength'] == 'confirmed' and abs(record['pushed_at'] - then.timestamp()) < 1
+
+
 def test_AR11_moving_the_branch_to_where_it_started_delivers_nothing(desk):
     dispatch = desk.host.dispatch(1, 'developer')
     desk.register(dispatch)

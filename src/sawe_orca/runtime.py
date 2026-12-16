@@ -135,19 +135,21 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
-def _follows(head: str, other: str, order: Mapping[str, int], told: Mapping[str, tuple[float | None, float | None]],
+def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, float], created: float | None,
              known_at: float | None) -> bool | None:
     """Whether an operation delivered ``head`` after ``other``; None if nothing shows it.
 
-    The PR says it if it has both. If not, ``head`` has to have been pushed, or created, after
-    the push of ``other`` or, if that is not seen, after ``other`` was already known.
-    ``told``: when each was last pushed and, if it was this operation, created.
+    ``pushed``: the last push of each that was ever seen. ``created``: when the operation made
+    ``head``, which it delivered later. ``known_at``: when ``other`` was already known to be
+    delivered, which is all there is if its push is not known. The order of the PR is that of its history, and only tells what no push does.
     """
-    if head in order and other in order:
-        return order[head] > order[other]
-    began = max((at for at in told[head] if at is not None), default=None)
-    until = told[other][0] if told[other][0] is not None else known_at
-    return None if began is None or until is None else began > until
+    began = max((at for at in (pushed.get(head), created) if at is not None), default=None)
+    until = pushed.get(other, known_at)
+    if began is not None and until is not None and began > until:
+        return True
+    if head in pushed and other in pushed and pushed[head] < pushed[other]:
+        return False
+    return order[head] > order[other] if head in order and other in order else None
 
 
 class OrcaRuntime:
@@ -723,6 +725,7 @@ class OrcaRuntime:
         links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
         revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
                      if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
+        pushed = {r["head"]: r["pushed_at"] for r in known.values() if r["kind"] == "revision" and "pushed_at" in r}
         branch, commits = None, {}
         if session is not None:
             for ref, publication in found.items():
@@ -740,6 +743,12 @@ class OrcaRuntime:
                     created = head in commits and session.committed(head, moment(commits[head]))
                     if created or session.pushed(head, branch):
                         revisions[head] = revisions.pop(head, False) or created
+                for head in revisions:
+                    at_push, was = session.moved(head, branch), known.get(f"revision:{head}")
+                    # Known without its push, one from before that may not be the one that delivered it.
+                    since = pushed.get(head, was["seen_at"] if was and was["link"]["strength"] == "confirmed" else None)
+                    if at_push is not None and (since is None or at_push > since):
+                        pushed[head] = at_push
         others: dict[str, set[str]] = {}
         for row in rest:  # by the proof each one has, not by what was concluded of it, which depends on who was first
             told = json.loads(row["observation"] or "{}")
@@ -748,7 +757,7 @@ class OrcaRuntime:
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
-            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, links=links, others=others, at=at,
+            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))
@@ -775,9 +784,8 @@ class OrcaRuntime:
             head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
             for other in own:
                 # The one that was kept only gives way to one shown to be later.
-                if head is None or _follows(other, head, order, {
-                        h: (session.moved(h, branch), moment(commits.get(h)) if revisions.get(h) else None) for h in (other, head)},
-                        (known.get(f"revision:{head}") or {}).get("seen_at")):
+                if head is None or _follows(other, head, order, pushed, moment(commits.get(other)) if revisions[other] else None,
+                                            (known.get(f"revision:{head}") or {}).get("seen_at")):
                     head = other
         # The same for what only a report says, by when the one it was kept from was published.
         then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"

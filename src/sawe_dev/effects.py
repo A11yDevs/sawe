@@ -90,6 +90,7 @@ class Seen:
     normalized: Normalized = Normalized((), (), ())
     # Revisions this dispatch delivered, in no order: {revision: whether it also created it}.
     revisions: Mapping[str, bool] = field(default_factory=dict)
+    pushed: Mapping[str, float] = field(default_factory=dict)  # {revision: when its last push that was seen began}
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
     at: float | None = None
@@ -159,7 +160,7 @@ def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapp
 
 def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
     """The record without what is not of the thing itself: when it was read, and its place in something else."""
-    return {k: v for k, v in record.items() if k not in ("seen_at", "ref", "findings", "basis", "doubts")}
+    return {k: v for k, v in record.items() if k not in ("seen_at", "ref", "findings", "basis", "doubts", "pushed_at")}
 
 
 def contested(record: Mapping[str, Any], seen: Seen) -> set[str]:
@@ -330,7 +331,8 @@ def _advances(binding: Mapping[str, Any], seen: Seen) -> tuple[list[dict[str, An
     def one(head: str, value: bool | None, strength: str, why: Sequence[str], **how: Any) -> dict[str, Any]:
         return witness(f"revision:{head}", realization=value, reference=None if value is None else True, attribution=strength,
                        applicability=UNDETERMINED if current is None else CURRENT if head == current else HISTORICAL, why=why,
-                       evidence={**evidence, "modality": "observed", "head": head, "link": {"strength": strength, **how}})
+                       evidence={**evidence, "modality": "observed", "head": head, "link": {"strength": strength, **how},
+                                 **({"pushed_at": seen.pushed[head]} if head in seen.pushed else {})})
 
     why: Mapping[bool | None, list[str]] = {True: [], None: ["start_not_known"], False: ["head_not_advanced"]}
     found = [one(head, value, "confirmed", why[value], how="created" if seen.revisions[head] else "pushed")
