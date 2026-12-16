@@ -223,6 +223,16 @@ def test_a_domain_adds_an_effect_without_touching_the_kernel(tmp_path, readings,
     assert got['satisfaction'] is expected and 'unsupported' not in got
 
 
+def test_what_a_domain_does_not_say_of_a_candidate_is_not_known(tmp_path):
+    """Nothing it was asked is no more than nothing seen: it is not done, nor is it not done."""
+    file = tmp_path / 'silent.clp'
+    file.write_text('(deftemplate there (slot ref)) (defrule there (logical (there (ref ?w))) => (assert (candidate (requirement "made@0") (ref ?w))))')
+    concluded = Rules(WITNESSES, Module('silent', 1, file)).conclude([('there', {'ref': 'x'})], SHOWN)
+    (shown,), complete, reason = witnesses(concluded, 'made@0', lambda ref, strength: {})
+    assert (shown['realization'], shown['reference'], shown['attribution'], shown['applicability'], complete, reason) == (
+        None, None, 'none', 'unknown', False, None)
+
+
 # --- the rules that are shipped ---------------------------------------------------
 
 @pytest.mark.parametrize('rules', [contracts.RULES, effects.RULES, effects.DOUBTS], ids=['contracts', 'effects', 'doubts'])

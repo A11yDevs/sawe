@@ -366,6 +366,29 @@ def test_C22_the_export_is_judged_by_its_content_its_revision_and_its_execution(
 
 
 @needs_opa
+def test_C22_the_log_of_the_execution_tells_who_made_it_whatever_the_export_says(library):
+    operation, artifact, log = exported(library)
+    rewrite(artifact, producer='att_of_somebody')
+    rewrite(log, left={'export': demo._revision(artifact)})
+    result = again(library, operation)
+    assert outcome(result) == ('committed', 'proven')
+    assert all(r['applicability'] == 'current' for r in result['observation']['evaluation']['requirements'])
+
+
+@needs_opa
+def test_C22_an_export_of_a_source_that_changed_later_is_proven_and_of_before(library):
+    operation, artifact, _ = exported(library)
+    again(library, operation)
+    log = demo._revisions(library.document)
+    (library.document / 'source.txt').write_text('# Another one\n')
+    assert demo._revisions(library.document) != log
+    binding = {'domain': 'documents-demo', 'work_unit': 'report', 'target': 'report', 'snapshot': log}
+    leaf = {'id': 'written@0', 'effect': 'written', 'version': 1, 'with': {'artifact': 'export'}}
+    (shown,), complete, _ = demo.look(library.document, binding, leaf, {'left': {'export': demo._revision(artifact)}})
+    assert (shown['realization'], shown['reference'], shown['applicability'], complete) == (True, True, 'historical', True)
+
+
+@needs_opa
 def test_C22_a_proven_export_survives_a_restart_and_a_folder_that_cannot_be_read(library):
     operation, artifact, log = exported(library)
     content = json.loads(log.read_text())

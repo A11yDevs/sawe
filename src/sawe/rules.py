@@ -23,7 +23,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import clips
 
-FACTS, FIRINGS, SECONDS = 20_000, 200_000, 20.0
+FACTS, FIRINGS, SECONDS = 50_000, 200_000, 20.0
 _SLICE = 1_000  # activations between two looks at the clock
 _SYMBOLS = {"TRUE": True, "FALSE": False, "nil": None}
 
