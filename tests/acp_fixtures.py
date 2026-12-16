@@ -125,6 +125,22 @@ class PullRequest:
         self.reports.append(data)
         return self.post(envelope(data), channel or ('review' if role == 'reviewer' else 'comment'))
 
+    def published(self, asked, size=100):
+        """One page of the comments or of the reviews, as GitHub's GraphQL gives it."""
+        if asked['number'] != str(PR):
+            if int(asked['number']) not in self.others:
+                return json.dumps({'data': {'repository': {'pullRequest': None}}})
+            return self.others[int(asked['number'])].published({**asked, 'number': str(PR)}, size)
+        channel = 'comments' if '{comments(' in asked['query'] else 'reviews'
+        items = getattr(self, channel)
+        first = int(asked.get('after', 'page:0').partition(':')[2])
+        nodes = [{'url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{i["id"][4:]}', 'includesCreatedEdit': False, **i}
+                 for i in items[first:first + size]]
+        more = first + size < len(items)
+        return json.dumps({'data': {'repository': {'pullRequest': {channel: {
+            'totalCount': len(items), 'nodes': nodes,
+            'pageInfo': {'hasNextPage': more, 'endCursor': f'page:{first + len(nodes)}' if nodes else None}}}}}})
+
     def gh(self, args):
         self.calls.append(args[1:])
         if args[1] == 'api' and '/rules/branches/' in args[2]:
@@ -146,14 +162,11 @@ class PullRequest:
         if args[1] == 'api' and '/actions/runs?' in args[2]:
             return json.dumps({'workflow_runs': [
                 {'name': n, 'conclusion': 'action_required'} if isinstance(n, str) else n for n in self.held]})
+        if args[1:3] == ['api', 'graphql']:
+            return self.published(dict(a.split('=', 1) for a in args[3:] if '=' in a))
         for number, other in self.others.items():
             if args[1] == 'api' and f'/pulls/{number}/' in args[2]:
                 return other.gh([*args[:2], args[2].replace(f'/pulls/{number}/', f'/pulls/{PR}/'), *args[3:]])
-        if args[1] == 'api':
-            assert args[2].startswith(f'repos/{REPO}/pulls/{PR}/reviews')
-            return json.dumps([[{'id': int(r['id'][4:]), 'node_id': r['id'],
-                                 'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{r["id"][4:]}'}
-                                for r in self.reviews]])
         assert args[1:3] == ['pr', 'view']
         if args[3] != str(PR):
             if int(args[3]) not in self.others:
@@ -162,8 +175,7 @@ class PullRequest:
         return json.dumps({
             'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title, 'body': self.body,
             'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,
-            'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
-            'reviews': self.reviews, 'statusCheckRollup': self.checks,
+            'baseRefName': 'develop', 'mergeable': self.mergeable, 'statusCheckRollup': self.checks,
             'changedFiles': self.changed or len(self.files),
             'closingIssuesReferences': [{'number': n} for n in self.closing], **self.fork})
 

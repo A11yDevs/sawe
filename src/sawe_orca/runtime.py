@@ -294,11 +294,11 @@ class OrcaRuntime:
                 if len(statements) > _MENTIONS_READ:
                     return statements[target]
                 try:
-                    other = self.github.pull_request_state(*target)
+                    other = self.github.publications(*target)
                 except GitHubError:
                     return statements[target]  # an issue, or not readable: nothing is verified
-                if self.github.unlisted(other):
-                    return statements[target]
+                if other["unlisted"]:
+                    return statements[target]  # another finding of that name may be where nobody read
                 artifacts = self.github.pull_artifacts(other)
                 reports, _ = collect_reports(
                     artifacts, repository=target[0], pr=target[1], validator=validation, versions=versions,
@@ -361,7 +361,7 @@ class OrcaRuntime:
         if repository is not None and repository != profile_repository:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
-        pull = self.github.pull_request_state(repository, pr)
+        pull = {**self.github.pull_request_state(repository, pr), **self.github.publications(repository, pr)}
         artifacts = self.github.pull_artifacts(pull)
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
@@ -805,7 +805,7 @@ class OrcaRuntime:
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
             unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, known_at=known_at,
-            unidentified=unidentified, whole=whole, unlisted=self.github.unlisted(pull),
+            unidentified=unidentified, whole=whole, unlisted=tuple(pull["unlisted"]),
             links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
@@ -945,7 +945,7 @@ class OrcaRuntime:
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    reviewer_concludes=reviewer_concludes,
-                                   located=[acp.publication(a) for a in artifacts], unlisted=self.github.unlisted(pull),
+                                   located=[acp.publication(a) for a in artifacts], unlisted=pull["unlisted"],
                                    locate=self._locator(profile.config, repository, pr, validation, versions))
         operations = [describe(r, accepted, normalized) for r in related]
         facts = derive_facts(
@@ -1005,8 +1005,8 @@ class OrcaRuntime:
         untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
             untold["classification"] = "the files of the PR are not fully known"
-        if lacking := self.github.unlisted(pull):
-            untold["publications"] = f"{' and '.join(lacking)} of the PR were not told"
+        if pull["unlisted"]:
+            untold["publications"] = "; ".join(f"not all {kind} of the PR were read: {why}" for kind, why in pull["unlisted"].items())
         return result, normalized, untold
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

@@ -474,7 +474,7 @@ def test_what_github_does_not_say_confirms_nothing(desk, missing):
     desk.register(dispatch, 'technical_review')
     desk.pull.report('technical-review')
     desk.host.publish(dispatch, desk.pull)
-    del desk.pull.reviews[-1][missing]
+    desk.pull.reviews[-1][missing] = None
     assert status(desk.track(dispatch))[2] == 'associated'
 
 

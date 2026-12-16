@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from sawe_orca.github import GitHubError
 from sawe.work_unit import ResourceRef
 from acp_fixtures import (H2, H3, PASSED, PENDING, REPO, Observer, PullRequest, considers, finding, proposal, responds_to,
                           supersedes)
@@ -321,6 +322,25 @@ def test_answer_to_a_publication_not_found_is_unknown_unless_located_elsewhere(t
     result = observe.next()
     assert decision(result) == pending('technical_review')
     assert [c['status'] for c in result['cited_evidence'] if c['kind'] == 'finding'] == ['external']
+
+
+def test_a_finding_of_another_pr_is_located_on_any_page_and_only_if_all_were_read(tmp_path):
+    pull, observe = work(tmp_path, 'feat: x')
+    other = PullRequest()
+    for _ in range(100):
+        other.post('Ordinary.', channel='review')
+    review = other.report('technical-review', [finding('RV-01')], pr=313)
+    pull.report('implementation-report', [{**proposal('RV-01'), 'reason': 'From #313.'}], [responds_to(review)])
+    pull.others[313] = other
+    told = other.published
+    assert [c['status'] for c in observe.next()['cited_evidence'] if c['kind'] == 'finding'] == ['external']
+
+    def failing(asked, size=100):
+        if '{comments(' in asked['query']:  # the review is there, and what may say the same is not
+            raise GitHubError('HTTP 502')
+        return told(asked, size)
+    other.published = failing
+    assert {c['status'] for c in observe.next()['cited_evidence']} == {'unknown'}
 
 
 # Required checks -------------------------------------------------------------

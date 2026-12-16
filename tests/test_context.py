@@ -82,7 +82,7 @@ class Room(Desk):
         if args[1:3] == ['pr', 'view'] and args[3] == str(ISSUE):
             raise GitHubError('Could not resolve to a PullRequest')
         answer = super().gh(args)
-        if args[1:3] == ['pr', 'view'] and 'headRefName' in args[-1] and 'reviews' in args[-1]:
+        if args[1:3] == ['pr', 'view'] and 'headRefName' in args[-1]:
             return json.dumps({**json.loads(answer), 'headRefName': BRANCH, 'milestone': {'title': '0.3.0'}})
         return answer
 

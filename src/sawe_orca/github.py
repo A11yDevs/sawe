@@ -24,6 +24,13 @@ def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
     return f"{owner}/{name}" if owner and name else None
 
 
+_PAGES = 100  # of one hundred: more than that is not read
+_PUBLICATIONS = {channel: "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
+                 f"pullRequest(number:$number){{{channel}(first:100,after:$after){{totalCount pageInfo{{hasNextPage endCursor}} "
+                 f"nodes{{id url body includesCreatedEdit author{{login}} {fields}}}}}}}}}}}"
+                 for channel, fields in (("comments", "createdAt"), ("reviews", "state submittedAt commit{oid}"))}
+
+
 class GitHub:
     def __init__(self, executable: str = "gh", timeout: int = 60, runner: Runner | None = None):
         self.executable, self.timeout = executable, timeout
@@ -59,22 +66,64 @@ class GitHub:
                            "--json", "number,state,url,title,headRefOid,baseRefName,mergeable,isDraft"])
 
     def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
-        """PR identity, merge state, comments, reviews and checks."""
-        pull = self._json(["pr", "view", str(number), "--repo", repository,
+        """PR identity, merge state and checks, without what was published on it."""
+        return self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
-                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
+                           "mergeable,statusCheckRollup,closingIssuesReferences,"
                            "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
-        reviews = pull["reviews"] if isinstance(pull.get("reviews"), list) else []
-        if any(not review.get("url") for review in reviews):
-            # ``gh pr view`` exposes only the node id of a review; reports refer to
-            # reviews by the numeric id that REST publishes.
-            pages = self._json(["api", f"repos/{repository}/pulls/{number}/reviews?per_page=100",
-                                "--paginate", "--slurp"])
-            urls = {item.get("node_id"): item.get("html_url")
-                    for page in pages for item in (page if isinstance(page, list) else [page])}
-            pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
-                               for review in reviews]
-        return pull
+
+    def publications(self, repository: str, number: int) -> dict[str, Any]:
+        """``comments`` and ``reviews`` of a PR and, in ``unlisted``, why there may be more of one of them.
+
+        ``gh pr view`` gives lists that do not say whether they are whole, and which fields
+        they have depends on its version. Here each publication comes with its text, commit and
+        whether it was edited in one answer, and a list is whole only if GitHub says that there
+        is no other page and how many there are. What was read of one that is not still counts.
+        """
+        found: dict[str, Any] = {"unlisted": {}}
+        errors = []
+        for channel in _PUBLICATIONS:
+            items, why, error = self._publications(repository, number, channel)
+            found[channel] = items
+            if why is not None:
+                found["unlisted"][channel] = why
+            errors += [error] if error is not None and not items else []
+        if len(errors) == len(_PUBLICATIONS):
+            raise errors[0]  # it did not answer at all
+        return found
+
+    def _publications(self, repository: str, number: int, channel: str) -> tuple[list[dict[str, Any]], str | None, GitHubError | None]:
+        """One of those lists, why it may not be whole and what failed, if something did."""
+        owner, _, name = repository.partition("/")
+        found: dict[str, dict[str, Any]] = {}
+        why, cursor, passed = None, None, set()
+        while True:
+            try:
+                answer = self._json(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+                                     *(["-f", f"after={cursor}"] if cursor else []), "-f", f"query={_PUBLICATIONS[channel]}"])
+                page = answer["data"]["repository"]["pullRequest"][channel]
+                items, info, total = page["nodes"], page["pageInfo"], page["totalCount"]
+                more, after = info["hasNextPage"], info["endCursor"]
+            except GitHubError as exc:
+                return list(found.values()), str(exc), exc
+            except (KeyError, TypeError):
+                return list(found.values()), "GitHub did not tell of them", None
+            for item in items if isinstance(items, list) else ():
+                if not isinstance(item, dict) or not item.get("id"):
+                    why = "one of them was not told"
+                elif (was := found.get(item["id"])) is not None and was != item:
+                    why = "one of them was told in two ways"
+                    found[item["id"]] = {**item, "includesCreatedEdit": None}  # which one is there now is not known
+                else:
+                    found[item["id"]] = item
+            if answer.get("errors"):
+                why = "GitHub answered with errors"
+            if more is False:
+                return list(found.values()), why or (None if total == len(found) else f"{len(found)} of {total} were told"), None
+            if more is not True or not after or after in passed or len(passed) >= _PAGES:
+                return list(found.values()), why or f"no way to go on after {len(found)} of {total}", None
+            passed.add(after)
+            cursor = after
 
     def issue_state(self, repository: str, number: int) -> dict[str, Any]:
         """An issue and the PRs that GitHub says close it."""
@@ -171,20 +220,15 @@ class GitHub:
         return sorted({str(run.get("name")) for run in latest.values() if run.get("conclusion") == "action_required"})
 
     @staticmethod
-    def unlisted(pull: Mapping[str, Any]) -> list[str]:
-        """Which of its publications GitHub did not tell of: without a list, nothing says that there are none."""
-        return [name for name in ("comments", "reviews") if not isinstance(pull.get(name), list)]
-
-    @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Normalize comments and reviews as observable artifacts: those there are, whatever is ``unlisted``."""
         artifacts = []
-        for comment in pull["comments"] if isinstance(pull.get("comments"), list) else ():
+        for comment in pull.get("comments") or ():
             artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
                               "url": comment.get("url"), "snapshot": comment.get("createdAt"),
                               "edited": comment.get("includesCreatedEdit"),
                               "body": comment.get("body") or ""})
-        for review in pull["reviews"] if isinstance(pull.get("reviews"), list) else ():
+        for review in pull.get("reviews") or ():
             artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
                               "url": review.get("url"), "snapshot": review.get("submittedAt"),
                               "edited": review.get("includesCreatedEdit"),

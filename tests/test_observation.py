@@ -7,7 +7,7 @@ from sawe_dev import units
 from sawe_dev.observation import reconstruct
 from sawe.journal import Journal
 from sawe.profile import ProjectProfile
-from sawe_orca.github import GitHub
+from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.runtime import OrcaRuntime
 
 
@@ -31,6 +31,19 @@ def pull(comments, *, head=HEAD, base=BASE, state='OPEN', merged=None, draft=Fal
             'headRefOid': head, 'baseRefOid': base, 'baseRefName': 'develop', 'isDraft': draft,
             'mergedAt': merged, 'mergeable': mergeable, 'statusCheckRollup': checks or [],
             'comments': comments, 'reviews': reviews or []}
+
+
+def answering(pulls):
+    """GitHub with these PRs, by number: their state from ``gh pr view`` and what was published on them by pages."""
+    def run(args):
+        if args[1:3] != ['api', 'graphql']:
+            return [] if args[1] == 'api' else pulls(int(args[3]))
+        asked = dict(a.split('=', 1) for a in args[3:] if '=' in a)
+        found, channel = pulls(int(asked['number'])), 'comments' if '{comments(' in asked['query'] else 'reviews'
+        nodes = [{'id': item['url'], **item} for item in found[channel]]
+        return {'data': {'repository': {'pullRequest': {channel: {
+            'totalCount': len(nodes), 'nodes': nodes, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}}}
+    return run
 
 
 def test_evidence_extraction():
@@ -80,10 +93,10 @@ def test_draft_is_blocked():
 
 
 def test_work_unit_survives_restart(tmp_path):
-    def runner(_):
+    def found(_):
         return pull([{'body': envelope('technical-review'), 'url': 'u1'}])
 
-    runtime = OrcaRuntime(github=GitHub(runner=runner), validator=lambda report: True)
+    runtime = OrcaRuntime(github=GitHub(runner=answering(found)), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'lifecycle': ['technical_review'],
                                      'report_stages': {'technical-review': 'technical_review'}})
@@ -134,7 +147,7 @@ def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
 def test_review_channel_is_recognized(tmp_path):
     reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
                 'body': envelope('technical-review')}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)), validator=lambda report: True)
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo',
                                      'lifecycle': ['technical_review', 'architectural_review'],
@@ -258,7 +271,7 @@ def test_gate_vocabulary_is_normalized():
 
 def test_issue_pr_association_is_not_presumed(tmp_path):
     pulls = {100: pull([]), 200: pull([])}
-    runtime = OrcaRuntime(github=GitHub(runner=lambda args: [] if args[1] == 'api' else pulls[int(args[3])]))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(pulls.get)))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
@@ -343,6 +356,61 @@ def test_external_acp_validator_is_applied(tmp_path):
                 'body': envelope('technical-review')},
                {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': 's',
                 'body': envelope('architectural-review')}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))))
     result = runtime.next(Journal(tmp_path / 'j.db'), profile, 7)
     assert [r['type'] for r in result['publication']] == ['technical-review']
+
+
+def listing(*pages):
+    """``publications`` of a PR whose reviews come in these pages of (ids or nodes, what comes next), with no comments."""
+    seen = []
+
+    def run(args):
+        asked = dict(a.split('=', 1) for a in args[3:] if '=' in a)
+        if '{comments(' in asked['query']:
+            items, after, total = [], None, 0
+        else:
+            seen.append(asked.get('after'))
+            if len(seen) > len(pages):
+                raise GitHubError('HTTP 502')
+            items, after, *rest = pages[len(seen) - 1]
+            total = rest[0] if rest else len({i for p in pages for i in p[0] if isinstance(i, str)})
+        channel = 'comments' if '{comments(' in asked['query'] else 'reviews'
+        return {'data': {'repository': {'pullRequest': {channel: {
+            'totalCount': total, 'pageInfo': {'hasNextPage': after is not None, 'endCursor': after},
+            'nodes': [{'id': i, 'body': i, 'includesCreatedEdit': False} if isinstance(i, str) else i for i in items]}}}}}
+    found = GitHub(runner=run).publications('o/r', 1)
+    assert 'comments' not in found['unlisted'] and len(seen) <= len(pages) + 1
+    return [r['id'] for r in found['reviews']], found['unlisted'].get('reviews'), found
+
+
+@pytest.mark.parametrize('pages, ids, why', [
+    ([([], None)], '', None),
+    ([('ab', None)], 'ab', None),
+    ([('ab', 'x'), ('c', None)], 'abc', None),
+    ([('ab', 'x'), ('bc', None)], 'abc', None),  # the same one again, as it was
+    ([('ab', 'x')], 'ab', 'HTTP 502'),
+    ([('ab', None, 3)], 'ab', '2 of 3'),
+    ([('ab', 'x'), ('c', 'x')], 'abc', 'no way to go on'),
+    ([('ab', '')], 'ab', 'no way to go on'),
+    ([(['a', None], None, 2)], 'a', 'not told'),
+])
+def test_a_list_of_publications_is_whole_only_if_github_shows_it(pages, ids, why):
+    found, told, _ = listing(*pages)
+    assert found == list(ids) and (told is None if why is None else why in told)
+
+
+def test_a_publication_told_in_two_ways_is_in_doubt():
+    changed = {'id': 'a', 'body': 'another', 'includesCreatedEdit': False}
+    ids, why, found = listing(('ab', 'x'), ([changed], None, 2))
+    assert ids == ['a', 'b'] and 'two ways' in why
+    assert found['reviews'][0] == {**changed, 'includesCreatedEdit': None} and found['reviews'][1]['includesCreatedEdit'] is False
+
+
+def test_publications_nobody_answered_for_are_an_error_and_not_a_gap():
+    def down(args):
+        raise GitHubError('HTTP 502')
+    with pytest.raises(GitHubError):
+        GitHub(runner=down).publications('o/r', 1)
+    assert GitHub(runner=lambda args: {'data': {'repository': {'pullRequest': None}}}).publications('o/r', 1)['unlisted'].keys() == {
+        'comments', 'reviews'}
