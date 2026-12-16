@@ -363,9 +363,6 @@
 (defrule it-sustains-what-is-not-in-doubt
   (logical (part (requirement ?r) (ref ?w) (of ?v) (whole FALSE) (findings $? ?f $?)) (not (doubt (ref ?v) (finding ?f))))
   => (assert (sustains (requirement ?r) (ref ?w) (of ?v) (finding ?f))))
-(defrule it-sustains-all-that-was-asked
-  (logical (part (requirement ?r) (ref ?w) (of ?v) (whole TRUE)) (asked (finding ?f)) (not (doubt (ref ?v) (finding ?f))))
-  => (assert (sustains (requirement ?r) (ref ?w) (of ?v) (finding ?f))))
 (deftemplate contested (slot requirement) (slot ref) (slot by))
 (defrule all-of-it-is-contested
   (logical (part (requirement ?r) (ref ?w) (report ?id) (claimed TRUE) (findings)) (published-by (report ?id) (operation ?other)))

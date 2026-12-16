@@ -193,6 +193,27 @@ def test_the_same_evidence_and_rules_give_the_same_evaluation():
     assert derived['complete'] == {'made@0': True} and derived['runs'][-1]['rules'] == {'sawe.contracts': 1}
 
 
+def test_the_first_of_those_that_show_the_same_is_told_in_any_order():
+    for order in itertools.permutations([seen('b'), seen('a'), seen('c')]):
+        assert evaluate(contract(), CATALOG, lambda leaf: (order, True, None))['requirements'][0]['evidence'] == ['a']
+
+
+@pytest.mark.parametrize('operator', ['all_of', 'any_of'])
+def test_an_operator_of_nothing_is_not_answered(operator):
+    """A contract cannot have one, and the rules by themselves do not take nothing for an answer."""
+    node = {'id': 0, 'operator': operator, 'parent': -1, 'place': 0, 'requirement': None}
+    assert not {f['is'] for f in contracts.RULES.conclude([('node', node)], ('value',))['value']} & {True, False}
+
+
+def test_a_proof_that_is_contested_and_seen_again_is_told_as_it_is_now():
+    known = evaluate(contract(), CATALOG, lambda leaf: ([seen()], True, None))
+    again = evaluate(contract(), CATALOG, lambda leaf: ([seen(applicability='historical', conflict=['op'])], True, None), known)
+    (told,), = (leaf['witnesses'] for leaf in again['requirements'])
+    assert (told['satisfaction'], told['proven'], told['conflict'], told['applicability']) == (None, True, ['op'], 'historical')
+    again = evaluate(contract(), CATALOG, lambda leaf: ([seen(conflict=['op'])], True, None), known)
+    assert again['requirements'][0]['witnesses'][0]['applicability'] == CURRENT
+
+
 # --- a new domain is its facts and its rules --------------------------------------
 
 WATERING = '''
