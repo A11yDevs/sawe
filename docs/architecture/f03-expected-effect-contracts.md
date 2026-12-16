@@ -369,7 +369,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: regras próprias, só sobre o vocabulário do kernel; `tests/test_rules.py`: um terceiro domínio de exemplo, sem mudança no kernel; D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
 | Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*`; AR-10: K e E `test_AR10_*`; AR-11: E `test_AR11_*`; AR-13: E `test_AR13_*`; AR-14: E `test_AR14_*`; AR-15: E `test_AR15_*`; AR-16: E `test_AR16_*` |
-| Motor de regras | `tests/test_rules.py`: suportes múltiplos, negação, contradição, isolamento, ordem, limites, erro dentro de regra, versões; `tests/test_packaging.py`: o que uma regra não pode usar |
+| Motor de regras | `tests/test_dev_rules.py`: as regras de desenvolvimento, sem hosts; `tests/test_rules.py`: suportes múltiplos, negação, contradição, isolamento, ordem, limites, erro dentro de regra, versões; `tests/test_packaging.py`: o que uma regra não pode usar |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
@@ -415,7 +415,7 @@ O CLIPS não corrige uma observação errada: AR-14 e AR-15 se resolvem em `tran
 
 **Versões e auditoria.** O contrato congela a versão de cada módulo de regras (`rules`), coberta pelo digest. Mudar o significado de uma regra exige nova versão do módulo, e um contrato de outra versão fica `rules_not_supported`, sem reinterpretação. Contrato sem `rules` é da versão 1. A avaliação registra em `derivation` os módulos, o digest do texto das regras e o dos fatos de cada execução, e se cada busca foi completa.
 
-**Equivalência.** Antes de retirar a lógica Python, as duas implementações julgaram as mesmas entradas: toda avaliação das suítes, 22.724 avaliações aleatórias do kernel e 72.000 do domínio de desenvolvimento, sem diferença além de `derivation`.
+**Equivalência.** Antes de retirar a lógica Python, as duas implementações julgaram as mesmas entradas: toda avaliação das suítes, 22.724 avaliações aleatórias do kernel e mais de 100 mil do domínio de desenvolvimento, sem diferença além de `derivation`. O domínio documental foi comparado pelos testes que já tinha.
 
 **Diferença intencional**, pela exigência de que evidência incompleta nunca vire ausência (AR-15): um comando que esconde o que executou (script, `make`, `npm run`, alias de git, `eval`, variável no lugar do comando, ferramenta desconhecida do runtime) e não respondeu como um push deixa o avanço desconhecido. Antes, o silêncio dele contava como ausência. Uma operação que alega falha depois disso fica `worker_completed`, para reconciliação, e não `failed`.
 
@@ -427,7 +427,7 @@ O CLIPS não corrige uma observação errada: AR-14 e AR-15 se resolvem em `tran
 |---|---|---|---|
 | `sawe/contracts.py` | 278 / 226 | 278 / 197 | 278 linhas, 64 regras |
 | `sawe/rules.py` | – | 91 / 43 | – |
-| `sawe_dev/effects.py` | 384 / 423 | 291 / 184 | 419 linhas, 91 regras |
+| `sawe_dev/effects.py` | 384 / 423 | 291 / 184 | 416 linhas, 90 regras |
 | `documents_demo.py` | 338 / 160 | 339 / 153 | 46 linhas, 10 regras |
 | `sawe_orca/transcript.py` | 345 / 307 | 415 / 359 | – (leitura mais conservadora) |
 
