@@ -277,7 +277,9 @@ Limits:
 - A PR named by a variable, or a script that publishes, is not recognized and leaves the delivery `associated`.
 - The `base` of a delivery, and the HEAD of a comment about work done elsewhere, are only what the report says.
 - `gh pr review` prints no identifier, so a review published with it is at most `associated`. `gh api …/reviews` returns one.
-- A commit counts when `git commit` or `git push` printed it, or when a quiet `git commit` was running at its date and the same command listed it. Otherwise `head_advanced` stays unknown.
+- A commit counts when `git commit` or `git push` printed it, or when a quiet `git commit` was running at its date and was followed, after `&&`, by a command that listed it. Otherwise `head_advanced` stays unknown. Without a contract, being listed by the same command is enough, as in 0.3.0.
+- With a contract, each answer has to be of the command that gave it. `git push -q` tells of no move, and a script run in the same command may print what a push does: publish with a plain `git push origin HEAD:refs/heads/<branch>`, as the last command. The identifier of a publication is the `id` or the address that the write returned, not one found in its text.
+- If GitHub does not tell of the comments or of the reviews of a PR, nothing is concluded from what is not seen: `sawe next` asks for reconciliation, with `comments_not_read` or `reviews_not_read` in `gaps`.
 - The session is looked up in the directory of the worker, by the Dispatch id in its brief: track before the worktree is removed. What was already observed is kept.
 - The authorization file is a record of a human decision, not a security boundary.
 - Transcripts are read in memory; the journal keeps only profiles, models, session rules and the number of refusals per tool.
