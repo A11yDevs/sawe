@@ -30,6 +30,8 @@ _BOUND = ("domain", "work_unit", "target", "snapshot")
 
 # How witnesses are judged and put together. Another meaning of these rules is another version of them.
 RULES = Rules(Module("sawe.contracts", 1, Path(__file__).with_name("contracts.clp")))
+# What a contract that does not say its rules was made with. It is history: it does not follow the line above.
+BASELINE = {"sawe.contracts": 1}
 _CONCLUSIONS = ("satisfied", "best", "counts", "rated", "realized", "applies", "disputed", "stands", "absent", "reason", "sees-less",
                 "value", "because")
 
@@ -112,6 +114,7 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
     """The contract of one operation, complete and closed, or ``ContractError``.
 
     ``rules``: the versions of those the domain judges it with, which are fixed with it, as are the ones of here.
+    A domain always says them, even if it has none (``{}``): a contract that does not is taken for an old one.
     """
     if not isinstance(definition, Mapping) or set(definition) != {"id", "version", "requires"}:
         raise ContractError("a contract has an id, a version and what it requires")
@@ -131,8 +134,13 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
     return {**contract, "digest": digest(contract)}
 
 
-def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None = None) -> str | None:
-    """Why this contract cannot be judged by what is installed; None if it can. One that does not say its rules has the first ones."""
+def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None = None,
+                baseline: Mapping[str, int] | None = None) -> str | None:
+    """Why this contract cannot be judged by what is installed; None if it can.
+
+    ``rules``: those the domain has now. ``baseline``: those it had when contracts did not say
+    them, which only the domain knows; without it, such a contract is of no domain with rules.
+    """
     if not isinstance(contract, Mapping) or contract.get("schema") != SCHEMA:
         return "contract_form_not_supported"
     if contract.get("digest") != digest(contract):
@@ -143,8 +151,13 @@ def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None
         return "effect_not_supported"
     if known != contract["requires"]:
         return "effect_not_supported"
-    installed = {**RULES.versions, **(rules or {})}
-    return None if contract.get("rules", dict.fromkeys(installed, 1)) == installed else "rules_not_supported"
+    if "rules" in contract:
+        made_with = contract["rules"]
+    elif rules is None or baseline is not None:
+        made_with = {**BASELINE, **(baseline or {})}
+    else:
+        return "rules_not_supported"
+    return None if made_with == {**RULES.versions, **(rules or {})} else "rules_not_supported"
 
 
 def _plain(node: Mapping[str, Any]) -> dict[str, Any]:
@@ -317,20 +330,21 @@ def evaluate(contract: Mapping[str, Any], catalog: Catalog,
              before: Mapping[str, Any] | None = None, *,
              contested: Contested = lambda record: (),
              refuted: Refuted = lambda leaf, told, record, now: (),
-             rules: Mapping[str, int] | None = None, traces: Callable[[], Iterable[Mapping[str, Any]]] = tuple) -> dict[str, Any]:
+             rules: Mapping[str, int] | None = None, baseline: Mapping[str, int] | None = None,
+             traces: Callable[[], Iterable[Mapping[str, Any]]] = tuple) -> dict[str, Any]:
     """What is known of each effect of a bound contract, and of all it requires.
 
     ``look`` answers one requirement: (witnesses, whether nothing else could be there,
     why not). ``before`` is the last evaluation of the same contract. ``contested`` says
     which other operations have proof of a piece of evidence that was recorded before, given
     with its ``ref``; ``refuted``, what is ``against`` a witness that was told before, given
-    the witness of now, if there is one. ``rules``: the versions of those the domain has, and
-    ``traces`` what it ran of them. If any rule fails, nothing is concluded of any effect.
+    the witness of now, if there is one. ``rules`` and ``baseline`` are those of ``unsupported``, and
+    ``traces`` what the domain ran of them. If any rule fails, nothing is concluded of any effect.
     """
     contract = contract if isinstance(contract, Mapping) else {}
     last = (before or {}).get("last") or before or {}
     same = last if last.get("digest") == contract.get("digest") and not last.get("unsupported") else {}
-    problem, detail = unsupported(contract, catalog, rules), None
+    problem, detail = unsupported(contract, catalog, rules, baseline), None
     if problem is None:
         try:
             return _evaluated(contract, look, same, contested, refuted, traces)

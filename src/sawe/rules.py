@@ -7,7 +7,8 @@ enters as typed facts, which are data for CLIPS too: no text is ever parsed as a
 Each run has an environment of its own, so nothing of one evaluation reaches another. It
 goes on until no rule has anything to add. One that cannot get there (a wrong fact, an
 error inside a rule, a limit) concludes nothing: CLIPS stops at an error without saying so,
-and what it had concluded until then would look like an answer.
+and what it had concluded until then would look like an answer. The time is looked at between
+steps, so one of them may take longer than there was, but no answer comes out after it.
 
 A text is a STRING, and ``None`` is the symbol ``nil``: not known.
 """
@@ -84,32 +85,42 @@ class Rules:
         """Everything of the ``wanted`` templates that follows from ``facts``, or ``RuleError``."""
         given = _canonical(facts)
         told, until = _Told(), time.monotonic() + seconds
+
+        def in_time() -> None:
+            if time.monotonic() > until:
+                raise RuleError(f"not done in {seconds:g} seconds")
         try:
             environment = clips.Environment()
             environment.add_router(told)
             for module in self.modules:
                 environment.load(str(module.file))
+                in_time()
             environment.reset()
             templates = {t.name: t for t in environment.templates()}
             for _, name, slots in given:
                 templates[name].assert_fact(**slots)
-                if time.monotonic() > until:
-                    raise RuleError("too many facts for the time there is")
+                in_time()
             fired = 0
             while ran := environment.run(min(_SLICE, limit - fired)):
                 fired += ran
-                if told.text or fired >= limit or time.monotonic() > until:
+                if told.text or fired >= limit:
                     break
+                in_time()
             if told.text or any(True for _ in environment.activations()):
                 raise RuleError(f"stopped after {fired} rules: {' '.join(told.text.split()) or 'limit reached'}")
-            found = {name: _ordered({s.name: _plain(fact[s.name]) for s in templates[name].slots}
-                                    for fact in templates[name].facts()) for name in wanted}
+            found = {}
+            for name in wanted:
+                found[name] = _ordered({s.name: _plain(fact[s.name]) for s in templates[name].slots}
+                                       for fact in templates[name].facts())
+                in_time()
         except RuleError:
             raise
         except (clips.CLIPSError, KeyError, TypeError, ValueError, IndexError, OverflowError, OSError) as exc:
             raise RuleError(" ".join(f"{type(exc).__name__}: {exc} {told.text}".split())) from exc
-        return Conclusions(found, {"rules": dict(self.versions), "digest": self.digest(), "facts": sha256(
-            "\n".join(text for text, _, _ in given).encode()).hexdigest()})
+        trace = {"rules": dict(self.versions), "digest": self.digest(), "facts": sha256(
+            "\n".join(text for text, _, _ in given).encode()).hexdigest()}
+        in_time()
+        return Conclusions(found, trace)
 
 
 def _canonical(facts: Iterable[Fact]) -> list[tuple[str, str, Mapping[str, Any]]]:

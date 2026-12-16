@@ -2,10 +2,12 @@
 import itertools
 import json
 import random
+from types import SimpleNamespace
 
 import pytest
 
 from sawe import contracts
+from sawe import rules as engine
 from sawe.contracts import CURRENT, SHOWN, WITNESSES, bind, evaluate, unsupported, witness, witnesses
 from sawe.managed import assess, next_state
 from sawe.rules import FACTS, Module, RuleError, Rules
@@ -120,6 +122,49 @@ def test_there_is_a_limit_of_facts_and_of_time(rules):
         rules(BASIC).conclude([says('a', 'yes')], WANTED, seconds=-1)
 
 
+@pytest.mark.parametrize('late', ['loading', 'the last rule', 'the answer', 'nothing'])
+@pytest.mark.parametrize('given', [True, False])
+def test_there_is_no_answer_after_the_time_is_over(rules, monkeypatch, late, given):
+    """Wherever it ran out, also if no rule was left to run, and what was known before is kept."""
+    domain, known = rules(BASIC), evaluate(contract(), CATALOG, lambda leaf: ([seen()], True, None))
+    clock, ordered, environment = [0.0], engine._ordered, engine.clips.Environment
+
+    class Slow:
+        def __init__(self):
+            self.actual = environment()
+
+        def __getattr__(self, name):
+            return getattr(self.actual, name)
+
+        def load(self, *args):
+            self.actual.load(*args)
+            clock[0] += 2 * (late == 'loading')
+
+        def run(self, *args):
+            fired = self.actual.run(*args)
+            clock[0] += 2 * (late == 'the last rule')
+            return fired
+
+    def collected(found):
+        clock[0] += 2 * (late == 'the answer')
+        return ordered(found)
+    monkeypatch.setattr(engine.clips, 'Environment', Slow)
+    monkeypatch.setattr(engine, '_ordered', collected)
+    monkeypatch.setattr(engine, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def look(leaf):
+        domain.conclude([says('a', 'yes')] if given else [], WANTED, seconds=1)
+        return [seen()], True, None
+    if late == 'nothing':
+        assert evaluate(contract(), CATALOG, look, known)['satisfaction'] is True
+        return
+    with pytest.raises(RuleError, match='not done in 1 seconds'):
+        look(None)
+    clock[0] = 0.0
+    got = evaluate(contract(), CATALOG, look, known)
+    assert (got['satisfaction'], got['unsupported'], got['last']) == (None, 'rules_failed', known)
+
+
 def test_the_trace_tells_which_rules_ran_on_what(rules):
     one, other = rules(BASIC), rules(BASIC + '\n; changed', name='o')
     a, b = one.conclude([says('a', 'yes')], WANTED).trace, other.conclude([says('a', 'yes')], WANTED).trace
@@ -177,11 +222,28 @@ def test_a_contract_is_judged_only_by_the_versions_it_was_made_with():
     known = evaluate(old, catalog, lambda leaf: ([seen()], True, None), rules={'d.rules': 1})
     got = evaluate(old, catalog, lambda leaf: ([], True, None), known, rules={'d.rules': 2})
     assert (got['satisfaction'], got['unsupported'], got['last']) == (None, 'rules_not_supported', known)
-    # One that says nothing of them is of when there was only one version of each.
-    assert 'rules' not in contract() and unsupported(contract(), catalog, {'d.rules': 1}) is None
-    assert unsupported(contract(), catalog, {'d.rules': 2}) == 'rules_not_supported'
     altered = {**old, 'rules': {'sawe.contracts': 1, 'd.rules': 2}}
     assert unsupported(altered, catalog, {'d.rules': 2}) == 'contract_altered'
+
+
+@pytest.mark.parametrize('says_its_rules', [True, False])
+@pytest.mark.parametrize('installed, supported', [
+    ({'d.rules': 1}, True), ({'d.rules': 1, 'd.more': 1}, False), ({}, False), ({'d.other': 1}, False), ({'d.rules': 2}, False)])
+def test_the_rules_of_a_contract_are_a_fixed_set(says_its_rules, installed, supported):
+    """Also of one from before they were recorded, if the domain tells which ones it had: never the ones installed."""
+    first = {'d.rules': 1}
+    old = contract(**({'rules': first} if says_its_rules else {}))
+    assert ('rules' in old) is says_its_rules
+    assert unsupported(old, CATALOG, installed, baseline=first) == (None if supported else 'rules_not_supported')
+    known = evaluate(old, CATALOG, lambda leaf: ([seen()], True, None), rules=first, baseline=first)
+    got = evaluate(old, CATALOG, lambda leaf: ([], True, None), known, rules=installed, baseline=first)
+    assert ('unsupported' in got) is not supported and (supported or got['last'] == known)
+
+
+def test_an_old_contract_of_a_domain_that_does_not_tell_its_first_rules_is_not_judged():
+    assert unsupported(contract(), CATALOG, {'d.rules': 1}) == 'rules_not_supported'
+    assert unsupported(contract(), CATALOG) is None  # the domain has none
+    assert unsupported({**contract(), 'rules': None}, CATALOG, {'d.rules': 1}) == 'contract_altered'
 
 
 def test_the_same_evidence_and_rules_give_the_same_evaluation():
