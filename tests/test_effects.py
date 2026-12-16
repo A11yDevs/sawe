@@ -14,6 +14,7 @@ import pytest
 from acp_fixtures import ROLES, BASE, H1, H2, H3, PR, REPO, considers, finding, proposal, responds_to, supersedes
 from sawe.contracts import ContractError, bind, digest, requirements
 from sawe.journal import Journal, StaleObservation
+from sawe.rules import Module, Rules
 from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
@@ -35,7 +36,8 @@ def room(tmp_path, capsys):
 
 
 def evaluation(result):
-    return result['observation']['evaluation']
+    """What was concluded. How it was arrived at is another thing, and has tests of its own."""
+    return {k: v for k, v in result['observation']['evaluation'].items() if k != 'derivation'}
 
 
 def leaf(result, name):
@@ -530,7 +532,11 @@ def test_AR01_having_read_a_publication_is_not_a_claim_to_it(desk):
 def test_AR01_a_joint_answer_is_contested_by_any_of_its_parts():
     def contested(others, doubts={}, *more):
         parts = [{'ref': r, 'report': r, 'findings': f, 'link': {'strength': 'confirmed'}} for r, f in (('a', ['1']), ('b', ['2']), *more)]
-        return catalogue.contested({'kind': 'publications', 'of': parts}, catalogue.Seen(others=others, doubts=doubts))
+        ref = '+'.join(p['ref'] for p in parts)
+        told = {'evidence': {ref: {'kind': 'publications', 'of': parts}, **{r: {'kind': 'publication', 'report': r, 'doubts': d} for r, d in doubts.items()}},
+                'requirements': [{'id': 'x', 'witnesses': [{'ref': ref}]}]}
+        contract = {'binding': {'role': 'developer', 'since': 0, 'snapshot': {}, 'findings': []}, 'requires': {'all_of': []}}
+        return catalogue.Examined(contract, catalogue.Seen(target='t', others=others), told).contested({'ref': ref})
     assert contested({'b': ['op']}) == {'op'} and contested({'c': ['op']}) == set()
     # Unless the rest is enough without it, and nothing of that is in doubt.
     assert contested({'b': ['op']}, {}, ('c', ['2'])) == set()
@@ -1412,7 +1418,8 @@ def test_AR14_the_configuration_may_have_been_told_at_any_time():
     ('./publish.sh', TO + OTHER, 0, 'failed'), ('./publish.sh', ELSE + LINE, 0, 'failed'),
     ('git push origin other | head -1', TO, 0, 'failed'),
     ('git fetch', f'From {HERE}\n{LINE}', 0, 'failed'), ('git fetch', f' * [new branch]      {BRANCH} -> origin/{BRANCH}\n', 0, 'failed'),
-    ('ls -l', 'lrwxr-xr-x  1 a  b  3 Dec 16 10:00 one -> other\n', 0, 'failed'), ('./steps.sh', 'To continue\n', 0, 'failed'),
+    ('ls -l', 'lrwxr-xr-x  1 a  b  3 Dec 16 10:00 one -> other\n', 0, 'failed'),
+    ('./steps.sh', 'To continue\n', 0, 'worker_completed'),  # and it does not tell what it ran
 ])
 @pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
 def test_AR15_the_answer_of_a_push_that_is_not_known_is_no_absence(desk, runtime_name, command, answer, code, state):
@@ -1424,6 +1431,78 @@ def test_AR15_the_answer_of_a_push_that_is_not_known_is_no_absence(desk, runtime
     effect = leaf(result, 'head_advanced@0')
     assert (result['state'], effect['absent']) == (state, state == 'failed')
     assert effect['satisfaction'] is (False if state == 'failed' else None)  # nor does it prove anything
+
+
+PUSH = f'git push origin HEAD:refs/heads/{BRANCH}'
+WHERE = ('git remote -v', f'origin\t{HERE} (push)\n')
+TAIL = (PUSH + ' | tail -1', LINE)  # the line that tells the remote was cut
+
+
+@pytest.mark.parametrize('told, proven', [
+    ((WHERE, TAIL), True), (((f'git remote add origin {HERE}', ''), TAIL), True),
+    ((('cd /w && git remote -v', WHERE[1]), (f'cd /w && {TAIL[0]}', LINE)), True),
+    # It was told, or set, only later.
+    ((TAIL, WHERE), False), ((TAIL, (f'git remote set-url origin {HERE}', '')), False), ((TAIL, (f'git remote add origin {HERE}', '')), False),
+    ((TAIL, ('git remote -v', 'origin\thttps://github.com/backup/mirror (push)\n')), False),
+    # Something may have changed it in between, or it is of another directory.
+    ((WHERE, ('git remote set-url origin "$URL"', ''), TAIL), False), ((WHERE, ('git remote rename backup origin', ''), TAIL), False),
+    ((WHERE, ('git config remote.origin.pushurl https://github.com/backup/mirror', ''), TAIL), False),
+    ((WHERE, (f'cd ../other && {TAIL[0]}', LINE)), False), ((WHERE, (TAIL[0].replace('git', 'git -C ../other', 1), LINE)), False)])
+def test_AR14_where_a_remote_went_is_what_had_been_told_by_then(told, proven):
+    assert answered(*told) == (([H2[:8]], True) if proven else ([], False))
+
+
+@pytest.mark.parametrize('command, proven', [
+    (f'git push -o no-ci origin HEAD:{BRANCH}', True), (f'git push -ono-ci origin HEAD:{BRANCH}', True),
+    (f'git push --dry-run --no-dry-run origin HEAD:{BRANCH}', True), (f'B={BRANCH}; git push origin "$B"', True),
+    ('git push origin "$(git branch --show-current)"', True), ('git push -u origin $(git branch --show-current)', True),
+    (f'git push -qn origin HEAD:{BRANCH}', False), (f'git push -fn origin HEAD:{BRANCH}', False),
+    (f'git push --dry origin HEAD:{BRANCH}', False), (f'git push --no-dry-run -n origin HEAD:{BRANCH}', False),
+    # Nothing tells whether it was one.
+    (f'git push $FLAGS origin HEAD:{BRANCH}', None), (f'git push "$FLAGS" origin HEAD:{BRANCH}', None),
+    (f'F=--dry-run; git push $F origin HEAD:{BRANCH}', None), (f'F=; git push $F origin HEAD:{BRANCH}', None),
+    (f'for f in -n -v; do git push $f origin HEAD:{BRANCH}; done', None), (f'git push `cat flags` origin HEAD:{BRANCH}', None)])
+def test_AR15_a_rehearsal_is_one_only_if_it_was_told(command, proven):
+    assert answered((command, TO + LINE)) == {True: ([H2[:8]], True), False: ([], True), None: ([], False)}[proven]
+
+
+@pytest.mark.parametrize('command, whole', [
+    # It may have pushed, and told nothing.
+    (f'git -c alias.send=push send -q origin HEAD:{BRANCH}', False), ('git pu', False), ('git $DO -q origin', False),
+    ('./publish.sh', False), ('bash scripts/publish.sh -q', False), ('. ./publish.sh', False), ('python publish.py', False),
+    ('./publish.sh > out.txt 2>&1', False), ('./publish.sh | tail -1', False), ('$PUBLISH', False), ('make publish', False), ('npm run publish', False),
+    (f'bash -c "git push -q origin HEAD:{BRANCH}"', False), (f"eval 'git push -q origin {BRANCH}'", False),
+    (f'git send-pack --quiet origin {BRANCH}', False), (f'gh api -X PATCH repos/{REPO}/git/refs/heads/{BRANCH} -f sha={H2}', False),
+    (f'gh pr update-branch {PR}', False), (f'OUT="$(git push -q origin HEAD:{BRANCH} 2>&1)"', False),
+    ("gh api graphql -f query='mutation { updateRef(input: $i) { id } }'", False),
+    # It can be read whole, or is a tool of its own.
+    ('git status --short', True), ('git -C sub log -1', True), ('git commit -m "make it git push again"', True), ('python -m pytest -q', True),
+    ('.venv/bin/python -m pytest', True), ('/usr/bin/git status', True), ("python - <<'E'\nprint(1)\nE", True), ('bash -c "ls -l"', True),
+    (f'gh api repos/{REPO}/git/refs/heads/{BRANCH}', True), ('rg push src | head', True)])
+def test_AR15_a_silent_command_that_hides_what_it_ran_shows_no_absence(command, whole):
+    assert answered((command, '')) == ([], whole)
+
+
+@pytest.mark.parametrize('tool, given, whole', [
+    ('bash', {'command': 'ls', 'description': './publish.sh', 'workdir': '/w/repo'}, True),
+    ('edit', {'path': 'scripts/publish.sh', 'text': './publish.sh'}, True), ('read', {'path': 'scripts/publish.sh'}, True),
+    ('bash', {'command': './publish.sh', 'description': 'List'}, False), ('task', {'prompt': 'publish it'}, False)])
+def test_AR15_what_only_describes_a_command_is_not_run(tool, given, whole):
+    step = transcript.Step(0, transcript.strings(given), 1, '', True, **transcript.execution(tool, given))
+    assert transcript.Session('s', [step]).pushes(BRANCH, REPO) == ([], whole)
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+@pytest.mark.parametrize('command, answer, state', [
+    (f'git -c alias.send=push send -q origin HEAD:refs/heads/{BRANCH}', '', 'worker_completed'), ('./publish.sh', '', 'worker_completed'),
+    (f'git push $FLAGS origin HEAD:{BRANCH}', TO + LINE, 'worker_completed'), ('git status --short', '', 'failed')])
+def test_AR15_nothing_told_does_not_fail_an_operation(desk, runtime_name, command, answer, state):
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=command, answer=answer)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert (result['state'], leaf(result, 'head_advanced@0')['absent']) == (state, state == 'failed')
 
 
 @pytest.mark.parametrize('command, answer, code, state', [
@@ -1706,6 +1785,52 @@ def test_AR11_the_last_review_is_the_last_one_published(desk):
         assert before['delivered']['head'] == head
     desk.pull.reviews.pop()
     assert desk.track(dispatch)['observation']['snapshots'] == before
+
+
+# --- the rules that judge it ----------------------------------------------------------------------------
+
+def broken(tmp_path, name):
+    """The same rules with one that fails: CLIPS stops there, with whatever it had concluded."""
+    wrong = tmp_path / f'{name}.clp'
+    wrong.write_text('(deftemplate wrong (slot n)) (deffacts it (wrong (n 0))) (defrule wrong (wrong (n ?n)) => (assert (wrong (n (/ 1 ?n)))))')
+    return Rules(*getattr(catalogue, name).modules, Module('wrong', 1, wrong))
+
+
+@pytest.mark.parametrize('stage', ['RULES', 'DOUBTS'])
+@pytest.mark.parametrize('ended', ['succeeded', 'failed'])
+def test_rules_that_fail_settle_nothing_and_what_was_known_is_kept(desk, tmp_path, monkeypatch, stage, ended):
+    desk.pull.report('implementation-report')
+    review = desk.pull.report('technical-review', [finding('RV-01')])
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', '--finding', desk.next()['findings']['items'][0]['key'])
+    desk.deliver(dispatch, H2, 'correction-report', [proposal('RV-01')], [responds_to(review)])
+    known = desk.track(dispatch)['observation']['evaluation']
+    assert known['satisfaction'] is True
+    desk.host.finish(dispatch, ended)
+    with monkeypatch.context() as patched:
+        patched.setattr(catalogue, stage, broken(tmp_path, stage))
+        result = desk.track(dispatch)
+        evaluated = result['observation']['evaluation']
+        assert (evaluated['unsupported'], evaluated['satisfaction'], evaluated['last']) == ('rules_failed', None, known)
+        assert (result['state'], result['observation']['objective']['status']) == ('worker_completed', 'unproven')
+        assert desk.next()['next_kind'] == 'reconciliation'
+    assert desk.track(dispatch)['observation']['evaluation']['satisfaction'] is True
+
+
+def test_an_operation_records_the_rules_it_is_judged_by(desk, monkeypatch):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.deliver(dispatch)
+    result = desk.track(dispatch)
+    contract = json.loads(raw(desk, dispatch)['expectation'])['contract']
+    assert contract['rules'] == {'sawe.contracts': 1, **catalogue.VERSIONS}
+    ran = {name for run in result['observation']['evaluation']['derivation']['runs'] for name in run['rules']}
+    assert ran == set(contract['rules']) - {'sawe_dev.doubts'}  # there was nothing to doubt of
+    monkeypatch.setattr(catalogue, 'VERSIONS', {**catalogue.VERSIONS, 'sawe_dev.effects': 2})
+    desk.host.finish(dispatch)
+    later = desk.track(dispatch)
+    assert later['observation']['evaluation']['unsupported'] == 'rules_not_supported' and later['state'] == 'worker_completed'
+    assert later['observation']['evaluation']['last']['satisfaction'] is True
 
 
 # --- what is not as asked is not absent (AR-02) ------------------------------------------------------

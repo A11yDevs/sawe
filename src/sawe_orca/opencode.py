@@ -13,7 +13,7 @@ import subprocess
 from collections import Counter
 from typing import Any, Callable, Mapping, Sequence
 
-from .transcript import Boundary, RuntimeEvidenceError, Session, Step, evaluate, strings
+from .transcript import Boundary, RuntimeEvidenceError, Session, Step, evaluate, execution, strings
 
 Runner = Callable[[list[str], str], Any]
 
@@ -97,7 +97,7 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
                 continue
             state = part.get("state")
             if not isinstance(state, Mapping):
-                steps.append(Step(created / 1000, strings(part.get("text"))))
+                steps.append(Step(created / 1000, strings(part.get("text")), ran=""))
                 continue
             if isinstance(state.get("error"), Mapping) and state["error"].get("type") == "permission.rejected":
                 refusals[str(part.get("name"))] += 1
@@ -105,7 +105,8 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
             ended = times.get("completed") if state.get("status") == "completed" else None
             steps.append(Step((times.get("ran") or created) / 1000, strings(state.get("input")),
                               ended / 1000 if isinstance(ended, (int, float)) else None,
-                              strings(state.get("content")), _outcome(state)))
+                              strings(state.get("content")), _outcome(state),
+                              **execution(part.get("name"), state.get("input"))))
     info = data.get("info")
     rules = info.get("permissions") if isinstance(info, Mapping) else None
     return Session(identifier, steps, models, profiles, refusals,

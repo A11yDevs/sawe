@@ -48,6 +48,31 @@ _EVERY = {"--all": ("heads", None), "--branches": ("heads", None), "--tags": ("t
 _DELETES = ("-d", "--delete", "--prune", "--mirror")
 # ``remote.<name>.push``, set or told: what a refspec without a destination updates.
 _REDIRECTS = re.compile(r"\bremote\.\S+\.push\b(?!\.)|^\s*push\s*=", re.M | re.I)
+# What may change where a remote goes, beyond an address that is written there.
+_MOVES_REMOTE = re.compile(r"\bgit\b.*\s(?:remote\s+(?:rename|rm|remove)\b|config\b.*(?:\bremote\.|\burl\.|\s(?:-e|--edit)\b))")
+_ELSEWHERE = re.compile(r"(?:^|\s)(?:cd|pushd|popd|-C|--git-dir|--work-tree)\b[^;&|\n]*|\bGIT_(?:DIR|WORK_TREE)=\S*", re.M)
+# A word that the shell makes: it may be an option. What git answers is a name, and no name begins as one.
+_MADE = re.compile(r"(?!\$\(git\))[$`']")
+_SETS = re.compile(r"(?:^|[\s;(])(?:(\w+)=([^\s;&|)]*)|for\s+(\w+)\s+in\s+([^;\n]*))")
+_ASKS_GIT = re.compile(r"\$\(\s*git\s+(?:-C\s+\S+\s+)?(?:branch|describe|name-rev|rev-parse|symbolic-ref)\b[^()$`;&|]*\)")
+_HOLDS = re.compile(r"(?:\$\(|`)[^()`]*\bgit\b[^()`]*\spush\b")  # kept, or in a phrase
+# Programs whose commands are somewhere else, so that what they did is only what they answer.
+_LEADS = r"^[\s({!]*(?:(?:\w+=\S*|env|exec|command|time|nohup|sudo|rtk|then|do|else|if|while|until)\s+)*"
+_RUNS = re.compile(_LEADS + r"(\S+)(.*)", re.S)
+_SHELLS = re.compile(r"(?:ba|z|da|k|fi)?sh|python[\d.]*|node|ruby|perl|eval|source|\.")
+_TASKS = re.compile(r"make|gmake|just|task|rake|tox|nox|npm|pnpm|yarn|npx|bunx?|uvx|act")
+_GIT_OPTIONS = re.compile(r"\s*(?:(?:-[cC]\s+\S+|-\S+)\s+)*(\S+)?")
+# Commands of git that update no remote. Any other name is an alias, or an extension.
+_LOCAL = frozenset("""add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-ref-format
+    checkout cherry cherry-pick clean clone commit commit-graph commit-tree config count-objects describe diff diff-files diff-index
+    diff-tree difftool fast-export fetch for-each-ref format-patch fsck gc grep hash-object help init interpret-trailers log ls-files
+    ls-remote ls-tree maintenance merge merge-base merge-file merge-tree mergetool mv name-rev notes pack-refs patch-id prune pull
+    range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show
+    show-branch show-ref sparse-checkout stash status stripspace submodule switch symbolic-ref tag update-index update-ref
+    update-server-info var verify-commit verify-tag version whatchanged worktree write-tree""".split())
+# Other ways of moving a branch of GitHub, which answer as no push does.
+_UPDATES = re.compile(r"\bgh\s+(?:pr\s+update-branch|repo\s+sync)\b|\bgh\s+api\b.*/(?:git/refs|merges|merge-upstream|contents)\b")
+_MUTATES = re.compile(r"\bgh\s+api\s+graphql\b.*\b(?:createCommitOnBranch|updateRefs?|mergeBranch|updatePullRequestBranch)\b", re.S)
 _VALUED = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")
 
 
@@ -68,7 +93,7 @@ def commands(written: str) -> list[str]:
 
 
 def _script(written: str) -> str:
-    script = _HEREDOC.sub(r"\3\n", written.replace("\\\n", " "))
+    script = _ASKS_GIT.sub("$(git)", _HEREDOC.sub(r"\3\n", written.replace("\\\n", " ")))
     return _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
 
 
@@ -87,9 +112,10 @@ class _Call:
 
     ``refs``: what it may update, as (namespace, name or None if it may be any). The namespace is
     ``heads``, ``tags`` for any other one, None if it may be either, or ``short`` if it is the one
-    that the remote has by that name. Git answers with the name alone.
+    that the remote has by that name. Git answers with the name alone. ``dry``: whether it was only
+    a rehearsal, None if a word that the shell made may have told so.
     """
-    dry: bool
+    dry: bool | None
     remote: str | None
     refs: tuple[tuple[str | None, str | None], ...]
     shas: frozenset[str]
@@ -116,6 +142,15 @@ def _ref(spec: str, redirected: bool) -> tuple[str | None, str | None]:
 
 def _calls(written: str, redirected: bool = False) -> list[_Call]:
     found = []
+    given: dict[str, list[str]] = {}  # what this same script gives to each of its variables
+    for name, value, each, values in _SETS.findall(_script(written)):
+        given.setdefault(name or each, []).extend([value] if name else values.split())
+
+    def made(word: str) -> bool:
+        """Whether the shell makes this word of something that may be an option."""
+        known = re.match(r"\$\{?(\w+)", word)
+        return _MADE.match(word) is not None and not (known and given.get(known[1]) and not any(
+            re.match(r"-|[$`']|$", value) for value in given[known[1]]))
     for command in re.split(r"\n|;|&&|\|\|?|" + _BACKGROUND, _script(written)):
         call = _CALLS_PUSH.search(command)
         if call is None:
@@ -127,11 +162,13 @@ def _calls(written: str, redirected: bool = False) -> list[_Call]:
             elif re.match(r"\d*[<>]", word):
                 continue
             elif word.startswith("-"):
-                dry = dry or re.match(r"--dr|-(?!-)\w*n", word) is not None
+                if re.match(r"--(?:no-)?dr|-[^\W_o]*n", word):  # the last one counts
+                    dry = not word.startswith("--no-")
                 deletes = deletes or word in _DELETES
                 refs += [_EVERY[word]] if word in _EVERY else []
                 remote = word.partition("=")[2] if word.startswith("--repo=") else remote
             elif word.strip("(){}"):
+                dry = None if made(word) else dry
                 named.append(word.strip("(){}") if "$" not in word else word)
         remote, specs = (named[0], named[1:]) if named else (remote, [])
         while "tag" in specs[:-1]:  # ``tag name``
@@ -142,6 +179,41 @@ def _calls(written: str, redirected: bool = False) -> list[_Call]:
             sha for source, _, target in (spec.rpartition(":") for spec in specs) for sha in _SHA.findall(source or target)),
             deletes or any(re.match(r"\+?:.", spec) for spec in specs)))
     return found
+
+
+def _hidden(written: str) -> int:
+    """How many commands may have moved a branch without showing what they ran: scripts, tasks, aliases of git."""
+    found = len(_MUTATES.findall(written)) + len(_HOLDS.findall(_HEREDOC.sub("", written)))
+    for command in commands(written):
+        run = _RUNS.match(command)
+        if run is None:
+            continue
+        place, _, program = run[1].rpartition("/")
+        if program == "git":
+            name = _GIT_OPTIONS.match(run[2])[1]
+            found += name not in (None, "push") and name not in _LOCAL and _CALLS_PUSH.search(command) is None
+        elif _SHELLS.fullmatch(program):
+            words = run[2].split()
+            inline = program == "eval" or not words or words[0].startswith(("-", "<"))
+            # What it was given here can be read, and a module is a tool as any other.
+            found += re.search(r"\bpush\b", written) is not None if inline else True
+        else:
+            found += (_TASKS.fullmatch(program) is not None or "$" in run[1] or run[1].startswith("`")
+                      or bool(place) and not place.endswith("bin")
+                      or _UPDATES.search(command) is not None and (" api" not in command or bool(_WRITES.search(command) or _METHOD.search(command))))
+    return found
+
+
+# Tools of the runtimes that only read, or write files and notes. Another one may do anything, or have others do it.
+_HARMLESS = re.compile(r"read|write|edit|multiedit|(?:apply_)?patch|ls|list|glob|grep|find|todo\w*|skill|question|web\w*|lsp\w*")
+
+
+def execution(name: Any, given: Any) -> dict[str, Any]:
+    """What a step says of the tool that it used: the command apart from what only describes it."""
+    given = given if isinstance(given, Mapping) else {}
+    if isinstance(given.get("command"), str):
+        return {"ran": given["command"], "place": str(given.get("workdir") or "")}
+    return {"ran": "", "tool": str(name)}
 
 
 @dataclass
@@ -290,6 +362,13 @@ class Step:
     ended: float | None = None
     answer: str = ""
     ok: bool | None = None  # how the command ended, as the runtime recorded it
+    ran: str | None = None  # the command alone, "" if it was not a command; None if that was not told apart
+    tool: str | None = None  # what ran it, if not a shell
+    place: str = ""  # the directory that was asked for
+
+    def hidden(self) -> int:
+        """How much of it may have moved a branch without showing so."""
+        return int(not _HARMLESS.fullmatch(self.tool)) if self.tool else _hidden(self.written if self.ran is None else self.ran)
 
 
 @dataclass
@@ -380,7 +459,7 @@ class Session:
             known = found
 
     def _pushes(self, branch: str | None, repository: str | None, known: Sequence[Push]) -> tuple[list[Push], bool]:
-        wanted, remotes, found, whole = f"github.com/{repository}".lower() if repository else None, self._remotes(), [], True
+        wanted, found, whole = f"github.com/{repository}".lower() if repository else None, [], True
         latest = max((s.ended or s.began for s in self.steps), default=0.0)
         redirected = any(_REDIRECTS.search(f"{s.written}\n{s.answer}") for s in self.steps)
         deleted = any(c.deletes for s in self.steps for c in _calls(s.written)) or any(
@@ -405,16 +484,19 @@ class Session:
             if any(len([a for a in some if wanted is None or located(a.url) in (None, wanted)]) > could for some, could in (
                     (named, sum(c.may_update(branch, "heads", "tags", "short") > 0 for c in calls)), (unsettled, len(calls)))):
                 whole = False
-            real = [c for c in calls if not c.dry and c.may_update(branch, "heads", "short")]
+            if sum(a.pushed for a in answers) < len(calls) + hidden if (hidden := step.hidden()) else False:
+                whole = False  # something that may have been a push told nothing
+            real = [c for c in calls if c.dry is not True and c.may_update(branch, "heads", "short")]
             if not real:
                 continue
             repeats = _REPEATS.search(script) is not None
             paired = len(calls) == len(answers) and not repeats and not _PARALLEL.search(script)
-            if not paired and (any(c.dry for c in calls) or len(answers) > len(calls) and not repeats):
+            if not paired and (any(c.dry is not False for c in calls) or len(answers) > len(calls) and not repeats):
                 whole = False  # whose answer each one is cannot be told
                 continue
             if len(answers) < len(calls) or repeats:
                 whole = False
+            remotes = self._remotes(n)
             moves, only = [], real[0] if len({c.remote for c in real}) == 1 else None
             for call, answer in zip(calls if paired else [only] * len(answers), answers):
                 if paired and call not in real:
@@ -424,10 +506,10 @@ class Session:
                 mine = [m for m in answer.moves if m[2] == branch]
                 if where is not None and wanted is not None and where != wanted:
                     continue
-                of = [call] if paired else [c for c in calls if not c.dry]
+                of = [call] if paired else [c for c in calls if c.dry is not True]
                 if not mine:
                     whole = whole and settled(answer, of)
-                elif where is None or wanted is None or any(
+                elif where is None or wanted is None or any(c.dry is None for c in of) or any(
                         forced and any(c.may_update(branch, "tags", *(() if left(old, step.ended or latest) else ("short",))) for c in of)
                         for old, _, _, forced in mine):
                     whole = False
@@ -441,14 +523,26 @@ class Session:
                       for turn, (old, new) in enumerate(moves)]
         return found, whole
 
-    def _remotes(self) -> dict[str | None, str | None]:
-        """Where each remote pushes to, as git told this session; without those that were more than one place."""
+    def _remotes(self, number: int) -> dict[str | None, str | None]:
+        """Where each remote pushed to when this step ran, as git had told this session by then.
+
+        Only of the same directory, and without those that were more than one place or that
+        something may have changed. What was told later says nothing of it.
+        """
         told: dict[str | None, set[str | None]] = {}
-        for step in self.steps:
-            for command in commands(step.written) if step.ok is not False else ():
+        step = self.steps[number]
+        place = (step.place, _ELSEWHERE.findall(_script(step.written)))
+        for earlier in (*self.steps[:number], step):
+            before = earlier is not step and earlier.ended is not None and earlier.ended <= step.began
+            same = (earlier.place, _ELSEWHERE.findall(_script(earlier.written))) == place
+            for command in commands(earlier.written):
                 if re.search(r"\bgit\b.*\sremote\b", command):
-                    for name, url in (*_REMOTE.findall(step.answer), *_SETS_REMOTE.findall(command)):
+                    for name, url in _REMOTE.findall(earlier.answer) if before and same else ():
                         told.setdefault(name, set()).add(located(url))
+                    for name, url in _SETS_REMOTE.findall(command):
+                        told.setdefault(name, set()).add(located(url) if before and same and earlier.ok else None)
+                if _MOVES_REMOTE.search(command):
+                    told = {name: {None} for name in told}
         return {name: next(iter(places)) for name, places in told.items() if len(places) == 1}
 
     def pulls(self, repository: str) -> dict[int, list[tuple[float, float]]]:

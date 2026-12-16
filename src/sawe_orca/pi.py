@@ -7,10 +7,11 @@ worker played stays unknown.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .transcript import Boundary, RuntimeEvidenceError, Session, Step, strings
+from .transcript import Boundary, RuntimeEvidenceError, Session, Step, execution, strings
 
 
 class Pi:
@@ -59,13 +60,14 @@ def _session(entries: Sequence[Any], directory: str, dispatch: str) -> Session |
                     continue
                 if part.get("type") == "toolCall":
                     calls[part.get("id")] = len(steps)
-                    steps.append(Step(at, strings(part.get("arguments"))))
+                    steps.append(Step(at, strings(part.get("arguments")), **execution(part.get("name"), part.get("arguments"))))
                 else:
-                    steps.append(Step(at, strings(part.get("text"))))
+                    steps.append(Step(at, strings(part.get("text")), ran=""))
         elif message.get("role") == "toolResult" and message.get("toolCallId") in calls:
             took = message.get("durationMs")
             if isinstance(took, (int, float)):
                 number = calls[message["toolCallId"]]  # the call and its result are one execution
-                steps[number] = Step(at - took / 1000, steps[number].written, at, strings(message.get("content")),
-                                     not message["isError"] if type(message.get("isError")) is bool else None)
+                steps[number] = replace(
+                    steps[number], began=at - took / 1000, ended=at, answer=strings(message.get("content")),
+                    ok=not message["isError"] if type(message.get("isError")) is bool else None)
     return Session(str(entries[0].get("id")), steps, models) if boundary.found else None
