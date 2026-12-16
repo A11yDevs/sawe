@@ -762,7 +762,7 @@ class OrcaRuntime:
                     links[ref] = {"strength": "associated", "how": "mentioned"}
             if binding["resource"] is not None:
                 branch, commits = self.github.pull_commits(repository, pr)
-                pushes, whole = session.pushes(branch, head_repository(pull, repository), start.get("head") is not None)
+                pushes, whole = session.pushes(branch, head_repository(pull, repository))
                 # What git shortened names the only one it may be, of all that were ever seen.
                 shas = {sha for sha in (*commits, *revisions, *session.shas(), *(p["head"] for p in found.values()), pull.get("headRefOid"),
                                         start.get("head"), *(c for some in unidentified.values() for c in some)) if sha}

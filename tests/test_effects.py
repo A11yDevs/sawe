@@ -985,7 +985,7 @@ def test_AR11_two_pushes_of_one_command_go_by_the_history(desk):
     dispatch = desk.host.dispatch(1, 'developer')
     desk.register(dispatch)
     desk.commits[:], desk.pull.head = [F, ONE], ONE
-    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} && git push origin {ONE}:{BRANCH}', answer=''.join(
+    desk.host.say(dispatch, command=f'git push origin {F}:refs/heads/{BRANCH} && git push origin {ONE}:refs/heads/{BRANCH}', answer=''.join(
         f'To https://github.com/{REPO}\n   {a[:8]}..{b[:8]}  {b[:8]} -> {BRANCH}\n' for a, b in ((H1, F), (F, ONE))))
     assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
 
@@ -1000,7 +1000,7 @@ def one_step(desk, heads, *, joined=' && ', answer=None, at=None):
     dispatch = desk.host.dispatch(1, 'developer')
     desk.register(dispatch)
     desk.commits[:], desk.pull.head = [ONE, F], F  # whatever was pushed last, somebody left it there
-    desk.host.say(dispatch, command=joined.join(f'git push --force origin {h}:{BRANCH}' for h in heads),
+    desk.host.say(dispatch, command=joined.join(f'git push --force origin {h}:refs/heads/{BRANCH}' for h in heads),
                   answer=''.join(moves(*heads)) if answer is None else answer, at=at)
     return dispatch
 
@@ -1025,7 +1025,7 @@ def test_AR11_the_pushes_of_one_command_keep_their_order(desk, heads, joined):
         assert again['observation']['snapshots'] == after
         assert evaluation(again)['evidence'] == records
     # That order still counts when only the same command is seen again, and a later push is later.
-    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} && git push -f origin {ONE}:{BRANCH}', answer=moves(F)[0], at=then)
+    desk.host.say(dispatch, command=f'git push origin {F}:refs/heads/{BRANCH} && git push -f origin {ONE}:refs/heads/{BRANCH}', answer=moves(F)[0], at=then)
     again = desk.track(dispatch)
     assert again['observation']['snapshots']['delivered'] == after['delivered'] and evaluation(again)['evidence'] == records
     other = ONE if heads[-1] == F else F
@@ -1037,7 +1037,7 @@ UNORDERED = {
     'in the background': {'joined': ' &\n'},
     'in the background of one line': {'joined': ' & '},
     'a receipt missing': {'answer': moves(F, ONE)[0] + moves(ONE)[0].split('\n', 1)[1]},
-    'another push with no receipt': {'joined': f' && git push -q origin {F}:{BRANCH} && '},
+    'another push with no receipt': {'joined': f' && git push -q origin {F}:refs/heads/{BRANCH} && '},
     'not one after the other': {'answer': moves(F)[0] + moves(ONE)[0]},
     'printed the other way': {'answer': ''.join(moves(F, ONE)[::-1])},
 }
@@ -1075,7 +1075,7 @@ def test_AR11_what_was_known_stays_if_nothing_orders_what_came_after(desk):
     desk.pull.report('implementation-report')
     desk.host.publish(dispatch, desk.pull)
     desk.commits[:], desk.pull.head = [H2, ONE, F], F
-    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} &\ngit push origin {ONE}:{BRANCH}', answer=''.join(moves(F, ONE, start=H2)),
+    desk.host.say(dispatch, command=f'git push origin {F}:refs/heads/{BRANCH} &\ngit push origin {ONE}:refs/heads/{BRANCH}', answer=''.join(moves(F, ONE, start=H2)),
                   at=then + timedelta(seconds=1))
     assert desk.track(dispatch)['observation']['snapshots']['delivered'] == {**before, 'base': BASE}  # which its report tells
 
@@ -1304,9 +1304,9 @@ DROPPED = ('error: RPC failed; curl 52 Empty reply from server\nsend-pack: unexp
     # Git tells of a branch and of a tag by the same short name; only by force does it move a tag.
     (f'git push --force origin refs/heads/{BRANCH}', TO + FORCED, True),
     (f'git push --force origin heads/{BRANCH}', TO + FORCED, True),
-    (f'git push --force origin HEAD:{BRANCH}', TO + FORCED, True),  # refused if the remote had a tag too
-    (f'git push --force origin {H2}:{BRANCH}', TO + FORCED, True),
-    ('git push --force', TO + FORCED, True),
+    (f'git push --force origin {H2}:refs/heads/{BRANCH}', TO + FORCED, True),
+    ('git push', TO + LINE, True),
+    (f'git push origin HEAD:{BRANCH}', TO + LINE, True),
     ('git push --force origin HEAD', TO + FORCED, True),
     ('git push --force --all origin', TO + FORCED, True),
     ('git push --force origin "refs/heads/$B"', TO + FORCED, True),
@@ -1316,6 +1316,16 @@ DROPPED = ('error: RPC failed; curl 52 Empty reply from server\nsend-pack: unexp
     ('git push --force origin topic:HEAD', TO + FORCED, False),
     (f'git push --force origin {BRANCH}', TO + FORCED, False),
     (f'git push origin +{BRANCH}', TO + FORCED, False),
+    # The remote may have only the tag by now, and the configuration may send the branch to it.
+    (f'git push --force origin HEAD:{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin {H2}:{BRANCH}', TO + FORCED, False),
+    ('git push --force', TO + FORCED, False),
+    ('git push --force origin', TO + FORCED, False),
+    (f'git -c remote.origin.push=refs/heads/{BRANCH}:refs/tags/{BRANCH} push --force origin refs/heads/{BRANCH}', TO + FORCED, False),
+    (f'git config remote.origin.push refs/heads/{BRANCH}:refs/tags/{BRANCH}; git push --force origin heads/{BRANCH}', TO + FORCED, False),
+    (f'git config remote.origin.push refs/tags/{BRANCH}; git push --force origin HEAD', TO + FORCED, True),
+    (f'git config remote.origin.push refs/tags/{BRANCH}; git push --force origin HEAD:refs/heads/{BRANCH}', TO + FORCED, True),
+    (f'git config remote.origin.pushurl {HERE}; git push --force origin refs/heads/{BRANCH}', TO + FORCED, True),
     (f'git push --force origin refs/tags/{BRANCH}', TO + FORCED, False),
     (f'git push --force origin HEAD:refs/tags/{BRANCH}', TO + FORCED, False),
     (f'git push --force origin tags/{BRANCH}', TO + FORCED, False),
@@ -1348,12 +1358,72 @@ def test_AR14_a_tag_of_the_same_name_is_not_the_branch(desk, runtime_name, comma
     assert result['observation']['delivery']['status'] == 'confirmed'
 
 
-@pytest.mark.parametrize('there', [True, False])
-def test_AR14_a_short_destination_is_the_branch_if_the_remote_had_it(there):
-    """Without it, git would have moved a tag that was there by that name."""
-    session = transcript.Session('s', [transcript.Step(1, f'git push -f origin HEAD:{BRANCH}', 2, TO + FORCED, True)])
-    pushes, whole = session.pushes(BRANCH, REPO, there)
-    assert ([p.new for p in pushes], whole) == (([H2[:8]], True) if there else ([], False))
+def answered(*told):
+    """What the pushes of a session of (command, answer), one after the other, are known to have moved."""
+    session = transcript.Session('s', [transcript.Step(n, command, n + .5, answer, True) for n, (command, answer) in enumerate(told)])
+    pushes, whole = session.pushes(BRANCH, REPO)
+    return [p.new for p in pushes], whole
+
+
+@pytest.mark.parametrize('between, proven', [
+    (None, True), (('git status', 'clean\n'), True),
+    ((f'git push origin :{BRANCH}', f'To {HERE}\n - [deleted]         {BRANCH}\n'), False),
+    ((f'git push -q origin --delete {BRANCH}', ''), False), ((f'git push -q origin :refs/heads/{BRANCH}', ''), False),
+    (('./clean.sh', f'To {HERE}\n - [deleted]         {BRANCH}\n'), False)])
+def test_AR14_a_short_destination_is_the_branch_that_a_push_had_left_there(between, proven):
+    """Git refuses it if there is a tag too, so it was the tag only if the branch was not there any more."""
+    first, then = (f'git push origin HEAD:{BRANCH}', TO + LINE), (f'git push -f origin HEAD:{BRANCH}', moves(ONE, start=H2)[0])
+    found, whole = answered(*filter(None, (first, between, then)))
+    assert found == ([H2[:8], ONE[:8]] if proven else [H2[:8]]) and (whole or not proven)
+
+
+def test_AR14_what_comes_later_or_from_elsewhere_does_not_tell_what_a_short_destination_was():
+    forced = (f'git push -f origin HEAD:{BRANCH}', moves(ONE, start=H2)[0])
+    assert answered(forced, (f'git push origin HEAD:{BRANCH}', TO + LINE)) == ([H2[:8]], False)
+    assert answered((f'git push origin HEAD:{BRANCH}', TO + LINE.replace(H2[:8], F[:8])), forced) == ([F[:8]], False)
+    # A name alone is that of the local repository, so the branch that is at the remote tells nothing.
+    assert answered((f'git push origin HEAD:{BRANCH}', TO + LINE), (f'git push -f origin {BRANCH}', forced[1])) == ([H2[:8]], False)
+
+
+def test_AR14_the_configuration_may_have_been_told_at_any_time():
+    push = (f'git push --force origin refs/heads/{BRANCH}', TO + FORCED)
+    assert answered(push) == ([H2[:8]], True)
+    for told in (f'remote.origin.push=refs/heads/{BRANCH}:refs/tags/{BRANCH}\n', f'[remote "origin"]\n\tpush = refs/heads/{BRANCH}:refs/tags/{BRANCH}\n'):
+        assert answered(push, ('git config -l', told)) == ([], False)
+
+
+@pytest.mark.parametrize('command, answer, code, state', [
+    # It answers as a push of the branch does, and no push of it is known.
+    (f'git -c alias.send=push send origin HEAD:refs/heads/{BRANCH}', TO + LINE, 0, 'worker_completed'),
+    ('./publish.sh', TO + LINE, 0, 'worker_completed'), ('./publish.sh && false', TO + LINE, 1, 'worker_completed'),
+    ('./publish.sh', TO + FORCED, 0, 'worker_completed'), ('./publish.sh | tail -1', LINE, 0, 'worker_completed'),
+    ('./publish.sh', TO + f' * [new branch]      HEAD -> {BRANCH}\n', 0, 'worker_completed'),
+    ('./publish.sh', TO + REFUSED.replace('rejected', 'remote failure'), 1, 'worker_completed'),
+    ('./publish.sh', DROPPED + 'Everything up-to-date\n', 1, 'worker_completed'),
+    ('./publish.sh | head -1', TO, 0, 'worker_completed'), ('./publish.sh | head -2', TO + OTHER, 0, 'worker_completed'),
+    ('./publish.sh', f'To git@work:{REPO}\n' + LINE, 0, 'worker_completed'),
+    ('git push origin other; ./publish.sh', TO + OTHER + TO + LINE, 0, 'worker_completed'),
+    ('git push -q origin other; ./publish.sh', TO + LINE, 0, 'worker_completed'),
+    ('git push -q origin other; ./publish.sh', TO + f' * [new branch]      HEAD -> {BRANCH}\n', 0, 'worker_completed'),
+    (f'git push --dry-run origin {BRANCH}; ./publish.sh', TO + LINE + TO + LINE, 0, 'worker_completed'),
+    (f'git push origin {BRANCH}; ./publish.sh', TO + REFUSED + TO + LINE, 0, 'worker_completed'),
+    # It tells that the branch was not moved, or of something else.
+    ('./publish.sh', TO + REFUSED, 1, 'failed'), ('./publish.sh', 'Everything up-to-date\n', 0, 'failed'),
+    ('./publish.sh', TO + OTHER, 0, 'failed'), ('./publish.sh', ELSE + LINE, 0, 'failed'),
+    ('git push origin other | head -1', TO, 0, 'failed'),
+    ('git fetch', f'From {HERE}\n{LINE}', 0, 'failed'), ('git fetch', f' * [new branch]      {BRANCH} -> origin/{BRANCH}\n', 0, 'failed'),
+    ('ls -l', 'lrwxr-xr-x  1 a  b  3 Dec 16 10:00 one -> other\n', 0, 'failed'), ('./steps.sh', 'To continue\n', 0, 'failed'),
+])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR15_the_answer_of_a_push_that_is_not_known_is_no_absence(desk, runtime_name, command, answer, code, state):
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=command, answer=answer, code=code)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    effect = leaf(result, 'head_advanced@0')
+    assert (result['state'], effect['absent']) == (state, state == 'failed')
+    assert effect['satisfaction'] is (False if state == 'failed' else None)  # nor does it prove anything
 
 
 @pytest.mark.parametrize('command, answer, code, state', [
@@ -1383,6 +1453,7 @@ def test_AR14_a_short_destination_is_the_branch_if_the_remote_had_it(there):
     (f'git push origin {BRANCH} other', OTHER, 0, 'worker_completed'),  # part of the answer is missing
     (f'git push origin {BRANCH} other', TO + OTHER, 1, 'worker_completed'),  # or may be
     (f'git push --tags origin {BRANCH} | grep rejected', REFUSED, 0, 'worker_completed'),
+    (f'git push --tags origin HEAD:{BRANCH} | grep rejected', REFUSED, 0, 'worker_completed'),
     (f'git push -q origin HEAD:{BRANCH}; git push origin HEAD:{BRANCH}', TO + REFUSED, 1, 'worker_completed'),
     (f'until git push -q origin HEAD:{BRANCH}; do sleep 1; done; false', TO + REFUSED, 1, 'worker_completed'),
     (f'git fetch; git push -q origin HEAD:{BRANCH}; false', "fatal: unable to access 'https://github.com/o/r/'\n", 1, 'worker_completed'),
@@ -1454,7 +1525,7 @@ def overlapped(desk, *moved, runtime_name='opencode'):
     desk.register(dispatch)
     then = datetime.now(timezone.utc) - timedelta(seconds=9)
     for n, (old, new) in enumerate(moved):
-        desk.host.say(dispatch, command=f'git push -f origin {new}:{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=n), took=8000)
+        desk.host.say(dispatch, command=f'git push -f origin {new}:refs/heads/{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=n), took=8000)
     desk.commits[:], desk.pull.head = [ONE, ZERO, F], F
     return dispatch, then
 
@@ -1478,12 +1549,12 @@ def test_AR11_pushes_that_overlap_go_by_what_each_one_moved(desk, runtime_name, 
     desk.host.sessions[dispatch] = session
     forgets(desk, dispatch)
     for old, new in moved[1:2]:
-        desk.host.say(dispatch, command=f'git push -f origin {new}:{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=1), took=8000)
+        desk.host.say(dispatch, command=f'git push -f origin {new}:refs/heads/{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=1), took=8000)
     again = desk.track(dispatch)
     assert again['observation']['snapshots']['delivered'] == delivered
     assert {ref: r for ref, r in evaluation(again)['evidence'].items() if r['kind'] == 'revision'} == records
     other = F if last != F else ONE
-    desk.host.say(dispatch, command=f'git push -f origin {other}:{BRANCH}', answer=moves(other, start=last or H1)[0], at=then + timedelta(seconds=20))
+    desk.host.say(dispatch, command=f'git push -f origin {other}:refs/heads/{BRANCH}', answer=moves(other, start=last or H1)[0], at=then + timedelta(seconds=20))
     assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == other
 
 
@@ -1499,7 +1570,7 @@ def test_AR11_what_was_delivered_stays_if_a_push_overlaps_and_nothing_orders_the
     dispatch, then = overlapped(desk, (H1, F))
     delivered = desk.track(dispatch)['observation']['snapshots']['delivered']
     assert delivered['head'] == F
-    desk.host.say(dispatch, command=f'git push -f origin {ONE}:{BRANCH}', answer=moves(ONE)[0], at=then + timedelta(seconds=1))
+    desk.host.say(dispatch, command=f'git push -f origin {ONE}:refs/heads/{BRANCH}', answer=moves(ONE)[0], at=then + timedelta(seconds=1))
     assert desk.track(dispatch)['observation']['snapshots']['delivered'] == delivered
 
 
