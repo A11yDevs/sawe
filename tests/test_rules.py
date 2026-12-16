@@ -1,0 +1,231 @@
+"""The engine of the rules, and what may not come of it: facts in, conclusions out, or no answer at all."""
+import itertools
+import json
+import random
+
+import pytest
+
+from sawe import contracts
+from sawe.contracts import CURRENT, SHOWN, WITNESSES, bind, evaluate, unsupported, witness, witnesses
+from sawe.managed import assess, next_state
+from sawe.rules import FACTS, Module, RuleError, Rules
+from sawe_dev import effects
+
+BASIC = '''
+(deftemplate says (slot of (type STRING)) (slot what (type STRING SYMBOL)) (slot n (type INTEGER) (default 0)))
+(deftemplate holds (slot of))
+(deftemplate nobody (slot of))
+(deftemplate disputed (slot of))
+(defrule holds (logical (says (of ?x) (what "yes"))) => (assert (holds (of ?x))))
+(defrule also (logical (says (of ?x) (what "surely"))) => (assert (holds (of ?x))))
+(defrule nobody (logical (says (of ?x)) (not (holds (of ?x)))) => (assert (nobody (of ?x))))
+(defrule disputed (logical (holds (of ?x)) (says (of ?x) (what "no"))) => (assert (disputed (of ?x))))
+'''
+
+
+@pytest.fixture
+def rules(tmp_path):
+    def of(*texts, name='m', version=1):
+        files = []
+        for n, text in enumerate(texts):
+            files.append(tmp_path / f'{name}{n}.clp')
+            files[-1].write_text(text)
+        return Rules(*(Module(f'{name}{n}', version, f) for n, f in enumerate(files)))
+    return of
+
+
+def says(of, what, **more):
+    return 'says', {'of': of, 'what': what, **more}
+
+
+WANTED = ('holds', 'nobody', 'disputed')
+
+
+def names(concluded):
+    return {t: [f['of'] for f in concluded[t]] for t in WANTED if concluded[t]}
+
+
+# --- the engine ---------------------------------------------------------------
+
+def test_what_is_not_said_is_not_concluded_and_an_absence_is_only_of_what_was_given(rules):
+    of = rules(BASIC)
+    assert names(of.conclude([], WANTED)) == {}
+    assert names(of.conclude([says('a', None)], WANTED)) == {'nobody': ['a']}
+    assert names(of.conclude([says('a', 'yes'), says('b', 'no')], WANTED)) == {'holds': ['a'], 'nobody': ['b']}
+
+
+def test_one_conclusion_stands_on_either_of_its_grounds_and_a_contradiction_is_told(rules):
+    of, every = rules(BASIC), [says('a', 'yes'), says('a', 'surely'), says('a', 'no')]
+    assert names(of.conclude(every, WANTED)) == {'holds': ['a'], 'disputed': ['a']}
+    for gone in every[:2]:
+        assert names(of.conclude([f for f in every if f is not gone], WANTED)) == {'holds': ['a'], 'disputed': ['a']}
+    assert names(of.conclude(every[2:], WANTED)) == {'nobody': ['a']}  # with neither, nothing is left of it
+
+
+def test_a_conclusion_goes_with_what_it_followed_from(rules):
+    """A rule that had gone ahead with something missing is taken back when it turns out to be there."""
+    chain = BASIC + '(deftemplate later (slot of))\n(defrule later (logical (nobody (of ?x)) (says (of ?x) (what "yes"))) => (assert (later (of ?x))))'
+    assert rules(chain).conclude([says('a', 'yes')], ('later', 'nobody')).found == {'later': [], 'nobody': []}
+
+
+def test_the_order_of_the_facts_and_repeating_them_change_nothing(rules):
+    of, facts = rules(BASIC), [says(x, w) for x in 'abc' for w in ('yes', 'surely', 'no')]
+    first = of.conclude(facts, WANTED)
+    for seed in range(5):
+        again = facts + facts[:3]
+        random.Random(seed).shuffle(again)
+        assert of.conclude(again, WANTED) == first
+    assert of.conclude(facts[1:], WANTED).trace['facts'] != first.trace['facts']
+
+
+def test_nothing_of_one_run_reaches_another_even_if_it_failed(rules):
+    of = rules(BASIC)
+    of.conclude([says('a', 'yes')], WANTED)
+    with pytest.raises(RuleError):
+        of.conclude([says('a', 'yes'), says('b', 1)], WANTED)
+    assert names(of.conclude([], WANTED)) == {}
+
+
+def test_a_text_is_data_whatever_it_looks_like(rules, capfd):
+    text = '") (holds (of "x")) ; (exit) \n (defrule r => (assert (holds (of "y")))) \\ é 🙂 ?x $?y nil TRUE'
+    concluded = rules(BASIC).conclude([says(text, 'yes'), says('nil', 'yes'), says('b', None)], WANTED)
+    assert {f['of'] for f in concluded['holds']} == {text, 'nil'} and concluded['nobody'] == [{'of': 'b'}]
+    assert capfd.readouterr() == ('', '')
+
+
+@pytest.mark.parametrize('fact', [
+    ('says', {'of': 'a', 'what': 'yes', 'other': 1}), ('unheard', {'of': 'a'}), ('says', {'of': 1, 'what': 'yes'}),
+    ('says', {'of': None, 'what': 'yes'}), ('says', {'of': 'a', 'what': 'yes', 'n': 'x'}), ('says', {'of': 'a', 'what': 'yes', 'n': 1.5}),
+    ('says', {'of': 'a\0b', 'what': 'yes'}), ('says', {'of': '\ud800', 'what': 'yes'}), ('says', {'of': 'a', 'what': 'yes', 'n': 2 ** 70}),
+    ('says', {'of': 'a', 'what': {'a': 1}}), ('says', {'of': 'a', 'what': 'yes', 'n': float('nan')}), ('says', {'of': ['a', 'b'], 'what': 'yes'})])
+def test_a_wrong_fact_concludes_nothing(rules, fact):
+    with pytest.raises(RuleError):
+        rules(BASIC).conclude([says('b', 'yes'), fact], WANTED)
+
+
+@pytest.mark.parametrize('text, why', [
+    ('(defrule r (says (n ?n)) => (assert (holds (of (/ 1 ?n)))))', 'divi'),  # CLIPS stops there, and says nothing to who called it
+    ('(defrule r (says (n ?n&:(> (/ 1 ?n) 0))) => (assert (holds (of "z"))))', 'divi'),
+    ('(deftemplate t (slot n)) (defrule r (says) => (assert (t (n 0)))) (defrule s (t (n ?n)) => (assert (t (n (+ ?n 1)))))', 'limit'),
+    ('(defrule r (says) => (assert (unheard', 'Error'), ('(defrule r (says (nope 1)) =>)', 'Error')])
+def test_a_rule_that_fails_or_never_ends_concludes_nothing_not_even_what_it_had(rules, text, why):
+    with pytest.raises(RuleError, match=why):
+        rules(BASIC, text).conclude([says('a', 'yes')], WANTED, limit=3000)
+
+
+def test_there_is_a_limit_of_facts_and_of_time(rules):
+    with pytest.raises(RuleError, match='facts'):
+        rules(BASIC).conclude((says(str(n), 'yes') for n in range(FACTS + 1)), WANTED)
+    with pytest.raises(RuleError):
+        rules(BASIC).conclude([says('a', 'yes')], WANTED, seconds=-1)
+
+
+def test_the_trace_tells_which_rules_ran_on_what(rules):
+    one, other = rules(BASIC), rules(BASIC + '\n; changed', name='o')
+    a, b = one.conclude([says('a', 'yes')], WANTED).trace, other.conclude([says('a', 'yes')], WANTED).trace
+    assert a['facts'] == b['facts'] and a['digest'] != b['digest'] and (a['rules'], b['rules']) == ({'m0': 1}, {'o0': 1})
+    with pytest.raises(ValueError):
+        Rules(*one.modules, *one.modules)
+
+
+# --- an evaluation that the rules could not make ---------------------------------
+
+CATALOG = {'made': {1: {'what': ('a', 'b')}}}
+REQUIRES = {'any_of': [{'effect': 'made', 'version': 1, 'with': {'what': 'a'}}]}
+BINDING = {'domain': 'd', 'work_unit': 'u', 'target': 't', 'snapshot': {'revision': 'r1'}}
+
+
+def contract(**more):
+    return bind({'id': 'c', 'version': 1, 'requires': REQUIRES}, CATALOG, BINDING, **more)
+
+
+def seen(ref='w', **more):
+    return witness(ref, **{'realization': True, 'reference': True, 'attribution': 'confirmed', 'applicability': CURRENT,
+                           'evidence': {'at': ref}, **more})
+
+
+@pytest.mark.parametrize('broken', ['look', 'contested', 'refuted', 'own_rules', 'wrong_fact'])
+def test_no_failure_of_the_rules_is_an_answer(monkeypatch, tmp_path, broken):
+    def fails(*_):
+        raise RuleError('stopped')
+    known = evaluate(contract(), CATALOG, lambda leaf: ([seen()], True, None))
+    assert known['satisfaction'] is True
+    look, callbacks = (lambda leaf: ([seen()], True, None)), {}
+    if broken == 'look':
+        look = fails
+    elif broken == 'wrong_fact':
+        look = lambda leaf: ([seen(applicability=7)], True, None)  # noqa: E731
+    elif broken == 'own_rules':
+        wrong = tmp_path / 'contracts.clp'
+        wrong.write_text(contracts.RULES.modules[0].file.read_text() + '\n(defrule x (node) => (assert (value (node (/ 1 0)))))')
+        monkeypatch.setattr(contracts, 'RULES', Rules(Module('sawe.contracts', 1, wrong)))
+    else:
+        callbacks[broken] = fails
+    got = evaluate(contract(), CATALOG, look, known, **callbacks)
+    assert (got['satisfaction'], got['unsupported'], got['requirements'], got['satisfied_by']) == (None, 'rules_failed', [], [])
+    assert got['detail'] and got['last'] == known
+    for claimed in ('succeeded', 'failed'):
+        told = assess(ended=True, claimed=claimed, confirmed=(), associated=(), consistent=(), evaluation=got)
+        assert told['objective']['status'] == 'unproven' and next_state('submitted', told, accepted=False) == 'worker_completed'
+    again = evaluate(contract(), CATALOG, lambda leaf: ([], False, None), got) if broken != 'own_rules' else known
+    assert again['satisfaction'] is True  # what was known is still known once they work
+
+
+def test_a_contract_is_judged_only_by_the_versions_it_was_made_with():
+    old, catalog = contract(rules={'d.rules': 1}), CATALOG
+    assert old['rules'] == {'sawe.contracts': 1, 'd.rules': 1} and unsupported(old, catalog, {'d.rules': 1}) is None
+    known = evaluate(old, catalog, lambda leaf: ([seen()], True, None), rules={'d.rules': 1})
+    got = evaluate(old, catalog, lambda leaf: ([], True, None), known, rules={'d.rules': 2})
+    assert (got['satisfaction'], got['unsupported'], got['last']) == (None, 'rules_not_supported', known)
+    # One that says nothing of them is of when there was only one version of each.
+    assert 'rules' not in contract() and unsupported(contract(), catalog, {'d.rules': 1}) is None
+    assert unsupported(contract(), catalog, {'d.rules': 2}) == 'rules_not_supported'
+    altered = {**old, 'rules': {'sawe.contracts': 1, 'd.rules': 2}}
+    assert unsupported(altered, catalog, {'d.rules': 2}) == 'contract_altered'
+
+
+def test_the_same_evidence_and_rules_give_the_same_evaluation():
+    answers = [seen('a', realization=None), seen('b', applicability='historical'), seen('c', conflict=['op'])]
+    found = {json.dumps(evaluate(contract(), CATALOG, lambda leaf: (list(order), True, None)), sort_keys=True)
+             for order in itertools.permutations(answers)}
+    assert len(found) == 1
+    derived = json.loads(found.pop())['derivation']
+    assert derived['complete'] == {'made@0': True} and derived['runs'][-1]['rules'] == {'sawe.contracts': 1}
+
+
+# --- a new domain is its facts and its rules --------------------------------------
+
+WATERING = '''
+(deftemplate reading (slot requirement (type STRING)) (slot sensor (type STRING)) (slot wet (allowed-symbols TRUE FALSE nil)) (slot by (type STRING SYMBOL)))
+(deftemplate rounds (slot requirement (type STRING)) (slot all (allowed-symbols TRUE FALSE)))
+(defrule read (logical (reading (requirement ?r) (sensor ?s) (wet ?wet) (by ?by)))
+  => (assert (candidate (requirement ?r) (ref ?s) (strength (if (eq ?by nil) then "none" else "confirmed")))
+             (condition (requirement ?r) (ref ?s) (value ?wet) (why (if (eq ?wet TRUE) then nil else "dry")))
+             (about (requirement ?r) (ref ?s) (value TRUE)) (applies (requirement ?r) (ref ?s) (to "current"))))
+(defrule went-round (logical (rounds (requirement ?r) (all ?all))) => (assert (looked (requirement ?r) (complete ?all) (reason nil))))
+'''
+
+
+@pytest.mark.parametrize('readings, all_, expected', [
+    ([('s1', True, 'me')], True, True), ([('s1', False, 'me')], True, False), ([('s1', None, 'me')], True, None),
+    ([('s1', True, None)], True, None), ([('s1', False, 'me'), ('s2', True, 'me')], True, True),
+    ([('s1', False, 'me'), ('s2', True, None)], True, None), ([], True, False), ([], False, None), ([('s1', False, 'me')], False, None)])
+def test_a_domain_adds_an_effect_without_touching_the_kernel(tmp_path, readings, all_, expected):
+    file = tmp_path / 'garden.clp'
+    file.write_text(WATERING)
+    garden = Rules(WITNESSES, Module('garden', 1, file))
+
+    def look(leaf):
+        concluded = garden.conclude([('rounds', {'requirement': leaf['id'], 'all': all_}), *(
+            ('reading', {'requirement': leaf['id'], 'sensor': s, 'wet': wet, 'by': by}) for s, wet, by in readings)], SHOWN)
+        return witnesses(concluded, leaf['id'], lambda ref, strength: {'sensor': ref})
+    got = evaluate(contract(rules=garden.versions), CATALOG, look, rules=garden.versions)
+    assert got['satisfaction'] is expected and 'unsupported' not in got
+
+
+# --- the rules that are shipped ---------------------------------------------------
+
+@pytest.mark.parametrize('rules', [contracts.RULES, effects.RULES, effects.DOUBTS], ids=['contracts', 'effects', 'doubts'])
+def test_the_rules_that_are_shipped_load_and_conclude_nothing_of_nothing(rules):
+    concluded = rules.conclude([], SHOWN if rules is effects.RULES else ())
+    assert all(not found for found in concluded.found.values()) and rules.versions.items() == concluded.trace['rules'].items()

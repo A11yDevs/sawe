@@ -431,7 +431,7 @@ class OrcaRuntime:
             expectation["contract"] = bind(contract, catalogue.EFFECTS, {
                 "domain": DOMAIN, "work_unit": identifier, "target": target, "profile": profile.name, "purpose": purpose,
                 "role": spec["role"], "attempt": dispatch, "snapshot": start, "findings": findings, "since": started_at,
-                "resource": directory(worker["worktree"]) if spec["writes"] else None})
+                "resource": directory(worker["worktree"]) if spec["writes"] else None}, rules=catalogue.VERSIONS)
             # 0.3.0 would judge it by other rules: it looks these up as names, and these are not, so it stops.
             expectation["effects"] = [{"id": leaf["id"]} for leaf in requirements(expectation["contract"]["requires"])]
         if result is None:
@@ -727,10 +727,12 @@ class OrcaRuntime:
         snapshots = before.get("snapshots") or {}
         nothing = {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
                    "snapshots": {"initial": expectation["snapshot"], "delivered": snapshots.get("delivered"), "current": None, "applies_to_current": None}}
-        if unsupported(contract, catalogue.EFFECTS) is not None or pr is None:
-            seen = catalogue.Seen()
-            return {**nothing, "evaluation": judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(
-                contract["binding"], leaf, seen), earlier)}
+
+        def judged(examined: catalogue.Examined) -> dict[str, Any]:
+            return judge(contract, catalogue.EFFECTS, examined.look, earlier, contested=examined.contested, refuted=examined.refuted,
+                         rules=catalogue.VERSIONS, traces=examined.traces)
+        if unsupported(contract, catalogue.EFFECTS, catalogue.VERSIONS) is not None or pr is None:
+            return {**nothing, "evaluation": judged(catalogue.Examined(contract, catalogue.Seen(), earlier))}
         binding, start = contract["binding"], contract["binding"]["snapshot"]
         repository, at = operation["target"].partition("#")[0], time.time()
         _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
@@ -805,11 +807,9 @@ class OrcaRuntime:
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))
-        seen = replace(seen, doubts=catalogue.doubts(binding, seen, earlier))
-        evaluation = judge(contract, catalogue.EFFECTS, lambda leaf: catalogue.look(binding, leaf, seen), earlier,
-                           contested=lambda record: catalogue.contested(record, seen),
-                           refuted=lambda *witnessed: catalogue.refuted(binding, seen, *witnessed))
-        catalogue.keep(evaluation, known, binding, seen)
+        examined = catalogue.Examined(contract, seen, earlier)
+        evaluation = judged(examined)
+        catalogue.keep(evaluation, known, examined)
         catalogue.acquired(evaluation["evidence"], known)
         delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
         eligible = catalogue.deliveries(contract, found)
