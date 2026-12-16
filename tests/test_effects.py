@@ -7,6 +7,7 @@ import copy
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from sawe.journal import Journal, StaleObservation
 from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
+from sawe_orca import runtime
 from test_context import Room, files, gaps, only
 from test_managed import BRANCH, ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
 
@@ -926,6 +928,36 @@ def test_AR11_a_delivery_without_a_record_gets_one(desk):
         record = evaluation(result)['evidence'][f'revision:{ONE}']
         assert record['link'] == {'strength': 'confirmed', 'how': 'pushed'} and 'pushed_at' not in record
         assert result['observation']['snapshots']['delivered'] == delivered
+
+
+@pytest.mark.parametrize('gaps', [(), (None,), (None, None), ('created',), (None, 'created')])
+def test_AR11_readings_in_between_do_not_change_since_when_a_delivery_is_known(desk, monkeypatch, gaps):
+    """What is read with no session, or with one that only tells who created it, does not make a later push look older."""
+    dispatch, delivered, _ = corrects_again(desk, forget=True)
+    recorded = raw(desk, dispatch)['updated_at']
+    clock = [recorded + 10]
+    monkeypatch.setattr(runtime, 'time', SimpleNamespace(time=lambda: clock[0]))
+    forgets(desk, dispatch)
+    session = desk.host.sessions.pop(dispatch)
+    desk.commits[:] = [ONE]
+    for gap in gaps:
+        if gap:
+            desk.host.sessions[dispatch] = session
+            desk.host.say(dispatch, command='git commit -m x', answer=f'[{BRANCH} {ONE[:8]}] x')
+        result = desk.track(dispatch)
+        after, record = result['observation']['snapshots'], evaluation(result)['evidence'][f'revision:{ONE}']
+        assert (after['delivered'], after['current']['head'], after['applies_to_current']) == (delivered, F, False)
+        assert record['link']['how'] == (gap or 'pushed')
+        assert record['seen_at'] == recorded and 'pushed_at' not in record  # known since then, and no push was seen
+        clock[0] += 10
+    desk.host.sessions[dispatch] = session
+    desk.commits[:] = [F]
+    pushes(desk, dispatch, F, at=datetime.fromtimestamp(recorded, timezone.utc) - timedelta(seconds=1))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] == delivered  # it may have been before
+    pushes(desk, dispatch, F, at=datetime.fromtimestamp(recorded, timezone.utc) + timedelta(seconds=1))
+    result = desk.track(dispatch)
+    assert result['observation']['snapshots']['delivered']['head'] == F
+    assert evaluation(result)['evidence'][f'revision:{ONE}']['seen_at'] == recorded
 
 
 def test_AR11_that_a_revision_was_created_is_kept_without_the_session(desk):

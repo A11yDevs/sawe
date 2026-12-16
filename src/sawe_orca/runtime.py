@@ -764,7 +764,8 @@ class OrcaRuntime:
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
-            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, links=links, others=others, at=at,
+            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, known_at=known_at,
+            links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
                                      located=[acp.publication(a) for a in artifacts]))

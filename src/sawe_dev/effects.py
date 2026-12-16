@@ -91,6 +91,7 @@ class Seen:
     # Revisions this dispatch delivered, in no order: {revision: whether it also created it}.
     revisions: Mapping[str, bool] = field(default_factory=dict)
     pushed: Mapping[str, float] = field(default_factory=dict)  # {revision: when its last push that was seen began}
+    known_at: Mapping[str, float] = field(default_factory=dict)  # {revision: since when its delivery is recorded}
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
     at: float | None = None
@@ -152,7 +153,7 @@ def _revision(binding: Mapping[str, Any], seen: Seen, head: str) -> dict[str, An
     """The record of a revision: whether this operation delivered it, how, and when its last known push began."""
     link = ({"strength": "confirmed", "how": "created" if seen.revisions[head] else "pushed"} if head in seen.revisions
             else {"strength": "none"})
-    return {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.at,
+    return {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.known_at.get(head, seen.at),
             "since": binding["snapshot"].get("head"), "modality": "observed", "head": head, "link": link,
             **({"pushed_at": seen.pushed[head]} if head in seen.pushed else {})}
 
