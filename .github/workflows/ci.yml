@@ -39,17 +39,24 @@ jobs:
 
   package:
     needs: tests
+    strategy:
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - run: python -m pip install build
       - run: python -m build
-      - run: python -m pip install dist/*.whl
+      # With the engine of the rules as a wheel: what is installed needs no compiler.
+      - run: python -m pip install --only-binary clipspy dist/*.whl
       - run: sawe demo README.md
+      - name: The rules are in the package and run
+        run: cd / && python -c "from sawe.contracts import RULES; from sawe_dev.effects import DOUBTS, RULES as dev; print([r.conclude((), ()).trace['rules'] for r in (RULES, dev, DOUBTS)])"
       - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.13'
         with:
           name: sawe-engine-dist
           path: dist/*
