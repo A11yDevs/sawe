@@ -17,7 +17,7 @@ from sawe.journal import Journal, StaleObservation
 from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
-from sawe_orca import runtime
+from sawe_orca import runtime, transcript
 from test_context import Room, files, gaps, only
 from test_managed import BRANCH, ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
 
@@ -1278,7 +1278,6 @@ def test_AR14_a_commit_that_git_shortened_to_what_two_begin_with_is_not_known_to
     (f'git push -q origin {BRANCH}', '', 0, 'worker_completed'),
     (f'git push origin {BRANCH} | head -1', TO, 0, 'worker_completed'),
     (f'git push --dry-run origin {BRANCH}; git push origin {BRANCH}', TO + LINE, 0, 'worker_completed'),
-    (f'git push origin {BRANCH} && false', TO + LINE.replace(H2[:8], H2), 1, 'worker_completed'),
     (f'git push origin {BRANCH}', f'To git@work:{REPO}\n' + LINE, 0, 'worker_completed'),
 ])
 @pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
@@ -1292,6 +1291,127 @@ def test_AR15_nothing_was_advanced_only_if_every_push_tells_so(desk, runtime_nam
     assert result['state'] == state
     assert leaf(result, 'head_advanced@0')['satisfaction'] is (False if state == 'failed' else None)
     assert leaf(result, 'report_published@1')['absent'] is True  # which is another matter
+
+
+FORCED = f' + {H1[:8]}...{H2[:8]} {BRANCH} -> {BRANCH} (forced update)\n'
+OTHER = LINE.replace(BRANCH, 'other')
+REFUSED = f' ! [rejected]        HEAD -> {BRANCH} (fetch first)\n'
+DROPPED = ('error: RPC failed; curl 52 Empty reply from server\nsend-pack: unexpected disconnect while reading sideband packet\n'
+           'fatal: the remote end hung up unexpectedly\n')
+
+
+@pytest.mark.parametrize('command, answer, proven', [
+    # Git tells of a branch and of a tag by the same short name; only by force does it move a tag.
+    (f'git push --force origin refs/heads/{BRANCH}', TO + FORCED, True),
+    (f'git push --force origin heads/{BRANCH}', TO + FORCED, True),
+    (f'git push --force origin HEAD:{BRANCH}', TO + FORCED, True),  # refused if the remote had a tag too
+    (f'git push --force origin {H2}:{BRANCH}', TO + FORCED, True),
+    ('git push --force', TO + FORCED, True),
+    ('git push --force origin HEAD', TO + FORCED, True),
+    ('git push --force --all origin', TO + FORCED, True),
+    ('git push --force origin "refs/heads/$B"', TO + FORCED, True),
+    (f'git push origin {BRANCH}', TO + LINE, True),
+    (f'git push --tags origin {BRANCH}', TO + LINE, True),
+    ('git push origin "refs/$KIND/topic"', TO + LINE, True),
+    ('git push --force origin topic:HEAD', TO + FORCED, False),
+    (f'git push --force origin {BRANCH}', TO + FORCED, False),
+    (f'git push origin +{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin refs/tags/{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin HEAD:refs/tags/{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin tags/{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin tag {BRANCH}', TO + FORCED, False),
+    ("git push --force origin 'refs/tags/*'", TO + FORCED, False),
+    ("git push --force origin 'refs/*:refs/*'", TO + FORCED, False),
+    ('git push --force origin "$REF"', TO + FORCED, False),
+    ('git push --force origin "$(git describe --all)"', TO + FORCED, False),
+    ('git push --force --tags origin', TO + FORCED, False),
+    (f'git push --force --tags origin refs/heads/{BRANCH}', TO + FORCED, False),
+    (f'git push --force origin refs/heads/{BRANCH} refs/tags/{BRANCH}', TO + FORCED, False),
+    ('git push --mirror origin', TO + FORCED, False),
+    # The answer may be that of the push of the tag, as the other one gave none.
+    (f'git push -q origin HEAD:refs/heads/{BRANCH}; git push -f origin refs/tags/{BRANCH}', TO + FORCED, False),
+    (f'git push -f origin refs/tags/{BRANCH} && git push -f origin HEAD:refs/heads/{BRANCH}', TO + FORCED + TO + FORCED, True),
+])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR14_a_tag_of_the_same_name_is_not_the_branch(desk, runtime_name, command, answer, proven):
+    """Somebody else took the PR to the same revision, and the report of this operation is its own all the same."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=command, answer=answer)
+    desk.commits[:], desk.pull.head = [H2], H2
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['objective']['status']) == (
+        ('committed', 'proven') if proven else ('worker_completed', 'unproven'))
+    assert result['observation']['delivery']['status'] == 'confirmed'
+
+
+@pytest.mark.parametrize('there', [True, False])
+def test_AR14_a_short_destination_is_the_branch_if_the_remote_had_it(there):
+    """Without it, git would have moved a tag that was there by that name."""
+    session = transcript.Session('s', [transcript.Step(1, f'git push -f origin HEAD:{BRANCH}', 2, TO + FORCED, True)])
+    pushes, whole = session.pushes(BRANCH, REPO, there)
+    assert ([p.new for p in pushes], whole) == (([H2[:8]], True) if there else ([], False))
+
+
+@pytest.mark.parametrize('command, answer, code, state', [
+    # What the remote said of the branch, or that git never reached it, however the command ended.
+    (f'git push origin HEAD:{BRANCH}', TO + REFUSED, 1, 'failed'),
+    (f'git push origin {BRANCH}', TO + REFUSED, 1, 'failed'),
+    (f'git push origin HEAD:{BRANCH} | tail -2', REFUSED, 0, 'failed'),
+    (f'git push origin HEAD:{BRANCH}', TO + REFUSED.replace('rejected', 'remote rejected'), 1, 'failed'),
+    (f'git push origin {BRANCH} && false', 'Everything up-to-date\n', 1, 'failed'),
+    (f'git push --force origin refs/tags/{BRANCH}', TO + FORCED, 0, 'failed'),
+    (f'git push --force origin tag {BRANCH}', TO + FORCED, 0, 'failed'),
+    ('git push --tags origin && false', '', 1, 'failed'),
+    (f'git push origin {BRANCH}', "fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com\n", 128, 'failed'),
+    (f'git push origin {BRANCH}', "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n", 128, 'failed'),
+    (f'git push origin {BRANCH} other', TO + OTHER, 0, 'failed'),
+    (f'git push origin {BRANCH} other', TO + ' * [new branch]      other -> other\n', 0, 'failed'),
+    # Nothing tells that it was not moved.
+    (f'git push --quiet origin HEAD:{BRANCH} && false', '', 1, 'worker_completed'),
+    (f'git push -q origin HEAD:{BRANCH}; pytest', '1 failed\n', 1, 'worker_completed'),
+    (f'git push --quiet origin HEAD:{BRANCH}', DROPPED, 1, 'worker_completed'),
+    (f'git push origin HEAD:{BRANCH}', DROPPED + 'Everything up-to-date\n', 1, 'worker_completed'),  # and the remote may have it
+    (f'git push origin HEAD:{BRANCH}', DROPPED.split('fatal')[0] + 'Everything up-to-date\n', 1, 'worker_completed'),
+    (f'git push origin HEAD:{BRANCH} 2>&1 | tail -1', 'Everything up-to-date\n', 0, 'worker_completed'),
+    (f'git push origin HEAD:{BRANCH}', TO + REFUSED.replace('rejected', 'remote failure'), 1, 'worker_completed'),
+    (f'git push origin HEAD:{BRANCH} HEAD:other', TO + REFUSED.replace(BRANCH, 'other'), 1, 'worker_completed'),
+    (f'git push origin {BRANCH} other | head -2', TO + OTHER, 0, 'worker_completed'),
+    (f'git push origin {BRANCH} other', OTHER, 0, 'worker_completed'),  # part of the answer is missing
+    (f'git push origin {BRANCH} other', TO + OTHER, 1, 'worker_completed'),  # or may be
+    (f'git push --tags origin {BRANCH} | grep rejected', REFUSED, 0, 'worker_completed'),
+    (f'git push -q origin HEAD:{BRANCH}; git push origin HEAD:{BRANCH}', TO + REFUSED, 1, 'worker_completed'),
+    (f'until git push -q origin HEAD:{BRANCH}; do sleep 1; done; false', TO + REFUSED, 1, 'worker_completed'),
+    (f'git fetch; git push -q origin HEAD:{BRANCH}; false', "fatal: unable to access 'https://github.com/o/r/'\n", 1, 'worker_completed'),
+    (f'git push --force origin {BRANCH}', TO + FORCED, 0, 'worker_completed'),
+    ('git push origin "$(git branch --show-current)" && false', '', 1, 'worker_completed'),
+])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR15_how_a_command_ended_does_not_tell_what_its_push_did(desk, runtime_name, command, answer, code, state):
+    """The PR is back where it started before the first observation."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=command, answer=answer, code=code)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    effect = leaf(result, 'head_advanced@0')
+    assert (result['state'], effect['absent']) == (state, state == 'failed')
+    assert effect['satisfaction'] is (False if state == 'failed' else None)
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR15_what_the_remote_confirmed_stands_if_the_command_failed_later(desk, runtime_name):
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=f'git push origin {BRANCH} && false', answer=TO + LINE.replace(H2[:8], H2), code=1)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    advanced = leaf(result, 'head_advanced@0')
+    assert (result['state'], advanced['satisfaction'], advanced['applicability']) == ('worker_completed', True, 'historical')
+    assert result['observation']['snapshots']['delivered']['head'] == H2
 
 
 def test_AR15_where_the_branch_was_is_not_known_once_the_fork_is_gone(desk):

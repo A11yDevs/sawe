@@ -40,6 +40,11 @@ _SHA = re.compile(r"\b[0-9a-f]{40}\b")
 _URL = re.compile(r"(?:(?:https?|ssh|git)://)?(?:[^@/\s]+@)?([^:/\s]+)(?::\d+(?=/))?[:/]+(\S+?)(?:\.git)?/*")
 _REMOTE = re.compile(r"^(\S+)\s+(\S+)\s+\(push\)", re.M)
 _SETS_REMOTE = re.compile(r"\bgit\b.*\sremote\s+(?:add|set-url)\s+(?:-\S+\s+)*([^-\s]\S*)\s+(\S+)")
+_FETCHES = re.compile(r"\bgh\s|\bgit\b.*\s(?:fetch|pull|clone|ls-remote|remote|submodule)\b")
+# Git could not even ask the remote what it has, so it sent nothing.
+_UNSENT = re.compile(r"fatal: (?:unable to access\b|Authentication failed for |could not read (?:Username|Password) for )")
+_CUTS = re.compile(r"\|&?\s*(?:head|tail|grep|rg|sed|awk)\b")
+_EVERY = {"--all": ("heads", None), "--branches": ("heads", None), "--tags": ("tags", None), "--mirror": (None, None)}
 _VALUED = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")
 
 
@@ -75,20 +80,44 @@ def located(url: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class _Call:
-    """A ``git push`` as it was written. ``targets``: the branches it names; None if it may be any."""
+    """A ``git push`` as it was written.
+
+    ``refs``: what it may update, as (``heads``, ``tags`` for any other namespace or None if it may be
+    either, name or None if it may be any). Git answers with the name alone.
+    """
     dry: bool
     remote: str | None
-    targets: frozenset[str] | None
+    refs: tuple[tuple[str | None, str | None], ...]
     shas: frozenset[str]
 
+    def may_update(self, name: str | None, *spaces: str) -> int:
+        """How many of its refspecs may be for this name in one of these namespaces."""
+        return sum((space is None or space in spaces) and named in (None, name) for space, named in self.refs)
 
-def _calls(written: str) -> list[_Call]:
+
+def _ref(spec: str, there: bool) -> tuple[str | None, str | None]:
+    """What a refspec updates. ``there``: the remote already has the branch that is looked for.
+
+    Git refuses a short destination that is both a branch and a tag of the remote, so ``source:name``
+    is the branch that is there. A name alone is what it is in the local repository, which may be a tag.
+    """
+    source, colon, target = spec.lstrip("+").rpartition(":")
+    if target in ("", "HEAD", "@"):  # the current branch, or all those that match
+        return (None if source else "heads", None)
+    space, slash, name = target.removeprefix("refs/").partition("/")
+    unknown = re.compile(r"[$*`']")
+    if slash and not unknown.search(space) and (target.startswith("refs/") or space in ("heads", "tags")):
+        return "heads" if space == "heads" else "tags", None if unknown.search(name) else name
+    return (None, None) if unknown.search(target) else ("heads" if colon and there else None, target)
+
+
+def _calls(written: str, there: bool = False) -> list[_Call]:
     found = []
     for command in re.split(r"\n|;|&&|\|\|?|" + _BACKGROUND, _script(written)):
         call = _CALLS_PUSH.search(command)
         if call is None:
             continue
-        dry, every, remote, named, words = False, False, None, [], iter(command[call.end():].split())
+        dry, refs, remote, named, words = False, [], None, [], iter(command[call.end():].split())
         for word in words:
             if word in _VALUED:
                 remote = next(words, None) if word == "--repo" else (next(words, None), remote)[1]
@@ -96,37 +125,45 @@ def _calls(written: str) -> list[_Call]:
                 continue
             elif word.startswith("-"):
                 dry = dry or re.match(r"--dr|-(?!-)\w*n", word) is not None
-                every = every or word in ("--all", "--branches", "--mirror", "--tags")
+                refs += [_EVERY[word]] if word in _EVERY else []
                 remote = word.partition("=")[2] if word.startswith("--repo=") else remote
             elif word.strip("(){}"):
                 named.append(word.strip("(){}") if "$" not in word else word)
         remote, specs = (named[0], named[1:]) if named else (remote, [])
-        pairs = [spec.lstrip("+").rpartition(":") for spec in specs]
-        targets = frozenset(target.removeprefix("refs/heads/") for _, _, target in pairs)
-        unnamed = every or not specs or any(t in ("", "HEAD", "@") or re.search(r"[$*`]", t) for t in targets)
-        found.append(_Call(dry, remote, None if unnamed else targets,
-                           frozenset(sha for source, _, target in pairs for sha in _SHA.findall(source or target))))
+        while "tag" in specs[:-1]:  # ``tag name``
+            at = specs.index("tag")
+            specs[at:at + 2] = [f"refs/tags/{specs[at + 1]}"]
+        refs += [_ref(spec, there) for spec in specs]
+        found.append(_Call(dry, remote, tuple(refs) or (("heads", None),), frozenset(
+            sha for source, _, target in (spec.rpartition(":") for spec in specs) for sha in _SHA.findall(source or target))))
     return found
 
 
 @dataclass
 class _Answer:
-    """What git told of one push: where to, the moves ``(old, new, branch)`` and the branches of which it told something else."""
+    """What git told of one push: where to, the moves ``(old, new, name, forced)``, the names that were
+    left as they were and those of which it told something else. ``nothing``: no name was moved."""
     url: str | None = None
-    moves: list[tuple[str, str, str]] = field(default_factory=list)
+    moves: list[tuple[str, str, str, bool]] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
     others: list[str] = field(default_factory=list)
     nothing: bool = False
 
 
-def _answers(answer: str) -> list[_Answer]:
+def _answers(answer: str, script: str) -> list[_Answer]:
     found: list[_Answer] = []
     open_, fetched = False, False
+    # Git also says that everything is up to date when the connection was lost after it sent the push.
+    told_all = not re.search(r"^(?:fatal|error|send-pack): ", answer, re.M) and not _CUTS.search(script)
     for line in answer.splitlines():
         if header := re.match(r"(To|From) (\S+)\s*$", line):
             fetched, open_ = header[1] == "From", header[1] == "To"
             if open_:
                 found.append(_Answer(header[2]))
         elif line.strip() == "Everything up-to-date":
+            found.append(_Answer(nothing=told_all))
+            open_ = False
+        elif _UNSENT.match(line) and not _FETCHES.search(script):
             found.append(_Answer(nothing=True))
             open_ = False
         elif (told := re.search(r"\S -> (\S+)", line)) and not fetched:
@@ -135,11 +172,11 @@ def _answers(answer: str) -> list[_Answer]:
                 open_ = True
             move = _PUSHED.search(line)
             if move:
-                found[-1].moves.append((move[1], move[2], move[3]))
-            elif not re.match(r"\s*(?:!|=)", line):  # refused, or as it was
+                found[-1].moves.append((move[1], move[2], move[3], "..." in move[0]))
+            elif re.match(r"\s*(?:=|!\s+\[(?:rejected|remote rejected)\])", line):
+                found[-1].kept.append(told[1])
+            else:  # made, or sent and the remote did not say what became of it
                 found[-1].others.append(told[1])
-            else:
-                found[-1].nothing = True
     return found
 
 
@@ -316,27 +353,29 @@ class Session:
         """Whole names of objects that this session saw."""
         return {sha for s in self.steps for sha in _SHA.findall(f"{s.written}\n{s.answer}")}
 
-    def pushes(self, branch: str | None, repository: str | None) -> tuple[list[Push], bool]:
+    def pushes(self, branch: str | None, repository: str | None, there: bool = False) -> tuple[list[Push], bool]:
         """Moves of ``branch`` of this GitHub repository that the pushes of this dispatch were answered with.
 
-        An answer counts if it can only be that of a push that was not a rehearsal, could be to
-        that branch and was to that repository. The second value is whether that is all: False if
-        some push may have moved it and its answer is missing, cut or not known to be its.
+        An answer counts if it can only be that of a push that was not a rehearsal, was to that
+        repository and moved that branch, and not a tag of the same name: git moves a tag only by
+        force. It is what the remote confirmed, however the rest of the command ended. The second
+        value is whether that is all: False if some push may have moved the branch and nothing
+        tells that it did not. ``there``: the repository had the branch before this dispatch.
         """
         wanted, remotes, found, whole = f"github.com/{repository}".lower() if repository else None, self._remotes(), [], True
         latest = max((s.ended or s.began for s in self.steps), default=0.0)
         for n, step in enumerate(self.steps):
-            calls, answers = _calls(step.written), _answers(step.answer)
-            real = [c for c in calls if not c.dry and (c.targets is None or branch in c.targets)]
+            script = _script(step.written)
+            calls, answers = _calls(step.written, there), _answers(step.answer, script)
+            real = [c for c in calls if not c.dry and c.may_update(branch, "heads")]
             if not real:
                 continue
-            script = _script(step.written)
             repeats = _REPEATS.search(script) is not None
             paired = len(calls) == len(answers) and not repeats and not _PARALLEL.search(script)
             if not paired and (any(c.dry for c in calls) or len(answers) > len(calls) and not repeats):
                 whole = False  # whose answer each one is cannot be told
                 continue
-            if len(answers) < len(calls) and step.ok is not False:
+            if len(answers) < len(calls) or repeats:
                 whole = False
             moves, only = [], real[0] if len({c.remote for c in real}) == 1 else None
             for call, answer in zip(calls if paired else [only] * len(answers), answers):
@@ -347,14 +386,18 @@ class Session:
                 mine = [m for m in answer.moves if m[2] == branch]
                 if where is not None and wanted is not None and where != wanted:
                     continue
+                of = [call] if paired else [c for c in calls if not c.dry]
                 if not mine:
-                    whole = whole and branch not in answer.others and bool(answer.moves or answer.others or answer.nothing)
-                elif where is None or wanted is None or step.ok is False:
+                    listed = step.ok is not False and answer.url and not _CUTS.search(script) and (
+                        answer.moves or answer.others)  # git lists all that it changed
+                    refused = branch in answer.kept and sum(c.may_update(branch, "heads", "tags") for c in of) == 1
+                    whole = whole and branch not in answer.others and bool(answer.nothing or refused or listed)
+                elif where is None or wanted is None or any(m[3] for m in mine) and any(c.may_update(branch, "tags") for c in of):
                     whole = False
                 else:
                     shas = {sha for c in ([call] if paired else real) for sha in c.shas}
                     moves += [(old, next(iter(full)) if len(full := {s for s in shas if s.startswith(new)}) == 1 else new)
-                              for old, new, _ in mine]
+                              for old, new, *_ in mine]
             in_turn = (paired and len(moves) > 1 and all(_same(was[1], now[0]) for was, now in zip(moves, moves[1:]))
                        and not any(s.began == step.began and _calls(s.written) for m, s in enumerate(self.steps) if m != n))
             found += [Push(old, new, n, step.began, step.ended or latest, turn if in_turn else None)
