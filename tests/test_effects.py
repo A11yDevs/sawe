@@ -12,7 +12,8 @@ import pytest
 
 from acp_fixtures import ROLES, BASE, H1, H2, H3, PR, REPO, considers, finding, proposal, responds_to, supersedes
 from sawe.contracts import ContractError, bind, digest, requirements
-from sawe.journal import Journal
+from sawe.journal import Journal, StaleObservation
+from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
 from test_context import Room, files, gaps, only
@@ -565,6 +566,51 @@ def test_AR01_two_trackings_at_once_do_not_both_settle(desk, monkeypatch):
     monkeypatch.setattr(Journal, 'record_observation', slow)
     result = desk.track(both[0])
     assert nested == ['committed'] and status(result)[0::3][:2] == ('worker_completed', 'unproven')
+
+
+def test_AR13_an_association_made_meanwhile_is_part_of_what_is_judged(desk, monkeypatch):
+    """The first was judged before the other work had anything to do with its PR, and writes after the other settled."""
+    first, second = (desk.host.dispatch(n, 'developer', directory=f'/w/{n}') for n in (1, 2))
+    desk.register(first)
+    desk.register(second, target=f'{REPO}#{ISSUE}')
+    desk.deliver(first)
+    desk.host.push(second, H2)
+    desk.host.publish(second, desk.pull)
+    for dispatch in (first, second):
+        desk.host.finish(dispatch)
+    real, nested = Journal.record_observation, []
+
+    def slow(self, *args, **more):
+        if not nested:
+            nested.append(None)
+            desk.run('operation', 'associate', second, '--profile', 'p', '--pr', str(PR))
+            nested[0] = status(desk.track(second))[0]
+            nested.append(raw(desk, second))
+        return real(self, *args, **more)
+    monkeypatch.setattr(Journal, 'record_observation', slow)
+    result = desk.track(first)
+    assert nested[0] == 'committed' and status(result)[0::3][:2] == ('worker_completed', 'unproven')
+    assert evaluation(result)['conflicts']['report_published@1'] == [nested[1]['operation_id']]
+    assert raw(desk, second) == nested[1]  # settled, so not judged again
+
+
+def test_AR13_the_journal_refuses_what_was_judged_without_a_unit_of_the_resource(desk):
+    """In the same transaction as the write, and in words of no domain."""
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    journal, before = Journal(desk.path / 'state/journal.db'), raw(desk, dispatch)
+    shared, mine = ResourceRef('n', 'k', '1'), before['unit_id']
+    basis = {mine: journal.of_unit(before['domain'], mine)}
+
+    def record():
+        return journal.record_observation(before['operation_id'], {'x': 1}, states=('worker_completed',), basis=basis, shared=shared)
+    journal.register_unit(WorkUnit(before['domain'], 'other', ResourceRef('n', 'issue', '2'), 'g'))
+    journal.refer(before['domain'], 'other', shared)
+    with pytest.raises(StaleObservation):
+        record()
+    assert raw(desk, dispatch) == before
+    basis['other'] = []
+    assert record()['state'] == 'worker_completed'
 
 
 def test_an_observation_that_arrives_late_does_not_replace_a_newer_one(desk, monkeypatch):

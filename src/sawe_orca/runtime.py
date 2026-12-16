@@ -605,7 +605,8 @@ class OrcaRuntime:
         state = next_state(operation["state"], assessment, accepted=not any(
             unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
         path = ("worker_completed", state) if ended else ()
-        return self._described(journal.record_observation(operation["operation_id"], observation, states=path, basis=basis))
+        return self._described(journal.record_observation(operation["operation_id"], observation, states=path, basis=basis,
+                                                          shared=units.reference(repository, units.PULL_REQUEST, pr) if pr else None))
 
     @staticmethod
     def _names(profile: ProjectProfile) -> list[str]:
