@@ -65,6 +65,18 @@ def both(found, name):
 ANSWERED, ASSESSED = 'findings_answered', 'findings_assessed@1'
 
 
+def test_a_place_nobody_read_leaves_open_what_depends_on_there_being_nothing_there():
+    assert leaf(judge('dev.correction'), 'report_published')['absent'] is True
+    found = leaf(judge('dev.correction', unlisted=['comments']), 'report_published')
+    assert (found['absent'], found['reasons']) == (False, ['publications_not_all_read'])
+    # What is seen still counts, but not that it replaces none, considered all, or was the first.
+    fix = judge('dev.correction', report('C'), said=[answers('C', ONE, TWO)], unlisted=['comments'])
+    assert fix['satisfaction'] is True
+    for kind, name in (('architectural-review', ASSESSED), ('architectural-reassessment', 'findings_assessed@0')):
+        found = judge('dev.reassessment', review('R', kind=kind), said=[assesses('R', ONE, TWO)], unlisted=['reviews'])
+        assert leaf(found, name)['satisfaction'] is None and 'publications_not_all_read' in leaf(found, name)['reasons']
+
+
 # --- what is missing is not known, and what is there and is not so is false ---------------------------
 
 def test_with_nothing_to_read_yet_nothing_is_absent():

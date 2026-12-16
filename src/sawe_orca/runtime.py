@@ -294,9 +294,12 @@ class OrcaRuntime:
                 if len(statements) > _MENTIONS_READ:
                     return statements[target]
                 try:
-                    artifacts = self.github.pull_artifacts(self.github.pull_request_state(*target))
+                    other = self.github.pull_request_state(*target)
                 except GitHubError:
                     return statements[target]  # an issue, or not readable: nothing is verified
+                if self.github.unlisted(other):
+                    return statements[target]
+                artifacts = self.github.pull_artifacts(other)
                 reports, _ = collect_reports(
                     artifacts, repository=target[0], pr=target[1], validator=validation, versions=versions,
                     role_types=config.get("acp_role_types") or acp.ROLE_TYPES)
@@ -730,8 +733,8 @@ class OrcaRuntime:
 
         def judged(examined: catalogue.Examined) -> dict[str, Any]:
             return judge(contract, catalogue.EFFECTS, examined.look, earlier, contested=examined.contested, refuted=examined.refuted,
-                         rules=catalogue.VERSIONS, traces=examined.traces)
-        if unsupported(contract, catalogue.EFFECTS, catalogue.VERSIONS) is not None or pr is None:
+                         rules=catalogue.VERSIONS, baseline=catalogue.BASELINE, traces=examined.traces)
+        if unsupported(contract, catalogue.EFFECTS, catalogue.VERSIONS, catalogue.BASELINE) is not None or pr is None:
             return {**nothing, "evaluation": judged(catalogue.Examined(contract, catalogue.Seen(), earlier))}
         binding, start = contract["binding"], contract["binding"]["snapshot"]
         repository, at = operation["target"].partition("#")[0], time.time()
@@ -802,7 +805,7 @@ class OrcaRuntime:
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
             unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, known_at=known_at,
-            unidentified=unidentified, whole=whole,
+            unidentified=unidentified, whole=whole, unlisted=self.github.unlisted(pull),
             links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
@@ -942,7 +945,7 @@ class OrcaRuntime:
         normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                    finding_links=profile.config.get("finding_links"),
                                    reviewer_concludes=reviewer_concludes,
-                                   located=[acp.publication(a) for a in artifacts],
+                                   located=[acp.publication(a) for a in artifacts], unlisted=self.github.unlisted(pull),
                                    locate=self._locator(profile.config, repository, pr, validation, versions))
         operations = [describe(r, accepted, normalized) for r in related]
         facts = derive_facts(
@@ -1002,6 +1005,8 @@ class OrcaRuntime:
         untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
             untold["classification"] = "the files of the PR are not fully known"
+        if lacking := self.github.unlisted(pull):
+            untold["publications"] = f"{' and '.join(lacking)} of the PR were not told"
         return result, normalized, untold
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
@@ -1025,8 +1030,8 @@ class OrcaRuntime:
             link = self._link(journal, profile, repository, pr, read[1])
             identifier = link["unit"]
             result, normalized, untold = self._state(journal, profile, pr, read, link)
-            # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
-            if "classification" not in untold and ("checks" not in untold or projected.stands_without_checks(result)):
+            # What the issue says is not part of the calculation; the files and the publications of the PR may be, so they always count.
+            if not {"classification", "publications"} & set(untold) and ("checks" not in untold or projected.stands_without_checks(result)):
                 apart.append("github")
             if untold:
                 sources["github"] = contexts.source(contexts.PARTIAL, "; ".join(filter(

@@ -64,7 +64,7 @@ class GitHub:
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
                            "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
-        reviews = pull.get("reviews") or []
+        reviews = pull["reviews"] if isinstance(pull.get("reviews"), list) else []
         if any(not review.get("url") for review in reviews):
             # ``gh pr view`` exposes only the node id of a review; reports refer to
             # reviews by the numeric id that REST publishes.
@@ -171,15 +171,20 @@ class GitHub:
         return sorted({str(run.get("name")) for run in latest.values() if run.get("conclusion") == "action_required"})
 
     @staticmethod
+    def unlisted(pull: Mapping[str, Any]) -> list[str]:
+        """Which of its publications GitHub did not tell of: without a list, nothing says that there are none."""
+        return [name for name in ("comments", "reviews") if not isinstance(pull.get(name), list)]
+
+    @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """Normalize comments and reviews as observable artifacts."""
+        """Normalize comments and reviews as observable artifacts: those there are, whatever is ``unlisted``."""
         artifacts = []
-        for comment in pull.get("comments") or []:
+        for comment in pull["comments"] if isinstance(pull.get("comments"), list) else ():
             artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
                               "url": comment.get("url"), "snapshot": comment.get("createdAt"),
                               "edited": comment.get("includesCreatedEdit"),
                               "body": comment.get("body") or ""})
-        for review in pull.get("reviews") or []:
+        for review in pull["reviews"] if isinstance(pull.get("reviews"), list) else ():
             artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
                               "url": review.get("url"), "snapshot": review.get("submittedAt"),
                               "edited": review.get("includesCreatedEdit"),

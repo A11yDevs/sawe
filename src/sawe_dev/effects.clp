@@ -26,6 +26,8 @@
 (deftemplate revision (slot head (type STRING)) (slot created (allowed-symbols TRUE FALSE)))
 (deftemplate unidentified (slot head (type STRING)))
 (deftemplate pushes (slot whole (allowed-symbols TRUE FALSE)))
+; A place where publications of this work are, and that was not read: what is not seen may be there.
+(deftemplate unlisted (slot place (type STRING)))
 ; See the module sawe_dev.doubts.
 (deftemplate doubt (slot ref (type STRING)) (slot finding (type STRING)) (multislot by (type STRING)))
 
@@ -57,8 +59,11 @@
 (defrule some-could-not-be-read
   (logical (work (published TRUE)) (wanted (requirement ?r)) (exists (hidden (requirement ?r))))
   => (assert (looked (requirement ?r) (complete FALSE) (reason "unreadable_publication"))))
+(defrule some-may-not-have-been-told-of
+  (logical (work (published TRUE)) (wanted (requirement ?r) (type ~nil)) (exists (unlisted)) (not (hidden (requirement ?r))))
+  => (assert (looked (requirement ?r) (complete FALSE) (reason "publications_not_all_read"))))
 (defrule all-could-be-read
-  (logical (work (published TRUE)) (wanted (requirement ?r) (type ~nil)) (not (hidden (requirement ?r))))
+  (logical (work (published TRUE)) (wanted (requirement ?r) (type ~nil)) (not (hidden (requirement ?r))) (not (unlisted)))
   => (assert (looked (requirement ?r) (complete TRUE) (reason "no_publication_of_this_role"))))
 
 ;;; --- A revision ----------------------------------------------------------------------------
@@ -283,6 +288,11 @@
   (logical (objection (when "now") (requirement ?r) (ref ?v) (why ?why) (conclusive ?conclusive)))
   => (assert (condition (requirement ?r) (ref ?v) (value (if (eq ?conclusive TRUE) then FALSE else nil)) (why ?why))))
 
+; That there is none before it, or that it considered all there was, is only known of what was read.
+(defrule there-may-be-others-nobody-told-of
+  (logical (judged (when "now") (requirement ?r) (ref ?v)) (exists (unlisted)))
+  => (assert (condition (requirement ?r) (ref ?v) (value nil) (why "publications_not_all_read"))))
+
 ; A reassessment replaces one of the same role that was already there.
 (deftemplate replaced (slot requirement) (slot ref) (slot value))
 (defrule it-replaces-one
@@ -291,6 +301,9 @@
   => (assert (replaced (requirement ?r) (ref ?v) (value (earlier ?then ?at)))))
 (defrule it-may-replace-one-nobody-traced
   (logical (judged (when "now") (requirement ?r) (ref ?v) (previous "superseded")) (untraced (when "now") (requirement ?r) (ref ?v)))
+  => (assert (replaced (requirement ?r) (ref ?v) (value nil))))
+(defrule it-may-replace-one-nobody-told-of
+  (logical (judged (when "now") (requirement ?r) (ref ?v) (previous "superseded")) (exists (unlisted)))
   => (assert (replaced (requirement ?r) (ref ?v) (value nil))))
 (defrule it-may-replace-one-nobody-could-read
   (logical (judged (when "now") (requirement ?r) (ref ?v) (at ?at) (previous "superseded"))

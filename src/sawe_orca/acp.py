@@ -108,6 +108,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
               reviewer_concludes: bool = False,
               located: Iterable[Publication | None] = (),
               locate: Callable[[str, Sequence[str], set[Publication]], Mapping[str, Any] | None] | None = None,
+              unlisted: Iterable[str] = (),
               ) -> Normalized:
     """Assessments, corrections and gaps of one PR.
 
@@ -123,7 +124,8 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
 
     ``located``: every publication of this PR, conforming report or not.
     ``locate(id, mentions, publications)``: where another PR verifiably states a
-    finding, or None.
+    finding, or None. ``unlisted``: kinds of publication of this PR that GitHub did not
+    tell of, so that no report can have accounted for what there is.
     """
     report_links = _links(report_links, "report_links")
     finding_links = _links(finding_links, "finding_links")
@@ -140,7 +142,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     published = {publication(a): r["report_id"] for r in accepted for a in r["artifacts"]}
     published.pop(None, None)
     here = set(published) | set(located)
-    gaps: list[EvidenceGap] = []
+    gaps: list[EvidenceGap] = [EvidenceGap(f"{kind}_not_read", None) for kind in unlisted]
     for report in unverified:  # no reference to it can be trusted to settle it
         gaps.append(EvidenceGap("not_normatively_verified", report.get("url"), snapshot(report["content"])))
 

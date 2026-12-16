@@ -46,6 +46,8 @@ _DOUBTS = Module("sawe_dev.doubts", 1, Path(__file__).with_name("doubts.clp"))
 _RULES = Module("sawe_dev.effects", 1, Path(__file__).with_name("effects.clp"))
 DOUBTS, RULES = Rules(_REPORTS, _DOUBTS), Rules(WITNESSES, _REPORTS, _RULES)
 VERSIONS = {**DOUBTS.versions, **RULES.versions}
+# What the contracts that do not say their rules were made with. It is history: it does not follow the lines above.
+BASELINE = {"sawe.witnesses": 1, "sawe_dev.reports": 1, "sawe_dev.doubts": 1, "sawe_dev.effects": 1}
 
 
 def _effect(name: str, **parameters: str) -> dict[str, Any]:
@@ -101,6 +103,7 @@ class Seen:
     # Pushes of which only a part of the revision is known, and may be of several: {that part: which ones}.
     unidentified: Mapping[str, Sequence[str]] = field(default_factory=dict)
     whole: bool = False  # whether every push of this operation could be seen
+    unlisted: Sequence[str] = ()  # places of this work where there may be publications that nobody told of
     known_at: Mapping[str, float] = field(default_factory=dict)  # {revision: since when its delivery is recorded}
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
@@ -355,6 +358,7 @@ class Examined:
         yield "start", {k: start.get(k) for k in ("head", "base", "source")}
         yield "now", {k: seen.current.get(k) for k in ("head", "base")}
         yield "pushes", {"whole": seen.whole}
+        yield from (("unlisted", {"place": place}) for place in seen.unlisted)
         yield from (("revision", {"head": head, "created": created}) for head, created in seen.revisions.items())
         yield from (("unidentified", {"head": head}) for head in seen.unidentified)
         yield from (("published-by", {"report": report, "operation": o}) for report, others in seen.others.items() for o in others)
