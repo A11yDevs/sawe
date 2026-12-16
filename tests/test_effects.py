@@ -930,6 +930,94 @@ def test_AR11_a_delivery_without_a_record_gets_one(desk):
         assert result['observation']['snapshots']['delivered'] == delivered
 
 
+def creates(desk, dispatch, head, *, at, date=None):
+    """The operation made ``head``, and nothing tells when it was pushed."""
+    desk.dates[head] = (date or at).isoformat()
+    desk.host.say(dispatch, command='git commit -m x', answer=f'[{BRANCH} {head[:8]}] x', at=at)
+
+
+@pytest.mark.parametrize('commits, forget', [
+    *(([ONE, F], f) for f in (False, True)), *(([ONE, ZERO, F], f) for f in (False, True)), *(([ZERO, ONE, F], f) for f in (False, True)),
+    *(([ONE, F, ZERO], f) for f in (False, True)), ([ONE, ZERO], False)])  # with no push to go by, only the PR orders these two
+def test_AR11_another_revision_in_between_does_not_bring_an_older_one_back(desk, commits, forget):
+    """The history of the PR has a commit of the operation that nothing shows it delivered after the last one."""
+    dispatch, delivered, then = corrects_again(desk, forget=forget)
+    desk.commits[:], desk.pull.head = commits, commits[-1]
+    if ZERO in commits:
+        creates(desk, dispatch, ZERO, at=then + timedelta(milliseconds=500))
+    for _ in range(2):
+        result = desk.track(dispatch)
+        after = result['observation']['snapshots']
+        assert (after['delivered'], after['current']['head'], after['applies_to_current']) == (delivered, commits[-1], False)
+    records = evaluation(result)['evidence']
+    assert ZERO not in commits or records[f'revision:{ZERO}']['link']['how'] == 'created'
+    if not forget and F in commits:
+        assert records[f'revision:{F}']['pushed_at'] < records[f'revision:{ONE}']['pushed_at']
+    if F in commits:  # it does advance to what is shown to be later, with that commit there too
+        pushes(desk, dispatch, F, at=then + timedelta(seconds=25))
+        after = desk.track(dispatch)['observation']['snapshots']
+        assert (after['delivered']['head'], after['applies_to_current']) == (F, None if commits[-1] == F else False)
+
+
+def test_AR11_a_revision_made_after_the_last_push_is_later_whatever_its_date(desk):
+    """When the command ran counts: the date of a commit can be any, and has no fractions of a second."""
+    dispatch, _, then = corrects_again(desk)
+    desk.commits[:], desk.pull.head = [F, ZERO], ZERO
+    creates(desk, dispatch, ZERO, at=then + timedelta(seconds=4), date=then - timedelta(days=1))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ZERO
+
+
+def test_AR11_a_revision_known_without_a_date_is_not_later_than_one_with_it(desk):
+    dispatch, delivered, _ = corrects_again(desk)
+    desk.commits[:] = [ONE, F]
+    desk.track(dispatch)
+    row = raw(desk, dispatch)
+    changed = json.loads(row['observation'])
+    del changed['evaluation']['evidence'][f'revision:{F}']['pushed_at']
+    with Journal(desk.path / 'state/journal.db').transaction() as connection:
+        connection.execute('update operations set observation=? where operation_id=?', (json.dumps(changed, sort_keys=True), row['operation_id']))
+    forgets(desk, dispatch)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] == delivered
+
+
+def test_AR11_two_pushes_of_one_command_go_by_the_history(desk):
+    """They have the same date, that of the command."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.commits[:], desk.pull.head = [F, ONE], ONE
+    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} && git push origin {ONE}:{BRANCH}', answer=''.join(
+        f'To https://github.com/{REPO}\n   {a[:8]}..{b[:8]}  {b[:8]} -> {BRANCH}\n' for a, b in ((H1, F), (F, ONE))))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+
+
+@pytest.mark.parametrize('before', [False, True])
+def test_AR11_a_quiet_push_of_what_was_made_before_the_last_reading_is_a_delivery(desk, before):
+    """No push of them was seen, only one of what came before: the order of the PR is all there is, and counts."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=9)
+    if before:
+        pushes(desk, dispatch, H2, at=then - timedelta(seconds=1))
+        desk.commits.append(H2)
+    for n, head in enumerate((ONE, F)):
+        creates(desk, dispatch, head, at=then + timedelta(seconds=n))
+        desk.commits.append(head)
+        desk.pull.head = head
+        assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == head
+
+
+@pytest.mark.parametrize('commits', [[ZERO, ONE, F], [ONE, ZERO, F]])
+def test_AR11_the_first_reading_also_goes_by_the_pushes(desk, commits):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=9)
+    creates(desk, dispatch, ZERO, at=then - timedelta(seconds=1))
+    for n, head in enumerate((F, ONE)):
+        pushes(desk, dispatch, head, at=then + timedelta(seconds=n))
+    desk.commits[:], desk.pull.head = commits, F
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+
+
 @pytest.mark.parametrize('gaps', [(), (None,), (None, None), ('created',), (None, 'created')])
 def test_AR11_readings_in_between_do_not_change_since_when_a_delivery_is_known(desk, monkeypatch, gaps):
     """What is read with no session, or with one that only tells who created it, does not make a later push look older."""

@@ -130,7 +130,11 @@ class Session:
         return found
 
     def committed(self, head: str, at: float | None) -> bool:
-        """This dispatch created the commit, which does not say that it was pushed.
+        """This dispatch created the commit, which does not say that it was pushed."""
+        return self.created(head, at) is not None
+
+    def created(self, head: str, at: float | None) -> float | None:
+        """When the command that created the commit began, if this dispatch did.
 
         ``git commit`` named it or, when quiet, was running at the date of the
         commit and its answer lists it. A listed commit of another date is not its.
@@ -139,11 +143,11 @@ class Session:
             if not any(_COMMITS.search(c) for c in commands(step.written)):
                 continue
             if any(head.startswith(c) for c in _COMMITTED.findall(step.answer)):
-                return True
+                return step.began
             if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and any(
                     head.startswith(c) for c in _LISTED.findall(step.answer)):
-                return True
-        return False
+                return step.began
+        return None
 
     def pushed(self, head: str, branch: str | None) -> bool:
         """A push that the runtime did not record as failed moved ``branch`` to ``head``."""

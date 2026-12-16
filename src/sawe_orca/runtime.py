@@ -135,22 +135,28 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
-def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, float], created: float | None,
-             known_at: float | None) -> bool | None:
-    """Whether an operation delivered ``head`` after ``other``; None if nothing shows it.
+def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, float],
+             created: Mapping[str, float], known_at: Mapping[str, float]) -> bool:
+    """Whether something shows that an operation delivered ``head`` after ``other``.
 
     ``pushed``: the last push of each that was ever seen. ``created``: when the operation made
-    ``head``, which it delivered later. ``known_at``: when ``other`` was already known to be
-    delivered, which is all there is if its push is not known: a push of ``head`` from before that
-    tells nothing. The order of the PR is that of its history, and only counts where no push does.
+    it, which is before it delivered it. ``known_at``: since when its delivery is recorded,
+    which is all there is of ``other`` if its push is not known.
+
+    The order of the PR is that of its history, not of the deliveries: it counts only if no
+    push tells when ``other`` was delivered, or that something after it in that history was
+    already out when its delivery was recorded.
     """
-    began = max((at for at in (pushed.get(head), created) if at is not None), default=None)
-    until = pushed.get(other, known_at)
+    began = max((at for at in (pushed.get(head), created.get(head)) if at is not None), default=None)
+    until = pushed.get(other, known_at.get(other))
     if began is not None and until is not None and began > until:
         return True
-    if head in pushed and until is not None and pushed[head] < until:
-        return False if other in pushed else None
-    return order[head] > order[other] if head in order and other in order else None
+    if other in pushed:
+        if began != until:  # the same if one command did both
+            return False
+    elif until is not None and any(h in pushed and n > order.get(other, n) for h, n in order.items()):
+        return False
+    return head in order and other in order and order[head] > order[other]
 
 
 class OrcaRuntime:
@@ -733,7 +739,7 @@ class OrcaRuntime:
         if kept.get("source") == "git" and kept["head"] not in known_at:  # recorded before its evidence was
             known_at[kept["head"]] = operation["updated_at"]
             revisions[kept["head"]] = False
-        branch, commits = None, {}
+        branch, commits, created = None, {}, {}
         if session is not None:
             for ref, publication in found.items():
                 if publication["at"] is None or (links.get(ref) or {}).get("strength") == "confirmed":
@@ -747,9 +753,11 @@ class OrcaRuntime:
             if binding["resource"] is not None:
                 branch, commits = self.github.pull_commits(repository, pr)
                 for head in dict.fromkeys([*(p["head"] for p in found.values() if p["head"] not in commits), *commits]):
-                    created = head in commits and session.committed(head, moment(commits[head]))
-                    if created or session.pushed(head, branch):
-                        revisions[head] = revisions.pop(head, False) or created
+                    made = session.created(head, moment(commits[head])) if head in commits else None
+                    if made is not None or session.pushed(head, branch):
+                        revisions[head] = revisions.pop(head, False) or made is not None
+                    if made is not None:
+                        created[head] = made
                 for head in revisions:
                     at_push = session.moved(head, branch)
                     # Known without its push, one from before that may not be the one that delivered it.
@@ -790,10 +798,10 @@ class OrcaRuntime:
             order = {commit: n for n, commit in enumerate(commits)}
             own = [h for h in revisions if revisions[h] or h != start.get("head")]
             head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
-            for other in own:
-                # The one that was kept only gives way to one shown to be later.
-                if head is None or _follows(other, head, order, pushed, moment(commits.get(other)) if revisions[other] else None,
-                                            known_at.get(head)):
+            # The one that was kept only gives way to one shown to be later than it, and not than another one that is.
+            later = [h for h in own if head is None or _follows(h, head, order, pushed, created, known_at)]
+            for n, other in enumerate(later):
+                if n == 0 or _follows(other, head, order, pushed, created, known_at):
                     head = other
         # The same for what only a report says, by when the one it was kept from was published.
         then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"
