@@ -990,6 +990,134 @@ def test_AR11_two_pushes_of_one_command_go_by_the_history(desk):
     assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
 
 
+def moves(*heads, start=H1, to=REPO):
+    """What git answers to each push, that moves the branch from one revision to the next."""
+    return [f'To https://github.com/{to}\n + {a[:8]}...{b[:8]} {b[:8]} -> {BRANCH} (forced update)\n'
+            for a, b in zip((start, *heads), heads)]
+
+
+def one_step(desk, heads, *, joined=' && ', answer=None, at=None):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.commits[:], desk.pull.head = [ONE, F], F  # whatever was pushed last, somebody left it there
+    desk.host.say(dispatch, command=joined.join(f'git push --force origin {h}:{BRANCH}' for h in heads),
+                  answer=''.join(moves(*heads)) if answer is None else answer, at=at)
+    return dispatch
+
+
+@pytest.mark.parametrize('heads', [(F, ONE), (ONE, F, ONE), (ONE, F), (F, ONE, F)])
+@pytest.mark.parametrize('joined', [' && ', '; ', ' 2>&1\n'])
+def test_AR11_the_pushes_of_one_command_keep_their_order(desk, heads, joined):
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    dispatch = one_step(desk, heads, joined=joined, at=then)
+    first = desk.track(dispatch)
+    after, records = first['observation']['snapshots'], evaluation(first)['evidence']
+    assert (after['delivered']['head'], after['current']['head']) == (heads[-1], F)
+    assert after['applies_to_current'] is (None if heads[-1] == F else False)
+    # The order is kept apart from the time, which is the one that was observed.
+    assert all(abs(records[f'revision:{h}']['pushed_at'] - then.timestamp()) < .01 for h in heads)
+    forgets(desk, dispatch)
+    session = desk.host.sessions.pop(dispatch)
+    for session in (None, session):  # lost, and then one that tells nothing
+        if session:
+            desk.host.sessions[dispatch] = session
+        again = desk.track(dispatch)
+        assert again['observation']['snapshots'] == after
+        assert evaluation(again)['evidence'] == records
+    # That order still counts when only the same command is seen again, and a later push is later.
+    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} && git push -f origin {ONE}:{BRANCH}', answer=moves(F)[0], at=then)
+    again = desk.track(dispatch)
+    assert again['observation']['snapshots']['delivered'] == after['delivered'] and evaluation(again)['evidence'] == records
+    other = ONE if heads[-1] == F else F
+    pushes(desk, dispatch, other, at=then + timedelta(seconds=2))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == other
+
+
+UNORDERED = {
+    'in the background': {'joined': ' &\n'},
+    'in the background of one line': {'joined': ' & '},
+    'a receipt missing': {'answer': moves(F, ONE)[0] + moves(ONE)[0].split('\n', 1)[1]},
+    'another push with no receipt': {'joined': f' && git push -q origin {F}:{BRANCH} && '},
+    'a receipt too many': {'answer': ''.join(moves(F, ONE, F))},
+    'not one after the other': {'answer': moves(F)[0] + moves(ONE)[0]},
+    'printed the other way': {'answer': ''.join(moves(F, ONE)[::-1])},
+    'another remote': {'answer': moves(F)[0] + moves(ONE, start=F, to='o/other')[0]},
+}
+
+
+@pytest.mark.parametrize('how', UNORDERED)
+def test_AR11_pushes_of_one_command_that_nothing_orders_are_not_ordered(desk, how):
+    """Not by the history either: none of them is the last until something says so, and then it stays."""
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    dispatch = one_step(desk, (F, ONE), at=then, **UNORDERED[how])
+    for _ in range(2):
+        result = desk.track(dispatch)
+        records, after = evaluation(result)['evidence'], result['observation']['snapshots']
+        assert all(records[f'revision:{h}']['link']['strength'] == 'confirmed' for h in (F, ONE))
+        assert (after['delivered'], after['current']['head'], after['applies_to_current']) == (None, F, None)
+    pushes(desk, dispatch, ONE, at=then + timedelta(seconds=2))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+
+
+@pytest.mark.parametrize('was, now', [(7, 10), (10, 7)])
+def test_AR11_git_may_shorten_the_same_revision_to_another_length(desk, was, now):
+    first, second = moves(F, ONE)
+    dispatch = one_step(desk, (F, ONE), answer=first.replace(F[:8], F[:was]) + second.replace(F[:8], F[:now]))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == ONE
+
+
+def test_AR11_what_was_known_stays_if_nothing_orders_what_came_after(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    pushes(desk, dispatch, H2, at=then)
+    desk.commits[:], desk.pull.head = [H2], H2
+    before = desk.track(dispatch)['observation']['snapshots']['delivered']
+    assert before == {'head': H2, 'base': None, 'source': 'git'}
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.commits[:], desk.pull.head = [H2, ONE, F], F
+    desk.host.say(dispatch, command=f'git push origin {F}:{BRANCH} &\ngit push origin {ONE}:{BRANCH}', answer=''.join(moves(F, ONE, start=H2)),
+                  at=then + timedelta(seconds=1))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] == {**before, 'base': BASE}  # which its report tells
+
+
+@pytest.mark.parametrize('head, other, later', [
+    ((1, 1), (1, 0), True), ((1, 0), (1, 1), False), ((1, 1), (1, None), False), ((1, None), (1, 0), False),
+    ((1, 2), (5, 0), False), ((5, 0), (1, 2), True)])
+def test_AR11_turns_only_compare_pushes_of_the_same_command(head, other, later):
+    assert runtime._follows('b', 'a', {'a': 0, 'b': 1}, {'a': other, 'b': head}, {}, {}) is later
+
+
+def test_AR11_two_commands_that_began_at_once_are_not_ordered_by_the_turns_of_each(desk):
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    dispatch = one_step(desk, (F, ONE), at=then)
+    desk.commits.extend((H2, H3, ZERO))
+    desk.host.say(dispatch, command=' && '.join(f'git push -f origin {h}:{BRANCH}' for h in (H2, H3, ZERO)), answer=''.join(moves(H2, H3, ZERO)), at=then)
+    result = desk.track(dispatch)
+    assert result['observation']['snapshots']['delivered'] is None
+    assert not any('pushed_turn' in r for r in evaluation(result)['evidence'].values())
+
+
+@pytest.mark.parametrize('kept', [ONE, F])
+@pytest.mark.parametrize('seen', [True, False])
+def test_AR11_a_record_without_the_order_gets_it_from_the_session_or_stays(desk, kept, seen):
+    """It had only the time, and the delivery may have been chosen by the history of the PR."""
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    dispatch = one_step(desk, (F, ONE), at=then)
+    desk.track(dispatch)
+    row = raw(desk, dispatch)
+    changed = json.loads(row['observation'])
+    changed['snapshots']['delivered']['head'] = kept
+    for head in (F, ONE):
+        del changed['evaluation']['evidence'][f'revision:{head}']['pushed_turn']
+    with Journal(desk.path / 'state/journal.db').transaction() as connection:
+        connection.execute('update operations set observation=? where operation_id=?', (json.dumps(changed, sort_keys=True), row['operation_id']))
+    if not seen:
+        forgets(desk, dispatch)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == (ONE if seen else kept)
+
+
 @pytest.mark.parametrize('before', [False, True])
 def test_AR11_a_quiet_push_of_what_was_made_before_the_last_reading_is_a_delivery(desk, before):
     """No push of them was seen, only one of what came before: the order of the PR is all there is, and counts."""
@@ -1070,6 +1198,7 @@ def test_AR11_the_push_of_a_revision_first_seen_as_nobodys_is_recorded(desk):
     assert leaf(desk.track(dispatch), 'head_advanced@0')['attribution'] == 'none'
     pushes(desk, dispatch, F, at=then)
     record = evaluation(desk.track(dispatch))['evidence'][f'revision:{F}']
+    assert 'pushed_turn' not in record  # there was only one
     assert record['link']['strength'] == 'confirmed' and abs(record['pushed_at'] - then.timestamp()) < 1
 
 

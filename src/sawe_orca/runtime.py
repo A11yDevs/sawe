@@ -135,11 +135,12 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
-def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, float],
+def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, tuple[float, int | None]],
              created: Mapping[str, float], known_at: Mapping[str, float]) -> bool:
     """Whether something shows that an operation delivered ``head`` after ``other``.
 
-    ``pushed``: the last push of each that was ever seen. ``created``: when the operation made
+    ``pushed``: the last push of each that was ever seen, and its turn if one command did
+    several, in an order that is known. ``created``: when the operation made
     it, which is before it delivered it. ``known_at``: since when its delivery is recorded,
     which is all there is of ``other`` if its push is not known.
 
@@ -147,14 +148,13 @@ def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[st
     push tells when ``other`` was delivered, or that something after it in that history was
     already out when its delivery was recorded.
     """
-    began = max((at for at in (pushed.get(head), created.get(head)) if at is not None), default=None)
-    until = pushed.get(other, known_at.get(other))
+    (push, turn), (until, before) = pushed.get(head, (None, None)), pushed.get(other, (known_at.get(other), None))
+    began = max((at for at in (push, created.get(head)) if at is not None), default=None)
     if began is not None and until is not None and began > until:
         return True
     if other in pushed:
-        if began != until:  # the same if one command did both
-            return False
-    elif until is not None and any(h in pushed and n > order.get(other, n) for h, n in order.items()):
+        return push == until and turn is not None and before is not None and turn > before
+    if until is not None and any(h in pushed and n > order.get(other, n) for h, n in order.items()):
         return False
     return head in order and other in order and order[head] > order[other]
 
@@ -732,7 +732,8 @@ class OrcaRuntime:
         links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
         revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
                      if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
-        pushed = {r["head"]: r["pushed_at"] for r in known.values() if r["kind"] == "revision" and "pushed_at" in r}
+        pushed = {r["head"]: (r["pushed_at"], r.get("pushed_turn")) for r in known.values()
+                  if r["kind"] == "revision" and "pushed_at" in r}
         known_at = {r["head"]: r["seen_at"] for r in known.values()
                     if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
         kept = snapshots.get("delivered") or {}
@@ -759,11 +760,11 @@ class OrcaRuntime:
                     if made is not None:
                         created[head] = made
                 for head in revisions:
-                    at_push = session.moved(head, branch)
+                    push, was = session.moved(head, branch), pushed.get(head)
                     # Known without its push, one from before that may not be the one that delivered it.
-                    since = pushed.get(head, known_at.get(head))
-                    if at_push is not None and (since is None or at_push > since):
-                        pushed[head] = at_push
+                    since = was[0] if was else known_at.get(head)
+                    if push is not None and (since is None or push[0] > since or was == (push[0], None)):
+                        pushed[head] = push
         others: dict[str, set[str]] = {}
         for row in rest:  # by the proof each one has, not by what was concluded of it, which depends on who was first
             told = json.loads(row["observation"] or "{}")
@@ -800,9 +801,14 @@ class OrcaRuntime:
             head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
             # The one that was kept only gives way to one shown to be later than it, and not than another one that is.
             later = [h for h in own if head is None or _follows(h, head, order, pushed, created, known_at)]
+            kept_head = head
             for n, other in enumerate(later):
                 if n == 0 or _follows(other, head, order, pushed, created, known_at):
                     head = other
+            # One command pushed another one too, and nothing says which was the last: neither is taken for it.
+            if any(h != head and h in pushed and head in pushed and pushed[h][0] == pushed[head][0]
+                   and not _follows(head, h, order, pushed, created, known_at) for h in later):
+                head = kept_head
         # The same for what only a report says, by when the one it was kept from was published.
         then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"
                                                    and r["link"]["strength"] == "confirmed"

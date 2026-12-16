@@ -30,7 +30,10 @@ _QUOTED = re.compile(r"""\"((?:\\.|[^"\\])*)\"|'([^']*)'""", re.S)
 # ``[branch 1a2b3c4] subject`` (git) or ``ok 1a2b3c4`` (rtk).
 _COMMITTED = re.compile(r"^(?:\[[^\]\n]*\s|ok )([0-9a-f]{7,40})\b", re.M)
 _LISTED = re.compile(r"\b[0-9a-f]{7,40}\b")
-_PUSHED = re.compile(r"[0-9a-f]{7,40}\.{2,3}([0-9a-f]{7,40})\s+\S+ -> (\S+)")
+_PUSHED = re.compile(r"([0-9a-f]{7,40})\.{2,3}([0-9a-f]{7,40})\s+\S+ -> (\S+)")
+_PUSH_ANSWERS = re.compile(r"^(?:To (\S+)|Everything up-to-date)\s*$", re.M)
+# ``a & b``, not ``a && b``, ``2>&1`` or ``&>file``.
+_PARALLEL = re.compile(r"(?<![&<>|])&(?![&>])|\b(?:xargs|parallel|coproc)\b")
 
 
 def strings(value: Any) -> str:
@@ -46,9 +49,16 @@ def commands(written: str) -> list[str]:
 
     What a report or a commit message says about ``gh`` or ``git`` runs nothing.
     """
+    return [c.strip() for c in re.split(r"\n|;|&&|\|\|?", _script(written)) if c.strip()]
+
+
+def _script(written: str) -> str:
     script = _HEREDOC.sub(r"\3\n", written.replace("\\\n", " "))
-    script = _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
-    return [c.strip() for c in re.split(r"\n|;|&&|\|\|?", script) if c.strip()]
+    return _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
+
+
+def _pushes(written: str) -> int:
+    return sum(bool(_PUSHES.search(c)) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(written))
 
 
 def _publishes(command: str, repository: str, pr: int) -> bool | None:
@@ -90,6 +100,15 @@ class Step:
     ended: float | None = None
     answer: str = ""
     ok: bool | None = None  # how the command ended, as the runtime recorded it
+
+
+def _in_turn(step: Step, receipts: Sequence[re.Match[str]]) -> bool:
+    """Whether one command did these pushes one after the other, in the order of its answer."""
+    answers = list(_PUSH_ANSWERS.finditer(step.answer))
+    remotes = {next((a[1] for a in reversed(answers) if a.start() < r.start()), None) for r in receipts}
+    return (len(receipts) > 1 and len(answers) == _pushes(step.written) and len(remotes) == 1
+            and not _PARALLEL.search(_script(step.written))
+            and all(now[1].startswith(was[2]) or was[2].startswith(now[1]) for was, now in zip(receipts, receipts[1:])))
 
 
 @dataclass
@@ -153,11 +172,20 @@ class Session:
         """A push that the runtime did not record as failed moved ``branch`` to ``head``."""
         return self.moved(head, branch) is not None
 
-    def moved(self, head: str, branch: str | None) -> float | None:
-        """When the last of those pushes began."""
-        return max((s.began for s in self.steps if s.ok is not False
-                    and any(_PUSHES.search(c) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(s.written))
-                    and any(head.startswith(c) and target == branch for c, target in _PUSHED.findall(s.answer))), default=None)
+    def moved(self, head: str, branch: str | None) -> tuple[float, int | None] | None:
+        """When the command with the last of those pushes began and, if it did several, which of them it was.
+
+        They all have the time of the command. What git answered orders them only if it is
+        whole and each one moved the branch from where the one before had left it.
+        """
+        steps = [(s, [r for r in _PUSHED.finditer(s.answer) if r[3] == branch])
+                 for s in self.steps if s.ok is not False and _pushes(s.written)]
+        found = [(s, receipts, turns) for s, receipts in steps if (turns := [n for n, r in enumerate(receipts) if head.startswith(r[2])])]
+        if not found:
+            return None
+        step, receipts, turns = max(found, key=lambda f: f[0].began)
+        alone = sum(s.began == step.began for s, _ in steps) == 1
+        return step.began, turns[-1] if alone and _in_turn(step, receipts) else None
 
     def pulls(self, repository: str) -> dict[int, list[tuple[float, float]]]:
         """PRs named in the answer of a ``gh pr create``, and when it ran: candidates, not proof."""
