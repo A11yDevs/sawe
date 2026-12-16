@@ -12,7 +12,7 @@ sawe demo README.md
 python -m pytest -q
 ```
 
-The demo executes a local file capability using a tiny Python policy in an unrelated domain. It needs neither Orca nor OPA. For the Orca domain install OPA 1.x (e.g. `brew install opa`), Orca and authenticated `gh` separately. Validate with:
+The demo executes a local file capability using a tiny Python policy in an unrelated domain. It needs neither Orca nor OPA. The rules that judge effects run on CLIPS (`clipspy`), which has native code: there are wheels for Python 3.11 to 3.14, and another version needs a compiler. For the Orca domain install OPA 1.x (e.g. `brew install opa`), Orca and authenticated `gh` separately. Validate with:
 
 ```sh
 opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies
@@ -321,7 +321,7 @@ The config and journal are not a privilege boundary: a same-user process with ar
 
 ## CI
 
-- Mandatory on pushes and pull requests: Ubuntu only, Python 3.11 and 3.13, OPA checks, pytest and packaging. Superseded runs of the same branch are cancelled.
+- Mandatory on pushes and pull requests: Ubuntu only, Python 3.11 to 3.14, OPA checks, pytest, and packaging with an installation in each version. Superseded runs of the same branch are cancelled.
 - macOS compatibility runs on demand (`workflow_dispatch`) and on release publication (`.github/workflows/macos-compat.yml`); it is not a required check for merge.
 
 ## Architecture
@@ -339,6 +339,8 @@ A host gives the kernel what is particular through `main(runtimes=[...], extensi
 
 - A `Runtime` is one domain: what a target means, its options, its observers and the capabilities that can be executed, registered explicitly by adapter and name.
 - An `Extension` is a namespace with commands of its own, such as `sawe document inspect report --profile documents` of the example. A repeated or reserved namespace is refused when the host is put together. An effect goes through `Context.perform`, the same path as `sawe dispatch`.
+
+What shows that an effect happened is told by rules that go with the code of each domain (`*.clp`), in the words of `src/sawe/witnesses.clp`; Python only gives them facts. They are never configured or read from anywhere else. See section 15.8 of `docs/architecture/f03-expected-effect-contracts.md`.
 
 The profile chooses the domain: the runtime with the name of its domain definition or, failing that, the only one that can execute something the definition declares. None or several is an error; there is no default. Choosing authorizes nothing. So every command that takes `--profile` needs the domain definition to be installed, `sawe next` included. A followed operation only accepts a profile of its own domain. The installed `sawe` has the software domain alone. Nothing is imported by a configured name. Domain facts are not inferred by an LLM, and a receipt is never taken for an effect. See `docs/architecture/f17-domain-independence.md`.
 
