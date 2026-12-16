@@ -684,7 +684,7 @@ class OrcaRuntime:
         evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published}
         if session is not None:
             evidence.update({r: e for r, p in published.items()
-                             if (e := managed.evidence(p, session, repository, pr)) is not None})
+                             if (e := managed.evidence(p, session, repository, pr, contract=False)) is not None})
             # Anything unknown or contrary leaves it an association.
             found = {r for r, e in evidence.items() if all(value is True for value in e.values())}
             associated |= set(evidence) - found

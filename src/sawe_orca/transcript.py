@@ -7,6 +7,8 @@ publishes, while GitHub dates the publication. Text written by the agent is not.
 from __future__ import annotations
 
 import fnmatch
+import itertools
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
@@ -45,7 +47,9 @@ _FETCHES = re.compile(r"\bgh\s|\bgit\b.*\s(?:fetch|pull|clone|ls-remote|remote|s
 _UNSENT = re.compile(r"fatal: (?:unable to access\b|Authentication failed for |could not read (?:Username|Password) for )")
 _CUTS = re.compile(r"\|&?\s*(?:head|tail|grep|rg|sed|awk)\b")
 _EVERY = {"--all": ("heads", None), "--branches": ("heads", None), "--tags": ("tags", None), "--mirror": (None, None)}
-_DELETES = ("-d", "--delete", "--prune", "--mirror")
+_DELETES = re.compile(r"-[^\W_o]*d[^\W_]*|--(?:delete|prune|mirror)")
+# Other ways of deleting a branch of GitHub.
+_DROPS = re.compile(r"\bgh\s+pr\s+(?:merge|close)\b.*\s(?:-\w*d\b|--delete-branch\b)|\bgh\s+api\b.*\bDELETE\b")
 # ``remote.<name>.push``, set or told: what a refspec without a destination updates.
 _REDIRECTS = re.compile(r"\bremote\.\S+\.push\b(?!\.)|^\s*push\s*=", re.M | re.I)
 # What may change where a remote goes, beyond an address that is written there.
@@ -57,7 +61,7 @@ _SETS = re.compile(r"(?:^|[\s;(])(?:(\w+)=([^\s;&|)]*)|for\s+(\w+)\s+in\s+([^;\n
 _ASKS_GIT = re.compile(r"\$\(\s*git\s+(?:-C\s+\S+\s+)?(?:branch|describe|name-rev|rev-parse|symbolic-ref)\b[^()$`;&|]*\)")
 _HOLDS = re.compile(r"(?:\$\(|`)[^()`]*\bgit\b[^()`]*\spush\b")  # kept, or in a phrase
 # Programs whose commands are somewhere else, so that what they did is only what they answer.
-_LEADS = r"^[\s({!]*(?:(?:\w+=\S*|env|exec|command|time|nohup|sudo|rtk|then|do|else|if|while|until)\s+)*"
+_LEADS = r"^[\s({!]*(?:(?:\w+=\S*|timeout\s+\S+|env|exec|command|time|nohup|sudo|rtk|then|do|else|if|while|until)\s+)*"
 _RUNS = re.compile(_LEADS + r"(\S+)(.*)", re.S)
 _SHELLS = re.compile(r"(?:ba|z|da|k|fi)?sh|python[\d.]*|node|ruby|perl|eval|source|\.")
 _TASKS = re.compile(r"make|gmake|just|task|rake|tox|nox|npm|pnpm|yarn|npx|bunx?|uvx|act")
@@ -76,6 +80,32 @@ _MUTATES = re.compile(r"\bgh\s+api\s+graphql\b.*\b(?:createCommitOnBranch|update
 _VALUED = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")
 
 
+# What a call to git says of the configuration, which may change where a remote goes or what it updates.
+_CONFIGURED = re.compile(r"\s-c\s+\S*(?:remote|url)\.|\s--config-env\b|\bGIT_CONFIG", re.I)
+_REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<)\s*(?:&\d|[^\s&;|<>()]+)")
+_SENT_AWAY = re.compile(r"(?:2|&)>{1,2}\s*([^&\s]\S*)|(?<![\d&>])1?>{1,2}\s*([^&\s]\S*)\s+2>&1")
+_KEYWORDS = re.compile(r"^[\s({!]*(?:if|then|else|elif|for|while|until|case|do|function|\w+\s*\(\))(?:\s|$)")
+_LEAVES = re.compile(_LEADS + r"(?:exit|return|exec|break|continue)\b(?!\s+[1-9])")
+# Programs that print nothing which could be taken for what another one answered.
+_MUTE = frozenset("""cd pushd popd export set unset shopt echo printf true false : test [ [[ sleep mkdir cp mv rm rmdir touch pwd date
+    ls wait umask chmod ln basename dirname mktemp read local declare shift trap ulimit which type exit return for case in fi done esac then else
+    do { } ( ) wc""".split())
+# Commands of git that print what is in a file, a message or a log, where there may be anything.
+_SHOWS = frozenset("log show diff grep cat-file blame annotate reflog shortlog whatchanged notes stash range-diff difftool".split())
+_READERS = frozenset("cat bat tail head less more grep rg sed awk tee jq yq diff sort uniq cut".split())
+_MOVES_HERE = frozenset("fetch pull clone remote submodule".split())
+_TELLS_REVISION = _SHOWS | frozenset("rev-parse rev-list branch describe for-each-ref show-ref ls-remote ls-tree name-rev status".split())
+_CAPTURED = re.compile(r"(?:\$\(|`)\s*([^()`]*)")
+_NOT_COMMITTED = re.compile(r"nothing (?:added )?to commit|no changes added to commit|^Aborting commit|^fatal: ", re.M)
+_TEXT = r'"(?:[^"\\]|\\.)*"'
+# An object of JSON that was cut: what it said first, up to its identity.
+_CUT_OBJECT = re.compile(rf'\{{\s*(?:{_TEXT}\s*:\s*(?:{_TEXT}|[\w.+-]+)\s*,\s*)*?"(?:id|html_url)"\s*:\s*("[^"]*"|\d+)(?=\s*[,}}])')
+_QUIETLY = re.compile(r"\s(?:-[a-zA-Z]*?(?<![mFcCtSu])q|--quiet)")
+_ONLY_SHOWS = re.compile(r"\s--(?:dry-run|short|porcelain|long)\b")
+# What a command gives as the text to publish, which is not what it asks to be told.
+_GIVES_BODY = re.compile(r"(?:-f|-F|--field|--raw-field)[ =]*[\"']?body=@?|--body(?:-file)?\b")
+
+
 def strings(value: Any) -> str:
     """Every text inside a JSON value, one per line."""
     if isinstance(value, str):
@@ -90,6 +120,75 @@ def commands(written: str) -> list[str]:
     What a report or a commit message says about ``gh`` or ``git`` runs nothing.
     """
     return [c.strip() for c in re.split(r"\n|;|&&|\|\|?", _script(written)) if c.strip()]
+
+
+@dataclass(frozen=True)
+class _Pipeline:
+    """Commands of a script joined by ``|``. ``after``: what joins it to the one before: ``;``, ``&``, ``&&`` or ``||``."""
+    commands: tuple[str, ...]
+    after: str = ";"
+
+
+def _pipelines(script: str) -> list[_Pipeline]:
+    """The script in the order it is written, as ``_script`` leaves it."""
+    found, joined = [], ";"
+    for n, part in enumerate(re.split(r"(\n|;|&&|\|\||" + _BACKGROUND + ")", script)):
+        if n % 2:
+            joined = part if part in ("&&", "||", "&") else joined if joined in ("&&", "||") else ";"
+        elif part.strip():
+            found.append(_Pipeline(tuple(c.strip() for c in re.split(r"\|&?", part)), joined))
+            joined = ";"
+    return found
+
+
+def _certain(pipelines: Sequence[_Pipeline], ok: bool | None) -> list[bool]:
+    """Which of them ran for sure. A step that ended well ran all of its last list, if it has only ``&&``."""
+    if any(_KEYWORDS.match(c) or _LEAVES.match(c) for p in pipelines for c in p.commands):
+        return [False] * len(pipelines)
+    if ok is not True and any(re.match(r"[\s({]*(?:set\s+-\w*e|exit\b)", c) for p in pipelines for c in p.commands):
+        return [False] * len(pipelines)
+    start = max((n for n, p in enumerate(pipelines) if p.after not in ("&&", "||")), default=0)
+    whole = ok is True and all(p.after == "&&" for p in pipelines[start + 1:])
+    return [p.after not in ("&&", "||") or (whole and n >= start) for n, p in enumerate(pipelines)]
+
+
+def _program(command: str) -> tuple[str, str]:
+    """What a command runs, without where that is, and the rest: for git, its subcommand as ``git commit``."""
+    run = _RUNS.match(command)
+    if run is None:
+        return "", ""
+    name = run[1].rpartition("/")[2]
+    if name != "git":
+        return name, run[2]
+    call = _GIT_OPTIONS.match(run[2])
+    return f"git {call[1] or ''}".rstrip("() "), run[2][call.end():]
+
+
+def _mute(pipeline: _Pipeline, written: str) -> bool:
+    """Whether nothing it prints could be taken for the answer of another command of the same script."""
+    def quiet(command: str) -> bool:
+        name, rest = _program(command)
+        if name in ("echo", "printf"):  # what it repeats may be of something else
+            return all(quiet(inner) or _GH.search(inner) for inner in _CAPTURED.findall(_ASKS_GIT.sub("", _HEREDOC.sub(r"\3\n", written))))
+        if name.startswith("git "):
+            called = name[4:]
+            if called in _MOVES_HERE and (called != "remote" or "update" in rest):  # it says where each thing came from, unless that is cut
+                return len(pipeline.commands) == 1 and not (_CUTS.search(written) and re.search(r"[({]", written))
+            return called in _LOCAL and called not in _SHOWS
+        return not name or name in _MUTE or re.match(r"\w+=", name) is not None or (
+            name in _READERS and re.search(r"(?<![\d&<>])1?>{1,2}\s*[^&\s]", rest) is not None)
+    return all(map(quiet, pipeline.commands))
+
+
+def _kept_lines(pipeline: _Pipeline, at: int) -> int | None:
+    """How many of the last lines of one of its commands it lets through, 0 if all or the first ones; None if it may be none."""
+    after = pipeline.commands[at + 1:]
+    if not after:
+        return 0
+    if len(after) > 1 or not (cut := re.fullmatch(r"(head|tail)(?:\s+(?:-n\s*|-{1,2}lines[= ]|-)(\d+))?", after[0])):
+        return None
+    lines = int(cut[2] or 10)
+    return None if not lines else lines if cut[1] == "tail" else 0
 
 
 def _script(written: str) -> str:
@@ -120,6 +219,9 @@ class _Call:
     refs: tuple[tuple[str | None, str | None], ...]
     shas: frozenset[str]
     deletes: bool = False
+    silent: bool = False  # it tells of nothing but what it could not do
+    pipeline: int = 0  # which one of the script it is in, and which command of it
+    place: int = 0
 
     def may_update(self, name: str | None, *spaces: str) -> int:
         """How many of its refspecs may be for this name in one of these namespaces."""
@@ -135,6 +237,8 @@ def _ref(spec: str, redirected: bool) -> tuple[str | None, str | None]:
         return (None, None)
     space, slash, name = target.removeprefix("refs/").partition("/")
     unknown = re.compile(r"[$*`']")
+    if not colon and slash and space == "heads":  # a configuration nobody showed may send it to a tag of that name
+        return None, None if unknown.search(name) else name
     if slash and not unknown.search(space) and (target.startswith("refs/") or space in ("heads", "tags")):
         return "heads" if space == "heads" else "tags", None if unknown.search(name) else name
     return (None, None) if unknown.search(target) else ("short" if colon else None, target)
@@ -148,36 +252,48 @@ def _calls(written: str, redirected: bool = False) -> list[_Call]:
 
     def made(word: str) -> bool:
         """Whether the shell makes this word of something that may be an option."""
-        known = re.match(r"\$\{?(\w+)", word)
-        return _MADE.match(word) is not None and not (known and given.get(known[1]) and not any(
-            re.match(r"-|[$`']|$", value) for value in given[known[1]]))
-    for command in re.split(r"\n|;|&&|\|\|?|" + _BACKGROUND, _script(written)):
+        option = re.compile(r"-|[$`']|$")
+        if _MADE.match(word) is None:  # something with more than one word may follow what it begins with
+            return any("'" in value for name in re.findall(r"\$\{?(\w+)", word) for value in given.get(name, ()))
+        known = re.match(r"\$(?:(\w+)|\{(\w+)(?:(:?[-=+])([^}]*))?)", word)
+        if known is None:
+            return True
+        # ``${NAME:+word}`` is the word or nothing, and ``${NAME:-word}`` the value or the word.
+        values = [] if known[3] and "+" in known[3] else given.get(known[1] or known[2]) or ["$"]
+        return any(option.match(value) for value in (*values, *([known[4]] if known[3] else [])))
+    script = _script(written)
+    for number, place, command in ((n, m, c) for n, p in enumerate(_pipelines(script)) for m, c in enumerate(p.commands)):
         call = _CALLS_PUSH.search(command)
         if call is None:
             continue
-        dry, deletes, refs, remote, named, words = False, False, [], None, [], iter(command[call.end():].split())
+        told = _REDIRECTION.sub(" ", command[call.end():])
+        sent = _SENT_AWAY.search(command)
+        silent = sent is not None and script.count(sent[1] or sent[2]) == 1  # to a file that nothing reads
+        dry, deletes, refs, remote, named, words = False, False, [], None, [], iter(told.split())
         for word in words:
             if word in _VALUED:
                 remote = next(words, None) if word == "--repo" else (next(words, None), remote)[1]
-            elif re.match(r"\d*[<>]", word):
-                continue
             elif word.startswith("-"):
                 if re.match(r"--(?:no-)?dr|-[^\W_o]*n", word):  # the last one counts
                     dry = not word.startswith("--no-")
-                deletes = deletes or word in _DELETES
+                if re.match(r"--(?:quiet|verbose)$|-[^\W_o]*[qv]", word):
+                    silent = silent or "q" in word
+                deletes = deletes or _DELETES.fullmatch(word) is not None
                 refs += [_EVERY[word]] if word in _EVERY else []
                 remote = word.partition("=")[2] if word.startswith("--repo=") else remote
             elif word.strip("(){}"):
                 dry = None if made(word) else dry
                 named.append(word.strip("(){}") if "$" not in word else word)
         remote, specs = (named[0], named[1:]) if named else (remote, [])
+        if _CONFIGURED.search(command[:call.end()]) or "GIT_CONFIG" in script:
+            remote = None
         while "tag" in specs[:-1]:  # ``tag name``
             at = specs.index("tag")
             specs[at:at + 2] = [f"refs/tags/{specs[at + 1]}"]
         refs += [_ref(spec, redirected) for spec in specs]
         found.append(_Call(dry, remote, tuple(refs) or ((None, None),), frozenset(
             sha for source, _, target in (spec.rpartition(":") for spec in specs) for sha in _SHA.findall(source or target)),
-            deletes or any(re.match(r"\+?:.", spec) for spec in specs)))
+            deletes or any(re.match(r"\+?:.", spec) for spec in specs), silent, number, place))
     return found
 
 
@@ -273,6 +389,40 @@ class Push:
     turn: int | None = None
 
 
+def _of_calls(step: Step, calls: list[_Call], answers: list[_Answer]) -> tuple[list[_Call], list[_Answer], bool]:
+    """The calls and the answers that can only be theirs, and whether those are all of both.
+
+    A push that was silenced only tells of what it could not do. And where something else of
+    the same script may have printed what looks as the answer of a push, one counts if every
+    call has to have told its own, or if it is the last thing told and a push was the last to run.
+    """
+    def tells(call: _Call, answer: _Answer) -> bool:
+        return not call.silent or answer.nothing or bool(answer.kept)
+    whole = True
+    if any(c.silent for c in calls) and not (len(calls) == len(answers) and all(map(tells, calls, answers))):
+        calls, whole = [c for c in calls if not c.silent], False
+    script = _script(step.script)
+    pipelines = _pipelines(script)
+    of = {c.pipeline for c in calls}
+    others = [n for n, p in enumerate(pipelines) if n not in of and not _mute(p, step.script)
+              and not any(_CALLS_PUSH.search(c) for c in p.commands)]
+    failed = any(line.startswith("fatal: ") and not _UNSENT.match(line) for line in step.answer.splitlines())
+    if not others and not step.hidden():
+        return calls, [] if failed and len(calls) > 1 and len(calls) == len(answers) else answers, whole
+    ran = _certain(pipelines, step.ok)
+    kept = {c: _kept_lines(pipelines[c.pipeline], c.place) for c in calls}
+    if calls and len(calls) == len(answers) and not failed and _REPEATS.search(script) is None and all(
+            ran[c.pipeline] and len(pipelines[c.pipeline].commands) == c.place + 1 and (a.url or a.nothing) and (
+                len(a.moves) + len(a.kept) + len(a.others) <= 1 or not any(n > c.pipeline for n in others))
+            for c, a in zip(calls, answers)):
+        return calls, answers, whole
+    last = next((c for c in calls if c.pipeline == len(pipelines) - 1), None)
+    lines = [line for line in step.answer.splitlines() if line.strip()]
+    if last is None or not ran[-1] or kept[last] is None or not lines or not re.search(r"\S -> \S", lines[-1]):
+        return [], [], False
+    return [last], _answers("\n".join(lines[-kept[last]:]), script)[-1:], False
+
+
 def _same(one: str, other: str) -> bool:
     return one.startswith(other) or other.startswith(one)
 
@@ -354,6 +504,61 @@ def evaluate(rules: Iterable[Any], required: Sequence[Mapping[str, str]]) -> dic
     return found
 
 
+def _returned(step: Step, remote_id: str, repository: str, pr: int) -> bool:
+    """Whether a command that publishes on this PR told that this is what it published.
+
+    The API answers with the object it made, whose own ``id`` or ``html_url`` names it, and the
+    commands of ``gh`` with its address. The same number in the text of what was published, in a
+    complaint or in something that was read beside it names another thing.
+    """
+    script, answer = _script(step.script), step.answer.strip()
+    if re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", step.script):
+        return False  # nobody knew it before it was published
+    pipelines = _pipelines(script)
+    mine = [n for n, p in enumerate(pipelines) if any(_publishes(c, repository, pr) for c in p.commands)]
+    others = [p for n, p in enumerate(pipelines) if n not in mine and not _mute(p, step.script)]
+    if others:  # only what was printed last is of what ran last
+        if mine[-1:] != [len(pipelines) - 1] or not _certain(pipelines, step.ok)[-1]:
+            return False
+    address = rf"https://github\.com/{re.escape(repository)}/(?:pull|issues)/{pr}#(?:issuecomment|pullrequestreview)-{re.escape(remote_id)}"
+    same = lambda value: re.fullmatch(rf"{re.escape(remote_id)}|{address}", str(value)) is not None  # noqa: E731
+    objects, rest, at = [], "", 0
+    while (start := re.compile(r"^\s*\{", re.M).search(answer, at)) is not None:
+        rest += answer[at:start.start()]
+        begin = start.end() - 1
+        try:
+            value, at = json.JSONDecoder().raw_decode(answer, begin)
+            objects.append(([value.get("id"), value.get("html_url"), value.get("url")], at))
+        except ValueError:  # it was cut: what is left of it is all its
+            cut = _CUT_OBJECT.match(answer, begin)
+            objects.append(([cut[1].strip('"')] if cut else [], len(answer)))
+            at = len(answer)
+    rest += answer[at:]
+    if objects:
+        return any(any(map(same, names)) and (not others or not answer[end:].strip()) for names, end in objects)
+    if any(_GH.search(c)[1] == "api" and re.search(r"\bbody\b", _GIVES_BODY.sub(" ", _HEREDOC.sub(r"\3\n", step.script)))
+           for n in mine for c in pipelines[n].commands if _GH.search(c)):
+        return False  # it asked for the text too, which may name any other
+    lines = [line.strip() for line in rest.splitlines() if line.strip()]
+    named = re.compile(rf"""(?:[\w ./-]*[:=]\s*)?["']?(?:{address}|{re.escape(remote_id)})["']?(?:\s+["']?(?:{address}|{re.escape(remote_id)})["']?)*""")
+    return any(named.fullmatch(line) and not re.match(r"(?i)(?:http\b|gh:|error|fail|warn)", line) for line in (lines[-1:] if others else lines))
+
+
+def _read_after(pipelines: Sequence[_Pipeline], commit: int, written: str) -> bool:
+    """Whether the revisions that were told could only be read once this commit had been made."""
+    def tells(command: str) -> bool:
+        name, _ = _program(command)
+        return name.startswith("git ") and name[4:] in _TELLS_REVISION or name in _READERS or name == "gh"
+    alone = len(pipelines[commit].commands) == 1 and not pipelines[commit].commands[0].lstrip("( ").startswith("!")
+    chain = list(itertools.takewhile(lambda n: pipelines[n].after == "&&", range(commit + 1, len(pipelines))))
+    outside = [p for n, p in enumerate(pipelines) if n != commit and n not in chain]
+    after = pipelines[(chain or [commit])[-1] + 1:]
+    return (alone and any(tells(c) for n in chain for c in pipelines[n].commands)
+            and not any(tells(c) and not _mute(p, written) or _program(c)[0] in ("git " + t for t in _TELLS_REVISION - _SHOWS)
+                        for p in outside for c in p.commands)
+            and all(_mute(p, written) for p in after))
+
+
 @dataclass(frozen=True)
 class Step:
     """Something generated by the agent (``written``) and, for a command, its answer."""
@@ -366,9 +571,14 @@ class Step:
     tool: str | None = None  # what ran it, if not a shell
     place: str = ""  # the directory that was asked for
 
+    @property
+    def script(self) -> str:
+        """What it ran, without what only describes it if that was told apart."""
+        return self.written if self.ran is None else self.ran
+
     def hidden(self) -> int:
         """How much of it may have moved a branch without showing so."""
-        return int(not _HARMLESS.fullmatch(self.tool)) if self.tool else _hidden(self.written if self.ran is None else self.ran)
+        return int(not _HARMLESS.fullmatch(self.tool)) if self.tool else _hidden(self.script)
 
 
 @dataclass
@@ -393,41 +603,61 @@ class Session:
         """What a command that was answered with this identifier, while GitHub dated it, shows.
 
         ``succeeded``: the runtime recorded its success. ``published``: it publishes
-        on this PR. ``exclusive``: it asked GitHub nothing else, so the identifier
-        cannot come from reading what somebody else published.
+        on this PR, and this is how it was told to have named what it published.
+        ``exclusive``: it asked GitHub nothing else, so the identifier cannot come
+        from reading what somebody else published.
         """
+        return self._receipt(remote_id, published_at, repository, pr, strict=True)
+
+    def answered(self, remote_id: str, published_at: float, repository: str, pr: int) -> dict[str, bool | None] | None:
+        """The same by the rule of operations without a contract, for which the identifier may be anywhere in the answer."""
+        return self._receipt(remote_id, published_at, repository, pr, strict=False)
+
+    def _receipt(self, remote_id: str, published_at: float, repository: str, pr: int, *, strict: bool) -> dict[str, bool | None] | None:
         found: dict[str, bool | None] | None = None
         for step in self.steps:
             if step.ended is None or not step.began - _CLOCKS <= published_at <= step.ended + _CLOCKS:
                 continue
             if not re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", step.answer):
                 continue
-            calls = [c for c in (_publishes(c, repository, pr) for c in commands(step.written)) if c is not None]
-            seen = {"succeeded": step.ok, "published": True in calls, "exclusive": bool(calls) and all(calls)}
+            calls = [c for c in (_publishes(c, repository, pr) for c in commands(step.script if strict else step.written)) if c is not None]
+            published = True in calls and (not strict or _returned(step, remote_id, repository, pr))
+            seen = {"succeeded": step.ok, "published": published, "exclusive": bool(calls) and all(calls)}
             if found is None or sum(v is True for v in seen.values()) > sum(v is True for v in found.values()):
                 found = seen
         return found
 
     def committed(self, head: str, at: float | None) -> bool:
-        """This dispatch created the commit, which does not say that it was pushed."""
-        return self.created(head, at) is not None
+        """The rule of operations without a contract: a command with a commit named it, or listed it at its date."""
+        return any(any(_COMMITS.search(c) for c in commands(s.written)) and (
+            any(head.startswith(c) for c in _COMMITTED.findall(s.answer)) or (
+                at is not None and s.ended is not None and s.began - 1 <= at <= s.ended
+                and any(head.startswith(c) for c in _LISTED.findall(s.answer)))) for s in self.steps)
 
     def created(self, head: str, at: float | None, known: Iterable[str] = ()) -> float | None:
         """When the command that created the commit began, if this dispatch did.
 
-        ``git commit`` named it or, when quiet, was running at the date of the
-        commit and its answer lists it. A listed commit of another date is not its,
-        and what may be another one of those ``known`` names none.
+        ``git commit`` named it or, when quiet, was running at the date of the commit,
+        which was then read by something that only runs if it did create one (``&&``).
+        That is all a list shows: the same one is read after a commit that failed. What
+        may be another one of those ``known`` names none.
         """
         others = [sha for sha in known if sha != head]
         names = lambda found: any(head.startswith(c) and not any(o.startswith(c) for o in others) for c in found)  # noqa: E731
         for step in self.steps:
-            if not any(_COMMITS.search(c) for c in commands(step.written)):
+            script = _script(step.script)
+            pipelines = _pipelines(script)
+            made = {n: [c for c in p.commands if _program(c)[0] == "git commit" and not _ONLY_SHOWS.search(c)] for n, p in enumerate(pipelines)}
+            if not any(made.values()):
                 continue
-            if names(_COMMITTED.findall(step.answer)):
+            told, loud = _COMMITTED.findall(step.answer), [c for some in made.values() for c in some if not _QUIETLY.search(c)]
+            if names(told) and loud and (
+                    all(made[n] or _mute(p, step.script) for n, p in enumerate(pipelines))
+                    or len(told) <= len(loud) and not _NOT_COMMITTED.search(step.answer)):
                 return step.began
             if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and names(
-                    _LISTED.findall(step.answer)):
+                    _LISTED.findall(step.answer)) and not _NOT_COMMITTED.search(step.answer) and any(
+                        made[n] and _read_after(pipelines, n, step.script) for n in made):
                 return step.began
         return None
 
@@ -462,15 +692,17 @@ class Session:
         wanted, found, whole = f"github.com/{repository}".lower() if repository else None, [], True
         latest = max((s.ended or s.began for s in self.steps), default=0.0)
         redirected = any(_REDIRECTS.search(f"{s.written}\n{s.answer}") for s in self.steps)
-        deleted = any(c.deletes for s in self.steps for c in _calls(s.written)) or any(
-            re.search(r"^ - \[deleted\]", s.answer, re.M) for s in self.steps)
+        deleted = any(c.deletes for s in self.steps for c in _calls(s.script)) or any(
+            re.search(r"^ - \[deleted\]", s.answer, re.M) or any(_DROPS.search(c) for c in commands(s.script)) for s in self.steps)
 
-        def left(old: str, until: float) -> bool:
-            """A push of this session had left the branch there, and nothing tells that it was deleted."""
-            return not deleted and any(_same(p.new, old) and p.began <= until for p in known)
+        def left(old: str, step: Step, before: Sequence[tuple[str, str]]) -> bool:
+            """A push before this one, or beside it, had left the branch there, and nothing may have deleted it since."""
+            return not deleted and (any(_same(new, old) for _, new in before) and not step.hidden() or any(
+                _same(p.new, old) and self.steps[p.step] is not step and p.began <= (step.ended or latest) and not any(
+                    s.hidden() for s in self.steps if p.began <= s.began <= (step.ended or latest)) for p in known))
         for n, step in enumerate(self.steps):
-            script = _script(step.written)
-            calls, answers = _calls(step.written, redirected), _answers(step.answer, script)
+            script = _script(step.script)
+            calls, answers = _calls(step.script, redirected), _answers(step.answer, script)
 
             def settled(answer: _Answer, of: Sequence[_Call]) -> bool:
                 """Whether an answer that tells of no move of the branch tells that there was none."""
@@ -489,6 +721,12 @@ class Session:
             real = [c for c in calls if c.dry is not True and c.may_update(branch, "heads", "short")]
             if not real:
                 continue
+            calls, answers, all_told = _of_calls(step, calls, answers)
+            if not all_told:
+                whole = False
+            real = [c for c in calls if c in real]
+            if not real:
+                continue
             repeats = _REPEATS.search(script) is not None
             paired = len(calls) == len(answers) and not repeats and not _PARALLEL.search(script)
             if not paired and (any(c.dry is not False for c in calls) or len(answers) > len(calls) and not repeats):
@@ -498,6 +736,9 @@ class Session:
                 whole = False
             remotes = self._remotes(n)
             moves, only = [], real[0] if len({c.remote for c in real}) == 1 else None
+            if not paired and len({c.remote for c in calls}) > 1 and _CUTS.search(script):
+                whole = False  # a line without its header looks as if it were of the remote before
+                continue
             for call, answer in zip(calls if paired else [only] * len(answers), answers):
                 if paired and call not in real:
                     continue
@@ -510,14 +751,14 @@ class Session:
                 if not mine:
                     whole = whole and settled(answer, of)
                 elif where is None or wanted is None or any(c.dry is None for c in of) or any(
-                        forced and any(c.may_update(branch, "tags", *(() if left(old, step.ended or latest) else ("short",))) for c in of)
+                        forced and any(c.may_update(branch, "tags", *(() if left(old, step, moves if paired else ()) else ("short",))) for c in of)
                         for old, _, _, forced in mine):
                     whole = False
                 else:
                     shas = {sha for c in ([call] if paired else real) for sha in c.shas}
                     moves += [(old, next(iter(full)) if len(full := {s for s in shas if s.startswith(new)}) == 1 else new)
                               for old, new, *_ in mine]
-            in_turn = (paired and len(moves) > 1 and all(_same(was[1], now[0]) for was, now in zip(moves, moves[1:]))
+            in_turn = (paired and all_told and len(moves) > 1 and all(_same(was[1], now[0]) for was, now in zip(moves, moves[1:]))
                        and not any(s.began == step.began and _calls(s.written) for m, s in enumerate(self.steps) if m != n))
             found += [Push(old, new, n, step.began, step.ended or latest, turn if in_turn else None)
                       for turn, (old, new) in enumerate(moves)]

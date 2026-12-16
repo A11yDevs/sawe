@@ -13,15 +13,17 @@ from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN,
 from .transcript import Session
 
 
-def evidence(publication: Mapping[str, Any], session: Session, repository: str, pr: int) -> dict[str, Any] | None:
+def evidence(publication: Mapping[str, Any], session: Session, repository: str, pr: int, *,
+             contract: bool = True) -> dict[str, Any] | None:
     """What shows that the dispatch published this content; None if nothing does.
 
     ``unedited``: GitHub still shows what was published. ``snapshot``: GitHub ties
     the publication to the commit the report names, which it does for reviews only.
+    ``contract``: whether the operation has one; without it, the rule is that of version 0.3.0.
     """
     artifact = publication["artifact"]
     remote = re.search(r"#(?:issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
-    receipt = session.receipt(remote[1], publication["at"], repository, pr) if remote else None
+    receipt = (session.receipt if contract else session.answered)(remote[1], publication["at"], repository, pr) if remote else None
     if receipt is None:
         return None
     found = {**receipt, "unedited": None if artifact.get("edited") is None else artifact["edited"] is False}
