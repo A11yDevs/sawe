@@ -332,7 +332,7 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
 
    O domínio diz qual premissa, por qual publicação e se é conclusivo (`refuted` em `effects.py`); o kernel só aplica. `basis`, na testemunha, lista as publicações à vista quando ela foi provada: é o que distingue descoberta de edição posterior ou de perda de leitura. Operações terminais não são reavaliadas.
 
-9. `snapshots.delivered` guarda a última entrega conhecida. Ela só avança para uma revisão atribuída à operação e comprovadamente posterior: pela ordem dos commits da PR, se ela contém as duas; senão, por push ou criação ocorridos depois do push da anterior ou de quando esta já era conhecida. Em avaliações, pela data da publicação. A ordem no journal, o texto do SHA e a ponta da PR não contam, e na falta de ordem a referência permanece.
+9. `snapshots.delivered` guarda a última entrega conhecida. Ela só avança para uma revisão atribuída à operação e comprovadamente posterior: por push ou criação ocorridos depois do último push conhecido da anterior ou, se ele não é conhecido, de quando ela já estava registrada. Esse horário fica na evidência da revisão (`pushed_at`), de modo que uma sessão parcial que só mostre um envio mais antigo do mesmo SHA não o substitui. Só quando os pushes não dizem nada vale a ordem dos commits da PR, que é a da história, não a das entregas. Em avaliações, pela data da publicação. A ordem no journal, o texto do SHA e a ponta da PR não contam, e na falta de ordem a referência permanece.
 
 Nas demais operações, a única diferença de saída é o campo aditivo `judged_by: legacy`.
 
@@ -340,7 +340,7 @@ Nas demais operações, a única diferença de saída é o campo aditivo `judged
 
 Sem mudança de schema SQLite. Operações sem contrato seguem as regras da 0.3.0, abertas ou terminais, e não são reescritas. Uma versão de contrato ou efeito não suportada, ou conteúdo que não confere com o digest, resulta em `unsupported`, objetivo `unproven` e última avaliação preservada em `last`.
 
-Uma observação só é gravada se as observações em que se baseou continuam as mesmas; senão a operação é julgada de novo, até três vezes, e depois falha sem gravar. Assim duas leituras simultâneas não provam a mesma publicação, e uma leitura atrasada não substitui outra mais nova nem uma operação já encerrada.
+Uma observação só é gravada se as observações em que se baseou continuam as mesmas e se nenhuma outra Work Unit passou a compartilhar a PR, o que se confere na transação da própria escrita; senão a operação é julgada de novo, até três vezes, e depois falha sem gravar. Assim duas leituras simultâneas não provam a mesma publicação, e uma leitura atrasada não substitui outra mais nova nem uma operação já encerrada.
 
 Rollback, testado com o código da 0.3.0 sobre journals com operações novas, com e sem PR: `next`, `context` e `operation show` funcionam; `track` e `close` de operação com contrato falham com erro, sem alterar estado, expectativa ou observação, porque `expectation.effects` tem nelas uma forma que a 0.3.0 não aceita. `reconcile` da 0.3.0 ainda marca `worker_completed` pelo que o Orca informa, sem tocar na observação, e seu `track` pode registrar a associação com uma PR que reconheça antes de falhar; a 0.4.0 retoma essas operações e as julga normalmente. **Procedimento:** (1) assentar, com a 0.4.0, as operações com contrato; as que ficarem abertas só voltam a ser julgadas pela 0.4.0; (2) parar quem usa o `sawe`; nunca duas versões gravando ao mesmo tempo; (3) `sqlite3 journal.db ".backup 'copia.db'"`, que inclui o que ainda está no WAL, ao contrário de copiar só o `.db`; (4) retirar `contract` dos perfis e instalar a versão anterior.
 
@@ -362,7 +362,7 @@ Todos os testes usam hosts simulados ou cópias isoladas; nenhum despacha trabal
 | C18 | E: piloto legado e contrafactual; leitura de cópia do journal real (15.6) |
 | C19, C20, C21 | `tests/test_context.py`; E: mesmas razões em `next`, `context` e compactos, também acima da meta |
 | C22 | D: exportação provada por conteúdo, revisão e registro do executor, com oito negativas e reinício |
-| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*`; AR-10: K e E `test_AR10_*`; AR-11: E `test_AR11_*` |
+| Revisão da PR #17 | AR-01: E `test_AR01_*`, K prova contestada; AR-02: K e E `test_AR02_*`; AR-03: E `test_AR03_*`; AR-04: E R26 e rollback real (15.4); AR-05: E `test_AR05_*`; AR-06: E `test_prior_discovered` e `test_AR06_*`, K `test_AR06_*`; AR-07: README conforme 15.4; AR-08: E `test_AR08_*` e `test_split_evidence`; AR-09: E `test_split_evidence` e `test_AR09_*`; AR-10: K e E `test_AR10_*`; AR-11: E `test_AR11_*`; AR-13: E `test_AR13_*` |
 | C23 | suítes completas, OPA, ACP normativo; CI no HEAD da PR |
 | C24, C26 | nenhuma regra, skill instalada, perfil instalado ou journal operacional alterado |
 | C25 | `tests/test_context.py` (`engaged`, sem contrato); E (com contrato) |
