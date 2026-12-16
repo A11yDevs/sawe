@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
+
+from .rules import Conclusions, Fact, Module, RuleError, Rules
 
 # Version of the form of a contract and of the rules below. Another one is not guessed.
 SCHEMA = 1
@@ -25,25 +28,17 @@ CURRENT, HISTORICAL, NOT_APPLICABLE, UNDETERMINED = "current", "historical", "no
 # What a binding cannot leave out. Anything else that is not known is said to be ``None``.
 _BOUND = ("domain", "work_unit", "target", "snapshot")
 
+# How witnesses are judged and put together. Another meaning of these rules is another version of them.
+RULES = Rules(Module("sawe.contracts", 1, Path(__file__).with_name("contracts.clp")))
+_CONCLUSIONS = ("satisfied", "best", "counts", "rated", "realized", "applies", "disputed", "stands", "absent", "reason", "sees-less",
+                "value", "because")
+
 # {effect: {version: {parameter: values it admits}}}
 Catalog = Mapping[str, Mapping[int, Mapping[str, Sequence[str]]]]
 
 
 class ContractError(ValueError):
     """The contract is wrong. It says nothing of any effect."""
-
-
-def all_of(values: Iterable[bool | None]) -> bool | None:
-    values = list(values)
-    return False if False in values else None if None in values else True
-
-
-def any_of(values: Iterable[bool | None]) -> bool | None:
-    values = list(values)
-    return True if True in values else None if None in values else False
-
-
-_VALUE = {"all_of": all_of, "any_of": any_of}
 
 
 def _version(value: Any) -> bool:
@@ -112,8 +107,12 @@ def semantics(expectation: Mapping[str, Any]) -> str:
     return label(contract) if isinstance(contract, Mapping) and contract.keys() >= {"id", "version"} else "unreadable"
 
 
-def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, Any]) -> dict[str, Any]:
-    """The contract of one operation, complete and closed, or ``ContractError``."""
+def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, Any], *,
+         rules: Mapping[str, int] | None = None) -> dict[str, Any]:
+    """The contract of one operation, complete and closed, or ``ContractError``.
+
+    ``rules``: the versions of those the domain judges it with, which are fixed with it, as are the ones of here.
+    """
     if not isinstance(definition, Mapping) or set(definition) != {"id", "version", "requires"}:
         raise ContractError("a contract has an id, a version and what it requires")
     if not isinstance(definition["id"], str) or not definition["id"] or not _version(definition["version"]):
@@ -125,14 +124,15 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
         raise ContractError(f"more than {LEAVES} effects")
     try:
         contract = json.loads(json.dumps({"schema": SCHEMA, "id": definition["id"], "version": definition["version"],
-                                          "requires": expression, "binding": dict(binding)}, allow_nan=False))
+                                          "requires": expression, "binding": dict(binding),
+                                          **({"rules": {**RULES.versions, **rules}} if rules is not None else {})}, allow_nan=False))
     except (TypeError, ValueError) as exc:
         raise ContractError(f"contract is not plain data: {exc}") from exc
     return {**contract, "digest": digest(contract)}
 
 
-def unsupported(contract: Any, catalog: Catalog) -> str | None:
-    """Why this contract cannot be judged by what is installed; None if it can."""
+def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None = None) -> str | None:
+    """Why this contract cannot be judged by what is installed; None if it can. One that does not say its rules has the first ones."""
     if not isinstance(contract, Mapping) or contract.get("schema") != SCHEMA:
         return "contract_form_not_supported"
     if contract.get("digest") != digest(contract):
@@ -141,7 +141,10 @@ def unsupported(contract: Any, catalog: Catalog) -> str | None:
         known = _expression(_plain(contract["requires"]), catalog, ())
     except (ContractError, KeyError, TypeError):
         return "effect_not_supported"
-    return None if known == contract["requires"] else "effect_not_supported"
+    if known != contract["requires"]:
+        return "effect_not_supported"
+    installed = {**RULES.versions, **(rules or {})}
+    return None if contract.get("rules", dict.fromkeys(installed, 1)) == installed else "rules_not_supported"
 
 
 def _plain(node: Mapping[str, Any]) -> dict[str, Any]:
@@ -177,67 +180,40 @@ def witness(ref: str, *, realization: bool | None, reference: bool | None, attri
             "basis": sorted(set(basis)), "against": list(against)}
 
 
-def _satisfied(seen: Mapping[str, Any], required: str) -> bool | None:
-    linked = (False if seen["elsewhere"] and required != STRENGTHS[0] else
-              STRENGTHS.index(seen["attribution"]) >= STRENGTHS.index(required) or None)
-    value = all_of((seen["realization"], seen["reference"], linked))
-    return None if seen["conflict"] and value else value
+# The words for what each witness shows, for the domain to load before its own rules.
+WITNESSES = Module("sawe.witnesses", 1, Path(__file__).with_name("witnesses.clp"))
+SHOWN = ("candidate", "condition", "about", "differs", "applies", "contender", "objection", "looked", "realization")
 
 
-def _reasons(seen: Mapping[str, Any], required: str, value: bool | None) -> list[str]:
-    """Why this witness does not satisfy; the domain adds its own words in ``why``. What refutes it comes without what it lacks."""
-    found = sorted({*seen["why"], *(a["why"] for a in seen["against"])})
-    if seen["conflict"]:
-        found.append("conflicting_evidence")
-    if seen["realization"] is None and not found:
-        found.append("realization_not_known")
-    if seen["reference"] is False:
-        found.append(":".join(("another_reference", *(["+".join(seen["differs"])] if seen["differs"] else []))))
-    elif seen["reference"] is None and value is None:
-        found.append("reference_not_known")
-    if seen["elsewhere"]:
-        found.append("made_by_another_operation")
-    elif value is None and STRENGTHS.index(seen["attribution"]) < STRENGTHS.index(required):
-        found.append(f"attribution_{seen['attribution']}")
-    return found
+def witnesses(concluded: Conclusions, requirement: str, evidence: Callable[[str, str], Mapping[str, Any]],
+              basis: Callable[[str], Iterable[str]] = lambda ref: ()) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """What the rules of a domain concluded of one effect, as ``evaluate`` asks for it.
 
-
-_ORDER = {True: 2, None: 1, False: 0}
-_TOLD = ("realization", "reference", "attribution", "applicability", "elsewhere", "conflict", "differs", "against")
-
-
-def _judge(leaf: Mapping[str, Any], witnesses: Sequence[Mapping[str, Any]], complete: bool, reason: str | None) -> dict[str, Any]:
-    """One effect, from the witness that shows most of it. Without any, only a complete look denies it.
-
-    ``absent``: nothing this operation may have done was found, and nothing else could be
-    there. An effect that was done, but not as asked, is not satisfied and is not absent.
+    ``evidence`` is the record of a candidate, given its reference and how surely it comes from the operation.
     """
-    required = leaf["attribution"]
-    answer = {"id": leaf["id"], "effect": leaf["effect"], "version": leaf["version"],
-              "absent": complete and all(w["elsewhere"] for w in witnesses)}
-    rated = [(_satisfied(w, required), w) for w in witnesses]
-    satisfaction = any_of([value for value, _ in rated] + ([] if complete else [None]))
-    if not rated:
-        return {**answer, "satisfaction": satisfaction, "realization": False if complete else None, "attribution": STRENGTHS[0],
-                "reference": None, "applicability": NOT_APPLICABLE if complete else UNDETERMINED,
-                "reasons": [reason or ("nothing_found" if complete else "not_fully_observed")], "evidence": [], "witnesses": []}
-    # The order in which they were read decides nothing.
-    rated.sort(key=lambda r: r[1]["ref"])
-    value, best = max(rated, key=lambda r: (
-        _ORDER[r[0]], _ORDER[r[1]["reference"]], _ORDER[r[1]["realization"]], STRENGTHS.index(r[1]["attribution"]),
-        r[1].get("proven", False), r[1]["applicability"] == CURRENT))
-    reasons = [] if value else _reasons(best, required, value)
-    if satisfaction is None and value is False:
-        reasons.append(reason or "not_fully_observed")
-    return {**answer, "satisfaction": satisfaction,
-            **{k: best[k] for k in ("realization", "reference", "attribution", "applicability")},
-            "reasons": reasons, **({"against": best["against"]} if best["against"] else {}), "evidence": [best["ref"]],
-            "witnesses": [{"ref": w["ref"], "satisfaction": v, **{k: w[k] for k in _TOLD if w[k] not in (None, []) or
-                           k in ("realization", "reference")},
-                           **({"basis": w["basis"]} if w["basis"] and (v or w.get("proven")) else {}),
-                           # What it once showed is told also when it counts no more.
-                           **({} if v else {**({"proven": True} if w.get("proven") else {}),
-                                            "reasons": _reasons(w, required, v)})} for v, w in rated]}
+    def of(template: str, ref: str | None = None) -> list[Mapping[str, Any]]:
+        return [f for f in concluded[template] if f["requirement"] == requirement and (ref is None or f["ref"] == ref)]
+
+    def only(template: str, name: str, ref: str, unsaid: Any) -> Any:
+        said = {f[name] for f in of(template, ref)}
+        if len(said) > 1:
+            raise RuleError(f"{template} of {ref}: more than one answer")
+        return next(iter(said), unsaid)
+
+    found = []
+    for ref in dict.fromkeys(f["ref"] for f in of("candidate")):
+        strength, others = only("candidate", "strength", ref, STRENGTHS[0]), of("contender", ref)
+        found.append(witness(
+            ref, realization=only("realization", "value", ref, None), reference=only("about", "value", ref, None), attribution=strength,
+            applicability=only("applies", "to", ref, UNDETERMINED), why=(f["why"] for f in of("condition", ref) if f["why"] is not None),
+            differs=(f["what"] for f in of("differs", ref)), evidence=evidence(ref, strength), basis=basis(ref),
+            elsewhere=min((f["by"] for f in others if not f["claimed"]), default=None), conflict=(f["by"] for f in others if f["claimed"]),
+            against=_merged(f for f in of("objection", ref) if f["when"] == "now")))
+    looks = of("looked")
+    return found, bool(looks) and all(f["complete"] for f in looks), min((f["reason"] for f in looks), default=None)
+
+
+_TOLD = ("realization", "reference", "attribution", "applicability", "elsewhere", "conflict", "differs", "against")
 
 
 def against(why: str, by: Iterable[str], *, conclusive: bool, of: Mapping[str, Iterable[str]] | None = None) -> dict[str, Any]:
@@ -249,132 +225,156 @@ def against(why: str, by: Iterable[str], *, conclusive: bool, of: Mapping[str, I
             **({"of": {ref: sorted(set(what)) for ref, what in sorted(of.items())}} if of else {})}
 
 
-def _standing(*several: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """All that is against one witness. What refutes it leaves nothing to doubt."""
+def _facts(expression: Mapping[str, Any], looks: Sequence[tuple[Mapping[str, Any], Sequence[Mapping[str, Any]], bool, str | None]],
+           before: Sequence[tuple[str, Mapping[str, Any], Mapping[str, Any], Sequence[Mapping[str, Any]]]],
+           objections: list[Mapping[str, Any]]) -> Iterator[Fact]:
+    """What is asked, what each look found and what was told ``before``, as ``contracts.clp`` takes it.
+
+    ``objections`` gets what is against each witness, in the order of the ids that stand for it.
+    """
+    yield from (("strength", {"is": n, "name": name}) for n, name in enumerate(STRENGTHS))
+    nodes: list[tuple[int, int, Mapping[str, Any]]] = [(-1, 0, expression)]
+    for n, (parent, place, node) in enumerate(nodes):  # it grows with the parts of each one
+        operator = next((o for o in OPERATORS if o in node), "leaf")
+        nodes += [(n, at, child) for at, child in enumerate(node.get(operator, ()))]
+        yield "node", {"id": n, "operator": operator, "parent": parent, "place": place, "requirement": node.get("id")}
+
+    def told(when: str, leaf: str, w: Mapping[str, Any], found: Iterable[Mapping[str, Any]] = ()) -> Iterator[Fact]:
+        key = {"requirement": leaf, "ref": w["ref"]}
+        yield "witness", {**key, "when": when, **{k: w[k] for k in ("realization", "reference", "applicability", "elsewhere")},
+                          "differs": "+".join(w["differs"]), "strength": STRENGTHS.index(w["attribution"]), "proven": w.get("proven", False)}
+        yield from (("why", {**key, "text": text}) for text in w["why"])
+        yield from (("conflict", {**key, "when": when, "by": by}) for by in w["conflict"])
+        yield from (("basis", {**key, "when": when, "of": of}) for of in w["basis"])
+        for source, item in (*((when, a) for a in w["against"]), *(("found", a) for a in found)):
+            yield "objection", {**key, "id": len(objections), "when": source, **{k: item[k] for k in ("why", "conclusive", "by")}}
+            objections.append(item)
+
+    for leaf, witnesses, complete, reason in looks:
+        yield "requirement", {"id": leaf["id"], "asks": STRENGTHS.index(leaf["attribution"]), "complete": complete, "reason": reason}
+        for seen in witnesses:
+            yield from told("now", leaf["id"], seen)
+    for name, past, found in before:
+        yield from told("before", name, past, found)
+
+
+def _told(leaf: Mapping[str, Any], complete: bool, now: Mapping[str, Mapping[str, Any]], past: Mapping[str, Mapping[str, Any]],
+          objections: Sequence[Mapping[str, Any]], concluded: Conclusions) -> dict[str, Any]:
+    """The answer about one effect, as it is recorded: the conclusions of the rules, put in order."""
+    def of(template: str, view: str = "all", **slots: Any) -> list[Mapping[str, Any]]:
+        return [f for f in concluded[template] if f["requirement"] == leaf["id"] and f.get("view", view) == view
+                and all(f[k] == v for k, v in slots.items())]
+
+    def why(view: str, ref: str) -> list[str]:
+        return [r["text"] for r in sorted(of("reason", view, ref=ref), key=lambda r: (r["turn"], r["text"]))]
+
+    def answer(view: str) -> tuple[bool | None, list[str], list[str]]:
+        best = [f["ref"] for f in of("best", view)]
+        return of("satisfied", view)[0]["value"], [*(why(view, best[0]) if best else ()), *why(view, "")], best
+
+    satisfaction, reasons, best = answer("all")
+    witnesses = []
+    for counted in of("counts"):
+        ref = counted["ref"]
+        shown = (now if counted["from"] == "now" else past)[ref]
+        value, stands = of("rated", ref=ref)[0]["value"], [objections[n] for n in sorted(
+            f["objection"] for f in of("stands", ref=ref))]
+        fields = {**shown, "realization": of("realized", ref=ref)[0]["value"], "applicability": of("applies", ref=ref)[0]["to"],
+                  "conflict": sorted(f["by"] for f in of("disputed", ref=ref)),
+                  "against": _merged(stands) if counted["weighed"] else stands}
+        basis = {*(past[ref]["basis"] if counted["proven"] else shown["basis"]),
+                 *(shown["basis"] if of("rated", "now", ref=ref, value=True) and not fields["conflict"] else ())}
+        witnesses.append((fields, {"ref": ref, "satisfaction": value, **{
+            k: fields[k] for k in _TOLD if fields[k] not in (None, []) or k in ("realization", "reference")},
+            **({"basis": sorted(basis)} if basis and (value or counted["proven"]) else {}),
+            # What it once showed is told also when it counts no more.
+            **({} if value else {**({"proven": True} if counted["proven"] else {}), "reasons": why("all", ref)})}))
+    witnesses.sort(key=lambda w: w[1]["ref"])
+    shown = next((fields for fields, _ in witnesses if fields["ref"] in best), {
+        "realization": False if complete else None, "reference": None, "attribution": STRENGTHS[0],
+        "applicability": NOT_APPLICABLE if complete else UNDETERMINED, "against": []})
+    less = answer("now") if of("sees-less") else None
+    return {"id": leaf["id"], "effect": leaf["effect"], "version": leaf["version"], "absent": bool(of("absent")),
+            "satisfaction": satisfaction, **{k: shown[k] for k in ("realization", "reference", "attribution", "applicability")},
+            "reasons": reasons, **({"against": shown["against"]} if shown["against"] else {}), "evidence": best,
+            "witnesses": [told for _, told in witnesses],
+            **({"later": dict(zip(("satisfaction", "reasons", "evidence"), less))} if less else {})}
+
+
+def _merged(several: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """What says the same against one witness, once, with all that says it."""
     found: dict[tuple[str, bool], tuple[set[str], dict[str, set[str]]]] = {}
-    for item in (a for each in several for a in each):
+    for item in several:
         by, of = found.setdefault((item["why"], item["conclusive"]), (set(), {}))
         by.update(item["by"])
         for ref, what in item.get("of", {}).items():
             of.setdefault(ref, set()).update(what)
-    refuted = any(conclusive for _, conclusive in found)
-    return [against(why, by, conclusive=conclusive, of=of)
-            for (why, conclusive), (by, of) in sorted(found.items(), key=lambda f: f[0]) if conclusive or not refuted]
-
-
-def _weighed(seen: Mapping[str, Any], *several: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """The witness with what is against it: one whose premise was refuted shows the effect no more."""
-    found = _standing(*several)
-    if not found:
-        return {**seen, "against": []}
-    refuted = found[0]["conclusive"] or seen["realization"] is False
-    return {**seen, "against": found, "realization": False if refuted else None}
-
-
-def _remembered(leaf: Mapping[str, Any], before: Mapping[str, Any] | None, records: Mapping[str, Any],
-                now: Mapping[str, Mapping[str, Any]], contested: Contested, refuted: Refuted) -> dict[str, dict[str, Any]]:
-    """Earlier witnesses that showed all of this effect, or have something against them, as history.
-
-    A later look that sees less, or an edit, does not undo what they showed. What
-    contradicts them is asked again each time, and stays against them: a doubt, until
-    the same witness is shown again with what raised it in sight; a refutation, for good.
-    A conflict also stays: not seeing it again says nothing of who else has proof.
-    """
-    found = {}
-    for told in (before or {}).get("witnesses", ()):
-        ref, record = told["ref"], records.get(told["ref"]) or {}
-        past = witness(ref, evidence=record, conflict={*told.get("conflict", ()), *contested(record)},
-                       **{k: told.get(k) for k in ("realization", "reference", "attribution")}, applicability=HISTORICAL,
-                       basis=told.get("basis", ()), elsewhere=told.get("elsewhere"))
-        proven = told.get("proven", False) or _satisfied({**past, "conflict": []}, leaf["attribution"]) is True
-        seen = now.get(ref)
-        shown = set(seen["basis"]) if seen and seen["realization"] is True else set()
-        stands = [a for a in told.get("against", ()) if a["conclusive"] or not set(a["by"]) <= shown]
-        past = _weighed(past, stands, refuted(leaf, told, record, seen) if proven else ())
-        if proven or past["against"] or past["conflict"]:
-            found[ref] = {**past, "proven": proven}
-    return found
-
-
-def _with_history(leaf: Mapping[str, Any], past: Mapping[str, Mapping[str, Any]], witnesses: Sequence[Mapping[str, Any]],
-                  complete: bool, reason: str | None) -> dict[str, Any]:
-    fresh = _judge(leaf, witnesses, complete, reason)
-    whole, kept = [], set()
-    for now in witnesses:
-        was = past.get(now["ref"])
-        if was is None:
-            whole.append(now)
-            continue
-        now = {**now, "conflict": sorted({*now["conflict"], *was["conflict"]})}
-        if not was["proven"]:
-            whole.append(_weighed(now, now["against"], was["against"]))
-        elif (again := _satisfied(now, leaf["attribution"])) or now["conflict"] or now["elsewhere"]:
-            whole.append({**_weighed(now, was["against"]), "proven": True,
-                          "basis": sorted({*was["basis"], *(now["basis"] if again else ())})})
-        else:  # it is the one of now, unless that one only sees less
-            whole.append({**was, "applicability": now["applicability"]} if was["against"] else was)
-            kept.add(now["ref"])
-    seen = {w["ref"] for w in witnesses}
-    whole += [w for ref, w in past.items() if ref not in seen]
-    kept = {w["ref"] for w in whole if not w["against"] and (w["ref"] in kept or w["ref"] not in seen)}
-    answer = _judge(leaf, whole, complete, reason)
-    if fresh["satisfaction"] is True or not kept & set(answer["evidence"]):
-        return answer
-    return {**answer, "later": {k: fresh[k] for k in ("satisfaction", "reasons", "evidence")}}
-
-
-def _aggregate(node: Mapping[str, Any], values: Mapping[str, bool | None]) -> tuple[bool | None, list[str], list[str]]:
-    """(value, the effects that make it true, the ones that keep it from being true)."""
-    for operator in OPERATORS:
-        if operator not in node:
-            continue
-        parts = [_aggregate(child, values) for child in node[operator]]
-        value = _VALUE[operator](part[0] for part in parts)
-        if value is True:
-            chosen = parts if operator == "all_of" else [next(part for part in parts if part[0] is True)]
-            return True, [i for part in chosen for i in part[1]], []
-        return value, [], [i for part in parts for i in part[2]]
-    value = values[node["id"]]
-    return value, [node["id"]] if value else [], [] if value else [node["id"]]
+    return [against(why, by, conclusive=conclusive, of=of) for (why, conclusive), (by, of) in sorted(found.items(), key=lambda f: f[0])]
 
 
 def evaluate(contract: Mapping[str, Any], catalog: Catalog,
              look: Callable[[Mapping[str, Any]], tuple[Sequence[Mapping[str, Any]], bool, str | None]],
              before: Mapping[str, Any] | None = None, *,
              contested: Contested = lambda record: (),
-             refuted: Refuted = lambda leaf, told, record, now: ()) -> dict[str, Any]:
+             refuted: Refuted = lambda leaf, told, record, now: (),
+             rules: Mapping[str, int] | None = None, traces: Callable[[], Iterable[Mapping[str, Any]]] = tuple) -> dict[str, Any]:
     """What is known of each effect of a bound contract, and of all it requires.
 
     ``look`` answers one requirement: (witnesses, whether nothing else could be there,
     why not). ``before`` is the last evaluation of the same contract. ``contested`` says
-    which other operations have proof of a piece of evidence that was recorded before;
-    ``refuted``, what is ``against`` a witness that was proven before, given the witness of
-    now, if there is one.
+    which other operations have proof of a piece of evidence that was recorded before, given
+    with its ``ref``; ``refuted``, what is ``against`` a witness that was told before, given
+    the witness of now, if there is one. ``rules``: the versions of those the domain has, and
+    ``traces`` what it ran of them. If any rule fails, nothing is concluded of any effect.
     """
     contract = contract if isinstance(contract, Mapping) else {}
     last = (before or {}).get("last") or before or {}
     same = last if last.get("digest") == contract.get("digest") and not last.get("unsupported") else {}
-    problem = unsupported(contract, catalog)
-    if problem is not None:  # no other semantics stands in for it, and what was known before is only kept
-        return {"schema": SCHEMA, "contract": None, "digest": contract.get("digest"), "unsupported": problem,
-                "satisfaction": None, "satisfied_by": [], "impeded_by": [], "requirements": [], "evidence": {},
-                **({"last": same} if same else {})}
-    earlier = {leaf["id"]: leaf for leaf in same.get("requirements", ())}
-    records, found = dict(same.get("evidence") or {}), []
+    problem, detail = unsupported(contract, catalog, rules), None
+    if problem is None:
+        try:
+            return _evaluated(contract, look, same, contested, refuted, traces)
+        except RuleError as exc:
+            problem, detail = "rules_failed", str(exc)
+    # No other semantics stands in for it, and what was known before is only kept.
+    return {"schema": SCHEMA, "contract": None, "digest": contract.get("digest"), "unsupported": problem,
+            **({"detail": detail} if detail else {}),
+            "satisfaction": None, "satisfied_by": [], "impeded_by": [], "requirements": [], "evidence": {},
+            **({"last": same} if same else {})}
+
+
+def _evaluated(contract: Mapping[str, Any], look: Callable, same: Mapping[str, Any], contested: Contested, refuted: Refuted,
+               traces: Callable[[], Iterable[Mapping[str, Any]]]) -> dict[str, Any]:
+    records, looks = dict(same.get("evidence") or {}), []
     for leaf in requirements(contract["requires"]):
-        witnesses, complete, reason = look(leaf)
-        records.update({w["ref"]: w["evidence"] for w in witnesses if w["evidence"]})
+        looks.append((leaf, *look(leaf)))
+        records.update({w["ref"]: w["evidence"] for w in looks[-1][1] if w["evidence"]})
+    earlier, before = {leaf["id"]: leaf for leaf in same.get("requirements", ())}, []
+    for leaf, witnesses, _, _ in looks:
         now = {w["ref"]: w for w in witnesses}
-        found.append(_with_history(leaf, _remembered(leaf, earlier.get(leaf["id"]), records, now, contested, refuted),
-                                   witnesses, complete, reason))
-    value, by, impeded = _aggregate(contract["requires"], {leaf["id"]: leaf["satisfaction"] for leaf in found})
+        for told in (earlier.get(leaf["id"]) or {}).get("witnesses", ()):
+            record = records.get(told["ref"]) or {}
+            past = witness(told["ref"], evidence=record, conflict={*told.get("conflict", ()), *contested({**record, "ref": told["ref"]})},
+                           **{k: told.get(k) for k in ("realization", "reference", "attribution")}, applicability=HISTORICAL,
+                           basis=told.get("basis", ()), elsewhere=told.get("elsewhere"), against=told.get("against", ()))
+            before.append((leaf["id"], {**past, "proven": told.get("proven", False)}, refuted(leaf, told, record, now.get(told["ref"]))))
+    objections: list[Mapping[str, Any]] = []
+    concluded = RULES.conclude(list(_facts(contract["requires"], looks, before, objections)), _CONCLUSIONS)
+    found = [_told(leaf, complete, {w["ref"]: w for w in witnesses}, {w["ref"]: w for name, w, _ in before if name == leaf["id"]},
+                   objections, concluded) for leaf, witnesses, complete, _ in looks]
+    because = {value: {f["requirement"] for f in concluded["because"] if f["value"] is value} for value in (True, False)}
     used = {ref for leaf in found for ref in (*leaf["evidence"], *(w["ref"] for w in leaf["witnesses"]),
                                               *(leaf.get("later") or {}).get("evidence", ()))}
     conflicts = {leaf["id"]: sorted({o for w in leaf["witnesses"] for o in w.get("conflict", ())}) for leaf in found
                  if any(w.get("conflict") for w in leaf["witnesses"])}
-    return {"schema": SCHEMA, "contract": label(contract), "digest": contract["digest"], "satisfaction": value,
-            "satisfied_by": by, "impeded_by": impeded, **({"conflicts": conflicts} if conflicts else {}),
-            "requirements": found, "evidence": {ref: records[ref] for ref in sorted(used) if ref in records}}
+    root, = (f["is"] for f in concluded["value"] if f["node"] == 0)
+    return {"schema": SCHEMA, "contract": label(contract), "digest": contract["digest"], "satisfaction": root,
+            "satisfied_by": [leaf["id"] for leaf in found if leaf["id"] in because[True]],
+            "impeded_by": [leaf["id"] for leaf in found if leaf["id"] in because[False]],
+            **({"conflicts": conflicts} if conflicts else {}), "requirements": found,
+            "evidence": {ref: records[ref] for ref in sorted(used) if ref in records},
+            # How it was arrived at: which rules ran, on which facts, and whether each look could have missed anything.
+            "derivation": {"runs": [*traces(), concluded.trace], "complete": {leaf["id"]: complete for leaf, _, complete, _ in looks}}}
 
 
 def brief(evaluation: Mapping[str, Any], name: Callable[[str, Mapping[str, Any]], str] = lambda ref, record: ref) -> dict[str, Any]:

@@ -18,13 +18,14 @@ from typing import Any, Iterable, Mapping
 
 from . import context
 from .composition import Composition, CompositionError, Extension, Runtime
-from .contracts import semantics
+from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
 from .journal import VERSION, Journal, JournalReading
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
+from .rules import RuleError
 
 # Names no extension may take, also when a composition does not offer the command.
 COMMANDS = ("domain", "profile", "next", "context", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
@@ -227,6 +228,10 @@ def _doctor(ctx: Context) -> Mapping[str, Any]:
             checks.append({"check": f"profile:{name}", "ok": True, "runtime": runtime and runtime.domain})
         except ProfileError as exc:
             checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
+    try:
+        checks.append({"check": "rules", "ok": True, "versions": RULES.conclude((), ()).trace["rules"]})
+    except RuleError as exc:
+        checks.append({"check": "rules", "ok": False, "detail": str(exc)})
     checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
     ok = Journal.compatible(ctx.journal_path) is not False
     checks.append({"check": "journal", "ok": ok, **({} if ok else {"detail": f"this SAWE needs format {VERSION}"})})

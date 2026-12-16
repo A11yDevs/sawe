@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, all_of, any_of, against, bind, brief, digest, evaluate,
+from sawe.contracts import (CURRENT, DEPTH, HISTORICAL, LEAVES, ContractError, against, bind, brief, digest, evaluate,
                             requirements, semantics, unsupported, witness)
 from sawe.managed import assess, next_state
 
@@ -38,7 +38,6 @@ def judged(requires, answers, before=None, catalog=CATALOG):
     (T, T, T, T), (T, F, F, T), (T, U, U, T), (F, F, F, F), (F, U, F, U), (U, U, U, U)])
 def test_C05_the_three_valued_table(a, b, both, either):
     for pair in {(a, b), (b, a)}:
-        assert (all_of(pair), any_of(pair)) == (both, either)
         answers = {f'made@{n}': (() if v is U else (seen(),) if v else (), v is not U) for n, v in enumerate(pair)}
         for operator, expected in (('all_of', both), ('any_of', either)):
             assert judged({operator: [made('a'), made('b')]}, answers)['satisfaction'] is expected
