@@ -42,7 +42,7 @@ def _session(entries: Sequence[Any], directory: str, dispatch: str) -> Session |
         return None
     boundary = Boundary(dispatch)
     steps: list[Step] = []
-    models, calls = set(), {}
+    models, calls = set(), {}  # {call: where its step is}
     for entry in entries:
         message = entry.get("message") if isinstance(entry, Mapping) else None
         if not isinstance(message, Mapping) or not isinstance(message.get("timestamp"), (int, float)):
@@ -58,13 +58,14 @@ def _session(entries: Sequence[Any], directory: str, dispatch: str) -> Session |
                 if not isinstance(part, Mapping):
                     continue
                 if part.get("type") == "toolCall":
-                    calls[part.get("id")] = strings(part.get("arguments"))
-                    steps.append(Step(at, calls[part.get("id")]))
+                    calls[part.get("id")] = len(steps)
+                    steps.append(Step(at, strings(part.get("arguments"))))
                 else:
                     steps.append(Step(at, strings(part.get("text"))))
         elif message.get("role") == "toolResult" and message.get("toolCallId") in calls:
             took = message.get("durationMs")
             if isinstance(took, (int, float)):
-                steps.append(Step(at - took / 1000, calls[message["toolCallId"]], at, strings(message.get("content")),
-                                  not message["isError"] if type(message.get("isError")) is bool else None))
+                number = calls[message["toolCallId"]]  # the call and its result are one execution
+                steps[number] = Step(at - took / 1000, steps[number].written, at, strings(message.get("content")),
+                                     not message["isError"] if type(message.get("isError")) is bool else None)
     return Session(str(entries[0].get("id")), steps, models) if boundary.found else None

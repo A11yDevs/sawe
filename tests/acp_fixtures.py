@@ -84,6 +84,7 @@ class PullRequest:
         self.renamed = {}  # new name: old name
         # Names, or (name, application id); None: the rules cannot be read.
         self.ruleset, self.held, self.applications, self.others = ['tests'], [], {}, {}
+        self.fork = {'isCrossRepository': False}  # or where the branch of the PR is
         self._number = 100
 
     def post(self, body, channel='comment'):
@@ -164,7 +165,7 @@ class PullRequest:
             'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
             'reviews': self.reviews, 'statusCheckRollup': self.checks,
             'changedFiles': self.changed or len(self.files),
-            'closingIssuesReferences': [{'number': n} for n in self.closing]})
+            'closingIssuesReferences': [{'number': n} for n in self.closing], **self.fork})
 
 
 def envelope(data, marker='acessilia-agent-report'):

@@ -16,6 +16,14 @@ class GitHubError(RuntimeError):
 Runner = Callable[[list[str]], Any]
 
 
+def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
+    """Where the branch of a PR is: its repository or a fork; None if GitHub does not tell which, as when it was deleted."""
+    if not pull.get("isCrossRepository"):
+        return repository
+    owner, name = (pull.get("headRepositoryOwner") or {}).get("login"), (pull.get("headRepository") or {}).get("name")
+    return f"{owner}/{name}" if owner and name else None
+
+
 class GitHub:
     def __init__(self, executable: str = "gh", timeout: int = 60, runner: Runner | None = None):
         self.executable, self.timeout = executable, timeout
@@ -55,7 +63,7 @@ class GitHub:
         pull = self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
-                           "changedFiles,headRefName,milestone"])
+                           "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
         reviews = pull.get("reviews") or []
         if any(not review.get("url") for review in reviews):
             # ``gh pr view`` exposes only the node id of a review; reports refer to

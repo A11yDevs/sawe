@@ -90,8 +90,10 @@ class Seen:
     normalized: Normalized = Normalized((), (), ())
     # Revisions this dispatch delivered, in no order: {revision: whether it also created it}.
     revisions: Mapping[str, bool] = field(default_factory=dict)
-    # {revision: when the command of its last push that was seen began, and its turn if that did several in order}.
-    pushed: Mapping[str, tuple[float, int | None]] = field(default_factory=dict)
+    pushed: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {revision: what is recorded of its last push}
+    # Pushes of which only a part of the revision is known, and may be of several: {that part: which ones}.
+    unidentified: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    whole: bool = False  # whether every push of this operation could be seen
     known_at: Mapping[str, float] = field(default_factory=dict)  # {revision: since when its delivery is recorded}
     links: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {candidate: {strength, how}}
     others: Mapping[str, Sequence[str]] = field(default_factory=dict)  # {report id: other operations with proof of it}
@@ -144,7 +146,8 @@ def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]], bin
     """
     evaluation["evidence"] = {
         **{ref: r for ref, r in known.items() if r["kind"] in ("publication", "revision") and _claims(r["link"])},
-        **{f"revision:{head}": _revision(binding, seen, head) for head in seen.revisions}, **evaluation["evidence"]}
+        **{f"revision:{head}": _revision(binding, seen, head) for head in (*seen.revisions, *seen.unidentified)},
+        **evaluation["evidence"]}
     for ref, record in evaluation["evidence"].items():
         evaluation["evidence"][ref] = {**{k: v for k, v in record.items() if k != "doubts"},
                                        **({"doubts": seen.doubts[ref]} if ref in seen.doubts else {})}
@@ -153,10 +156,11 @@ def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]], bin
 def _revision(binding: Mapping[str, Any], seen: Seen, head: str) -> dict[str, Any]:
     """The record of a revision: whether this operation delivered it, how, and when its last known push began."""
     link = ({"strength": "confirmed", "how": "created" if seen.revisions[head] else "pushed"} if head in seen.revisions
-            else {"strength": "none"})
+            else {"strength": "associated", "how": "pushed", "candidates": list(seen.unidentified[head])}
+            if head in seen.unidentified else {"strength": "none"})
     return {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.known_at.get(head, seen.at),
             "since": binding["snapshot"].get("head"), "modality": "observed", "head": head, "link": link,
-            **{k: v for k, v in zip(("pushed_at", "pushed_turn"), seen.pushed.get(head, ())) if v is not None}}
+            **seen.pushed.get(head, {})}
 
 
 def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapping[str, Any]]) -> None:
@@ -174,7 +178,8 @@ def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapp
 
 def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
     """The record without what is not of the thing itself: when it was read, and its place in something else."""
-    return {k: v for k, v in record.items() if k not in ("seen_at", "ref", "findings", "basis", "doubts", "pushed_at")}
+    return {k: v for k, v in record.items()
+            if k not in ("seen_at", "ref", "findings", "basis", "doubts") and not k.startswith("pushed_")}
 
 
 def contested(record: Mapping[str, Any], seen: Seen) -> set[str]:
@@ -349,13 +354,15 @@ def _advances(binding: Mapping[str, Any], seen: Seen) -> tuple[list[dict[str, An
 
     why: Mapping[bool | None, list[str]] = {True: [], None: ["start_not_known"], False: ["head_not_advanced"]}
     found = [one(head, value, why[value]) for head, value in own.items()]
+    found += [one(head, None, ["revision_not_identified"]) for head in seen.unidentified]
     # Somebody advanced it and nothing says who: it may have been this operation.
     if current is not None and current not in own and current != start.get("head"):
         known = start.get("head") is not None or start.get("source") == "no_pull_request"
         found.append(one(current, True if known else None, ["advanced_by_somebody" if known else "start_not_known"]))
     if current is None:
         return found, False, "head_not_read"
-    return found, True, "head_not_advanced"
+    # It may have been advanced and moved back: only all its pushes tell that it was not.
+    return found, seen.whole, "head_not_advanced" if seen.whole else "pushes_not_all_seen"
 
 
 def _published(binding: Mapping[str, Any], leaf: Mapping[str, Any], seen: Seen, ref: str,

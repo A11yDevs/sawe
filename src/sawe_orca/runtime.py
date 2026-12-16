@@ -47,11 +47,11 @@ from sawe_dev.variants import work_class
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
-from .github import GitHub, GitHubError
+from .github import GitHub, GitHubError, head_repository
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaUnreachable, directory
 from .pi import Pi
-from .transcript import RuntimeEvidenceError, Session, evaluate
+from .transcript import RuntimeEvidenceError, Session, evaluate, follows_in_time, timeline
 
 # How many times an operation is judged if others are tracked at the same time.
 _ATTEMPTS = 3
@@ -135,25 +135,32 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
-def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, tuple[float, int | None]],
+def _follows(head: str, other: str, order: Mapping[str, int], pushed: Mapping[str, Mapping[str, Any]],
              created: Mapping[str, float], known_at: Mapping[str, float]) -> bool:
     """Whether something shows that an operation delivered ``head`` after ``other``.
 
-    ``pushed``: the last push of each that was ever seen, and its turn if one command did
-    several, in an order that is known. ``created``: when the operation made
-    it, which is before it delivered it. ``known_at``: since when its delivery is recorded,
-    which is all there is of ``other`` if its push is not known.
+    ``pushed``: what is recorded of the last push of each that was ever seen. ``created``: when
+    the operation made it, which is before it delivered it. ``known_at``: since when its delivery
+    is recorded, which is all there is of ``other`` if its push is not known.
 
     The order of the PR is that of its history, not of the deliveries: it counts only if no
     push tells when ``other`` was delivered, or that something after it in that history was
     already out when its delivery was recorded.
     """
-    (push, turn), (until, before) = pushed.get(head, (None, None)), pushed.get(other, (known_at.get(other), None))
-    began = max((at for at in (push, created.get(head)) if at is not None), default=None)
+    mine, theirs = pushed.get(head), pushed.get(other)
+    made, until = created.get(head), known_at.get(other)
+    if theirs is not None:
+        if made is not None and made > theirs.get("pushed_until", theirs["pushed_at"]):
+            return True
+        if mine is None:
+            return False
+        told = follows_in_time(mine, theirs)
+        after, before = ((a.get("pushed_after") or {}).get(name) == b["pushed_at"] for a, name, b in (
+            (mine, other, theirs), (theirs, head, mine)))
+        return told if told is not None else after and not before
+    began = max((at for at in (mine and mine["pushed_at"], made) if at is not None), default=None)
     if began is not None and until is not None and began > until:
         return True
-    if other in pushed:
-        return push == until and turn is not None and before is not None and turn > before
     if until is not None and any(h in pushed and n > order.get(other, n) for h, n in order.items()):
         return False
     return head in order and other in order and order[head] > order[other]
@@ -732,15 +739,17 @@ class OrcaRuntime:
         links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
         revisions = {r["head"]: r["link"].get("how") == "created" for r in known.values()
                      if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
-        pushed = {r["head"]: (r["pushed_at"], r.get("pushed_turn")) for r in known.values()
+        pushed = {r["head"]: {k: v for k, v in r.items() if k.startswith("pushed_")} for r in known.values()
                   if r["kind"] == "revision" and "pushed_at" in r}
+        unidentified = {r["head"]: r["link"]["candidates"] for r in known.values()
+                        if r["kind"] == "revision" and r["link"]["strength"] == "associated"}
         known_at = {r["head"]: r["seen_at"] for r in known.values()
                     if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
         kept = snapshots.get("delivered") or {}
         if kept.get("source") == "git" and kept["head"] not in known_at:  # recorded before its evidence was
             known_at[kept["head"]] = operation["updated_at"]
             revisions[kept["head"]] = False
-        branch, commits, created = None, {}, {}
+        branch, commits, created, whole = None, {}, {}, False
         if session is not None:
             for ref, publication in found.items():
                 if publication["at"] is None or (links.get(ref) or {}).get("strength") == "confirmed":
@@ -753,18 +762,35 @@ class OrcaRuntime:
                     links[ref] = {"strength": "associated", "how": "mentioned"}
             if binding["resource"] is not None:
                 branch, commits = self.github.pull_commits(repository, pr)
-                for head in dict.fromkeys([*(p["head"] for p in found.values() if p["head"] not in commits), *commits]):
-                    made = session.created(head, moment(commits[head])) if head in commits else None
-                    if made is not None or session.pushed(head, branch):
+                pushes, whole = session.pushes(branch, head_repository(pull, repository))
+                # What git shortened names the only one it may be, of all that were ever seen.
+                shas = {sha for sha in (*commits, *revisions, *session.shas(), *(p["head"] for p in found.values()), pull.get("headRefOid"),
+                                        start.get("head"), *(c for some in unidentified.values() for c in some)) if sha}
+                for n, push in enumerate(pushes):
+                    names = sorted(sha for sha in shas if sha.startswith(push.new))
+                    unidentified.pop(push.new, None)
+                    if len(names) == 1:
+                        pushes[n] = replace(push, new=names[0])
+                    else:
+                        unidentified[push.new] = names
+                delivered_here = {p.new for p in pushes} - set(unidentified)
+                # One that is not in the PR any more was delivered all the same.
+                for head in dict.fromkeys([*(h for h in (*(p["head"] for p in found.values()), *sorted(delivered_here))
+                                             if h not in commits), *commits]):
+                    made = session.created(head, moment(commits[head]), shas) if head in commits else None
+                    if made is not None or head in delivered_here:
                         revisions[head] = revisions.pop(head, False) or made is not None
                     if made is not None:
                         created[head] = made
-                for head in revisions:
-                    push, was = session.moved(head, branch), pushed.get(head)
+                for head, last_push in timeline(pushes).items():
+                    was = pushed.get(head)
                     # Known without its push, one from before that may not be the one that delivered it.
-                    since = was[0] if was else known_at.get(head)
-                    if push is not None and (since is None or push[0] > since or was == (push[0], None)):
-                        pushed[head] = push
+                    since = was["pushed_at"] if was else known_at.get(head)
+                    if since is None or last_push["pushed_at"] > since:
+                        pushed[head] = last_push
+                    elif was and last_push["pushed_at"] == since:  # the same one, of which more may be told now, or less
+                        after = {**last_push.get("pushed_after", {}), **was.get("pushed_after", {})}
+                        pushed[head] = {**last_push, **was, **({"pushed_after": after} if after else {})}
         others: dict[str, set[str]] = {}
         for row in rest:  # by the proof each one has, not by what was concluded of it, which depends on who was first
             told = json.loads(row["observation"] or "{}")
@@ -774,6 +800,7 @@ class OrcaRuntime:
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
             unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, known_at=known_at,
+            unidentified=unidentified, whole=whole,
             links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
                                      finding_links=profile.config.get("finding_links"),
@@ -785,7 +812,8 @@ class OrcaRuntime:
         catalogue.keep(evaluation, known, binding, seen)
         catalogue.acquired(evaluation["evidence"], known)
         delivery: dict[str, list[str]] = {"confirmed": [], "associated": [], "consistent": []}
-        for ref, publication in catalogue.deliveries(contract, found).items():
+        eligible = catalogue.deliveries(contract, found)
+        for ref, publication in eligible.items():
             report, strength = publication["report"]["report_id"], (links.get(ref) or {}).get("strength", "consistent")
             if report not in others:
                 delivery[strength].append(report)
@@ -797,7 +825,7 @@ class OrcaRuntime:
         delivered, head = snapshots.get("delivered"), None
         if session is not None:  # without it nothing new is known of its revisions
             order = {commit: n for n, commit in enumerate(commits)}
-            own = [h for h in revisions if revisions[h] or h != start.get("head")]
+            own = [*(h for h in revisions if revisions[h] or h != start.get("head")), *unidentified]
             head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
             # The one that was kept only gives way to one shown to be later than it, and not than another one that is.
             later = [h for h in own if head is None or _follows(h, head, order, pushed, created, known_at)]
@@ -805,15 +833,17 @@ class OrcaRuntime:
             for n, other in enumerate(later):
                 if n == 0 or _follows(other, head, order, pushed, created, known_at):
                     head = other
-            # One command pushed another one too, and nothing says which was the last: neither is taken for it.
-            if any(h != head and h in pushed and head in pushed and pushed[h][0] == pushed[head][0]
-                   and not _follows(head, h, order, pushed, created, known_at) for h in later):
+            # Nothing says which of two pushes was the last, or which revision it was of: none is taken for it.
+            if head in unidentified or any(h != head and h in pushed and head in pushed
+                                           and not _follows(head, h, order, pushed, created, known_at) for h in later):
                 head = kept_head
-        # The same for what only a report says, by when the one it was kept from was published.
-        then = None if delivered is None else max((at for r in known.values() if r["kind"] == "publication"
-                                                   and r["link"]["strength"] == "confirmed"
-                                                   and all(r[k] == delivered[k] for k in ("head", "base"))
-                                                   and (at := moment(r["published_at"])) is not None), default=None)
+        # The same for what only a report says, by when the one it was kept from was published: one of those that
+        # may be a delivery under this contract, and not disputed, unless only a disputed one is left.
+        kept_from = [(r["report"] in others, at) for ref, r in known.items() if delivered is not None
+                     and r["kind"] == "publication" and r["link"]["strength"] == "confirmed" and r["validated"]
+                     and r["type"] in catalogue.report_types(contract) and (ref in eligible or ref not in found)
+                     and all(r[k] == delivered[k] for k in ("head", "base")) and (at := moment(r["published_at"])) is not None]
+        then = max((at for disputed, at in kept_from if disputed == min(kept_from)[0]), default=None)
         newer = last is not None and then is not None and last["at"] > then
         if head is not None:
             base = delivered["base"] if delivered is not None and delivered["head"] == head else None

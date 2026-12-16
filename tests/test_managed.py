@@ -70,13 +70,17 @@ class Host:
         session['messages'].append({'type': 'user', 'text': text})
         session['pi'].append({'role': 'user', 'content': [{'type': 'text', 'text': text}], 'timestamp': 1.0})
 
-    def say(self, dispatch, text=None, *, command=None, answer='', at=None, refused=False, code=0):
-        """One generated message: text, or a command the runtime ran and what it answered."""
+    def say(self, dispatch, text=None, *, command=None, answer='', at=None, refused=False, code=0, took=None):
+        """One generated message: text, or a command the runtime ran and what it answered.
+
+        What has no date runs now and one after the other, so each ends before the next one begins.
+        """
+        took = took if took is not None else 500 if at else 0
         session = self.sessions[dispatch]
         provider, _, model = session['model'].partition('/')
         ran = (at or datetime.now(timezone.utc)).timestamp() * 1000
         part = {'type': 'text', 'text': text} if command is None else {
-            'type': 'tool', 'name': 'shell', 'time': {'created': ran, 'ran': ran, 'completed': ran + 500},
+            'type': 'tool', 'name': 'shell', 'time': {'created': ran, 'ran': ran, 'completed': ran + took},
             'state': {'status': 'error' if refused else 'completed', 'input': {'command': command},
                       **({} if refused or code is None else {'metadata': {'exit': code}}),
                       'content': [{'type': 'text', 'text': answer}],
@@ -88,7 +92,7 @@ class Host:
             {'type': 'text', 'text': text} if command is None else
             {'type': 'toolCall', 'id': call, 'name': 'bash', 'arguments': {'command': command}}]})
         if command is not None:
-            session['pi'].append({'role': 'toolResult', 'toolCallId': call, 'durationMs': 500, 'timestamp': ran + 500,
+            session['pi'].append({'role': 'toolResult', 'toolCallId': call, 'durationMs': took, 'timestamp': ran + took,
                                   **({} if code is None else {'isError': code != 0}),
                                   'content': [{'type': 'text', 'text': answer}]})
 

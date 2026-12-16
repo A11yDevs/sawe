@@ -31,9 +31,16 @@ _QUOTED = re.compile(r"""\"((?:\\.|[^"\\])*)\"|'([^']*)'""", re.S)
 _COMMITTED = re.compile(r"^(?:\[[^\]\n]*\s|ok )([0-9a-f]{7,40})\b", re.M)
 _LISTED = re.compile(r"\b[0-9a-f]{7,40}\b")
 _PUSHED = re.compile(r"([0-9a-f]{7,40})\.{2,3}([0-9a-f]{7,40})\s+\S+ -> (\S+)")
-_PUSH_ANSWERS = re.compile(r"^(?:To (\S+)|Everything up-to-date)\s*$", re.M)
 # ``a & b``, not ``a && b``, ``2>&1`` or ``&>file``.
-_PARALLEL = re.compile(r"(?<![&<>|])&(?![&>])|\b(?:xargs|parallel|coproc)\b")
+_BACKGROUND = r"(?<![&<>|])&(?![&>])"
+_PARALLEL = re.compile(_BACKGROUND + r"|\b(?:xargs|parallel|coproc)\b")
+_REPEATS = re.compile(r"\b(?:for|while|until|xargs|parallel)\b")
+_CALLS_PUSH = re.compile(r"\bgit\b(?!.*\sstash\s).*?\spush(?=[\s)]|$)")
+_SHA = re.compile(r"\b[0-9a-f]{40}\b")
+_URL = re.compile(r"(?:(?:https?|ssh|git)://)?(?:[^@/\s]+@)?([^:/\s]+)(?::\d+(?=/))?[:/]+(\S+?)(?:\.git)?/*")
+_REMOTE = re.compile(r"^(\S+)\s+(\S+)\s+\(push\)", re.M)
+_SETS_REMOTE = re.compile(r"\bgit\b.*\sremote\s+(?:add|set-url)\s+(?:-\S+\s+)*([^-\s]\S*)\s+(\S+)")
+_VALUED = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")
 
 
 def strings(value: Any) -> str:
@@ -57,8 +64,144 @@ def _script(written: str) -> str:
     return _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
 
 
-def _pushes(written: str) -> int:
-    return sum(bool(_PUSHES.search(c)) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(written))
+def located(url: str | None) -> str | None:
+    """``host/owner/name`` of a remote, however it is written; None if the address does not say which host it is."""
+    match = _URL.fullmatch(url or "")
+    if match is None or "." not in match[1]:  # a path, or an alias that only the configuration of ssh resolves
+        return None
+    host = match[1].lower()
+    return f"{ {'ssh.github.com': 'github.com', 'www.github.com': 'github.com'}.get(host, host)}/{match[2].lower()}"
+
+
+@dataclass(frozen=True)
+class _Call:
+    """A ``git push`` as it was written. ``targets``: the branches it names; None if it may be any."""
+    dry: bool
+    remote: str | None
+    targets: frozenset[str] | None
+    shas: frozenset[str]
+
+
+def _calls(written: str) -> list[_Call]:
+    found = []
+    for command in re.split(r"\n|;|&&|\|\|?|" + _BACKGROUND, _script(written)):
+        call = _CALLS_PUSH.search(command)
+        if call is None:
+            continue
+        dry, every, remote, named, words = False, False, None, [], iter(command[call.end():].split())
+        for word in words:
+            if word in _VALUED:
+                remote = next(words, None) if word == "--repo" else (next(words, None), remote)[1]
+            elif re.match(r"\d*[<>]", word):
+                continue
+            elif word.startswith("-"):
+                dry = dry or re.match(r"--dr|-(?!-)\w*n", word) is not None
+                every = every or word in ("--all", "--branches", "--mirror", "--tags")
+                remote = word.partition("=")[2] if word.startswith("--repo=") else remote
+            elif word.strip("(){}"):
+                named.append(word.strip("(){}") if "$" not in word else word)
+        remote, specs = (named[0], named[1:]) if named else (remote, [])
+        pairs = [spec.lstrip("+").rpartition(":") for spec in specs]
+        targets = frozenset(target.removeprefix("refs/heads/") for _, _, target in pairs)
+        unnamed = every or not specs or any(t in ("", "HEAD", "@") or re.search(r"[$*`]", t) for t in targets)
+        found.append(_Call(dry, remote, None if unnamed else targets,
+                           frozenset(sha for source, _, target in pairs for sha in _SHA.findall(source or target))))
+    return found
+
+
+@dataclass
+class _Answer:
+    """What git told of one push: where to, the moves ``(old, new, branch)`` and the branches of which it told something else."""
+    url: str | None = None
+    moves: list[tuple[str, str, str]] = field(default_factory=list)
+    others: list[str] = field(default_factory=list)
+    nothing: bool = False
+
+
+def _answers(answer: str) -> list[_Answer]:
+    found: list[_Answer] = []
+    open_, fetched = False, False
+    for line in answer.splitlines():
+        if header := re.match(r"(To|From) (\S+)\s*$", line):
+            fetched, open_ = header[1] == "From", header[1] == "To"
+            if open_:
+                found.append(_Answer(header[2]))
+        elif line.strip() == "Everything up-to-date":
+            found.append(_Answer(nothing=True))
+            open_ = False
+        elif (told := re.search(r"\S -> (\S+)", line)) and not fetched:
+            if not open_:  # the line of the remote was cut
+                found.append(_Answer())
+                open_ = True
+            move = _PUSHED.search(line)
+            if move:
+                found[-1].moves.append((move[1], move[2], move[3]))
+            elif not re.match(r"\s*(?:!|=)", line):  # refused, or as it was
+                found[-1].others.append(told[1])
+            else:
+                found[-1].nothing = True
+    return found
+
+
+@dataclass(frozen=True)
+class Push:
+    """One move of a branch. ``turn``: which one it was of its command, if that did several in a known order."""
+    old: str
+    new: str
+    step: int
+    began: float
+    ended: float
+    turn: int | None = None
+
+
+def _same(one: str, other: str) -> bool:
+    return one.startswith(other) or other.startswith(one)
+
+
+def timeline(pushes: Sequence[Push]) -> dict[str, dict[str, Any]]:
+    """When each revision was last pushed, as it is recorded: {revision: the ``pushed_*`` of its evidence}.
+
+    A push is after another one if it began when that one had ended or if, at the same time,
+    it moved the branch from where that one had left it. What that shows both ways round, or
+    neither, stays without order. ``pushed_after`` has what the times alone do not tell.
+    """
+    size = range(len(pushes))
+
+    def first(a: Push, b: Push) -> bool:
+        if a.step == b.step:
+            return a.turn is not None and b.turn is not None and a.turn < b.turn
+        return (a.ended <= b.began and a.began < b.began) or (
+            a.began < b.ended and b.began < a.ended and _same(a.new, b.old))
+    before = [[first(a, b) for b in pushes] for a in pushes]
+    for middle in size:
+        for a in size:
+            if before[a][middle]:
+                before[a] = [was or then for was, then in zip(before[a], before[middle])]
+    of = {new: [n for n in size if pushes[n].new == new] for new in dict.fromkeys(p.new for p in pushes)}
+    found: dict[str, dict[str, Any]] = {}
+    for new, mine in of.items():
+        last = max((pushes[n] for n in mine), key=lambda p: (p.began, -1 if p.turn is None else p.turn))
+        found[new] = {"pushed_at": last.began, "pushed_until": max(pushes[n].ended for n in mine),
+                      **({} if last.turn is None else {"pushed_turn": last.turn})}
+    for new, mine in of.items():
+        after = {other: found[other]["pushed_at"] for other, theirs in of.items() if other != new
+                 and any(all(before[a][b] and not before[b][a] for a in theirs) for b in mine)
+                 and not follows_in_time(found[new], found[other])}
+        if after:
+            found[new]["pushed_after"] = after
+    return found
+
+
+def follows_in_time(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool | None:
+    """Whether what is recorded of the pushes of two revisions orders them without knowing more of each; None if not."""
+    def whole(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+        return a["pushed_at"] > b["pushed_at"] and a["pushed_at"] >= b.get("pushed_until", b["pushed_at"])
+    if whole(one, other) or whole(other, one):
+        return whole(one, other)
+    turns = one.get("pushed_turn"), other.get("pushed_turn")
+    if one["pushed_at"] == other["pushed_at"] and one.get("pushed_until") == other.get("pushed_until") and None not in turns:
+        return turns[0] > turns[1]
+    return None
 
 
 def _publishes(command: str, repository: str, pr: int) -> bool | None:
@@ -102,15 +245,6 @@ class Step:
     ok: bool | None = None  # how the command ended, as the runtime recorded it
 
 
-def _in_turn(step: Step, receipts: Sequence[re.Match[str]]) -> bool:
-    """Whether one command did these pushes one after the other, in the order of its answer."""
-    answers = list(_PUSH_ANSWERS.finditer(step.answer))
-    remotes = {next((a[1] for a in reversed(answers) if a.start() < r.start()), None) for r in receipts}
-    return (len(receipts) > 1 and len(answers) == _pushes(step.written) and len(remotes) == 1
-            and not _PARALLEL.search(_script(step.written))
-            and all(now[1].startswith(was[2]) or was[2].startswith(now[1]) for was, now in zip(receipts, receipts[1:])))
-
-
 @dataclass
 class Session:
     """Evidence of one dispatch. ``profiles`` stays empty when the runtime has no such thing."""
@@ -152,40 +286,90 @@ class Session:
         """This dispatch created the commit, which does not say that it was pushed."""
         return self.created(head, at) is not None
 
-    def created(self, head: str, at: float | None) -> float | None:
+    def created(self, head: str, at: float | None, known: Iterable[str] = ()) -> float | None:
         """When the command that created the commit began, if this dispatch did.
 
         ``git commit`` named it or, when quiet, was running at the date of the
-        commit and its answer lists it. A listed commit of another date is not its.
+        commit and its answer lists it. A listed commit of another date is not its,
+        and what may be another one of those ``known`` names none.
         """
+        others = [sha for sha in known if sha != head]
+        names = lambda found: any(head.startswith(c) and not any(o.startswith(c) for o in others) for c in found)  # noqa: E731
         for step in self.steps:
             if not any(_COMMITS.search(c) for c in commands(step.written)):
                 continue
-            if any(head.startswith(c) for c in _COMMITTED.findall(step.answer)):
+            if names(_COMMITTED.findall(step.answer)):
                 return step.began
-            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and any(
-                    head.startswith(c) for c in _LISTED.findall(step.answer)):
+            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and names(
+                    _LISTED.findall(step.answer)):
                 return step.began
         return None
 
     def pushed(self, head: str, branch: str | None) -> bool:
-        """A push that the runtime did not record as failed moved ``branch`` to ``head``."""
-        return self.moved(head, branch) is not None
+        """The rule of operations without a contract: a command with a push that did not fail told of this move."""
+        return any(s.ok is not False
+                   and any(_PUSHES.search(c) and not re.search(r"\s(?:--dry-run|-n)\b", c) for c in commands(s.written))
+                   and any(head.startswith(new) and target == branch for _, new, target in _PUSHED.findall(s.answer))
+                   for s in self.steps)
 
-    def moved(self, head: str, branch: str | None) -> tuple[float, int | None] | None:
-        """When the command with the last of those pushes began and, if it did several, which of them it was.
+    def shas(self) -> set[str]:
+        """Whole names of objects that this session saw."""
+        return {sha for s in self.steps for sha in _SHA.findall(f"{s.written}\n{s.answer}")}
 
-        They all have the time of the command. What git answered orders them only if it is
-        whole and each one moved the branch from where the one before had left it.
+    def pushes(self, branch: str | None, repository: str | None) -> tuple[list[Push], bool]:
+        """Moves of ``branch`` of this GitHub repository that the pushes of this dispatch were answered with.
+
+        An answer counts if it can only be that of a push that was not a rehearsal, could be to
+        that branch and was to that repository. The second value is whether that is all: False if
+        some push may have moved it and its answer is missing, cut or not known to be its.
         """
-        steps = [(s, [r for r in _PUSHED.finditer(s.answer) if r[3] == branch])
-                 for s in self.steps if s.ok is not False and _pushes(s.written)]
-        found = [(s, receipts, turns) for s, receipts in steps if (turns := [n for n, r in enumerate(receipts) if head.startswith(r[2])])]
-        if not found:
-            return None
-        step, receipts, turns = max(found, key=lambda f: f[0].began)
-        alone = sum(s.began == step.began for s, _ in steps) == 1
-        return step.began, turns[-1] if alone and _in_turn(step, receipts) else None
+        wanted, remotes, found, whole = f"github.com/{repository}".lower() if repository else None, self._remotes(), [], True
+        latest = max((s.ended or s.began for s in self.steps), default=0.0)
+        for n, step in enumerate(self.steps):
+            calls, answers = _calls(step.written), _answers(step.answer)
+            real = [c for c in calls if not c.dry and (c.targets is None or branch in c.targets)]
+            if not real:
+                continue
+            script = _script(step.written)
+            repeats = _REPEATS.search(script) is not None
+            paired = len(calls) == len(answers) and not repeats and not _PARALLEL.search(script)
+            if not paired and (any(c.dry for c in calls) or len(answers) > len(calls) and not repeats):
+                whole = False  # whose answer each one is cannot be told
+                continue
+            if len(answers) < len(calls) and step.ok is not False:
+                whole = False
+            moves, only = [], real[0] if len({c.remote for c in real}) == 1 else None
+            for call, answer in zip(calls if paired else [only] * len(answers), answers):
+                if paired and call not in real:
+                    continue
+                where = located(answer.url) if answer.url else None if call is None else (
+                    remotes.get(call.remote) or located(call.remote))
+                mine = [m for m in answer.moves if m[2] == branch]
+                if where is not None and wanted is not None and where != wanted:
+                    continue
+                if not mine:
+                    whole = whole and branch not in answer.others and bool(answer.moves or answer.others or answer.nothing)
+                elif where is None or wanted is None or step.ok is False:
+                    whole = False
+                else:
+                    shas = {sha for c in ([call] if paired else real) for sha in c.shas}
+                    moves += [(old, next(iter(full)) if len(full := {s for s in shas if s.startswith(new)}) == 1 else new)
+                              for old, new, _ in mine]
+            in_turn = (paired and len(moves) > 1 and all(_same(was[1], now[0]) for was, now in zip(moves, moves[1:]))
+                       and not any(s.began == step.began and _calls(s.written) for m, s in enumerate(self.steps) if m != n))
+            found += [Push(old, new, n, step.began, step.ended or latest, turn if in_turn else None)
+                      for turn, (old, new) in enumerate(moves)]
+        return found, whole
+
+    def _remotes(self) -> dict[str | None, str | None]:
+        """Where each remote pushes to, as git told this session; without those that were more than one place."""
+        told: dict[str | None, set[str | None]] = {}
+        for step in self.steps:
+            for command in commands(step.written) if step.ok is not False else ():
+                if re.search(r"\bgit\b.*\sremote\b", command):
+                    for name, url in (*_REMOTE.findall(step.answer), *_SETS_REMOTE.findall(command)):
+                        told.setdefault(name, set()).add(located(url))
+        return {name: next(iter(places)) for name, places in told.items() if len(places) == 1}
 
     def pulls(self, repository: str) -> dict[int, list[tuple[float, float]]]:
         """PRs named in the answer of a ``gh pr create``, and when it ran: candidates, not proof."""

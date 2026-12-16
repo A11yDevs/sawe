@@ -1038,10 +1038,8 @@ UNORDERED = {
     'in the background of one line': {'joined': ' & '},
     'a receipt missing': {'answer': moves(F, ONE)[0] + moves(ONE)[0].split('\n', 1)[1]},
     'another push with no receipt': {'joined': f' && git push -q origin {F}:{BRANCH} && '},
-    'a receipt too many': {'answer': ''.join(moves(F, ONE, F))},
     'not one after the other': {'answer': moves(F)[0] + moves(ONE)[0]},
     'printed the other way': {'answer': ''.join(moves(F, ONE)[::-1])},
-    'another remote': {'answer': moves(F)[0] + moves(ONE, start=F, to='o/other')[0]},
 }
 
 
@@ -1086,7 +1084,303 @@ def test_AR11_what_was_known_stays_if_nothing_orders_what_came_after(desk):
     ((1, 1), (1, 0), True), ((1, 0), (1, 1), False), ((1, 1), (1, None), False), ((1, None), (1, 0), False),
     ((1, 2), (5, 0), False), ((5, 0), (1, 2), True)])
 def test_AR11_turns_only_compare_pushes_of_the_same_command(head, other, later):
-    assert runtime._follows('b', 'a', {'a': 0, 'b': 1}, {'a': other, 'b': head}, {}, {}) is later
+    pushed = {name: {'pushed_at': at, **({} if turn is None else {'pushed_turn': turn})} for name, (at, turn) in (('a', other), ('b', head))}
+    assert runtime._follows('b', 'a', {'a': 0, 'b': 1}, pushed, {}, {}) is later
+
+
+@pytest.mark.parametrize('between', [None, 'another type', 'disputed', 'the kept one disputed'])
+@pytest.mark.parametrize('lost', [False, True])
+def test_AR16_only_what_may_be_a_delivery_dates_the_one_that_is_kept(desk, between, lost):
+    """Another publication about the same revision does not make a later assessment look older than what was kept."""
+    dispatch = desk.host.dispatch(1, 'architect')
+    desk.register(dispatch, 'architectural_review')
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+
+    def publishes(kind, after, *by, **more):
+        at = then + timedelta(seconds=after)
+        ref = desk.pull.report(kind, **more)
+        desk.pull.comments[-1]['createdAt'] = at.strftime('%Y-%m-%dT%H:%M:%SZ')
+        for who in by:
+            desk.host.publish(who, desk.pull, at=at)
+        return ref
+    initial = publishes('architectural-review', 0, dispatch)
+    if between == 'the kept one disputed':
+        desk.track(dispatch)
+        other = desk.host.dispatch(2, 'architect', directory='/w/2')
+        desk.register(other, 'architectural_review')
+        desk.host.publish(other, desk.pull, at=then)
+        desk.track(other)
+    if between == 'another type':
+        publishes('architectural-reassessment', 3, dispatch, references=[supersedes(initial)])
+    if between == 'disputed':
+        other = desk.host.dispatch(2, 'architect', directory='/w/2')
+        desk.register(other, 'architectural_review')
+        desk.track(dispatch)
+        publishes('architectural-review', 3, dispatch, other)
+        desk.track(other)
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == H1
+    if lost:
+        desk.pull.comments.clear()  # what it was kept from is not there any more: its date is still known
+    desk.pull.head = H2
+    publishes('architectural-review', 2, dispatch)
+    after = desk.track(dispatch)['observation']['snapshots']
+    assert (after['delivered']['head'], after['applies_to_current']) == (H2, True)
+
+
+def test_AR16_a_report_of_no_delivery_dates_none(desk):
+    """Of the type that is asked, and telling that it is blocked."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=4)
+    pushes(desk, dispatch, H2)
+
+    def publishes(after, **more):
+        at = then + timedelta(seconds=after)
+        desk.pull.report('implementation-report', **more)
+        desk.pull.comments[-1]['createdAt'] = at.strftime('%Y-%m-%dT%H:%M:%SZ')
+        desk.host.publish(dispatch, desk.pull, at=at)
+        return desk.track(dispatch)['observation']['snapshots']['delivered']
+    assert publishes(0) == publishes(3, delivery={'state': 'BLOCKED', 'ci': 'PASSED'}) == {'head': H2, 'base': BASE, 'source': 'git'}
+    desk.pull.base = H3
+    assert publishes(2) == {'head': H2, 'base': H3, 'source': 'git'}
+
+
+def test_AR14_an_answer_that_may_be_of_something_else_is_of_no_push(desk):
+    """One push and the answers of more: the rest is something that was only read."""
+    dispatch = one_step(desk, (F, ONE), answer=''.join(moves(F, ONE, F)))
+    result = desk.track(dispatch)
+    assert result['observation']['snapshots']['delivered'] is None
+    assert not any(r['link']['strength'] == 'confirmed' for r in evaluation(result)['evidence'].values())
+
+
+HERE = f'https://github.com/{REPO}'
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+@pytest.mark.parametrize('remote, fork, proven', [
+    (HERE, None, True), (f'{HERE}.git/', None, True), (f'https://x-access-token:t@github.com/{REPO}.git', None, True),
+    (HERE.upper().replace('HTTPS', 'https'), None, True), (f'ssh://git@github.com/{REPO}.git', None, True),
+    (f'ssh://git@ssh.github.com:443/{REPO}', None, True), (f'github.com:{REPO}', None, True),
+    (f'git@work:{REPO}.git', None, False), (f'/srv/{REPO}.git', None, False), (f'https://github.com.evil.example/{REPO}', None, False),
+    (f'https://evil.example/github.com/{REPO}', None, False),
+    ('https://github.com/Some-One/project', 'Some-One/project', True), (HERE, 'Some-One/project', False),
+    ('https://github.com/Some-One/project', None, False), (HERE, '', False), ('https://github.com/Some-One/project', '', False)])
+def test_AR14_a_push_advances_the_pr_only_where_its_branch_is(desk, runtime_name, remote, fork, proven):
+    """``fork``: where the branch of the PR is, if not in its repository; empty if GitHub does not tell any more."""
+    if fork is not None:
+        owner, _, name = fork.partition('/')
+        desk.pull.fork = {'isCrossRepository': True, 'headRepositoryOwner': {'login': owner} if owner else None,
+                          'headRepository': {'name': name} if name else None}
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command='git push', answer=f'To {remote}\n   {H1[:8]}..{H2[:8]}  {BRANCH} -> {BRANCH}\n')
+    desk.commits[:], desk.pull.head = [H2], H2
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['objective']['status']) == (
+        ('committed', 'proven') if proven else ('worker_completed', 'unproven'))
+    assert result['observation']['delivery']['status'] == 'confirmed'  # the report is its own all the same
+
+
+LINE = f'   {H1[:8]}..{H2[:8]}  {BRANCH} -> {BRANCH}\n'
+TO, ELSE = f'To {HERE}\n', 'To https://github.com/o/other\n'
+
+
+@pytest.mark.parametrize('before, command, answer, proven', [
+    # Which push an answer is of: the one in its place, if there is one for each.
+    (None, f'git push --dry-run origin {BRANCH} && git push origin {BRANCH}', TO + LINE + TO + LINE, True),
+    (None, f'git push --dry-run origin {BRANCH}; git push origin {BRANCH}', TO + LINE, False),
+    (None, f'git push --dry-run mirror {BRANCH} && git push origin {BRANCH}', ELSE + LINE + TO + LINE, True),
+    (None, f'git push -fn origin {BRANCH} && git push origin other', TO + LINE + TO + LINE.replace(BRANCH, 'other'), False),
+    (None, f'git push origin {BRANCH} --dry-run', TO + LINE, False),
+    (None, f'cat push.log; git push origin other', TO + LINE, False),
+    (None, f'git stash push; git push origin {BRANCH}', TO + LINE, True),
+    (None, f'git fetch && git push', f'From github.com:{REPO}\n{LINE}Everything up-to-date\n', False),
+    (None, f'git push -o ci.skip --force-with-lease origin +HEAD:refs/heads/{BRANCH} 2>&1 | tail -3', TO + LINE, True),
+    (None, 'for b in a b; do git push origin $b; done', TO + LINE + TO + LINE.replace(BRANCH, 'other'), True),
+    # The line of the remote was cut, and the session tells where the one it names is.
+    (None, 'git push origin HEAD 2>&1 | tail -1', LINE, False),
+    (f'origin\t{HERE}.git (fetch)\norigin\t{HERE}.git (push)\n', 'git push origin HEAD 2>&1 | tail -1', LINE, True),
+    ('origin\thttps://github.com/o/other (push)\n', 'git push origin HEAD 2>&1 | tail -1', LINE, False),
+    (f'origin\t{HERE} (push)\norigin\thttps://github.com/o/other (push)\n', 'git push origin HEAD | tail -1', LINE, False),
+    (None, f'git push {HERE} HEAD:{BRANCH} 2>&1 | tail -1', LINE, True),
+])
+def test_AR14_an_answer_counts_for_the_push_it_is_of(desk, before, command, answer, proven):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    if before:
+        desk.host.say(dispatch, command='git remote -v', answer=before)
+    desk.host.say(dispatch, command=command, answer=answer)
+    desk.commits[:], desk.pull.head = [H2], H2
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert leaf(result, 'head_advanced@0')['satisfaction'] is (True if proven else None)
+    assert result['state'] == 'worker_completed'
+
+
+def test_AR14_a_shortened_revision_is_the_only_one_it_may_be(desk):
+    """Of all that were ever seen: that one of them is not in the PR any more does not make it the other."""
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    mine, not_mine = ('12345678' + c * 32 for c in 'ab')
+    desk.host.say(dispatch, command='git push', answer=TO + LINE.replace(H2[:8], mine[:8]))
+    desk.commits[:], desk.pull.head = [mine, not_mine], not_mine
+    record = evaluation(desk.track(dispatch))['evidence']['revision:12345678']
+    assert record['link'] == {'strength': 'associated', 'how': 'pushed', 'candidates': [mine, not_mine]}
+    desk.commits[:] = [not_mine]
+    for gone in (False, True):
+        if gone:
+            desk.host.sessions.clear()
+        result = desk.track(dispatch)
+        assert leaf(result, 'head_advanced@0')['satisfaction'] is None and result['observation']['snapshots']['delivered'] is None
+        assert evaluation(result)['evidence']['revision:12345678']['link']['candidates'] == [mine, not_mine]
+
+
+def test_AR14_a_correction_records_it_too(desk):
+    desk.pull.report('implementation-report')
+    desk.pull.report('technical-review', [finding('RV-01')])
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch, 'correction', '--finding', desk.next()['findings']['items'][0]['key'])
+    desk.host.say(dispatch, command='git push', answer=TO + LINE)
+    result = desk.track(dispatch)  # H2 is not in the PR
+    assert evaluation(result)['evidence'][f'revision:{H2[:8]}']['link'] == {'strength': 'associated', 'how': 'pushed', 'candidates': []}
+    assert result['observation']['snapshots']['delivered'] is None
+    desk.commits[:], desk.pull.head = [H2], H2  # and now it is known which one it was
+    result = desk.track(dispatch)
+    assert result['observation']['snapshots']['delivered']['head'] == H2
+    assert [ref for ref, r in evaluation(result)['evidence'].items() if r['kind'] == 'revision'] == [f'revision:{H2}']
+
+
+def test_AR14_a_commit_that_git_shortened_to_what_two_begin_with_is_not_known_to_be_made(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    heads = ['12345678' + c * 32 for c in 'ab']
+    desk.host.say(dispatch, command='git commit -m x', answer=f'[{BRANCH} {heads[0][:8]}] x')
+    desk.commits[:], desk.pull.head = heads, heads[1]
+    assert leaf(desk.track(dispatch), 'head_advanced@0')['satisfaction'] is None
+
+
+@pytest.mark.parametrize('command, answer, code, state', [
+    ('ls', '', 0, 'failed'),
+    ('git stash push', 'Saved working directory\n', 0, 'failed'),
+    (f'git push origin {BRANCH}', 'fatal: unable to access\n', 1, 'failed'),
+    (f'git push origin {BRANCH}', 'Everything up-to-date\n', 0, 'failed'),
+    (f'git push origin {BRANCH}', TO + f' ! [rejected]        {BRANCH} -> {BRANCH} (fetch first)\n', 1, 'failed'),
+    (f'git push --dry-run origin {BRANCH}', TO + LINE, 0, 'failed'),
+    ('git push origin other', TO + LINE.replace(BRANCH, 'other'), 0, 'failed'),
+    (f'git push mirror {BRANCH}', ELSE + LINE, 0, 'failed'),
+    # It was moved, but to what: git shortens it, and it is not in the PR any more.
+    (f'git push origin {BRANCH}', TO + LINE, 0, 'worker_completed'),
+    (f'git push origin {BRANCH}', TO + f' * [new branch]      {BRANCH} -> {BRANCH}\n', 0, 'worker_completed'),
+    # It may have been moved, and nothing tells.
+    (f'git push -q origin {BRANCH}', '', 0, 'worker_completed'),
+    (f'git push origin {BRANCH} | head -1', TO, 0, 'worker_completed'),
+    (f'git push --dry-run origin {BRANCH}; git push origin {BRANCH}', TO + LINE, 0, 'worker_completed'),
+    (f'git push origin {BRANCH} && false', TO + LINE.replace(H2[:8], H2), 1, 'worker_completed'),
+    (f'git push origin {BRANCH}', f'To git@work:{REPO}\n' + LINE, 0, 'worker_completed'),
+])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR15_nothing_was_advanced_only_if_every_push_tells_so(desk, runtime_name, command, answer, code, state):
+    """The PR is where it started, which does not say that it was always there."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=command, answer=answer, code=code)
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert result['state'] == state
+    assert leaf(result, 'head_advanced@0')['satisfaction'] is (False if state == 'failed' else None)
+    assert leaf(result, 'report_published@1')['absent'] is True  # which is another matter
+
+
+def test_AR15_where_the_branch_was_is_not_known_once_the_fork_is_gone(desk):
+    desk.pull.fork = {'isCrossRepository': True, 'headRepositoryOwner': None, 'headRepository': None}
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.host.say(dispatch, command='git push', answer=ELSE + LINE)
+    desk.host.finish(dispatch, 'failed')
+    assert desk.track(dispatch)['state'] == 'worker_completed'
+
+
+def test_AR15_without_the_session_nothing_tells_that_it_was_not_advanced(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.host.finish(dispatch, 'failed')
+    session = desk.host.sessions.pop(dispatch)
+    result = desk.track(dispatch)
+    assert result['state'] == 'worker_completed' and leaf(result, 'head_advanced@0')['reasons'] == ['pushes_not_all_seen']
+    desk.host.sessions[dispatch] = session  # it is not settled: it is judged again
+    assert desk.track(dispatch)['state'] == 'failed'
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_AR15_a_revision_that_left_the_pr_before_the_first_reading_was_delivered(desk, runtime_name):
+    """Its whole name is told by the session, not by the answer, which shortens it."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.host.say(dispatch, command='git rev-parse HEAD', answer=F + '\n')
+    desk.host.say(dispatch, command=f'git push origin {BRANCH}', answer=TO + LINE.replace(H2[:8], F[:8]))
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    advanced, after = leaf(result, 'head_advanced@0'), result['observation']['snapshots']
+    assert result['state'] == 'worker_completed' and advanced['satisfaction'] is True and advanced['applicability'] == 'historical'
+    assert (after['delivered']['head'], after['current']['head'], after['applies_to_current']) == (F, H1, False)
+
+
+def overlapped(desk, *moved, runtime_name='opencode'):
+    """Pushes that ran at the same time: (revision it was at, revision it goes to), in the order they began."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    then = datetime.now(timezone.utc) - timedelta(seconds=9)
+    for n, (old, new) in enumerate(moved):
+        desk.host.say(dispatch, command=f'git push -f origin {new}:{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=n), took=8000)
+    desk.commits[:], desk.pull.head = [ONE, ZERO, F], F
+    return dispatch, then
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+@pytest.mark.parametrize('moved, last', [
+    ([(F, ONE), (H1, F)], ONE), ([(H1, F), (F, ONE)], ONE), ([(ZERO, ONE), (H1, F), (F, ZERO)], ONE), ([(ONE, F), (H1, ONE)], F),
+    ([(H1, F), (H1, ONE)], None), ([(F, ONE), (ONE, F)], None), ([(H1, F), (ZERO, ONE)], None)])
+def test_AR11_pushes_that_overlap_go_by_what_each_one_moved(desk, runtime_name, moved, last):
+    dispatch, then = overlapped(desk, *moved, runtime_name=runtime_name)
+    first = desk.track(dispatch)
+    delivered = first['observation']['snapshots']['delivered']
+    assert (delivered or {}).get('head') == last
+    records = {ref: r for ref, r in evaluation(first)['evidence'].items() if r['kind'] == 'revision'}
+    assert last or not any('pushed_after' in r for r in records.values())
+    # And that is remembered, with no session and with one that tells nothing or only one of them.
+    session = desk.host.sessions.pop(dispatch)
+    for file in desk.host.pi.rglob('*.jsonl'):
+        file.unlink()
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] == delivered
+    desk.host.sessions[dispatch] = session
+    forgets(desk, dispatch)
+    for old, new in moved[1:2]:
+        desk.host.say(dispatch, command=f'git push -f origin {new}:{BRANCH}', answer=moves(new, start=old)[0], at=then + timedelta(seconds=1), took=8000)
+    again = desk.track(dispatch)
+    assert again['observation']['snapshots']['delivered'] == delivered
+    assert {ref: r for ref, r in evaluation(again)['evidence'].items() if r['kind'] == 'revision'} == records
+    other = F if last != F else ONE
+    desk.host.say(dispatch, command=f'git push -f origin {other}:{BRANCH}', answer=moves(other, start=last or H1)[0], at=then + timedelta(seconds=20))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered']['head'] == other
+
+
+@pytest.mark.parametrize('mine, theirs, later', [
+    ({'a': 1}, {}, True), ({}, {'b': 2}, False), ({'a': 1}, {'b': 2}, False), ({'a': 0}, {}, False), ({}, {}, False)])
+def test_AR11_what_is_recorded_of_an_overlap_is_of_those_pushes(mine, theirs, later):
+    """``a`` was pushed from 1 to 9, and ``b`` from 2 to 8. Told both ways, or of another push of ``a``, it says nothing."""
+    pushed = {'a': {'pushed_at': 1, 'pushed_until': 9, 'pushed_after': theirs}, 'b': {'pushed_at': 2, 'pushed_until': 8, 'pushed_after': mine}}
+    assert runtime._follows('b', 'a', {'a': 0, 'b': 1}, pushed, {}, {}) is later
+
+
+def test_AR11_what_was_delivered_stays_if_a_push_overlaps_and_nothing_orders_them(desk):
+    dispatch, then = overlapped(desk, (H1, F))
+    delivered = desk.track(dispatch)['observation']['snapshots']['delivered']
+    assert delivered['head'] == F
+    desk.host.say(dispatch, command=f'git push -f origin {ONE}:{BRANCH}', answer=moves(ONE)[0], at=then + timedelta(seconds=1))
+    assert desk.track(dispatch)['observation']['snapshots']['delivered'] == delivered
 
 
 def test_AR11_two_commands_that_began_at_once_are_not_ordered_by_the_turns_of_each(desk):
