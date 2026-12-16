@@ -25,12 +25,13 @@ from typing import Any, Callable, Mapping
 from sawe import context as contexts
 from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
 from sawe.cli import main
-from sawe.contracts import CURRENT, HISTORICAL, UNDETERMINED, bind, requirements, witness
+from sawe.contracts import SHOWN, WITNESSES, bind, requirements, witnesses
 from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
+from sawe.rules import Module, Rules
 from sawe.snapshot import matches
 from sawe.transitions import evaluate, propose
 from sawe.work_unit import ResourceRef, WorkUnit
@@ -46,6 +47,8 @@ EFFECTS = {"written": {1: {"artifact": ("export",)}}, "faithful": {1: {"artifact
 CONTRACTS = {"export_document": {"id": "documents.export", "version": 1, "requires": {"all_of": [
     {"effect": "written", "version": 1, "with": {"artifact": "export"}},
     {"effect": "faithful", "version": 1, "with": {"artifact": "export"}}]}}}
+# What each of them asks of the artifact that is there.
+RULES = Rules(WITNESSES, Module("documents.effects", 1, Path(__file__).with_name("documents.clp")))
 TRANSITIONS = (
     {"name": "extract", "capability": "extract_structure",
      "requires": {"source_available": True, "structure_available": False}},
@@ -149,30 +152,29 @@ def document_facts(folder: Path) -> dict[str, bool | None]:
             "findings_open": bool(validation.get("findings")) if reported else None, "exported": written}
 
 
-def look(folder: Path, binding: Mapping[str, Any], leaf: Mapping[str, Any], log: Mapping[str, Any]):
-    """The artifact itself is the evidence. Who made it is what the executor logged, not what the artifact says."""
-    artifact = leaf["with"]["artifact"]
+def look(folder: Path, binding: Mapping[str, Any], leaf: Mapping[str, Any], log: Mapping[str, Any], traces: list | None = None):
+    """The artifact itself is the evidence: what it is, what it was made from and what the executor logged are the facts."""
+    artifact, now = leaf["with"]["artifact"], _revisions(folder)
     there, content = _artifact(folder, artifact)
-    if not there:
-        return [], there is False and folder.is_dir(), f"{artifact}_{'missing' if there is False else 'unreadable'}"
-    revision, of, why = _revision(folder / f"{artifact}.json"), content.get("of") or {}, []
-    text, value = content.get("text"), True
-    if not isinstance(text, str) or content.get("sha256") != _digest(text):
-        value, why = False, ["hash_mismatch"]
-    elif leaf["effect"] == "faithful":
-        # Only against the structure it was made from: another one would say nothing of it.
-        told, structure = _artifact(folder, "structure")
-        same = told and of.get("structure") == _revision(folder / "structure.json")
-        value = rendered(structure) == text if same else None
-        why = [] if value else ["another_text" if same else "structure_not_available"]
-    left = (log.get("left") or {}).get(artifact)
-    applies = matches(of, _revisions(folder))
-    return [witness(f"{artifact}:{revision}", realization=value, reference=matches(of, binding["snapshot"]), why=why,
-                    attribution="confirmed" if left and left == revision else
-                    "associated" if content.get("producer") == log.get("execution") else "none",
-                    applicability={True: CURRENT, False: HISTORICAL, None: UNDETERMINED}[applies],
-                    evidence={"kind": "file", "origin": "library", "modality": "observed", "target": binding["target"],
-                              "sha256": revision, "of": of, "execution": log.get("execution")})], True, None
+    of, text, revision = content.get("of") or {}, content.get("text"), _revision(folder / f"{artifact}.json")
+    # Only against the structure it was made from: another one would say nothing of it.
+    told, structure = _artifact(folder, "structure")
+    same = told and of.get("structure") == now["structure"]
+    concluded = RULES.conclude([
+        ("wanted", {"requirement": leaf["id"], "effect": leaf["effect"], "artifact": artifact}),
+        *(("revisions", {"when": when, **{k: some.get(k) for k in ("source", "structure")}}) for when, some in (
+            ("start", binding["snapshot"]), ("now", now))),
+        ("artifact", {"name": artifact, "there": there if there or folder.is_dir() else None, "revision": revision,
+                      "producer": content.get("producer"), **{k: of.get(k) for k in ("source", "structure")},
+                      "intact": isinstance(text, str) and content.get("sha256") == _digest(text)}),
+        ("text", {"artifact": artifact, "equal": rendered(structure) == text if same else None}),
+        ("execution", {"id": log.get("execution")}),
+        *(("left", {"artifact": name, "revision": left}) for name, left in (log.get("left") or {}).items())], SHOWN)
+    if traces is not None:
+        traces.append(concluded.trace)
+    return witnesses(concluded, leaf["id"], lambda ref, strength: {
+        "kind": "file", "origin": "library", "modality": "observed", "target": binding["target"], "sha256": revision, "of": of,
+        "execution": log.get("execution")})
 
 
 class DocumentsHost:
@@ -332,7 +334,7 @@ class DocumentsHost:
         if name not in CONTRACTS:
             return {"effects": [PRODUCES[name][1]], "snapshot": start}
         contract = bind(CONTRACTS[name], EFFECTS, {"domain": DOMAIN, "work_unit": target, "target": target, "profile": profile.name,
-                                                   "attempt": None, "snapshot": start})
+                                                   "attempt": None, "snapshot": start}, rules=RULES.versions)
         return {"effects": [leaf["id"] for leaf in requirements(contract["requires"])], "snapshot": start, "contract": contract}
 
     def _observed(self, journal: Journal, profile, name: str, target: str, authorization: Mapping[str, Any],
@@ -397,9 +399,9 @@ class DocumentsHost:
             value = False  # it is still the one to be corrected
         evaluation = None
         if "contract" in expectation:
-            before = json.loads(record["observation"] or "{}").get("evaluation")
+            before, traces = json.loads(record["observation"] or "{}").get("evaluation"), []
             evaluation = judge(expectation["contract"], EFFECTS, lambda leaf: look(
-                folder, expectation["contract"]["binding"], leaf, log), before)
+                folder, expectation["contract"]["binding"], leaf, log, traces), before, rules=RULES.versions, traces=lambda: traces)
             # Its own word is not enough here: the executor has to have logged this very content.
             mine = revision is not None and (log.get("left") or {}).get(artifact) == revision
         assessment = assess(ended=ended, claimed=log.get("outcome"), effects={effect: value}, evaluation=evaluation,
