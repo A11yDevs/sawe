@@ -340,15 +340,15 @@ Por isso a alternativa só é satisfeita quando se demonstra, na **mesma** publi
 
 10. A resposta de um push só prova avanço se for de um push efetivo (não `--dry-run`), que possa ser para a branch da PR, no repositório em que ela está, inclusive um fork. Com vários pushes no comando, cada resposta é a do push que ocupa o mesmo lugar; se a correspondência não é demonstrada, nenhuma conta. Um push silenciado (`-q`, saída descartada) não informa movimento algum, então uma linha de movimento não é dele. Se outro comando da mesma etapa pode ter impresso a linha (script, leitura de arquivo, `git fetch` com a saída cortada), ela só conta se todo push tinha de ter dado a sua própria resposta, ou se é a última coisa impressa e um push foi o último a rodar. O remoto é o endereço que o git informou ou, se essa linha foi cortada, o que a sessão **já tinha** mostrado para o nome usado (`git remote -v`, `remote add`) no mesmo diretório, sem alteração possível desde então nem configuração dada na própria chamada (`git -c remote...`). O que ela mostra depois não vale para trás. Se uma palavra que o shell produz pode ser `--dry-run` (`$FLAGS`, `${PREVIEW:+--dry-run}`), não se sabe se o push foi efetivo, e ele não prova nem afasta nada. Um SHA abreviado vale pelo único que pode ser entre todos os já vistos; senão fica `associated`, com `candidates`, e não prova nada. O git mostra branch e tag pelo mesmo nome curto, mas só move uma tag à força: uma atualização comum é da branch, e uma forçada só conta se o próprio comando a destina à branch (`origem:refs/heads/<branch>`, `HEAD`, `--all`). Um push forçado sem refspec, só com o nome ou com `refs/heads/<branch>` sem destino é ambíguo e não prova: um `remote.<nome>.push`, mesmo que a sessão não o mostre, pode levá-lo a uma tag. `origem:<branch>` é o que o remoto tiver com esse nome naquele momento: que a branch existisse na partida não basta, e só conta se partiu de onde um push comprovado e anterior da mesma sessão a tinha deixado, sem exclusão à vista nem comando que a pudesse esconder, pois o git recusa esse destino quando há também a tag. O recibo vale ainda que a etapa termine com falha, porque o git só o mostra depois da confirmação do remoto. Nada disso afeta de quem é a publicação.
 
-11. Uma revisão foi **criada** pela operação se o `git commit` que rodou a nomeou ou, silencioso, se rodava na data dela e o HEAD foi lido logo em seguida, no mesmo checkout e só em caso de sucesso (`&&`): `git rev-parse HEAD`, `git log -1` ou `git show -s`, com uma única revisão na saída. Duas revisões podem ter a mesma data, então a data só restringe. Outra referência, outro checkout, um ancestral, várias revisões, um `git log` ao lado, o código final da etapa ou a descrição da ferramenta não bastam.
+11. Uma revisão foi **criada** pela operação se o `git commit` que rodou a nomeou ou, silencioso, se rodava na data dela e o HEAD foi lido logo em seguida, no mesmo checkout e só em caso de sucesso (`&&`): `git rev-parse HEAD`, ou `git log -1` e `git show -s` num formato que comece pela revisão, com uma única revisão na saída. Um commit que pode não ter rodado (`||`) ou ter sido ensaio (`--dry-run`, ou opção que o shell produz) não conta. Duas revisões podem ter a mesma data, então a data só restringe. Outra referência, outro checkout, um ancestral, várias revisões, um `git log` ao lado, o código final da etapa ou a descrição da ferramenta não bastam.
 
-12. O recibo de uma publicação é a identidade que a escrita devolveu: o `id` ou `html_url` do próprio objeto, na API, ou o endereço impresso pelo `gh`, quando nada mais na etapa o pode ter impresso. O mesmo número no corpo, num diagnóstico ou numa leitura deixa a publicação `associated`.
+12. O recibo de uma publicação é a identidade que a escrita devolveu: o `id` ou `html_url` do próprio objeto, na API, ou o endereço impresso pelo `gh`, quando nada mais na etapa o pode ter impresso. Tipo, número e endereço têm de ser da mesma publicação, do tipo que o comando cria. Num pipe, depois da escrita só cabem filtros que escolhem do que recebem (`tail`, `head`, `tee`, `grep`, `jq` e semelhantes, sem arquivo de entrada); isso vale também para push e commit. O mesmo número no corpo, num diagnóstico ou numa leitura deixa a publicação `associated`.
 
 Nas demais operações, a única diferença de saída é o campo aditivo `judged_by: legacy`.
 
 ### 15.4 Compatibilidade
 
-Sem mudança de schema SQLite. Operações sem contrato seguem as regras da 0.3.0, abertas ou terminais, e não são reescritas; isso inclui a leitura de commits, pushes e recibos (`committed`, `pushed` e `answered` em `transcript.py`), que os itens 10 a 12 não alteram. Uma versão de contrato ou efeito não suportada, ou conteúdo que não confere com o digest, resulta em `unsupported`, objetivo `unproven` e última avaliação preservada em `last`.
+Sem mudança de schema SQLite. Operações sem contrato seguem as regras da 0.3.0, abertas ou terminais, e não são reescritas, salvo no que 15.11 indica como comum às duas; isso inclui a leitura de commits, pushes e recibos (`committed`, `pushed` e `answered` em `transcript.py`), que os itens 10 a 12 não alteram. Uma versão de contrato ou efeito não suportada, ou conteúdo que não confere com o digest, resulta em `unsupported`, objetivo `unproven` e última avaliação preservada em `last`.
 
 Uma observação só é gravada se as observações em que se baseou continuam as mesmas e se nenhuma outra Work Unit passou a compartilhar a PR, o que se confere na transação da própria escrita; senão a operação é julgada de novo, até três vezes, e depois falha sem gravar. Assim duas leituras simultâneas não provam a mesma publicação, e uma leitura atrasada não substitui outra mais nova nem uma operação já encerrada.
 
@@ -400,7 +400,8 @@ Medições únicas, na mesma PR e máquina, em caracteres: `context --compact` 5
 - Depois de uma dúvida, uma parte que não está mais no GitHub não se soma a uma resposta nova: o resultado fica `unproven`.
 - Publicação apagada do GitHub é indistinguível de nunca publicada, salvo se já estava provada.
 - A ausência de parecer anterior é demonstrada sobre envelopes ACP. Parecer textual sem envelope não é visto, como em todo o SAWE.
-- GitHub data em segundos: publicações do mesmo segundo não são ordenadas e resultam em desconhecido.
+- GitHub data em segundos: publicações do mesmo segundo não são ordenadas e resultam em desconhecido. Entre relatórios, `report_links` do perfil resolve o empate, não uma ordem invertida.
+- Um interpretador no pipe (`| python ...`, `sed` ou `awk` além de escolher linhas) tira a prova da escrita, mesmo que só a repita.
 - A conformidade `runtime` ainda aceita a existência da sessão; a especificação não autorizou mudar regras de conformidade.
 
 ### 15.8 Motor de regras: CLIPS
@@ -475,8 +476,37 @@ Falhas da matriz de 24 casos entregue com o parecer, em `5a7b97a` → depois. Os
 
 **O que o `gh` faz.** A premissa de F03-01 e F03-03 depende da versão. O `gh` 2.92.0 percorre as páginas em `pr view` (1.027 reviews de uma PR pública) e traz `includesCreatedEdit` com valores verdadeiros. Nenhuma das duas coisas é visível na saída, e outra versão pode diferir; por isso a leitura não depende mais dele. Na mesma PR, a leitura nova chegou às 1.027, com o total conferido.
 
-**Custo**, uma medição: na #1232, 3 chamadas em vez de 2 e 1,8 s em vez de 1,6 s; na PR de 1.027 reviews, 13 em vez de 2, 11,5 s em vez de 19,9 s e um quinto dos caracteres. Se nenhuma das duas listas responde, a leitura falha, como antes. Acima de 10 mil publicações por lista, ela fica parcial.
+**Custo**, uma medição: na #1232, 3 chamadas em vez de 2 e 1,8 s em vez de 1,6 s; na PR de 1.027 reviews, 13 em vez de 2, 11,5 s em vez de 19,9 s e um quinto dos caracteres. Se nenhuma das duas listas responde, `next` e `context` falham, como antes; `track` registra o que as outras fontes mostram (15.11). Acima de 10 mil publicações por lista, ela fica parcial.
 
 **`pushurl` na chamada.** `git -c remote.origin.pushurl=<esperada> push … | tail -1` fica sem prova. `pushurl` aceita vários valores, o `-c` se soma aos de uma configuração que a sessão não mostrou, e o envio vai a todos; a linha cortada não diz de qual veio. Com o recibo completo, o endereço que o git informou decide: o esperado prova, outro não (`test_AR14_what_else_may_have_printed_it`).
 
 **Reproduções anteriores.** Os 85 casos de 15.9 e as 171 reproduções mantêm os resultados de lá. As que simulam perda no `gh pr view` precisam repassá-la à fonte paginada, e a suíte da 0.3.0 precisa de fixture que a responda. Os 38 casos recuperados de `f227e6e` não foram rodados aqui, porque os blocos não foram entregues neste ambiente; a divergência que o parecer descreve neles é a do `pushurl`.
+
+### 15.11 Matriz consolidada sobre `a26b35d`: resultado por achado
+
+182 casos: 66 falhas em `a26b35d`, nenhuma depois. Regressões permanentes em `tests/`, como `test_F03_<nn>_*`, salvo indicação. As de worker rodam em OpenCode e Pi, pelo CLI.
+
+| Achado | O que mudou | O que fica conservador |
+|---|---|---|
+| F03-05 Pipe de publicação, F03-13 de push e commit | A resposta é do comando só se o que vem depois dele no pipe escolhe do que recebe (`test_a_receipt_names_what_the_command_published`, `test_what_shows_that_a_commit_was_created`) | Interpretadores e filtros que leem arquivo |
+| F03-04 Commit silencioso | `||`, ensaio, opção expandida, outro checkout e formato que não começa pela revisão não provam | `git log -1` sem formato exige a saída padrão |
+| F03-09 Tipo da publicação | Tipo do endpoint, ID e endereços têm de concordar | Objeto contraditório não prova nada |
+| F03-10 Cópia do relatório | A referência da evidência inclui endereço e commit. A prova histórica fica com os seus | Referências anteriores não são casadas com as novas |
+| F03-14 SHA abreviado | O nome que o git deu fica na evidência (`named`). Outro objeto com o mesmo prefixo, ainda que tardio, desfaz a prova enquanto a operação está aberta; um recibo inteiro a refaz | Evidência sem `named` é tratada como abreviada se houver ambiguidade |
+| F03-06 Nulos, F03-07 GraphQL parcial | O que veio válido conta, com a lacuna e a razão, também se o `gh` terminou com erro | Só vale para as publicações; as outras leituras falham como antes |
+| F03-08 Estado do review | `PENDING` não é publicação. Estado desconhecido ou sem data de envio é lacuna (`review_submission_unknown`) | |
+| F03-11 Commit do review | Review de outro commit, ou de commit desconhecido, não conclui nem resolve em `next` e `context`, como já não provava em `track`. O que ele encontrou continua à vista | Um parecer posterior que o considere fecha a lacuna |
+| F03-12 Ordem de `supersedes` | Só substitui o que foi publicado antes, também na cadeia transitiva; senão, `supersedes_not_earlier` | Empate de segundo pede decisão do mantenedor |
+| F03-15 `register` | A repetição é reconhecida antes de consultar o perfil | Pedido diferente continua recusado |
+| F03-16 Fonte que falha | O término e o que as outras fontes mostram ficam registrados, com `unread`. Nada é encerrado sem todas as fontes, nem por `operation close` | `next` e `context` falham sem o estado da PR |
+| F03-17 Liveness | `unverifiable` depois de um término visto na mesma tentativa o mantém | `live` volta a ser `running`, com nota |
+| F03-18 Objetivo | `proven` exige o export atual, íntegro e fiel; `was_proven` diz que já houve um (`test_documents.py`) | Export ilegível não prova |
+| F03-19 Operação encerrada | `track` devolve o registro, sem ler arquivos | |
+| F03-20 Contrato pré-CLIPS | `documents-demo` declara a baseline. Contrato escrito pelo código de `f227e6e` é retomado, e os dois julgamentos coincidem em 864 combinações | Versão posterior das regras é incompatível |
+| F03-21 Uma leitura, F03-23 forma | Conteúdo e digest saem dos mesmos bytes, uma vez por avaliação. Artefato ou log de outra forma não é legível | |
+| F03-22 Contrato ilegível | Sem digest possível é `contract_altered`, com o registro anterior preservado (`test_contracts.py`). O CLI responde JSON válido | |
+| F03-24 Manifesto | Um domínio não declara versão de regra do kernel, nem na baseline | |
+
+**Comum às operações sem contrato:** F03-08, 11, 12, 15 e 17, por estarem na leitura dos relatórios e no ciclo da operação. F03-04 a 07, 09, 10, 13, 14 e 16 só mudam operações com contrato, exceto a lacuna de F03-06 e F03-07, que `next` já mostrava.
+
+**O que muda em casos históricos.** Com a fixture dessa suíte, que dava o mesmo segundo a um parecer e ao que ele substitui, 11 testes da 0.3.0 passam a pedir reconciliação; datadas em ordem, passam. Um teste usa um review sem commit nem data e deixa de ser concluído. Nos 8 reviews com envelope ACP das 40 PRs mais recentes do piloto, o commit é sempre o do relatório.
