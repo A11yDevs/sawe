@@ -51,6 +51,15 @@ def _about(repository: Any, number: Any, asked: str) -> tuple[str, int] | None:
     return (asked if repository.casefold() == asked.casefold() else repository), number
 
 
+def identified(pull: Any, repository: str, number: int) -> dict[str, Any]:
+    """The state of a PR, if it says itself that it is of this one: the revisions may be those of another."""
+    # ``gh pr view`` names the repository of a PR nowhere but in its address.
+    said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
+    if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
+        raise GitHubError(f"invalid PR from GitHub: the answer is not about {repository}#{number}")
+    return pull
+
+
 def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
     """Where the branch of a PR is: its repository or a fork; None if GitHub does not tell, as when it was deleted."""
     if pull.get("isCrossRepository") is False:
@@ -99,11 +108,7 @@ class GitHub:
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,statusCheckRollup,closingIssuesReferences,"
                            "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
-        # ``gh pr view`` names the repository of a PR nowhere but in its address.
-        said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
-        if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
-            raise GitHubError(f"invalid PR from gh: the answer is not about {repository}#{number}")
-        return pull
+        return identified(pull, repository, number)
 
     def publications(self, repository: str, number: int) -> Published:
         """The comments and the reviews of a PR, each list with how much of it was read.

@@ -10,7 +10,7 @@ import json
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 
 def directory(worktree: str) -> str:
@@ -72,6 +72,32 @@ def _worker(found: Any) -> dict[str, Any]:
         if not isinstance(found.get(key), str) or not found[key]:
             raise OrcaError(f"invalid worker inventory: {key} missing")
     return {key: found[key] for key in _IDENTITY}
+
+
+def _part(found: Any, name: str) -> Mapping[str, Any]:
+    """An object inside another; an empty one if it came in any other form."""
+    part = found.get(name) if isinstance(found, Mapping) else None
+    return part if isinstance(part, Mapping) else {}
+
+
+def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, Any]:
+    """What Orca says of a dispatch, whoever asked it, if it says that it is of this one: the end of another is not its end."""
+    if not isinstance(found, Mapping):
+        raise OrcaError(f"invalid worker record for {dispatch}")
+    if found.get(key) != dispatch:
+        raise OrcaError(f"Orca answered with another dispatch than {dispatch}")
+    return dict(found)
+
+
+def observed(found: Any, dispatch: str) -> dict[str, Any]:
+    """The same of a whole worker record. What has to be known of it is, and the rest is None if it did not come as it should."""
+    found = identified(found, dispatch)
+    for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
+        if not isinstance(found.get(key), str) or not found[key]:
+            raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
+    text = lambda value: value if isinstance(value, str) and value else None  # noqa: E731
+    return {**found, "host": text(found.get("host")), **{
+        name: {key: text(_part(found, name).get(key)) for key in ("requested", "launched")} for name in ("runtime", "model")}}
 
 
 class Orca:
@@ -153,8 +179,8 @@ class Orca:
         if not isinstance(page, dict) or type(page.get("total")) is not int or type(page.get("hasMore")) is not bool:
             raise OrcaError("invalid worker inventory: Orca does not say how many there are")
         # All are read before any is kept: one of them not understood must not hide the others.
-        listed = [_worker({**w, "state": w.get("workerState"), "liveness": (
-            (w.get("projection") or {}).get("liveness") or {}).get("verdict")} if isinstance(w, dict) else w)
+        listed = [_worker({**w, "state": w.get("workerState"), "liveness": _part(
+            _part(w, "projection"), "liveness").get("verdict")} if isinstance(w, dict) else w)
             for w in workers]
         for worker in listed:
             known = found.setdefault(worker["dispatchId"], worker)
@@ -178,9 +204,7 @@ class Orca:
             if exc.code == "dispatch_not_found":
                 return None
             raise
-        if worker["dispatchId"] != dispatch:
-            raise OrcaError(f"Orca answered with another dispatch than {dispatch}")
-        return worker
+        return identified(worker, dispatch, "dispatchId")
 
     def worker(self, dispatch: str) -> dict[str, Any]:
         """One dispatch as Orca recorded it: identifiers, launch settings and state.
@@ -190,23 +214,18 @@ class Orca:
         result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
         record, worker = result.get("dispatch"), result.get("worker")
         options = worker.get("startOptions") if isinstance(worker, dict) else None
-        projection = result.get("projection") if isinstance(result.get("projection"), dict) else {}
-        verdict = projection.get("liveness") if isinstance(projection.get("liveness"), dict) else {}
+        projection = _part(result, "projection")
         if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
             raise OrcaError(f"invalid worker record for {dispatch}")
         if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
             raise OrcaError(f"Orca answered with another dispatch than {dispatch}")  # its end would not be of this one
-        launch, host = options.get("launch") or {}, (record.get("hostScope") or {}).get("hostId")
-        asked, launched = launch.get("requested") or {}, launch.get("effective") or {}
-        found = {"dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),
-                 "state": worker.get("state"), "liveness": verdict.get("verdict"),
-                 "host": host if isinstance(host, str) else None, "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
+        asked, launched = (_part(_part(options, "launch"), name) for name in ("requested", "effective"))
+        return observed({
+                 "dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),
+                 "state": worker.get("state"), "liveness": _part(projection, "liveness").get("verdict"),
+                 "host": _part(record, "hostScope").get("hostId"), "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
-                 "model": {"requested": asked.get("model"), "launched": launched.get("model")}}
-        for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
-            if not isinstance(found[key], str) or not found[key]:
-                raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
-        return found
+                 "model": {"requested": asked.get("model"), "launched": launched.get("model")}}, dispatch)
 
     def _shown(self, selector: str) -> dict[str, Any]:
         found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")

@@ -19,7 +19,7 @@ from sawe.work_unit import ResourceRef
 from sawe_dev import DOMAIN, units
 
 from .github import GitHub, GitHubError
-from .orca import Orca, OrcaError
+from .orca import Orca, OrcaError, identified
 
 
 def validate_config(cfg):
@@ -197,6 +197,7 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
         if dispatch:
             try:
                 worker = orca.seen(dispatch)
+                worker = worker and identified(worker, dispatch, "dispatchId")
             except OrcaError as exc:
                 worker, observation["orca"], observation["detail"] = None, "unavailable", str(exc)
             if worker:

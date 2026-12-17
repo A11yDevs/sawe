@@ -30,6 +30,7 @@ class Publication:
     state: str | None = None  # of a review
     commit: str | None = None  # the one its source ties a review to
     conflicting: bool = False
+    ambiguous: bool = False  # another object came with its number, by which reports name it
 
     @property
     def key(self) -> str:
@@ -44,7 +45,8 @@ class Publication:
         """As reports are looked for in it."""
         return {"channel": "review" if self.kind == REVIEW else "comment", "kind": self.kind, "number": self.number, "node": self.node, "id": self.key,
                 "url": self.url, "snapshot": self.at, "edited": self.edited, "version": self.version, "body": self.body or "",
-                **({"commit": self.commit, "state": self.state} if self.kind == REVIEW else {})}
+                **({"commit": self.commit, "state": self.state} if self.kind == REVIEW else {}),
+                **({"ambiguous": True} if self.ambiguous else {})}
 
 
 def publication(kind: str, *, number: Any = None, node: Any = None, body: Any = None, **known: Any) -> Publication | None:
@@ -124,8 +126,13 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
             if item is None:
                 why = why or "one of them could not be read"
                 continue
+            if item.kind != kind:  # it may be there, and not as one of these
+                why = why or "one of them is not of this list"
+                continue
             if item.number is None:
                 why = why or "one of them came without its number"
+            if item.conflicting:
+                why = why or f"one of them was told in two ways: {item.url or item.key}"
             known = found.setdefault(item.key, item)
             if known != item:
                 same = {name: getattr(item, name) if getattr(item, name) == getattr(known, name) else None
@@ -133,8 +140,9 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
                 found[item.key] = replace(known, **same, body=item.body if item.body == known.body else None, conflicting=True)
                 why = why or f"one of them was told in two ways: {item.url or item.key}"
     numbers = [item.number for item in found.values() if item.number is not None]
-    if why is None and len(set(numbers)) < len(numbers):
-        why = "two of them came with the same number"
+    if shared := {n for n in numbers if numbers.count(n) > 1}:
+        why = why or "two of them came with the same number"
+        found = {key: replace(item, ambiguous=True) if item.number in shared else item for key, item in found.items()}
     if why is None and len(totals) > 1:  # even if the last one is what was counted
         why = f"how many there are changed while they were read: {', '.join(map(str, totals))}"
     total = totals[0] if len(totals) == 1 else None
@@ -146,6 +154,19 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
         why = "the PR changed while it was read"
     ordered = sorted(found.values(), key=lambda item: (item.number is None, item.number or 0, item.key))  # not by how it arrived
     return Listed(tuple(ordered), Coverage(SCOPES[kind], len(found), total, why), frozenset(snapshots), about)
+
+
+def _verified(kind: str, told: Sequence[Listed], about: tuple[str, int]) -> Listed:
+    """One list, gathered again from what a transport made of it: its word that it is whole proves nothing."""
+    pages = [] if told else [Page((), True, None, "nobody told of them", about=about)]
+    for listed in told:
+        why = None if listed.about == about else f"it was not verified to be about {about[0]}#{about[1]}"
+        why = why or listed.coverage.why or ("it was told more than once" if len(told) > 1 else None)
+        if listed.coverage.read != len(listed.items):
+            why = why or f"{len(listed.items)} came of {listed.coverage.read} that were read"
+        pages += [Page(listed.items, True, listed.coverage.total, why, revisions, listed.about)
+                  for revisions in listed.snapshots or (None,)]
+    return gather(kind, pages, about)
 
 
 @dataclass(frozen=True)
@@ -178,16 +199,17 @@ class Published:
                 *(("conflicting_versions", item.url) for item in self.items if item.conflicting)]
 
     def of(self, repository: str, number: int) -> "Published":
-        """The same, as what is known of this PR: a list that was not verified to be of it tells nothing."""
-        return replace(self, lists=tuple(
-            listed if listed.about == (repository, number) else
-            Listed((), Coverage(listed.coverage.scope, 0, None, f"it was not verified to be about {repository}#{number}"))
-            for listed in self.lists))
+        """The same, as what is known of this PR, whoever read it: every list there is, with what it proves by itself.
+
+        A list that was not verified to be of this PR tells nothing, and one nobody told of is not empty.
+        """
+        return Published(tuple(_verified(kind, [x for x in self.lists if x.coverage.scope == scope], (repository, number))
+                               for kind, scope in SCOPES.items()))
 
     def at(self, head: str | None, base: str | None) -> "Published":
         """The same, for a PR that was read at these revisions: one that moved meanwhile was not seen whole."""
         return replace(self, lists=tuple(
-            listed if not listed.coverage.complete or listed.snapshots <= {(head, base)} else
+            listed if not listed.coverage.complete or head and base and listed.snapshots == {(head, base)} else
             replace(listed, coverage=replace(listed.coverage, why="the PR changed while it was read")) for listed in self.lists))
 
     def describe(self) -> dict[str, Any]:

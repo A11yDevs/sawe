@@ -36,7 +36,7 @@ from sawe_dev import context as projected
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged, moment,
-                                 published_since, recorded_proofs, stage_mismatch, standing)
+                                 recorded_proofs, since, stage_mismatch, undated, witness)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.published import Published, describe_pull
@@ -46,9 +46,12 @@ from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, v
 from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError, head_repository
+from .github import identified as of_pull
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaUnreachable, directory
 from .orca import ended as is_over
+from .orca import identified as of_dispatch
+from .orca import observed
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -335,6 +338,13 @@ class OrcaRuntime:
                 detail = str(exc)
         return pull, required, awaiting, detail
 
+    # Whatever an adapter answers is verified here to be of what was asked, and to come as it should.
+    def _pull(self, repository: str, pr: int) -> dict[str, Any]:
+        return of_pull(self.github.pull_request_state(repository, pr), repository, pr)
+
+    def _worker(self, dispatch: str) -> dict[str, Any]:
+        return observed(self.orca.worker(dispatch), dispatch)
+
     def _read(self, profile: ProjectProfile, pr: int, repository: str | None) -> Reading:
         """One PR with its published reports, validated. Everything that looks at a PR starts here."""
         profile_repository = profile.config.get("repository")
@@ -343,7 +353,7 @@ class OrcaRuntime:
         if repository is not None and repository != profile_repository:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
-        pull = self.github.pull_request_state(repository, pr)
+        pull = self._pull(repository, pr)
         published = self.github.publications(repository, pr).of(repository, pr).at(pull.get("headRefOid"), pull.get("baseRefOid"))
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
@@ -375,7 +385,7 @@ class OrcaRuntime:
             return self._registered(known, asked)
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
-        worker = self.orca.worker(dispatch)
+        worker = self._worker(dispatch)
         started_at, running = moment(worker["started_at"]), {False: True, True: False}.get(is_over(worker["liveness"]))
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
@@ -501,7 +511,7 @@ class OrcaRuntime:
         if expectation["issue"] is None:
             raise ValueError(f"{operation['operation_id']} already started from a PR")
         repository = operation["target"].partition("#")[0]
-        pull = self.github.pull_request_state(repository, pr)
+        pull = self._pull(repository, pr)
         closes = any(ref.get("number") == expectation["issue"] and _same_repository(ref, repository)
                      for ref in pull.get("closingIssuesReferences") or ())
         return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
@@ -529,12 +539,13 @@ class OrcaRuntime:
             return self._described(operation)  # settled: what was proven then is not judged again
         execution, notes = expectation["execution"], []
         try:
-            worker = self.orca.worker(operation["dispatch_id"])
+            worker = self._worker(operation["dispatch_id"])
             ended = is_over(worker["liveness"])
             claimed = worker["state"]
         except OrcaError as exc:
             notes.append(str(exc))
-            ended, claimed = (True, None) if operation["state"] == "worker_completed" else (None, None)
+            # It ended, as far as it was last seen. If it was seen otherwise since, it may have resumed: only a new end tells.
+            ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -571,7 +582,7 @@ class OrcaRuntime:
         assessment = assess(ended=ended, claimed=claimed, effects=produced["effects"],
                             confirmed=produced["confirmed"], associated=produced["associated"],
                             consistent=produced["consistent"])
-        assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs") if produced[k] or k == "evidence"})
+        assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs", "lapsed") if produced[k] or k == "evidence"})
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
         rules = compliance_rules(profile.config, self._names(profile))
@@ -627,7 +638,7 @@ class OrcaRuntime:
         start = expectation["snapshot"]
         if pr is None:
             return {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
-                    "effects": dict.fromkeys(expectation["effects"]), "proofs": [], "unread": {},
+                    "effects": dict.fromkeys(expectation["effects"]), "proofs": [], "lapsed": [], "unread": {},
                     "snapshots": {"initial": start, "delivered": None, "current": None, "applies_to_current": None}}
         read = self._read(profile, pr, repository)
         pull, accepted, rejected = read.pull, read.accepted, read.rejected
@@ -666,8 +677,12 @@ class OrcaRuntime:
             proofs = [p for p in proofs if p["publication"] not in [f["publication"] for f in found]] + found
             associated |= {r for r, p in published.items() if session.mentions(r, p["at"])}
         confirmed: dict[str, Mapping[str, Any]] = {}
+        lapsed = []  # why each of the others, kept as history, proves nothing now
         for proof in proofs:
-            if (there := standing(proof, published, repository, pr)) is not None:
+            there, why = witness(proof, published, repository, pr)
+            if there is None:
+                lapsed.append({"report": proof["report"], "publication": proof["publication"], "why": why})
+            else:
                 confirmed[proof["report"]] = there
                 evidence[proof["report"]] = proof["evidence"]
         once = {p["report"] for p in proofs}
@@ -680,11 +695,12 @@ class OrcaRuntime:
             source = "git" if head else "github" if confirmed[last].get("channel") == "review" else "report"
             delivered = {"head": head or published[last]["head"], "base": published[last]["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
-        doubtful = bool(read.published.gaps) or bool(once - set(confirmed)) or any(r.get("unverified") or r.get("unsustained") for r in accepted) or any(
-            published_since(r["artifact"], expectation["started_at"]) for r in rejected)
+        doubtful = bool(read.published.gaps) or bool(once - set(confirmed)) or undated(expectation, accepted) or any(
+            r.get("unverified") or r.get("unsustained") for r in accepted) or any(
+            since(r["artifact"], expectation["started_at"]) is not False for r in rejected)
         return {
             "confirmed": set(confirmed), "associated": associated, "consistent": published, "evidence": evidence,
-            "proofs": proofs, "unread": unread,
+            "proofs": proofs, "lapsed": lapsed, "unread": unread,
             "effects": effects(expectation, current=current["head"], delivered=head, published=published,
                                        proven=set(confirmed), doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
@@ -993,6 +1009,7 @@ class OrcaRuntime:
     def _seen(self, orca: contexts.Lookup, dispatch: str) -> dict[str, Any]:
         def ask() -> dict[str, Any] | None:
             worker = self.orca.seen(dispatch)
+            worker = None if worker is None else of_dispatch(worker, dispatch, "dispatchId")
             return worker and {"claimed": worker["state"], "liveness": worker["liveness"]}
         return orca(("dispatch", dispatch), ask)
 

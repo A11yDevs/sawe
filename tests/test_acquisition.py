@@ -835,11 +835,11 @@ def test_a_confirmation_that_names_no_publication_is_history_until_it_is_proven_
 
 
 def test_a_proof_stands_only_where_everything_that_names_it_is_the_same():
-    artifact = {'kind': 'review', 'number': 1, 'node': 'n', 'version': 'v'}
+    artifact = {'kind': 'review', 'number': 1, 'node': 'n', 'version': 'v', 'edited': False}
     there = lambda **change: {'r': {'copies': [{**artifact, **change}]}}  # noqa: E731
     proof = {'report': 'r', 'publication': bound(artifact, 'o/r', 1)}
     assert standing(proof, there(), 'o/r', 1) == artifact and standing(proof, there(node=None), 'o/r', 1)
-    for change in ({'kind': 'issue_comment'}, {'number': 2}, {'node': 'm'}, {'version': 'w'}, {'version': None}, {'inadmissible': 'x'}):
+    for change in ({'kind': 'issue_comment'}, {'number': 2}, {'node': 'm'}, {'version': 'w'}, {'version': None}, {'inadmissible': 'x'}, {'edited': True}, {'edited': None}):
         assert standing(proof, there(**change), 'o/r', 1) is None
     assert standing(proof, there(), 'o/other', 1) is None and standing(proof, there(), 'o/r', 2) is None
     assert standing({'report': 'r', 'publication': None}, there(), 'o/r', 1) is None
@@ -979,7 +979,8 @@ def test_every_page_has_to_belong_to_the_same_reading(change, why):
     second = Page([comment(2)], True, 2, snapshot=READ, about=('o/r', 1))
     read = Published((gather(COMMENT, [first, second], ('o/r', 1)),)).of('o/r', 1).at(*READ)
     assert len(read.items) == 2
-    assert read.missing == {} if why is None else why in read.missing['comments']
+    assert 'comments' not in read.missing if why is None else why in read.missing['comments']
+    assert read.missing['reviews'] == 'nobody told of them'
 
 
 @pytest.mark.parametrize('about', [None, ('o/r', 2), ('o/other', 1)])

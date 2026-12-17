@@ -93,6 +93,8 @@ def inadmissible(artifact: Mapping[str, Any], head: Any) -> str | None:
 
     GitHub ties a review to a commit, and that is the one it can be about. A comment has none: its report is all there is.
     """
+    if artifact.get("ambiguous"):
+        return "publication_ambiguous"  # a reference or a receipt that names it may be of the other
     if artifact.get("channel") != "review":
         return None
     if submitted(artifact) is None:
@@ -106,21 +108,34 @@ def classified(report: Mapping[str, Any]) -> dict[str, Any]:
     """A report with what each publication of it is worth, for everybody who asks.
 
     One that is ``inadmissible`` is shown, and witnesses nothing: neither its id nor its date.
-    If none is admissible the report is ``unsustained``.
+    If none is admissible the report is ``unsustained``. The first one published that is stands for the
+    report where only one is shown, and of two of the same second the one with the first kind and number.
     """
     artifacts = []
     for artifact in report["artifacts"]:
         why = inadmissible(artifact, report["content"].get("head_sha"))
         artifacts.append({**{k: v for k, v in artifact.items() if k != "inadmissible"}, **({"inadmissible": why} if why else {})})
     found = {**{k: v for k, v in report.items() if k != "unsustained"}, "artifacts": artifacts}
-    good = [a for a in artifacts if "inadmissible" not in a]
-    if not good:
-        return {**found, "unsustained": min(a["inadmissible"] for a in artifacts)} if artifacts else found
-    return {**found, **{k: good[0].get(k) for k in ("channel", "url", "snapshot")}}
+    if not artifacts:
+        return found
+    artifacts.sort(key=_order)  # not by how they arrived
+    good = _admissible(artifacts)
+    return {**found, **{k: (good or artifacts)[0].get(k) for k in ("channel", "url", "snapshot")},
+            **({} if good else {"unsustained": min(a["inadmissible"] for a in artifacts)})}
+
+
+def _order(artifact: Mapping[str, Any]) -> tuple[Any, ...]:
+    at, (kind, number) = moment(artifact.get("snapshot")), publication(artifact) or ("", 0)
+    return at is None, at or 0, kind, number, str(artifact.get("node") or ""), str(artifact.get("url") or "")
 
 
 def _admissible(artifacts: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return [a for a in artifacts if "inadmissible" not in a]
+
+
+def _unedited(artifacts: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Those whose text is the one they were published with, so that their date is the date of what they say."""
+    return [a for a in artifacts if a.get("edited") is False]
 
 
 def _dated(artifacts: Iterable[Mapping[str, Any]]) -> float | None:
@@ -232,6 +247,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     unsustained = {r["report_id"]: r["unsustained"] for r in accepted if r.get("unsustained")}
     sources = {r["report_id"]: r["artifacts"] for r in accepted}
     dated = {r: _dated(_admissible(artifacts)) for r, artifacts in sources.items()}
+    versioned = {r: _dated(_unedited(_admissible(artifacts))) for r, artifacts in sources.items()}  # when it already said this
 
     def linked(report_id: str, relation: str, target: str) -> bool:
         return target in (report_links.get(report_id) or {}).get(relation, ())
@@ -241,21 +257,31 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         return [copies[p] for p in _references(contents[report_id], relation) if published.get(p) == target]
 
     def follows(later: str, earlier: str) -> bool | None:
-        """Whether a report was published after what it names to replace; None if nothing tells. In the same second, the maintainer may say so."""
-        mine, confirmed = dated[later], linked(later, "supersedes", earlier)
-        dates = [moment(a.get("snapshot")) if "inadmissible" not in a else None for a in referenced(later, "supersedes", earlier)]
+        """Whether a report was published after what it names to replace, each as it is now; None if nothing tells.
+
+        An edition has no date, so it has no place in an order. There, as in the same second, the maintainer may say so.
+        """
+        confirmed = linked(later, "supersedes", earlier)
+        mine = (dated if confirmed else versioned)[later]
+        dates = [moment(a.get("snapshot")) if "inadmissible" not in a and a.get("edited") is False else None
+                 for a in referenced(later, "supersedes", earlier)]
         dates += [dated[earlier]] if confirmed else []
         holds = {None if at is None or mine is None else confirmed or None if at == mine else at < mine for at in dates}
         return True if True in holds else None if None in holds else False
 
     def without_force(report_id: str, relation: str, target: str) -> bool:
-        """It names only copies that witness nothing, of a report that others sustain."""
-        return target not in unsustained and not linked(report_id, relation, target) and not _admissible(
-            referenced(report_id, relation, target))
+        """It names only copies that witness nothing, of a report that others sustain.
+
+        Who considered one that was edited may have considered another text.
+        """
+        named = _admissible(referenced(report_id, relation, target))
+        return target not in unsustained and not linked(report_id, relation, target) and not (
+            _unedited(named) if relation == "considers" else named)
 
     def shown_before(report_id: str, target: str) -> bool:
-        seen = _dated(sources[target])
-        return None not in (seen, dated[report_id]) and seen < dated[report_id]
+        confirmed = linked(report_id, "supersedes", target)
+        seen, mine = (_dated(sources[target]), dated[report_id]) if confirmed else (_as_it_is(sources[target]), versioned[report_id])
+        return None not in (seen, mine) and seen < mine
 
     # What each one says it replaces, and whether it can. Only those that hold lead to the next one.
     alleged: dict[str, dict[str, bool | None]] = {}
@@ -279,6 +305,13 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     for reason, report_id in refused:
         gaps.append(EvidenceGap(reason, report_id, snapshot(contents[report_id]), frozenset(r for r in contents if report_id in (
             targets(r, "supersedes") if reason == "supersedes_other_role" else replaced[r]))))
+
+    def answers(report_id: str) -> set[str]:
+        """The reports a correction names by a publication that stands."""
+        return {t for t in edges[report_id] if any(
+            t in targets(report_id, relation) and not without_force(report_id, relation, t) for relation in _RELATIONS)}
+
+    traced = {r: answers(r) if c["role"] == "developer" else edges[r] for r, c in contents.items()}
     considered = {}
     for report_id in contents:
         # What a report took into account, including through versions it replaces,
@@ -288,6 +321,12 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                       # one that cannot be replaced was taken into account all the same
                       t for t in alleged[r] if t in unsustained and r not in unsustained and shown_before(r, t)}}
         considered[report_id] = frozenset(direct.union(*(superseded[t] for t in direct)))
+
+    for report_id in contents:
+        if report_id not in unsustained and ("reference_without_force", report_id) not in refused and any(
+                without_force(report_id, "responds_to", t) for t in targets(report_id, "responds_to") & edges[report_id]):
+            gaps.append(EvidenceGap("reference_without_force", report_id, snapshot(contents[report_id]), frozenset(
+                r for r in contents if report_id in considered[r] | superseded[r])))
 
     def considered_by(reference: Publication | None) -> frozenset[str]:
         direct = {r for r, c in contents.items()
@@ -316,7 +355,9 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     def origin(report_id: str, local_id: str) -> frozenset[Finding]:
         """Originating findings of an id, following the report's lineage."""
         if (report_id, local_id) not in origins:
-            found = frozenset(f for other in lineage[report_id]
+            # What a correction answers is what it names; an id alone does not say which finding it is.
+            named = _closure(report_id, traced) if contents[report_id]["role"] == "developer" else lineage[report_id]
+            found = frozenset(f for other in named
                               if any(i.get("id") == local_id for i in stated.get(other, ()))
                               for f in origin(other, local_id))
             if not found and report_id in stated:
@@ -402,13 +443,14 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                 recommends=None if report_id in unsustained else _RECOMMENDS.get(detail.get("verdict")),
                 additional_review=additional if type(additional) is bool else None,
                 role=content["role"], at=_as_it_is(_admissible(sources[report_id])),
-                by=_dated([a for a in _admissible(sources[report_id]) if a.get("edited") is False]), alleged=tuple(sorted({
+                by=versioned[report_id], alleged=tuple(sorted({
                     **alleged[report_id], **dict.fromkeys(targets(report_id, "supersedes") - edges[report_id]),
                     **{f"{kind}:{number}": None for kind, number in _references(content, "supersedes")
                        if (kind, number) not in published}}.items()))))
         elif content["role"] == "developer":
             correction = Correction(report_id, at, responds_to=frozenset(
-                t for r in superseded[report_id] | {report_id} for t in targets(r, "responds_to") & edges[r]))
+                t for r in superseded[report_id] | {report_id} for t in targets(r, "responds_to") & edges[r]
+                if not without_force(r, "responds_to", t)))
             delivery = content.get("delivery")
             if report_id in unsustained or not isinstance(delivery, Mapping) or delivery.get("state") != "PUBLISHED":
                 corrections.append(correction)  # nothing was delivered, or nothing tells that it was

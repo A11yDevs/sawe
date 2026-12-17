@@ -131,23 +131,36 @@ def moment(value: Any) -> float | None:
     return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def since(artifact: Mapping[str, Any], started: float) -> bool | None:
+    """Whether something was published after an operation started; None if its date is not known."""
+    at = moment(artifact.get("snapshot"))
+    return None if at is None else at >= int(started)  # GitHub truncates to seconds
+
+
+def _awaited(expectation: Mapping[str, Any], report: Mapping[str, Any]) -> bool:
+    """Whether a report is of the kind this operation has to publish."""
+    delivery = report["content"].get("delivery")
+    return not report.get("unverified") and report["report_type"] in expectation["reports"] and (
+        report["role"] != "developer" or isinstance(delivery, Mapping) and delivery.get("state") == "PUBLISHED")
+
+
+def undated(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether what this operation had to publish is there without a date: nobody can tell that it is not its delivery."""
+    return any(_awaited(expectation, r) and any(since(a, expectation["started_at"]) is None for a in r["artifacts"]) for r in accepted)
+
+
 def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Verified reports this operation may have published: {report id: what was published}.
 
-    ``copies`` are all its publications. ``artifact`` is the first one that sustains it, if any does.
+    ``copies`` are its publications since the operation started: an older one is of another attempt, and
+    says nothing of this one. ``artifact`` is the first of them that sustains the report, if any does.
     """
     found = {}
     for report in accepted:
-        if report.get("unverified") or report["report_type"] not in expectation["reports"]:
+        if not _awaited(expectation, report):
             continue
-        delivery = report["content"].get("delivery")
-        if report["role"] == "developer" and not (
-                isinstance(delivery, Mapping) and delivery.get("state") == "PUBLISHED"):
-            continue
-        dated = sorted((at, n) for n, a in enumerate(report["artifacts"])
-                       if (at := moment(a.get("snapshot"))) is not None)
-        if dated and dated[0][0] >= int(expectation["started_at"]):
-            copies = [report["artifacts"][n] for _, n in dated]
+        copies = sorted((a for a in report["artifacts"] if since(a, expectation["started_at"])), key=lambda a: moment(a["snapshot"]))
+        if copies:
             first = next((a for a in copies if "inadmissible" not in a), copies[0])
             found[report["report_id"]] = {
                 "at": moment(first["snapshot"]), "artifact": first, "copies": copies, "head": report["head_sha"],
@@ -167,10 +180,12 @@ def effects(expectation: Mapping[str, Any], *, current: str | None, delivered: s
     answers = {c.report_id: set(c.answers) for c in normalized.corrections if c.report_id in published}
     targets = set(expectation["findings"])
     answered = lambda reports: targets <= {k for r in reports for k in answers.get(r, ())}  # noqa: E731
+    # One that names what does not stand answered something: what, nobody can tell.
+    unclear = doubtful or any(g.reason == "reference_without_force" and g.source in published for g in normalized.gaps)
     values: dict[str, bool | None] = {
         "head_advanced": True if delivered else False if start and current == start else None,
         "report_published": True if proven else None if published or doubtful else False,
-        "findings_answered": (True if answered(proven) else None if answered(published) or doubtful else False),
+        "findings_answered": (True if answered(proven) else None if answered(published) or unclear else False),
     }
     return {name: values[name] for name in expectation["effects"]}
 
@@ -207,25 +222,28 @@ def recorded_proofs(delivery: Mapping[str, Any]) -> list[dict[str, Any]]:
                      for r in delivery.get("confirmed") or () if r not in named]
 
 
-def standing(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str, pr: int) -> Mapping[str, Any] | None:
-    """The publication a proof is of, if it is there, says the same and is admissible; another copy does not stand for it."""
+def witness(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str,
+            pr: int) -> tuple[Mapping[str, Any] | None, str | None]:
+    """(the publication a proof is of, None), or (None, why it witnesses nothing now). Another copy does not stand for it."""
     was = proof["publication"]
     if not was or None in (was.get("number"), was.get("version")):
-        return None
+        return None, "publication_not_named"
     for artifact in (published.get(proof["report"]) or {}).get("copies", ()):
         now = bound(artifact, repository, pr)
-        if "inadmissible" not in artifact and all(now[k] == was.get(k) for k in now if k != "node") and (
-                None in (now["node"], was.get("node")) or now["node"] == was["node"]):
-            return artifact
-    return None
+        if any(now[k] != was.get(k) for k in ("repository", "pr", "kind", "number")) or (
+                None not in (now["node"], was.get("node")) and now["node"] != was["node"]):
+            continue
+        if now["version"] != was["version"]:
+            return None, "another_text"
+        if artifact.get("edited") is not False:  # it may say the same again, or be said by somebody else
+            return None, "edited" if artifact.get("edited") else "edition_unknown"
+        return (None, artifact["inadmissible"]) if "inadmissible" in artifact else (artifact, None)
+    return None, "not_found"
 
 
-def published_since(artifact: Mapping[str, Any], moment: float) -> bool:
-    try:
-        published = datetime.fromisoformat(str(artifact.get("snapshot")).replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return published.tzinfo is not None and published.timestamp() >= int(moment)  # GitHub truncates to seconds
+def standing(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str, pr: int) -> Mapping[str, Any] | None:
+    """The publication a proof is of, as long as it still witnesses it."""
+    return witness(proof, published, repository, pr)[0]
 
 
 def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
@@ -260,7 +278,7 @@ def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
             r["report_id"] for r in reports
             if correcting and not r.get("unverified") and r["role"] == "developer"
             and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"
-            and any("inadmissible" not in a and published_since(a, record["created_at"]) for a in r["artifacts"]))
+            and any("inadmissible" not in a and since(a, record["created_at"]) for a in r["artifacts"]))
         objective = ("not_assessed" if not correcting or not finished else
                      "delivery_consistent" if deliveries else "unproven")
         answering = set(deliveries)
