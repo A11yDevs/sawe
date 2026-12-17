@@ -5,6 +5,7 @@ coverage and runtime of #1232) to tell the preserved history from a counterfactu
 """
 import copy
 import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from sawe.rules import Module, Rules
 from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev import effects as catalogue
 from sawe_dev.operations import explained, purpose
-from sawe_orca import runtime, transcript
+from sawe_orca import github, runtime, transcript
 from sawe_orca.github import GitHubError
 from test_context import Room, files, gaps, only
 from test_managed import BRANCH, ISSUE, OPERATIONS, TARGET, VERSIONED, Desk, status
@@ -39,6 +40,10 @@ def room(tmp_path, capsys):
 def evaluation(result):
     """What was concluded. How it was arrived at is another thing, and has tests of its own."""
     return {k: v for k, v in result['observation']['evaluation'].items() if k != 'derivation'}
+
+
+def outcome(result):
+    return result['state'], result['observation']['objective']['status']
 
 
 def leaf(result, name):
@@ -295,7 +300,7 @@ def unvalidated(desk, only=lambda report: True):
     return run
 
 
-def test_C06_a_source_that_fails_changes_nothing_that_was_recorded(desk):
+def test_C06_a_source_that_fails_takes_nothing_back_and_settles_nothing(desk):
     dispatch = desk.host.dispatch(1, 'reviewer')
     desk.register(dispatch, 'technical_review')
     desk.pull.report('technical-review')
@@ -308,10 +313,16 @@ def test_C06_a_source_that_fails_changes_nothing_that_was_recorded(desk):
         raise GitHubError('HTTP 502')
     desk.pull.gh = down
     desk.host.finish(dispatch)
-    assert 'HTTP 502' in desk.run('operation', 'track', dispatch, '--profile', 'p', code=1)['message']
-    assert raw(desk, dispatch) == before
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['worker']['status'], result['observation']['objective']['status']) == (
+        'worker_completed', 'ended', 'proven')  # it ended, and what had been shown still is
+    assert set(result['observation']['unread']) == {'pull_request', 'publications'}
+    was = json.loads(before['observation'])['evaluation']
+    assert {k: v['link'] for k, v in evaluation(result)['evidence'].items()} == {k: v['link'] for k, v in was['evidence'].items()}
+    assert 'not read' in desk.close(dispatch, code=1)['message']  # what was not read may prove it
     desk.pull.gh = gh
-    assert status(desk.track(dispatch))[0] == 'committed'
+    result = desk.track(dispatch)
+    assert status(result)[0] == 'committed' and 'unread' not in result['observation']
 
 
 # --- whose it is ---------------------------------------------------------------------------
@@ -1942,6 +1953,26 @@ def created(command, answer, ran=None):
     ('git log -1; git commit -qm change && git log -1', H2, False),
     ('git commit -qm change && git push; git log -1', H2, False),
     ('git commit -q --dry-run && git log -1', H2, False),
+    # It may not have run, it may have been a rehearsal, or HEAD was read somewhere else or told as something else.
+    ('true || git commit -qm change && git rev-parse HEAD', H2, False), ('test -f x || git commit -qm change && git rev-parse HEAD', H2, False),
+    ('test -f x && git commit -qm change && git rev-parse HEAD', H2, True),
+    ('git commit -q "$how" -m change && git rev-parse HEAD', H2, False), ('git commit -q $how -m change && git rev-parse HEAD', H2, False),
+    ('git commit -qm $text && git rev-parse HEAD', H2, False), ('git commit -qm "$text" && git rev-parse HEAD', H2, True),
+    ('git commit -q --dry -m change && git rev-parse HEAD', H2, False), ("git commit -q '--dry-run' -m change && git rev-parse HEAD", H2, False),
+    ('git commit -q --por"celain" -m change && git rev-parse HEAD', H2, False), ('git commit -q `how` -m change && git rev-parse HEAD', H2, False),
+    ('git commit -q -m change -- "$file" && git rev-parse HEAD', H2, True),
+    ('git commit -q -m "$(cat <<\'EOF\'\nfix: it || not\nEOF\n)" && git rev-parse HEAD', H2, True),
+    ('git commit -qm change >/dev/null 2>&1 && git rev-parse HEAD 2>/dev/null', H2, True), ('git commit -qm change && git rev-parse HEAD >out', H2, False),
+    ('git -C "a b" commit -qm change && git -C "c d" rev-parse HEAD', H2, False), ('git -C "a b" commit -qm change && git -C "a b" rev-parse HEAD', H2, True),
+    ('git -C "$here" commit -qm change && git -C "$here" rev-parse HEAD', H2, True), ('git -C "$here" commit -qm change && git -C "$there" rev-parse HEAD', H2, False),
+    ('git -C "$(next)" commit -qm change && git -C "$(next)" rev-parse HEAD', H2, False), ('git -C "$RANDOM" commit -qm change && git -C "$RANDOM" rev-parse HEAD', H2, False),
+    ('git commit -qm change && git --git-dir="a b/.git" rev-parse HEAD', H2, False),
+    ('git commit -qm change && git -c format.pretty=format:%P log -1', H2, False), ('git commit -qm change && git -c color.ui=false log -1 --format=%H', H2, True),
+    ('git commit -qm change && git log -1', H2, False),  # as the configuration has it: it may begin with the parent
+    ('git commit -qm change && git log -1', f'commit {H2}\nAuthor: me <m@e>\n\n    change', True),
+    ('git config format.pretty %P && git commit -qm change && git show -s', H2, False),
+    ('git commit -qm change && git rev-parse HEAD | cat before.txt', H2, False), ('git commit -m change | cat before.log', MADE, False),
+    ('git commit -m change 2>&1 | tail -3', MADE, True),
     ('git commit -m change; cat before.log', NOTHING + MADE, False),
     ('git commit -q -m change; cat before.log', MADE, False),
 ])
@@ -1956,6 +1987,7 @@ def test_what_describes_a_command_is_not_run():
 
 
 ADDRESS = f'{HERE}/pull/{PR}#issuecomment-777'
+REVIEW = f'{HERE}/pull/{PR}#pullrequestreview-777'
 COMMENT, POST = f'gh pr comment {PR} --body-file r.md', f'gh api repos/{REPO}/issues/{PR}/comments -F body=@r.md'
 OBJECT = json.dumps({'url': 'https://api.github.com/x/777', 'html_url': ADDRESS, 'id': 777, 'user': {'id': 5}, 'body': 'the text'})
 
@@ -1963,7 +1995,19 @@ OBJECT = json.dumps({'url': 'https://api.github.com/x/777', 'html_url': ADDRESS,
 @pytest.mark.parametrize('command, answer, mine', [
     (COMMENT, ADDRESS, True), (POST, OBJECT, True), (POST, json.dumps(json.loads(OBJECT), indent=2), True), (POST + ' | head -c 200', OBJECT[:200], True),
     (POST + ' --jq .id', '777', True), (POST + " | jq -r '.html_url'", ADDRESS, True), (POST + " --jq '\"\\(.id) \\(.html_url)\"'", f'777 {ADDRESS}', True),
-    (POST.replace('issues', 'pulls').replace('comments', 'reviews'), json.dumps({'id': 777, 'user': {'id': 1}, 'html_url': ADDRESS}), True),
+    (POST.replace('issues', 'pulls').replace('comments', 'reviews'), json.dumps({'id': 777, 'user': {'id': 1}, 'html_url': REVIEW}), True),
+    # The address is of another kind of publication than what the command makes, or than its own number.
+    (POST.replace('issues', 'pulls').replace('comments', 'reviews'), json.dumps({'id': 777, 'html_url': ADDRESS}), False),
+    (POST, json.dumps({'id': 777, 'html_url': REVIEW}), False), (POST, json.dumps({'id': 778, 'html_url': ADDRESS}), False),
+    (POST, json.dumps({'id': 777, 'html_url': ADDRESS, 'url': f'https://api.github.com/repos/{REPO}/issues/comments/778'}), False),
+    # What else is in the pipe only chooses from what it is given, or may say anything.
+    *((f'{COMMENT} | {after}', ADDRESS, True) for after in (
+        'tail -1', 'head -n 1', 'tee out.txt', 'cat', "grep -o 'https://.*'", "sed -n '1p'", "awk '{print $1}'", 'tail -1 | tr -d "\r"')),
+    *((f'{COMMENT} | {after}', ADDRESS, False) for after in (
+        'cat out.txt', 'cat - out.txt', 'tail -1 out.txt', 'tail -1 < out.txt', 'grep issuecomment out.txt', 'grep -r issuecomment', "sed 'r out.txt'",
+        "sed 's/x/y/' out.txt", "awk '{print $1}' out.txt", "awk 'BEGIN{while((getline l<\"out.txt\")>0) print l}'", 'python show.py', './show.sh',
+        'xargs cat', 'tail -1 | cat out.txt', '(cat; cat out.txt)', 'tee >(cat out.txt)', 'cat $FILE')),
+    (POST + ' | jq -r .body', ADDRESS, False), (POST + " | jq -rn '$x'", ADDRESS, False),
     (f"cat > r.md <<'EOF'\nthe text\nEOF\n{COMMENT}", ADDRESS, True), (f'python check.py r.md && {COMMENT}', f'ok\n{ADDRESS}', True),
     (f'URL=$({COMMENT}); echo "at: $URL"', f'at: {ADDRESS}', True), (f'cat a.json && {POST}', '{"id": 5}\n' + OBJECT, True),
     # It is in the text, in something that is not what was made, or in a complaint.
@@ -1976,9 +2020,9 @@ OBJECT = json.dumps({'url': 'https://api.github.com/x/777', 'html_url': ADDRESS,
     (f'cat a.json && {POST}', OBJECT + '\nHTTP 422', False),
 ])
 def test_a_receipt_names_what_the_command_published(command, answer, mine):
-    """Without a contract the rule is still that of 0.3.0, for which each of these is enough."""
+    """Without a contract the rule is still that of 0.3.0, for which each of these is enough if a command publishes."""
     session = transcript.Session('s', [transcript.Step(10, command, 12, answer, True)])
-    assert all(session.receipt('777', 11.0, REPO, PR).values()) is mine and all(session.answered('777', 11.0, REPO, PR).values())
+    assert all(session.receipt('777', 11.0, REPO, PR, 'pullrequestreview' if '/reviews' in str(command) else 'issuecomment').values()) is mine and all(session.answered('777', 11.0, REPO, PR).values())
 
 
 @pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
@@ -2194,6 +2238,432 @@ def test_a_review_told_in_two_ways_on_a_list_that_goes_on_is_not_confirmed(desk,
     assert desk.track(dispatch)['state'] == 'committed'
     losing(desk, monkeypatch, 'reviews')
     assert desk.track(dispatch)['observation']['objective']['status'] == 'proven'
+
+
+@pytest.mark.parametrize('after, kept', [
+    ('', True), (' 2>&1 | tail -5', True), (' 2>&1 | cat', True), (' 2>&1 | tee push.log', True), (' | cat push.log', False), (' 2>&1 | tail -5 push.log', False),
+    (' 2>&1 | python3 show.py', False), (' 2>&1 | (cat; cat push.log)', False)])
+@pytest.mark.parametrize('answer, state', [
+    (f'To {HERE}\n   {H1[:8]}..{H2[:8]}  HEAD -> {BRANCH}', 'committed'), ('Everything up-to-date', 'failed')])
+def test_F03_13_what_a_push_told_is_told_by_the_push(desk, after, kept, answer, state):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    if state == 'committed':
+        desk.pull.head, desk.commits[:] = H2, [H2]
+        desk.pull.report('implementation-report')
+        desk.host.publish(dispatch, desk.pull)
+    desk.host.say(dispatch, command=f'git push origin HEAD:refs/heads/{BRANCH}{after}', answer=answer)
+    desk.host.finish(dispatch, 'succeeded' if state == 'committed' else 'failed')
+    result, cut = desk.track(dispatch), 'tail' in after and state == 'failed'  # a cut answer does not say that there was nothing else
+    advance = leaf(result, 'head_advanced@0')
+    assert (result['state'], advance['satisfaction'], advance['absent']) == (
+        (state, state == 'committed', state == 'failed') if kept and not cut else ('worker_completed', None, False))
+
+
+def test_F03_13_a_branch_made_and_deleted_is_not_denied_by_what_a_file_says(desk):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+    desk.host.say(dispatch, command=f'git push origin HEAD:refs/heads/{BRANCH}', answer=f'To {HERE}\n   {H1[:8]}..{H2[:8]}  HEAD -> {BRANCH}')
+    desk.host.say(dispatch, command=f'git push origin :refs/heads/{BRANCH} | cat push.log', answer='Everything up-to-date')
+    desk.host.finish(dispatch, 'failed')
+    result = desk.track(dispatch)
+    assert result['state'] == 'worker_completed' and leaf(result, 'head_advanced@0')['absent'] is False
+
+
+def later_object(desk):
+    """Something else with the same beginning, seen only now."""
+    other = H2[:8] + 'f' * 32
+    desk.commits.insert(0, other)
+    desk.dates[other] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    return other
+
+
+def shortly(desk, runtime_name='opencode', *, how='push'):
+    """A revision of which git told only the beginning, proven while the worker runs."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.pull.head, desk.commits[:] = H2, [H2]
+    if how == 'push':
+        desk.host.push(dispatch, H2)
+    else:
+        desk.host.say(dispatch, command='git commit -m change', answer=f'[topic {H2[:8]}] change')
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    assert desk.track(dispatch)['observation']['objective']['status'] == 'proven'
+    return dispatch
+
+
+@pytest.mark.parametrize('how', ['push', 'commit'])
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_F03_14_a_short_name_proves_while_it_is_of_one_revision(desk, runtime_name, how):
+    dispatch = shortly(desk, runtime_name, how=how)
+    other = later_object(desk)
+    result = desk.track(dispatch)
+    found = evaluation(result)
+    assert result['observation']['objective']['status'] == 'pending' and leaf(result, 'head_advanced@0')['satisfaction'] is None
+    assert result['observation']['delivery']['status'] == 'confirmed'  # the report is still its own
+    assert result['observation']['snapshots']['delivered'] is None
+    assert sorted(found['evidence'][f'revision:{H2[:8]}']['link']['candidates']) == sorted([H2, other])
+    desk.commits.remove(other)  # what was seen once is not forgotten, with the session or without it
+    again = desk.track(dispatch)
+    sessions, desk.host.sessions = desk.host.sessions, {}
+    without = desk.track(dispatch)
+    desk.host.sessions = sessions
+    assert {r['observation']['objective']['status'] for r in (again, without)} == {'pending'}
+    # Its whole name is another witness, which needs no other.
+    desk.host.say(dispatch, command=f'git push origin HEAD:refs/heads/{BRANCH}', answer=f'To {HERE}\n   {H1[:8]}..{H2}  HEAD -> {BRANCH}')
+    desk.host.finish(dispatch)
+    assert status(desk.track(dispatch))[0] == 'committed'
+
+
+def test_F03_14_what_was_settled_stays(desk):
+    dispatch = shortly(desk)
+    desk.host.finish(dispatch)
+    before = desk.track(dispatch)
+    later_object(desk)
+    assert before['state'] == 'committed' and desk.track(dispatch) == before
+
+
+def test_F03_14_one_recorded_without_the_name_git_gave_it_is_taken_for_short(desk):
+    dispatch = shortly(desk)
+    journal, row = Journal(desk.path / 'state/journal.db'), raw(desk, dispatch)
+    told = json.loads(row['observation'])
+    del told['evaluation']['evidence'][f'revision:{H2}']['named']
+    with journal.transaction() as db:
+        db.execute('UPDATE operations SET observation = ? WHERE operation_id = ?', (json.dumps(told), row['operation_id']))
+    later_object(desk)
+    assert leaf(desk.track(dispatch), 'head_advanced@0')['satisfaction'] is None
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+def test_F03_10_a_copy_of_a_report_has_no_receipt_of_its_own(desk, runtime_name):
+    """What was proven of the first one stays, with its address, also after a restart without the session."""
+    dispatch = desk.host.dispatch(1, 'reviewer', runtime=runtime_name)
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    desk.track(dispatch)
+    first = desk.pull.reviews.pop()
+    desk.pull.post(first['body'], channel='review')
+    desk.host.sessions.clear()
+    desk.host.finish(dispatch)
+    result = desk.track(dispatch)
+    strong = [r for r in evaluation(result)['evidence'].values() if r['link']['strength'] == 'confirmed']
+    assert [(r['url'].rpartition('-')[2], r['commit']) for r in strong] == [(first['id'][4:], H1)]
+    assert (leaf(result, 'report_published@0')['applicability'], result['observation']['delivery']['status']) == ('historical', 'consistent')
+
+
+@pytest.mark.parametrize('channel, code, change, confirmed', [
+    ('reviews', 1, 'another_node', True), ('reviews', 0, 'another_node', True), ('comments', 1, 'another_node', True),
+    ('reviews', 1, 'nothing', True), ('reviews', 0, 'nothing', True), ('reviews', 1, 'own_node', False), ('reviews', 1, 'not_json', False), ('reviews', 1, 'no_data', False)])
+def test_F03_07_what_came_with_an_error_counts_by_itself(desk, monkeypatch, channel, code, change, confirmed):
+    role, purpose, kind = ('reviewer', 'technical_review', 'technical-review') if channel == 'reviews' else (
+        'architect', 'architectural_review', 'architectural-review')
+    dispatch = desk.host.dispatch(1, role)
+    desk.register(dispatch, purpose)
+    desk.pull.report(kind)
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    original = desk.gh
+
+    def run(args, **_):
+        told = json.loads(original(args))
+        nodes = told['data']['repository']['pullRequest'][channel]['nodes']
+        told['errors'] = [{'message': 'Something went wrong'}]
+        if change == 'another_node':
+            nodes.append(None)
+        elif change == 'own_node':
+            nodes[-1] = None
+        elif change == 'no_data':
+            told['data'] = None
+        return subprocess.CompletedProcess(args, code, '<html>' if change == 'not_json' else json.dumps(told), 'gh: Something went wrong')
+    with monkeypatch.context() as failing:
+        failing.setattr(github.subprocess, 'run', run)
+        failing.setattr(desk, 'gh', lambda args: github.GitHub()._run(args) if args[1:3] == ['api', 'graphql'] and f'{{{channel}(' in args[-1]
+                        else original(args))
+        assert github.GitHub(runner=desk.gh).publications(REPO, PR)['unlisted'][channel] is not None
+        result = desk.track(dispatch)
+        assert (result['state'] == 'committed') is confirmed
+        found = leaf(result, 'report_published@0')
+        assert found['absent'] is False and (confirmed or found['reasons'] == ['publications_not_all_read'])
+    assert desk.track(dispatch)['state'] == 'committed'
+
+
+def test_F03_07_other_readings_still_fail_with_the_error(monkeypatch):
+    monkeypatch.setattr(github.subprocess, 'run', lambda args, **_: subprocess.CompletedProcess(args, 1, '{"number": 1}', 'HTTP 502'))
+    with pytest.raises(GitHubError, match='HTTP 502'):
+        github.GitHub().pull_request_state('o/r', 1)
+
+
+ready = lambda room: {(r['merge_ready'] if 'merge_ready' in r else r['now'].get('merge_ready')) for form in ((), ('--compact',))  # noqa: E731
+                      for r in (room.next(*form), room.context(*form))}
+
+
+@pytest.mark.parametrize('state, dated, is_ready', [
+    ('PENDING', False, False), ('COMMENTED', True, True), ('APPROVED', True, True), ('CHANGES_REQUESTED', True, True), ('DISMISSED', True, True),
+    (None, True, False), ('SOMETHING_NEW', True, False), ('COMMENTED', False, False)])
+def test_F03_08_only_what_was_submitted_concludes(room, state, dated, is_ready):
+    """What GitHub calls the review is not the opinion of the report, which says it itself; that it was submitted is."""
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review')
+    room.pull.report('architectural-review', [], [considers(review)], channel='review')
+    last = room.pull.reviews[-1]
+    was = dict(last)
+    last.update({'state': state}, **({} if dated else {'submittedAt': None}))
+    assert ready(room) == {is_ready} or (not is_ready and True not in ready(room))
+    reasons = {g['reason'] for g in room.next()['findings']['gaps']}
+    assert reasons == (set() if is_ready or state == 'PENDING' else {'review_submission_unknown'})
+    if state == 'PENDING':
+        assert room.context()['unclassified']['count'] == 0
+    last.update(was)  # the same one, submitted
+    assert ready(room) == {True}
+
+
+@pytest.mark.parametrize('draft', [True, False])
+def test_F03_08_a_draft_is_no_earlier_assessment(desk, draft):
+    review, fix, keys = corrected(desk, ('RV-01',))
+    desk.pull.report('architectural-review', [finding('RV-01')], [considers(review), considers(fix)], channel='review')
+    age(desk)
+    if draft:
+        desk.pull.reviews[-1].update(state='PENDING', submittedAt=None)
+    dispatch = reassess(desk, keys.values())
+    reviewed(desk, dispatch, findings=('RV-01',), references=[considers(review), considers(fix)])
+    assert leaf(desk.track(dispatch), ALTERNATIVE)['satisfaction'] is draft
+
+
+@pytest.mark.parametrize('commit, reason', [({'oid': H2}, 'review_of_another_commit'), (None, 'review_commit_unknown')])
+def test_F03_11_a_review_of_another_commit_settles_nothing_and_hides_nothing(room, commit, reason):
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review', [finding('RV-01')])
+    opinion = room.pull.report('architectural-review', [finding('RV-01', 'RESOLVED')], [considers(review)], channel='review')
+    assert ready(room) == {True}
+    room.pull.reviews[-1]['commit'] = commit
+    result = room.next()
+    assert (result['next'], result['merge_ready'], [g['reason'] for g in result['findings']['gaps']]) == ('reconciliation', False, [reason])
+    assert [i['state'] for i in result['findings']['items']] != ['resolved'] and True not in ready(room)
+    assert (result['findings']['conclusions'], result['findings']['merge_recommended']) == ([], None)
+    # One that says what it takes into account settles it.
+    room.pull.report('architectural-reassessment', [finding('RV-01', 'RESOLVED')], [considers(review), supersedes(opinion)])
+    assert ready(room) == {True}
+
+
+def test_F03_11_a_review_of_another_commit_does_not_resolve_its_own_finding(room):
+    room.pull.report('technical-review', [finding('RV-01', 'RESOLVED')])
+    assert [i['state'] for i in room.next()['findings']['items']] == ['resolved']
+    room.pull.reviews[-1]['commit'] = {'oid': H2}
+    assert [i['state'] for i in room.next()['findings']['items']] == ['unknown']
+
+
+def test_F03_11_the_same_report_in_a_comment_needs_no_commit(room):
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review')
+    room.pull.report('architectural-review', [], [considers(review)])
+    assert ready(room) == {True}
+
+
+@pytest.mark.parametrize('order, is_ready', [((0, 1, 2), True), ((0, 2, 1), False), ((1, 0, 2), False), ((0, 0, 2), False), ((0, 1, 1), False)])
+def test_F03_12_a_chain_replaces_only_in_the_order_it_was_published(room, order, is_ready):
+    """The first assessment blocks, the second one too, and the third one resolves."""
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review', [finding('RV-01')])
+    first = room.pull.report('architectural-review', [finding('RV-01')], [considers(review)])
+    second = room.pull.report('architectural-reassessment', [finding('RV-01')], [considers(review), supersedes(first)])
+    room.pull.report('architectural-reassessment', [finding('RV-01', 'RESOLVED')], [considers(review), supersedes(second)])
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    for comment, second_ in zip(room.pull.comments[-3:], order):
+        comment['createdAt'] = (start + timedelta(seconds=second_)).isoformat()
+    assert (ready(room) == {True}) is is_ready and (is_ready or True not in ready(room))
+
+
+@pytest.mark.parametrize('apart, is_ready', [(0, True), (-1, False)])
+def test_F03_12_the_maintainer_may_say_which_of_one_second_came_last(room, apart, is_ready):
+    room.pull.report('implementation-report')
+    review = room.pull.report('technical-review', [finding('RV-01')])
+    first = room.pull.report('architectural-review', [finding('RV-01')], [considers(review)])
+    room.pull.report('architectural-reassessment', [finding('RV-01', 'RESOLVED')], [considers(review), supersedes(first)])
+    at = datetime.fromisoformat(room.pull.comments[-2]['createdAt'].replace('Z', '+00:00'))
+    room.pull.comments[-1]['createdAt'] = (at + timedelta(seconds=apart)).isoformat()
+    assert room.next()['merge_ready'] is False
+    before, after = (r['report_id'] for r in room.pull.reports[-2:])
+    file = room.path / 'profiles/p.json'
+    profile = json.loads(file.read_text())
+    profile['config']['report_links'] = {after: {'supersedes': [before]}}
+    file.write_text(json.dumps(profile))
+    assert room.next()['merge_ready'] is is_ready
+
+
+def test_F03_15_another_request_for_the_same_dispatch_is_still_refused(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    before = raw(desk, dispatch)
+    config = copy.deepcopy(VERSIONED)
+    del config['purposes'], config['roles']
+    use(desk, config)
+    for purpose, target in (('architectural_review', TARGET), ('technical_review', f'{REPO}#{PR + 1}'), ('never_heard_of', TARGET)):
+        assert 'already recorded' in desk.register(dispatch, purpose, target=target, code=1)['message']
+    other = desk.host.dispatch(2, 'reviewer')
+    desk.register(other, 'technical_review', code=1)  # a new one is asked of the profile there is
+    assert raw(desk, dispatch) == before and desk.register(dispatch, 'technical_review')['created'] is False
+
+
+@pytest.mark.parametrize('runtime_name', ['opencode', 'pi'])
+@pytest.mark.parametrize('source', ['statusCheckRollup', 'headRefName,commits', 'query='])
+def test_F03_16_a_source_that_fails_leaves_what_the_others_show(desk, monkeypatch, runtime_name, source):
+    """Nothing is settled without it. Once it answers, and in a new process, everything is."""
+    dispatch = desk.host.dispatch(1, 'developer', runtime=runtime_name)
+    desk.register(dispatch)
+    desk.pull.head, desk.commits[:] = H2, [H2]
+    desk.host.push(dispatch, H2)
+    desk.pull.report('implementation-report')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    original = desk.gh
+
+    def gh(args):
+        if source in args[-1]:
+            raise GitHubError('HTTP 503')
+        return original(args)
+    with monkeypatch.context() as failing:
+        failing.setattr(desk, 'gh', gh)
+        for _ in range(2):
+            result = desk.track(dispatch)
+            assert outcome(result) == ('worker_completed', 'unproven') and 'HTTP 503' in ' '.join(result['observation']['unread'].values())
+            assert 'not read' in desk.close(dispatch, code=1)['message']
+        assert result['observation']['delivery']['status'] == ('none' if source == 'query=' else 'confirmed')
+    assert outcome(desk.track(dispatch)) == ('committed', 'proven')
+
+
+@pytest.mark.parametrize('source', ['statusCheckRollup', 'query='])
+def test_F03_16_what_was_not_found_is_not_denied_while_something_was_not_read(desk, monkeypatch, source):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.host.finish(dispatch)
+    original = desk.gh
+
+    def gh(args):
+        if source in args[-1]:
+            raise GitHubError('HTTP 503')
+        return original(args)
+    with monkeypatch.context() as failing:
+        failing.setattr(desk, 'gh', gh)
+        assert outcome(desk.track(dispatch)) == UNPROVEN
+    assert outcome(desk.track(dispatch)) == ('worker_completed', 'unmet')
+
+
+def test_F03_16_without_an_end_nothing_is_taken_for_one(desk, monkeypatch):
+    dispatch = desk.host.dispatch(1, 'developer')
+    desk.register(dispatch)
+
+    def down(args):
+        raise GitHubError('HTTP 503')
+    monkeypatch.setattr(desk, 'gh', down)
+    result = desk.track(dispatch)
+    assert (result['state'], result['observation']['worker']['status'], result['observation']['objective']['status']) == ('submitted', 'running', 'pending')
+
+
+@pytest.mark.parametrize('late', ['unread', 'ambiguous', 'copied'])
+def test_F03_16_AR13_a_poorer_reading_that_arrives_late_takes_nothing_from_another_work(desk, monkeypatch, late):
+    """Two works of one PR, registered by it and by its issue. While one is judged by less, the other settles."""
+    first, second = (desk.host.dispatch(n, 'developer', directory=f'/w/{n}') for n in (1, 2))
+    desk.register(first)
+    desk.register(second, target=f'{REPO}#{ISSUE}')
+    desk.run('operation', 'associate', second, '--profile', 'p', '--pr', str(PR))
+    desk.pull.head, desk.commits[:] = H2, [H2]
+    desk.host.push(second, H2)
+    desk.pull.report('implementation-report')
+    desk.host.publish(second, desk.pull)
+    for dispatch in (first, second):
+        desk.host.finish(dispatch)
+    real, gh, nested = Journal.record_observation, desk.gh, []
+
+    def poorer(args):
+        if not nested and 'query=' in args[-1]:
+            raise GitHubError('HTTP 503')
+        return gh(args)
+
+    def slow(self, *args, **more):
+        if not nested:
+            nested.append(None)
+            assert outcome(desk.track(second)) == PROVEN
+            nested[0] = raw(desk, second)
+            if late == 'ambiguous':
+                later_object(desk)
+            elif late == 'copied':
+                desk.pull.post(desk.pull.comments[-1]['body'])
+        return real(self, *args, **more)
+    monkeypatch.setattr(Journal, 'record_observation', slow)
+    if late == 'unread':
+        monkeypatch.setattr(desk, 'gh', poorer)
+    assert desk.track(first)['state'] == 'worker_completed'
+    for _ in range(2):  # each one is a new process over the same journal
+        assert outcome(desk.track(first)) == ('worker_completed', 'unmet') and raw(desk, second) == nested[0]  # it pushed nothing
+    assert outcome(desk.track(second)) == PROVEN and raw(desk, second) == nested[0]
+
+
+def test_F03_16_a_reading_that_failed_does_not_write_over_one_that_did_not(desk, monkeypatch):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.pull.report('technical-review')
+    desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch)
+    real, gh, settled = Journal.record_observation, desk.gh, []
+
+    def failing(args):
+        if not settled:
+            raise GitHubError('HTTP 503')
+        return gh(args)
+
+    def slow(self, *args, **more):
+        if not settled:
+            settled.append(None)
+            assert outcome(desk.track(dispatch)) == PROVEN
+            settled[0] = raw(desk, dispatch)
+        return real(self, *args, **more)
+    monkeypatch.setattr(desk, 'gh', failing)
+    monkeypatch.setattr(Journal, 'record_observation', slow)
+    assert outcome(desk.track(dispatch)) == PROVEN and raw(desk, dispatch) == settled[0]
+
+
+def test_F03_17_only_an_end_that_was_seen_survives_not_knowing(desk):
+    dispatch = desk.host.dispatch(1, 'reviewer')
+    desk.register(dispatch, 'technical_review')
+    desk.host.finish(dispatch, liveness='unverifiable')
+    first = desk.track(dispatch)
+    assert (first['state'], first['observation']['worker']['status']) == ('submitted', 'unknown')
+    desk.host.finish(dispatch)
+    desk.track(dispatch)
+    desk.host.finish(dispatch, liveness='unverifiable')
+    result = desk.track(dispatch)
+    assert result['observation']['worker']['status'] == 'ended' and any('cannot verify' in n for n in result['observation']['notes'])
+    desk.host.finish(dispatch, liveness='live')  # that it runs is not the same as not knowing
+    result = desk.track(dispatch)
+    assert result['observation']['worker']['status'] == 'running' and any('was seen to end' in n for n in result['observation']['notes'])
+    assert 'not abandoned' in desk.close(dispatch, code=1)['message']
+
+
+@pytest.mark.parametrize('change', [{'id': chr(0xd800)}, {'version': float('nan')}, {'requires': [1]}])
+@pytest.mark.parametrize('tracked', [False, True])
+def test_F03_22_a_contract_nobody_can_read_is_told_by_every_command(room, change, tracked):
+    dispatch = room.host.dispatch(1, 'architect')
+    room.register(dispatch, 'architectural_review')
+    if tracked:
+        room.pull.report('architectural-review')
+        room.host.publish(dispatch, room.pull)
+        assert room.track(dispatch)['observation']['objective']['status'] == 'proven'
+    row = raw(room, dispatch)
+    expectation = json.loads(row['expectation'])
+    expectation['contract'].update(change)
+    written = json.dumps(expectation)
+    with Journal(room.path / 'state/journal.db').transaction() as db:
+        db.execute('UPDATE operations SET expectation = ? WHERE operation_id = ?', (written, row['operation_id']))
+    room.host.finish(dispatch)
+    result = room.track(dispatch)
+    assert outcome(result) == ('worker_completed', 'unproven') and evaluation(result)['unsupported'] == 'contract_altered'
+    assert ('last' in evaluation(result)) is tracked
+    for form in ((), ('--compact',)):
+        assert room.next(*form) and room.context(*form)
+    json.dumps(room.run('operation', 'show', dispatch), allow_nan=False)
+    assert raw(room, dispatch)['expectation'] == written
 
 
 # --- the rules that judge it ----------------------------------------------------------------------------

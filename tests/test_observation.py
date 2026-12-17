@@ -145,7 +145,7 @@ def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
 
 
 def test_review_channel_is_recognized(tmp_path):
-    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
+    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('technical-review')}]
     runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
@@ -352,9 +352,9 @@ def test_external_acp_validator_is_applied(tmp_path):
     validator = tmp_path / 'validator.py'
     validator.write_text("import json,sys\nsys.exit(0 if json.load(open(sys.argv[1])).get('report_type')=='technical-review' else 1)\n")
     profile = _profile(tmp_path, acp_validator=str(validator))
-    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
+    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('technical-review')},
-               {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': 's',
+               {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('architectural-review')}]
     runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))))
     result = runtime.next(Journal(tmp_path / 'j.db'), profile, 7)
@@ -378,7 +378,7 @@ def listing(*pages):
         channel = 'comments' if '{comments(' in asked['query'] else 'reviews'
         return {'data': {'repository': {'pullRequest': {channel: {
             'totalCount': total, 'pageInfo': {'hasNextPage': after is not None, 'endCursor': after},
-            'nodes': [{'id': i, 'body': i, 'includesCreatedEdit': False} if isinstance(i, str) else i for i in items]}}}}}
+            'nodes': [{'id': i, 'url': i, 'body': i, 'includesCreatedEdit': False} if isinstance(i, str) else i for i in items]}}}}}
     found = GitHub(runner=run).publications('o/r', 1)
     assert 'comments' not in found['unlisted'] and len(seen) <= len(pages) + 1
     return [r['id'] for r in found['reviews']], found['unlisted'].get('reviews'), found
@@ -401,7 +401,7 @@ def test_a_list_of_publications_is_whole_only_if_github_shows_it(pages, ids, why
 
 
 def test_a_publication_told_in_two_ways_is_in_doubt():
-    changed = {'id': 'a', 'body': 'another', 'includesCreatedEdit': False}
+    changed = {'id': 'a', 'url': 'a', 'body': 'another', 'includesCreatedEdit': False}
     ids, why, found = listing(('ab', 'x'), ([changed], None, 2))
     assert ids == ['a', 'b'] and 'two ways' in why
     assert found['reviews'][0] == {**changed, 'includesCreatedEdit': None} and found['reviews'][1]['includesCreatedEdit'] is False
@@ -414,3 +414,12 @@ def test_publications_nobody_answered_for_are_an_error_and_not_a_gap():
         GitHub(runner=down).publications('o/r', 1)
     assert GitHub(runner=lambda args: {'data': {'repository': {'pullRequest': None}}}).publications('o/r', 1)['unlisted'].keys() == {
         'comments', 'reviews'}
+
+
+@pytest.mark.parametrize('change', [{'id': ''}, {'id': None}, {'url': ''}, {'url': 7}, {'body': None}])
+def test_F03_06_a_publication_told_by_halves_is_one_that_was_not_told(change):
+    """The others still count. One with no text is whole."""
+    nodes = [{'id': 'a', 'url': 'a', 'body': '', 'includesCreatedEdit': False}, {'id': 'b', 'url': 'b', 'body': 'b', 'includesCreatedEdit': False, **change}]
+    answer = {'nodes': nodes, 'totalCount': 2, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}
+    told = GitHub(runner=lambda args: json.dumps({'data': {'repository': {'pullRequest': {'comments': answer, 'reviews': answer}}}})).publications('o/r', 1)
+    assert [c['id'] for c in told['comments']] == ['a'] and told['unlisted']['comments'] is not None

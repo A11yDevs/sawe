@@ -10,7 +10,11 @@ from sawe.context import Span
 
 
 class GitHubError(RuntimeError):
-    """gh is unavailable or returned invalid data."""
+    """gh is unavailable or returned invalid data. ``output``: what it printed all the same, if it ended with an error."""
+
+    def __init__(self, message: str, output: str = ""):
+        super().__init__(message)
+        self.output = output
 
 
 Runner = Callable[[list[str]], Any]
@@ -43,7 +47,7 @@ class GitHub:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise GitHubError(f"gh unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}")
+            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}", proc.stdout)
         return proc.stdout
 
     def _json(self, args: list[str]) -> Any:
@@ -98,26 +102,35 @@ class GitHub:
         found: dict[str, dict[str, Any]] = {}
         why, cursor, passed = None, None, set()
         while True:
+            failed = None
             try:
                 answer = self._json(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
                                      *(["-f", f"after={cursor}"] if cursor else []), "-f", f"query={_PUBLICATIONS[channel]}"])
+            except GitHubError as exc:  # gh ends with an error if there is any in the answer, which may have the rest
+                try:
+                    answer, failed = json.loads(exc.output), exc
+                except ValueError:
+                    return list(found.values()), str(exc), exc
+            try:
                 page = answer["data"]["repository"]["pullRequest"][channel]
                 items, info, total = page["nodes"], page["pageInfo"], page["totalCount"]
                 more, after = info["hasNextPage"], info["endCursor"]
-            except GitHubError as exc:
-                return list(found.values()), str(exc), exc
             except (KeyError, TypeError):
-                return list(found.values()), "GitHub did not tell of them", None
-            for item in items if isinstance(items, list) else ():
-                if not isinstance(item, dict) or not item.get("id"):
+                return list(found.values()), str(failed or "GitHub did not tell of them"), failed
+            if not isinstance(items, list):
+                items, why = [], "a list of them was not told"
+            if type(total) is not int or type(more) is not bool or not isinstance(after, str | None):
+                why = "GitHub did not tell how many there are"
+            for item in items:
+                if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and (item[k] or k == "body") for k in ("id", "url", "body")):
                     why = "one of them was not told"
                 elif (was := found.get(item["id"])) is not None and was != item:
                     why = "one of them was told in two ways"
                     found[item["id"]] = {**item, "includesCreatedEdit": None}  # which one is there now is not known
                 else:
                     found[item["id"]] = item
-            if answer.get("errors"):
-                why = "GitHub answered with errors"
+            if failed is not None or answer.get("errors"):
+                why = str(failed or "GitHub answered with errors")
             if more is False:
                 return list(found.values()), why or (None if total == len(found) else f"{len(found)} of {total} were told"), None
             if more is not True or not after or after in passed or len(passed) >= _PAGES:
@@ -221,7 +234,10 @@ class GitHub:
 
     @staticmethod
     def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """Normalize comments and reviews as observable artifacts: those there are, whatever is ``unlisted``."""
+        """Normalize comments and reviews as observable artifacts: those there are, whatever is ``unlisted``.
+
+        A review that was not submitted yet is of nobody but its author: it is counted in its list, and it is no publication.
+        """
         artifacts = []
         for comment in pull.get("comments") or ():
             artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
@@ -229,6 +245,8 @@ class GitHub:
                               "edited": comment.get("includesCreatedEdit"),
                               "body": comment.get("body") or ""})
         for review in pull.get("reviews") or ():
+            if review.get("state") == "PENDING":
+                continue
             artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
                               "url": review.get("url"), "snapshot": review.get("submittedAt"),
                               "edited": review.get("includesCreatedEdit"),

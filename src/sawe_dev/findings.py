@@ -109,6 +109,8 @@ class Assessment:
     decisive: bool = False  # it concludes on the whole change, not only on findings
     additional_review: bool | None = None
     recommends: bool | None = None  # a decisive report's conclusion on the merge
+    # What it says it supersedes, if that is not the same as what it does: the order is judged by whoever needs it.
+    claims: frozenset[str] | None = None
 
     @property
     def accounts_for(self) -> frozenset[str]:

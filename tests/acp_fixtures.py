@@ -1,9 +1,10 @@
 """Synthetic PR published as ``gh`` returns it, with complete ACP 1.0 envelopes."""
 import json
 import os
+import re
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sawe.journal import Journal, JournalReading
@@ -98,6 +99,14 @@ class PullRequest:
                               'url': f'https://github.com/{REPO}/pull/{PR}#issuecomment-{n}'})
         return 'issue_comment', n
 
+    def _date_before(self, number, at):
+        """What a report replaces was published in an earlier second, and so was what that one replaced."""
+        for item, date in ((i, d) for some, d in ((self.comments, 'createdAt'), (self.reviews, 'submittedAt')) for i in some):
+            if item['id'].endswith(f'_{number}') and datetime.fromisoformat(item[date].replace('Z', '+00:00')) >= at:
+                item[date] = (at - timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+                for found in re.findall(r'"id": (\d+),\s*"relation": "supersedes"', item['body']):
+                    self._date_before(found, at - timedelta(seconds=1))
+
     def report(self, report_type, findings=(), references=(), *, verdict=None, channel=None, **changes):
         """Publish a conforming report; ``changes`` deliberately break or vary it."""
         role = ROLES[report_type]
@@ -123,6 +132,9 @@ class PullRequest:
                     verdict=verdict or ('MERGE_NOT_RECOMMENDED' if blocking else 'MERGE_RECOMMENDED'))
         data.update(changes)
         self.reports.append(data)
+        for ref in references:
+            if ref['relation'] == 'supersedes':
+                self._date_before(ref['id'], datetime.now(timezone.utc).replace(microsecond=0))
         return self.post(envelope(data), channel or ('review' if role == 'reviewer' else 'comment'))
 
     def published(self, asked, size=100):

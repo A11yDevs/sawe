@@ -99,6 +99,7 @@ class Seen:
     normalized: Normalized = Normalized((), (), ())
     # Revisions this dispatch delivered, in no order: {revision: whether it also created it}.
     revisions: Mapping[str, bool] = field(default_factory=dict)
+    named: Mapping[str, str | None] = field(default_factory=dict)  # {revision: the longest name that git gave it here}
     pushed: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # {revision: what is recorded of its last push}
     # Pushes of which only a part of the revision is known, and may be of several: {that part: which ones}.
     unidentified: Mapping[str, Sequence[str]] = field(default_factory=dict)
@@ -113,8 +114,8 @@ class Seen:
 def candidates(binding: Mapping[str, Any], accepted: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Publications of this role since the dispatch, whatever their type: {reference: publication}.
 
-    The reference covers the content and whether it was edited: what was shown of one
-    version is never taken for another.
+    The reference covers the content and whether it was edited, and which publication it is and of what
+    commit: what was shown of one is never taken for another, nor for a copy of it.
     """
     found = {}
     for report in accepted:
@@ -125,7 +126,7 @@ def candidates(binding: Mapping[str, Any], accepted: Iterable[Mapping[str, Any]]
         if at is not None and at < int(binding["since"]):
             continue
         artifact = report["artifacts"][n]
-        version = json.dumps([report["content"], artifact.get("edited")], sort_keys=True, ensure_ascii=False)
+        version = json.dumps([report["content"], artifact.get("edited"), artifact.get("url"), artifact.get("commit")], sort_keys=True, ensure_ascii=False)
         found[f"{report['report_id']}#{sha256(version.encode()).hexdigest()[:12]}"] = {
             "report": report, "artifact": artifact, "at": at, "head": report["head_sha"],
             "base": (report["content"].get("base") or {}).get("sha") if isinstance(report["content"].get("base"), Mapping) else None}
@@ -167,6 +168,25 @@ def keep(evaluation: dict[str, Any], known: Mapping[str, Mapping[str, Any]], exa
                                        **({"doubts": doubted[ref]} if ref in doubted else {})}
 
 
+def without(contract: Mapping[str, Any], earlier: Mapping[str, Any], heads: Iterable[str]) -> dict[str, Any]:
+    """An evaluation without the proofs that rested on having delivered these revisions, which nobody can tell any more.
+
+    They are judged again by what is seen now. A publication is still whose it was: what it is about is what is not known.
+    """
+    last, heads = earlier.get("last") or earlier, set(heads)
+    start, records = contract["binding"]["snapshot"].get("head"), last.get("evidence") or {}
+    asked = {leaf["id"]: leaf for leaf in requirements(contract["requires"])}
+
+    def rests(leaf: Mapping[str, Any], ref: str) -> bool:
+        record = records.get(ref) or {}
+        about = {part.get("head") for part in record.get("of") or (record,)} & heads
+        reference = leaf["with"].get("reference")
+        return bool(about) and (leaf["effect"] == "head_advanced" or reference == "produced" or reference == "own" and about != {start})
+    return {**last, "requirements": [
+        {**told, "witnesses": [w for w in told["witnesses"] if not rests(asked[told["id"]], w["ref"])]}
+        for told in last.get("requirements", ())]}
+
+
 def _revision(binding: Mapping[str, Any], seen: Seen, head: str) -> dict[str, Any]:
     """The record of a revision: whether this operation delivered it, how, and when its last known push began."""
     link = ({"strength": "confirmed", "how": "created" if seen.revisions[head] else "pushed"} if head in seen.revisions
@@ -174,6 +194,7 @@ def _revision(binding: Mapping[str, Any], seen: Seen, head: str) -> dict[str, An
             if head in seen.unidentified else {"strength": "none"})
     return {"kind": "revision", "origin": "git", "target": seen.target, "seen_at": seen.known_at.get(head, seen.at),
             "since": binding["snapshot"].get("head"), "modality": "observed", "head": head, "link": link,
+            **({"named": seen.named[head]} if head in seen.revisions and seen.named.get(head) else {}),
             **seen.pushed.get(head, {})}
 
 
@@ -193,7 +214,7 @@ def acquired(evidence: Mapping[str, Mapping[str, Any]], known: Mapping[str, Mapp
 def _seen(record: Mapping[str, Any]) -> dict[str, Any]:
     """The record without what is not of the thing itself: when it was read, and its place in something else."""
     return {k: v for k, v in record.items()
-            if k not in ("seen_at", "ref", "findings", "basis", "doubts") and not k.startswith("pushed_")}
+            if k not in ("seen_at", "ref", "findings", "basis", "doubts", "named") and not k.startswith("pushed_")}
 
 
 def _number(name: str) -> str:
@@ -254,7 +275,7 @@ def _reports(binding: Mapping[str, Any], seen: Seen) -> Iterator[Fact]:
         yield from (("answers", {"report": c.report_id, "finding": key}) for key in c.answers)
     for a in said.assessments:
         yield "assessment", {"report": a.report_id, "complete": a.complete}
-        yield from (("supersedes", {"report": a.report_id, "other": other}) for other in a.supersedes)
+        yield from (("supersedes", {"report": a.report_id, "other": other}) for other in (a.supersedes if a.claims is None else a.claims))
         yield from (("considers", {"report": a.report_id, "other": other}) for other in a.considers)
         yield from (("statement", {"report": a.report_id, "finding": o.finding.key, "local": o.finding.local_id, "assessed": bool(o.status)})
                     for o in a.observations)
@@ -262,6 +283,8 @@ def _reports(binding: Mapping[str, Any], seen: Seen) -> Iterator[Fact]:
     yield from (("cited", {"report": c["report"], "status": _text(c.get("status")), "relation": _text(c.get("relation"))})
                 for c in said.cited if c.get("report") is not None)
     for n, gap in enumerate(said.gaps):
+        if gap.reason == "supersedes_not_earlier":
+            continue  # the rules are given what it claims and when each one was published
         yield "gap", {"id": n, "reason": gap.reason, "source": gap.source, "report": gap.source and gap.source.partition(":")[0]}
         yield from (("acknowledged", {"gap": n, "by": by}) for by in gap.acknowledged_by)
 
@@ -397,6 +420,7 @@ class Examined:
         return {"kind": "publication", "origin": artifact.get("channel"), "modality": "observed", "target": seen.target,
                 "report": report["report_id"], "type": report["report_type"], "role": report["role"], "url": artifact.get("url"),
                 "head": found["head"], "base": found["base"], "published_at": artifact.get("snapshot"), "seen_at": seen.at,
+                **({"commit": artifact.get("commit")} if artifact.get("channel") == "review" else {}),
                 "edited": artifact.get("edited"), "validated": None if report.get("unverified") else True,
                 "link": {"strength": strength, **{k: v for k, v in link.items() if k != "strength"}}}
 

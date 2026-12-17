@@ -11,7 +11,7 @@ import itertools
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe.managed import ALLOWED, ASKS, DENIED, UNKNOWN
 
@@ -82,6 +82,7 @@ _VALUED = ("-o", "--push-option", "--receive-pack", "--exec", "--repo")
 
 # What a call to git says of the configuration, which may change where a remote goes or what it updates.
 _CONFIGURED = re.compile(r"\s-c\s+\S*(?:remote|url)\.|\s--config-env\b|\bGIT_CONFIG", re.I)
+_REDIRECTED = re.compile(r"(?<!\S)(?:\d*|&)(?:>>?|<)\s*(?:&\d|/dev/null|[\w./-]+)(?=\s|$)")
 _REDIRECTION = re.compile(r"(?:\d*|&)(?:>>?|<)\s*(?:&\d|[^\s&;|<>()]+)")
 _SENT_AWAY = re.compile(r"(?:2|&)>{1,2}\s*([^&\s]\S*)|(?<![\d&>])1?>{1,2}\s*([^&\s]\S*)\s+2>&1")
 _KEYWORDS = re.compile(r"^[\s({!]*(?:if|then|else|elif|for|while|until|case|do|function|\w+\s*\(\))(?:\s|$)")
@@ -98,11 +99,31 @@ _MOVES_HERE = frozenset("fetch pull clone remote submodule".split())
 _NAMES_REVISIONS = {f"git {name}" for name in _SHOWS | set("rev-parse rev-list branch describe for-each-ref show-ref ls-remote ls-tree name-rev merge-base".split())}
 # What does not move HEAD, nor takes the commands after it to another checkout.
 _STAYS = {"git status", "git add", "git push", "git tag", "echo", "printf", "true", "test", "[", "sleep", "date", "wait"}
-# A format that does not begin with the revision.
-_FORMATTED = re.compile(r"--(?:format|pretty)(?!=[\"']?(?:t?format:)?(?:%[Hh]|oneline|short|medium|fuller|full|reference))")
-_AS_HEAD = r"(?:\s+(?:--(?:no-)?(?:decorate|color|pager|patch|abbrev-commit)|--oneline|-s|--(?:format|pretty)(?:[= ]\S*)?))*"
-_READS_HEAD = re.compile(r"git rev-parse(?:\s+(?:--verify|--short(?:=\d+)?|-q))*\s+HEAD"
-                         rf"|git log{_AS_HEAD}\s+(?:-1|-n\s*1|--max-count=1){_AS_HEAD}(?:\s+HEAD)?|git show{_AS_HEAD}\s+(?:-s|--no-patch){_AS_HEAD}(?:\s+HEAD)?")
+# A word of a command, which may have quotes in it.
+_WORD = re.compile(r"""(?:[^\s"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+""", re.S)
+# Programs that only choose from what they are given: their options, and those with a value after them.
+_FILTERS = {"cat": (r"(?!)", r"(?!)"), "tee": (r"-[ai]+|--append", r"(?!)"), "tr": (r"-[cds]+|--delete", r"(?!)"),
+            "head": (r"-\d+|-[nc][-+]?\d+|--(?:lines|bytes)=[-+]?\d+|-q", "-n|-c|--lines|--bytes"),
+            "tail": (r"-\d+|-[nc][-+]?\d+|--(?:lines|bytes)=[-+]?\d+|-q", "-n|-c|--lines|--bytes"),
+            "cut": (r"-[dfcb].+|-s|--(?:delimiter|fields|characters)=.+", "-[dfcb]"),
+            "grep": (r"-[ivnEFGPwxohsaN]+|-[ABCm]\d+|--(?:colou?r(?:=\w+)?|line-buffered|only-matching|invert-match|ignore-case|extended-regexp|"
+                     r"fixed-strings|perl-regexp|no-messages|max-count=\d+|text)", r"-[ivnEFGPwxohsaN]*e|-[ABCm]|--regexp"),
+            "sed": (r"-[nEru]+|--quiet|--silent|--regexp-extended", "-e|--expression"), "awk": (r"-F.+", "-F"),
+            "jq": (r"-[rceMSsaj]+|--(?:raw-output|compact-output|exit-status|monochrome-output|sort-keys|slurp|ascii-output|join-output)", r"(?!)")}
+# What their programs may be: no other file, text of its own nor the text of what was published.
+_PROGRAMS = {"sed": re.compile(r"""(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?!?)?\s*(?:[pdq]|s([/|#,])(?:(?!\1).)*\1(?:\\\d|&)?\1[gpI]*)"""),
+             "awk": re.compile(r"(?:(?:/[^/]*/|N[RF]\s*[=<>!]+\s*\d+|END)\s*)?(?:\{\s*print(?:\s+\$(?:\d+|NF|0))?\s*;?\s*\})?"),
+             "jq": re.compile(r"""(?!.*\b(?:body|inputs?|env|debug|input_filename|include|import)\b)[\w.\s,|\[\]?():{}/-]*""")}
+# What ``git commit`` may be told without becoming a rehearsal, or something the shell decides: alone, or with a value.
+_COMMIT_OPTIONS = re.compile(r"-[aqnseiov]+|-S\S*|-[aqnseiov]*[mFCct].+|--(?:quiet|amend|(?:no-)?edit|(?:no-)?verify|all|allow-empty|allow-empty-message|"
+                             r"(?:no-)?signoff|no-gpg-sign|gpg-sign|no-post-rewrite|reset-author|include|only|no-status|verbose|"
+                             r"(?:message|file|author|date|template|reuse-message|fixup|squash|trailer|cleanup|gpg-sign)=.*)", re.S)
+_COMMIT_VALUED = re.compile(r"-[aqnseiov]*[mFCct]|--(?:message|file|author|date|template|reuse-message|fixup|squash|trailer|cleanup)")
+_SAFE_SETTING = re.compile(r"(?:user|commit|gpg|color|advice|core|safe|i18n)\.[\w.-]+(?:=.*)?", re.S | re.I)
+_VARIABLE = re.compile(r"\$(?:\{[A-Za-z]\w*\}|[A-Za-z]\w*)")
+_LOG_OPTIONS = re.compile(r"--(?:no-)?(?:decorate|color|abbrev-commit)(?:=\w+)?|--no-patch|-s")
+# Formats that do not depend on the configuration, and begin with the revision.
+_BY_REVISION = re.compile(r"--oneline|--(?:format|pretty)=(?:oneline|reference|short|medium|full|fuller|(?:t?format:)?%[Hh](?![\w%]).*)", re.S)
 _CAPTURED = re.compile(r"(?:\$\(|`)\s*([^()`]*)")
 _NOT_COMMITTED = re.compile(r"nothing (?:added )?to commit|no changes added to commit|^Aborting commit|^fatal: ", re.M)
 _TEXT = r'"(?:[^"\\]|\\.)*"'
@@ -132,19 +153,31 @@ def commands(written: str) -> list[str]:
 
 @dataclass(frozen=True)
 class _Pipeline:
-    """Commands of a script joined by ``|``. ``after``: what joins it to the one before: ``;``, ``&``, ``&&`` or ``||``."""
+    """Commands of a script joined by ``|``. ``after``: what joins it to the one before: ``;``, ``&``, ``&&`` or ``||``.
+
+    ``raw``: the same commands with their quotes and what is in them.
+    """
     commands: tuple[str, ...]
     after: str = ";"
+    raw: tuple[str, ...] = ()
 
 
-def _pipelines(script: str) -> list[_Pipeline]:
-    """The script in the order it is written, as ``_script`` leaves it."""
-    found, joined = [], ";"
-    for n, part in enumerate(re.split(r"(\n|;|&&|\|\||" + _BACKGROUND + ")", script)):
+def _pipelines(written: str) -> list[_Pipeline]:
+    """The script in the order it is written. What is in quotes joins or separates nothing."""
+    found, joined, quoted = [], ";", []
+
+    def hold(match: re.Match[str]) -> str:
+        quoted.append(match)
+        return f"\0{len(quoted) - 1}\0"
+
+    def told(part: str, quote: Callable[[re.Match[str]], str]) -> str:
+        return re.sub(r"\0(\d+)\0", lambda m: quote(quoted[int(m[1])]), part)
+    for n, part in enumerate(re.split(r"(\n|;|&&|\|\||" + _BACKGROUND + ")", _QUOTED.sub(hold, _unquoted(written)))):
         if n % 2:
             joined = part if part in ("&&", "||", "&") else joined if joined in ("&&", "||") else ";"
         elif part.strip():
-            found.append(_Pipeline(tuple(c.strip() for c in re.split(r"\|&?", part)), joined))
+            commands = [c.strip() for c in re.split(r"\|&?", part)]
+            found.append(_Pipeline(tuple(told(c, _phrase) for c in commands), joined, tuple(told(c, lambda m: m[0]) for c in commands)))
             joined = ";"
     return found
 
@@ -199,9 +232,72 @@ def _kept_lines(pipeline: _Pipeline, at: int) -> int | None:
     return None if not lines else lines if cut[1] == "tail" else 0
 
 
+def _unquoted(written: str) -> str:
+    """A script without its documents, and with one name for what it asks git."""
+    return _ASKS_GIT.sub("$(git)", _HEREDOC.sub(r"\3\n", written.replace("\\\n", " ")))
+
+
+def _phrase(quoted: re.Match[str]) -> str:
+    text = quoted[1] or quoted[2] or ""
+    return "''" if re.search(r"\s", text) else text
+
+
 def _script(written: str) -> str:
-    script = _ASKS_GIT.sub("$(git)", _HEREDOC.sub(r"\3\n", written.replace("\\\n", " ")))
-    return _QUOTED.sub(lambda m: "''" if re.search(r"\s", m[1] or m[2] or "") else m[1] or m[2] or "", script)
+    return _QUOTED.sub(_phrase, _unquoted(written))
+
+
+def _words(raw: str) -> list[str]:
+    """The words of one command, with their quotes."""
+    return _WORD.findall(raw)
+
+
+def _plain(word: str) -> str:
+    """A word as the command gets it, but for what the shell puts in it."""
+    return re.sub(r"\\(.)", r"\1", _QUOTED.sub(lambda m: m[1] or m[2] or "", word))
+
+
+def _expands(word: str) -> bool:
+    """Whether the shell may make several words of it, or others."""
+    return re.search(r"[$`{]", _QUOTED.sub("", word)) is not None
+
+
+def _through(pipeline: _Pipeline, at: int) -> bool:
+    """Whether all that a pipeline prints is of one of its commands: the ones after it only choose from what they are given.
+
+    Any other program may print something of its own, as ``cat`` does with a file, also if that command failed.
+    """
+    return all(map(_chooses, pipeline.raw[at + 1:]))
+
+
+def _chooses(raw: str) -> bool:
+    words = [w for w in _words(raw.rstrip(" )}")) if not re.fullmatch(r"2>(?:&1|/dev/null)", w)]
+    if not words or re.search(r"[<>()]", _QUOTED.sub("", " ".join(words))) or any(map(_expands, words)):
+        return False
+    name, options, given = _plain(words[0]).rpartition("/")[2], [], []
+    rest = iter(map(_plain, words[1:]))
+    valued = _FILTERS.get("grep" if name in ("egrep", "fgrep", "rg") else name)
+    if valued is None:
+        return False
+    flags, takes = valued
+    for word in rest:
+        if not word.startswith("-") or word == "-":
+            given.append(word)
+        elif re.fullmatch(takes, word):  # its value is the next one
+            options.append((word, next(rest, "")))
+        elif re.fullmatch(flags, word):
+            options.append((word, ""))
+        else:
+            return False
+    programs = [value for option, value in options if option in ("-e", "--regexp", "--expression")] or given[:1]
+    files = given if any(o in ("-e", "--regexp", "--expression") for o, _ in options) else given[1:]
+    if name == "tee":
+        return True
+    if name in ("cat", "head", "tail", "cut"):
+        return all(word == "-" for word in given)
+    if name == "tr":  # what it takes away, and not what it puts instead
+        return any("d" in option for option, _ in options) and len(given) <= 1
+    program = _PROGRAMS.get(name)
+    return not files and bool(programs) and (program is None or all(program.fullmatch(p.strip()) for p in programs))
 
 
 def located(url: str | None) -> str | None:
@@ -270,7 +366,7 @@ def _calls(written: str, redirected: bool = False) -> list[_Call]:
         values = [] if known[3] and "+" in known[3] else given.get(known[1] or known[2]) or ["$"]
         return any(option.match(value) for value in (*values, *([known[4]] if known[3] else [])))
     script = _script(written)
-    for number, place, command in ((n, m, c) for n, p in enumerate(_pipelines(script)) for m, c in enumerate(p.commands)):
+    for number, place, command in ((n, m, c) for n, p in enumerate(_pipelines(written)) for m, c in enumerate(p.commands)):
         call = _CALLS_PUSH.search(command)
         if call is None:
             continue
@@ -406,11 +502,13 @@ def _of_calls(step: Step, calls: list[_Call], answers: list[_Answer]) -> tuple[l
     """
     def tells(call: _Call, answer: _Answer) -> bool:
         return not call.silent or answer.nothing or bool(answer.kept)
-    whole = True
+    whole, every = True, calls
     if any(c.silent for c in calls) and not (len(calls) == len(answers) and all(map(tells, calls, answers))):
         calls, whole = [c for c in calls if not c.silent], False
     script = _script(step.script)
-    pipelines = _pipelines(script)
+    pipelines = _pipelines(step.script)
+    if not all(_through(pipelines[c.pipeline], c.place) for c in every):
+        return [], [], False  # something else may have told it, or not have told what it was told
     of = {c.pipeline for c in calls}
     others = [n for n, p in enumerate(pipelines) if n not in of and not _mute(p, step.script)
               and not any(_CALLS_PUSH.search(c) for c in p.commands)]
@@ -512,68 +610,173 @@ def evaluate(rules: Iterable[Any], required: Sequence[Mapping[str, str]]) -> dic
     return found
 
 
-def _returned(step: Step, remote_id: str, repository: str, pr: int) -> bool:
+def _makes(command: str) -> str | None:
+    """What a command that publishes on a PR makes there, as the address of it says; None if it is neither of the two."""
+    call = _GH.search(command)
+    if call[1] != "api":
+        return "pullrequestreview" if call[2] == "review" else "issuecomment"
+    place = re.search(r"/(issues|pulls)/\d+/(comments|reviews)\b", command)
+    return {("issues", "comments"): "issuecomment", ("pulls", "reviews"): "pullrequestreview"}.get(place.groups()) if place else None
+
+
+def _returned(step: Step, kind: str, remote_id: str, repository: str, pr: int) -> bool:
     """Whether a command that publishes on this PR told that this is what it published.
 
     The API answers with the object it made, whose own ``id`` or ``html_url`` names it, and the
     commands of ``gh`` with its address. The same number in the text of what was published, in a
-    complaint or in something that was read beside it names another thing.
+    complaint or in something that was read beside it names another thing. So does that number in
+    the address of another kind of publication, or alone as the answer to what makes another kind.
     """
-    script, answer = _script(step.script), step.answer.strip()
+    answer = step.answer.strip()
     if re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", step.script):
         return False  # nobody knew it before it was published
-    pipelines = _pipelines(script)
-    mine = [n for n, p in enumerate(pipelines) if any(_publishes(c, repository, pr) for c in p.commands)]
+    pipelines = _pipelines(step.script)
+    made = [(n, at) for n, p in enumerate(pipelines) for at, c in enumerate(p.commands) if _publishes(c, repository, pr)]
+    mine, kinds = sorted({n for n, _ in made}), {_makes(pipelines[n].commands[at]) for n, at in made}
+    if kind not in kinds or not all(_through(pipelines[n], at) for n, at in made):
+        return False
+    number = re.escape(remote_id) if kinds == {kind} else r"(?!)"  # alone it does not say which of them it is of
     others = [p for n, p in enumerate(pipelines) if n not in mine and not _mute(p, step.script)]
     if others:  # only what was printed last is of what ran last
         if mine[-1:] != [len(pipelines) - 1] or not _certain(pipelines, step.ok)[-1]:
             return False
-    address = rf"https://github\.com/{re.escape(repository)}/(?:pull|issues)/{pr}#(?:issuecomment|pullrequestreview)-{re.escape(remote_id)}"
-    same = lambda value: re.fullmatch(rf"{re.escape(remote_id)}|{address}", str(value)) is not None  # noqa: E731
+    address = rf"https://github\.com/{re.escape(repository)}/(?:pull|issues)/{pr}#{kind}-{re.escape(remote_id)}"
+    resource = rf"https://api\.github\.com/repos/{re.escape(repository)}/" + (
+        "issues/comments/" if kind == "issuecomment" else rf"pulls/{pr}/reviews/") + re.escape(remote_id)
+
+    def same(names: Mapping[str, Any]) -> bool:
+        """Whether an object names this publication, and by no name another one."""
+        told = {k: str(v) for k, v in names.items() if v is not None}
+        places = [v for k, v in told.items() if k == "html_url" or k == "url" and re.search(r"#|/(?:comments|reviews)/\d+$", v)]
+        if not all(re.fullmatch(f"{address}|{resource}", v) for v in places):
+            return False
+        name = told.get("id", "")
+        return (bool(places) or re.fullmatch(number, name) is not None) and (not name.isdigit() or name == remote_id)
     objects, rest, at = [], "", 0
     while (start := re.compile(r"^\s*\{", re.M).search(answer, at)) is not None:
         rest += answer[at:start.start()]
         begin = start.end() - 1
         try:
             value, at = json.JSONDecoder().raw_decode(answer, begin)
-            objects.append(([value.get("id"), value.get("html_url"), value.get("url")], at))
+            objects.append(({k: value.get(k) for k in ("id", "html_url", "url")}, at))
         except ValueError:  # it was cut: what is left of it is all its
             cut = _CUT_OBJECT.match(answer, begin)
-            objects.append(([cut[1].strip('"')] if cut else [], len(answer)))
+            name = cut[1].strip('"') if cut else None
+            objects.append(({"id" if str(name).isdigit() else "html_url": name}, len(answer)))
             at = len(answer)
     rest += answer[at:]
     if objects:
-        return any(any(map(same, names)) and (not others or not answer[end:].strip()) for names, end in objects)
+        return any(same(names) and (not others or not answer[end:].strip()) for names, end in objects)
     if any(_GH.search(c)[1] == "api" and re.search(r"\bbody\b", _GIVES_BODY.sub(" ", _HEREDOC.sub(r"\3\n", step.script)))
            for n in mine for c in pipelines[n].commands if _GH.search(c)):
         return False  # it asked for the text too, which may name any other
     lines = [line.strip() for line in rest.splitlines() if line.strip()]
-    named = re.compile(rf"""(?:[\w ./-]*[:=]\s*)?["']?(?:{address}|{re.escape(remote_id)})["']?(?:\s+["']?(?:{address}|{re.escape(remote_id)})["']?)*""")
+    named = re.compile(rf"""(?:[\w ./-]*[:=]\s*)?["']?(?:{address}|{number})["']?(?:\s+["']?(?:{address}|{number})["']?)*""")
     return any(named.fullmatch(line) and not re.match(r"(?i)(?:http\b|gh:|error|fail|warn)", line) for line in (lines[-1:] if others else lines))
+
+
+def _git(raw: str) -> tuple[list[str], list[str], str, list[str]] | None:
+    """A call to git: what tells which checkout it is of, its configuration, its subcommand and the words of that.
+
+    None if the shell may change any of it, or if git would be told something that is not known here.
+    """
+    words = _words(_REDIRECTED.sub("", raw))
+    at = next((n for n, w in enumerate(words) if _plain(w).rpartition("/")[2] == "git"), None)
+    if at is None or any(re.search(r"[()!]", _QUOTED.sub("", w)) for w in words):
+        return None
+    place, settings = [w for w in words[:at] if re.match(r"(?:GIT_\w+|HOME)=", w)], []
+    rest = iter(words[at + 1:])
+    for word in rest:
+        name, joined, value = word.partition("=")
+        if word in ("--no-pager", "-P", "-p", "--paginate", "--no-optional-locks"):
+            continue
+        if word in ("-C", "-c") or name in ("--git-dir", "--work-tree", "--namespace"):
+            value = value if joined and word not in ("-C", "-c") else next(rest, "")
+            if word == "-c":
+                settings.append(_plain(value))
+            elif _expands(_VARIABLE.sub("", value) if value.startswith('"') else value) or re.search(
+                    r"[$`]", _VARIABLE.sub("", value)) or re.search(r"\$\{?(?:RANDOM|SECONDS|EPOCH|LINENO|BASH)", value):
+                return None
+            else:
+                place += [name if joined else word, value]
+        elif word.startswith("-") or re.search(r"[$`\"'\\]", word):
+            return None
+        else:
+            return place, settings, word, list(rest)
+    return None
+
+
+def _commits(words: Sequence[str]) -> bool:
+    """Whether ``git commit`` with these words makes a commit, if it ends well: nothing in them may be another option."""
+    rest = iter(words)
+    for word in rest:
+        if _expands(word):
+            return False
+        told = _plain(word)
+        if told == "--":
+            return True
+        if _COMMIT_VALUED.fullmatch(told):
+            if _expands(next(rest, "$")):
+                return False
+        elif told.startswith("-"):
+            if not _COMMIT_OPTIONS.fullmatch(told):
+                return False
+        elif re.match(r"[$`]|$", told):
+            return False
+    return True
+
+
+def _reads_head(name: str, words: Sequence[str]) -> str | None:
+    """How a command that only reads HEAD tells it: as the pattern of the line that has it; None if it may tell something else."""
+    if any(re.search(r"[$`]", w) for w in words):
+        return None
+    words = [_plain(w) for w in words]
+    ref = words[-1:] == ["HEAD"]
+    options = words[:-1] if ref else words
+    if name == "rev-parse":
+        return r"([0-9a-f]{7,40})$" if ref and all(re.fullmatch(r"--verify|-q|--quiet|--short(?:=\d+)?", w) for w in options) else None
+    if name not in ("log", "show"):
+        return None
+    text = " ".join(options)
+    one = re.compile(r"(?:^|\s)(?:-1|-n\s?1|--max-count[= ]1)(?=\s|$)")
+    formats = [w for w in options if _BY_REVISION.fullmatch(w)]
+    left = [w for w in one.sub(" ", text).split() if not _LOG_OPTIONS.fullmatch(w)] if not formats else [
+        w for w in options if w not in formats and not _LOG_OPTIONS.fullmatch(w) and not re.fullmatch(r"-1|-n1?|1|--max-count(?:=1)?", w)]
+    quiet = re.search(r"(?:^|\s)(?:-s|--no-patch)(?=\s|$)", text) is not None
+    if left or len(formats) > 1 or (one.search(text) is None if name == "log" else not quiet):
+        return None
+    # Without a format the configuration has one, which may begin with anything.
+    return r"(?:commit )?([0-9a-f]{7,40})(?=\s|$)" if formats else r"commit ([0-9a-f]{40})(?=(?: \([^\n]*\))?\n(?:Merge: [^\n]*\n)?Author:)"
 
 
 def _head_told(step: Step, pipelines: Sequence[_Pipeline], commit: int) -> str | None:
     """The revision that a quiet commit left, if what was read right after it names that one and no other.
 
-    Only the forms that always begin with HEAD count (``git rev-parse HEAD``, ``git log -1``,
-    ``git show -s``), in the same checkout, run only if the commit was made (``&&``) and with
-    nothing between them that could move it. And what they told has to be told apart from all
-    else that was printed: another reference, an ancestor or an older commit has a date too.
+    The commit has to be one that was made if it ended well, and the reading one that begins with HEAD
+    whatever the configuration is (``git rev-parse HEAD``, ``git log -1``, ``git show -s``), in the same
+    checkout, run only if the commit was made (``&&``) and with nothing between them that could move it.
+    And what they told has to be told apart from all else that was printed: another reference, an
+    ancestor or an older commit has a date too.
     """
-    made, read = pipelines[commit].commands[0], None
-    if len(pipelines[commit].commands) != 1 or re.match(r"[\s({]*!", made) or _FORMATTED.search(step.script):
+    made = _git(pipelines[commit].raw[0]) if len(pipelines[commit].raw) == 1 else None
+    # After ``||`` it may not have run, and what follows it runs all the same.
+    if made is None or pipelines[commit].after == "||" or made[2] != "commit" or not _commits(made[3]) or not all(
+            map(_SAFE_SETTING.fullmatch, made[1])):
         return None
+    read = shape = None
     for n in range(commit + 1, len(pipelines)):
         if pipelines[n].after != "&&" or len(pipelines[n].commands) != 1:
             return None
-        name, rest = _program(pipelines[n].commands[0])
-        if _READS_HEAD.fullmatch(f"{name}{rest}".strip()):
+        told = _git(pipelines[n].raw[0]) if not re.search(r"(?<!2)>", _QUOTED.sub("", pipelines[n].raw[0])) else None
+        shape = _reads_head(told[2], told[3]) if told is not None else None
+        if shape is not None:
+            if told[0] != made[0] or not all(map(_SAFE_SETTING.fullmatch, told[1])):
+                return None
             read = n
             break
-        if name not in _STAYS:
+        if _program(pipelines[n].commands[0])[0] not in _STAYS or re.search(r"[()]", pipelines[n].commands[0]):
             return None
-    if read is None or any(re.search(r"[()]", c) for p in pipelines[commit:read + 1] for c in p.commands) or (
-            _checkout(made) != _checkout(pipelines[read].commands[0])):
+    if read is None:
         return None
     others = [p for n, p in enumerate(pipelines) if n not in (commit, read)]
     quiet = [_mute(p, step.script) for p in others]
@@ -581,12 +784,8 @@ def _head_told(step: Step, pipelines: Sequence[_Pipeline], commit: int) -> str |
            for name, _ in map(_program, p.commands)) or not (all(quiet) or _certain(pipelines, step.ok)[read]):
         return None
     told = re.findall(r"^\s*(?:commit )?([0-9a-f]{7,40})(?=\s|$)", step.answer, re.M)
-    return told[0] if len(told) == 1 and told[0] not in step.script else None
-
-
-def _checkout(command: str) -> tuple[str, ...]:
-    """Which checkout a command of git is told to work on, if it is told."""
-    return tuple(re.findall(r"\bGIT_\w+=\S*|\s-C\s+\S+|\s--(?:git-dir|work-tree|namespace)[= ]\S+", command))
+    named = re.findall(rf"^\s*{shape}", step.answer, re.M)
+    return told[0] if told == named and len(told) == 1 and told[0] not in step.script else None
 
 
 @dataclass(frozen=True)
@@ -629,29 +828,31 @@ class Session:
         """The agent wrote this id before it was public: it had the report, not that it published it."""
         return any(report_id in s.written for s in self.steps if s.began < published_at + 1)
 
-    def receipt(self, remote_id: str, published_at: float, repository: str, pr: int) -> dict[str, bool | None] | None:
+    def receipt(self, remote_id: str, published_at: float, repository: str, pr: int, kind: str) -> dict[str, bool | None] | None:
         """What a command that was answered with this identifier, while GitHub dated it, shows.
+
+        Comments and reviews have each their own numbers: ``kind`` is which of them it is, as its address says.
 
         ``succeeded``: the runtime recorded its success. ``published``: it publishes
         on this PR, and this is how it was told to have named what it published.
         ``exclusive``: it asked GitHub nothing else, so the identifier cannot come
         from reading what somebody else published.
         """
-        return self._receipt(remote_id, published_at, repository, pr, strict=True)
+        return self._receipt(remote_id, published_at, repository, pr, kind)
 
     def answered(self, remote_id: str, published_at: float, repository: str, pr: int) -> dict[str, bool | None] | None:
         """The same by the rule of operations without a contract, for which the identifier may be anywhere in the answer."""
-        return self._receipt(remote_id, published_at, repository, pr, strict=False)
+        return self._receipt(remote_id, published_at, repository, pr)
 
-    def _receipt(self, remote_id: str, published_at: float, repository: str, pr: int, *, strict: bool) -> dict[str, bool | None] | None:
+    def _receipt(self, remote_id: str, published_at: float, repository: str, pr: int, kind: str | None = None) -> dict[str, bool | None] | None:
         found: dict[str, bool | None] | None = None
         for step in self.steps:
             if step.ended is None or not step.began - _CLOCKS <= published_at <= step.ended + _CLOCKS:
                 continue
             if not re.search(rf"(?<!\d){re.escape(remote_id)}(?!\d)", step.answer):
                 continue
-            calls = [c for c in (_publishes(c, repository, pr) for c in commands(step.script if strict else step.written)) if c is not None]
-            published = True in calls and (not strict or _returned(step, remote_id, repository, pr))
+            calls = [c for c in (_publishes(c, repository, pr) for c in commands(step.script if kind else step.written)) if c is not None]
+            published = True in calls and (not kind or _returned(step, kind, remote_id, repository, pr))
             seen = {"succeeded": step.ok, "published": published, "exclusive": bool(calls) and all(calls)}
             if found is None or sum(v is True for v in seen.values()) > sum(v is True for v in found.values()):
                 found = seen
@@ -665,29 +866,36 @@ class Session:
                 and any(head.startswith(c) for c in _LISTED.findall(s.answer)))) for s in self.steps)
 
     def created(self, head: str, at: float | None, known: Iterable[str] = ()) -> float | None:
-        """When the command that created the commit began, if this dispatch did.
+        """When the command that created the commit began, if this dispatch did."""
+        return (self.creation(head, at, known) or (None,))[0]
+
+    def creation(self, head: str, at: float | None, known: Iterable[str] = ()) -> tuple[float, str] | None:
+        """When the command that created the commit began, and the name that git gave it, if this dispatch did.
 
         ``git commit`` named it or, when quiet, was running at the date of the commit and
         HEAD was read right after it (``_head_told``). Two commits may have one date, so the
         date alone never tells which. What may be another one of those ``known`` names none.
         """
-        others = [sha for sha in known if sha != head]
-        names = lambda found: any(head.startswith(c) and not any(o.startswith(c) for o in others) for c in found)  # noqa: E731
+        others, best = [sha for sha in known if sha != head], None
+
+        def names(told: Iterable[str]) -> str | None:
+            return max((c for c in told if head.startswith(c) and not any(o.startswith(c) for o in others)), key=len, default=None)
         for step in self.steps:
-            script = _script(step.script)
-            pipelines = _pipelines(script)
-            made = {n: [c for c in p.commands if _program(c)[0] == "git commit" and not _ONLY_SHOWS.search(c)] for n, p in enumerate(pipelines)}
+            pipelines = _pipelines(step.script)
+            made = {n: [c for at_, c in enumerate(p.commands) if _program(c)[0] == "git commit" and not _ONLY_SHOWS.search(c) and _through(p, at_)]
+                    for n, p in enumerate(pipelines)}
             if not any(made.values()):
                 continue
             told, loud = _COMMITTED.findall(step.answer), [c for some in made.values() for c in some if not _QUIETLY.search(c)]
-            if names(told) and loud and (
-                    all(made[n] or _mute(p, step.script) for n, p in enumerate(pipelines))
-                    or len(told) <= len(loud) and not _NOT_COMMITTED.search(step.answer)):
-                return step.began
-            if at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and not _NOT_COMMITTED.search(
-                    step.answer) and any(made[n] and (told := _head_told(step, pipelines, n)) and names([told]) for n in made):
-                return step.began
-        return None
+            named = names(told) if loud and (
+                all(made[n] or _mute(p, step.script) for n, p in enumerate(pipelines))
+                or len(told) <= len(loud) and not _NOT_COMMITTED.search(step.answer)) else None
+            if named is None and at is not None and step.ended is not None and step.began - 1 <= at <= step.ended and not _NOT_COMMITTED.search(
+                    step.answer):
+                named = names(filter(None, (_head_told(step, pipelines, n) for n in made if made[n])))
+            if named is not None and (best is None or len(named) > len(best[1])):
+                best = (best[0] if best else step.began, named)
+        return best
 
     def pushed(self, head: str, branch: str | None) -> bool:
         """The rule of operations without a contract: a command with a push that did not fail told of this move."""

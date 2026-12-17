@@ -29,7 +29,7 @@ from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleObservation
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNMET, UNPROVEN, assess, compatibility, comply,
                           next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
@@ -353,15 +353,27 @@ class OrcaRuntime:
                 detail = str(exc)
         return pull, required, awaiting, detail
 
-    def _read(self, profile: ProjectProfile, pr: int, repository: str | None) -> tuple:
-        """One PR with its published reports, validated."""
+    def _read(self, profile: ProjectProfile, pr: int, repository: str | None, unread: dict[str, str] | None = None) -> tuple:
+        """One PR with its published reports, validated.
+
+        ``unread``: gets what could not be read and why, so that the rest still counts. Without it, that is an error.
+        """
         profile_repository = profile.config.get("repository")
         if not isinstance(profile_repository, str) or not profile_repository:
             raise ValueError("profile config requires repository")
         if repository is not None and repository != profile_repository:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
-        pull = {**self.github.pull_request_state(repository, pr), **self.github.publications(repository, pr)}
+        pull: dict[str, Any] = {}
+        for name, read, nothing in (("pull_request", self.github.pull_request_state, {}), ("publications", self.github.publications, None)):
+            try:
+                pull.update(read(repository, pr))
+            except GitHubError as exc:
+                if unread is None:
+                    raise
+                unread[name] = str(exc)
+                pull.update({"comments": [], "reviews": [], "unlisted": dict.fromkeys(("comments", "reviews"), str(exc))}
+                            if nothing is None else nothing)
         artifacts = self.github.pull_artifacts(pull)
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
@@ -380,16 +392,16 @@ class OrcaRuntime:
 
         ``target`` is a PR, or the issue of a Work Unit that has none yet.
         """
-        spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
         repository, number = units.parse(target)
-        if repository != profile.config.get("repository"):
-            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
         known = journal.by_dispatch(dispatch, EXECUTOR)
         if known is not None:
-            return self._registered(known, asked)  # with the contract it has, whatever the profile names now
+            return self._registered(known, asked)  # with the contract it has, whatever the profile says now
+        spec = purpose_of(profile.config, purpose)
+        if repository != profile.config.get("repository"):
+            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         contract = catalogue.contract(spec["contract"], role=spec["role"], reports=spec["reports"]) if "contract" in spec else None
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
@@ -566,7 +578,12 @@ class OrcaRuntime:
         try:
             worker = self.orca.worker(operation["dispatch_id"])
             ended = None if worker["liveness"] == "unverifiable" else worker["liveness"] == "exited"
-            claimed = worker["state"]
+            claimed, was_ended = worker["state"], (before.get("worker") or {}).get("status") == "ended"
+            if ended is None and was_ended:  # this attempt was seen to end, and that nobody can tell now does not undo it
+                ended = True
+                notes.append("Orca cannot verify the worker now; it was seen to end before")
+            elif ended is False and was_ended:
+                notes.append("Orca says that the worker runs, and it was seen to end before")
         except OrcaError as exc:
             notes.append(str(exc))
             ended, claimed = (True, None) if operation["state"] == "worker_completed" else (None, None)
@@ -606,13 +623,16 @@ class OrcaRuntime:
         basis = {unit: [operation if r["operation_id"] == operation["operation_id"] else r for r in journal.of_unit(DOMAIN, unit)]
                  for unit in dict.fromkeys((expectation["work_unit"], *(units.sharing(journal, repository, pr) if pr else ())))}
         others = [r for rows in basis.values() for r in rows if r["operation_id"] != operation["operation_id"]]
-        produced = (self._judged_by_contract(profile, operation, others, pr, expectation, before, session)
+        unread: dict[str, str] = {}
+        produced = (self._judged_by_contract(profile, operation, others, pr, expectation, before, session, unread)
                     if "contract" in expectation else
                     self._produced(profile, repository, pr, expectation, before, session))
         assessment = assess(ended=ended, claimed=claimed, effects=produced.get("effects"),
                             confirmed=produced["confirmed"], associated=produced["associated"],
                             consistent=produced["consistent"], evaluation=produced.get("evaluation"))
         assessment["delivery"]["evidence"] = produced["evidence"]
+        if unread and assessment["objective"]["status"] == UNMET:
+            assessment["objective"]["status"] = UNPROVEN  # what was not read may say otherwise
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
         rules = compliance_rules(profile.config, self._names(profile))
@@ -620,9 +640,11 @@ class OrcaRuntime:
             **assessment, "compliance": compliance, "pr": pr,
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
             "snapshots": produced["snapshots"], "compatibility": compatibility, "configuration": configuration,
-            "session": seen, "notes": notes, "divergences": divergences}
+            "session": seen, "notes": notes, "divergences": divergences, **({"unread": unread} if unread else {})}
         state = next_state(operation["state"], assessment, accepted=not any(
             unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
+        if unread and ended:  # that it ended is known; nothing is settled for good without having looked at everything
+            state = "worker_completed"
         path = ("worker_completed", state) if ended else ()
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path, basis=basis,
                                                           shared=units.reference(repository, units.PULL_REQUEST, pr) if pr else None))
@@ -719,12 +741,14 @@ class OrcaRuntime:
 
     def _judged_by_contract(self, profile: ProjectProfile, operation: Mapping[str, Any],
                             rest: Sequence[Mapping[str, Any]], pr: int | None,
-                            expectation: Mapping[str, Any], before: Mapping[str, Any], session: Session | None) -> dict[str, Any]:
+                            expectation: Mapping[str, Any], before: Mapping[str, Any], session: Session | None,
+                            unread: dict[str, str]) -> dict[str, Any]:
         """The same, for an operation with a versioned contract: each effect has its own witnesses and its own link.
 
         What linked a publication or a revision to this dispatch is recorded with the
         version it was seen in, so it holds without the session and never for an edited one.
-        ``rest`` are the other operations about this PR.
+        ``rest`` are the other operations about this PR. ``unread`` gets the sources that did not answer:
+        what rests on them is not concluded, and the rest is.
         """
         contract, earlier = expectation["contract"], before.get("evaluation") or {}
         snapshots = before.get("snapshots") or {}
@@ -738,7 +762,7 @@ class OrcaRuntime:
             return {**nothing, "evaluation": judged(catalogue.Examined(contract, catalogue.Seen(), earlier))}
         binding, start = contract["binding"], contract["binding"]["snapshot"]
         repository, at = operation["target"].partition("#")[0], time.time()
-        _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
+        _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository, unread)
         found = catalogue.candidates(binding, accepted)
         known = {**((earlier.get("last") or {}).get("evidence") or {}), **(earlier.get("evidence") or {})}
         links = {ref: r["link"] for ref, r in known.items() if ref in found and r["kind"] == "publication"}
@@ -754,7 +778,11 @@ class OrcaRuntime:
         if kept.get("source") == "git" and kept["head"] not in known_at:  # recorded before its evidence was
             known_at[kept["head"]] = operation["updated_at"]
             revisions[kept["head"]] = False
+        # What git called each revision: one it shortened is that one only while no other may be.
+        named = {r["head"]: r.get("named") for r in known.values() if r["kind"] == "revision" and r["link"]["strength"] == "confirmed"}
         branch, commits, created, whole = None, {}, {}, False
+        seen_shas = {sha for sha in (*revisions, *(p["head"] for p in found.values()), pull.get("headRefOid"), start.get("head"),
+                                     *(c for some in unidentified.values() for c in some)) if sha}
         if session is not None:
             for ref, publication in found.items():
                 if publication["at"] is None or (links.get(ref) or {}).get("strength") == "confirmed":
@@ -766,27 +794,34 @@ class OrcaRuntime:
                 elif session.mentions(publication["report"]["report_id"], publication["at"]):
                     links[ref] = {"strength": "associated", "how": "mentioned"}
             if binding["resource"] is not None:
-                branch, commits = self.github.pull_commits(repository, pr)
-                pushes, whole = session.pushes(branch, head_repository(pull, repository))
+                try:
+                    branch, commits = self.github.pull_commits(repository, pr)
+                except GitHubError as exc:
+                    unread["commits"] = str(exc)
+            if branch is not None:
+                pushes, whole = session.pushes(branch, head_repository(pull, repository) if "pull_request" not in unread else None)
                 # What git shortened names the only one it may be, of all that were ever seen.
-                shas = {sha for sha in (*commits, *revisions, *session.shas(), *(p["head"] for p in found.values()), pull.get("headRefOid"),
-                                        start.get("head"), *(c for some in unidentified.values() for c in some)) if sha}
+                seen_shas |= {*commits, *session.shas()}
+                shas = seen_shas
+                given: dict[str, str] = {}
                 for n, push in enumerate(pushes):
                     names = sorted(sha for sha in shas if sha.startswith(push.new))
                     unidentified.pop(push.new, None)
                     if len(names) == 1:
                         pushes[n] = replace(push, new=names[0])
+                        given[names[0]] = max(given.get(names[0], ""), push.new, key=len)
                     else:
                         unidentified[push.new] = names
                 delivered_here = {p.new for p in pushes} - set(unidentified)
                 # One that is not in the PR any more was delivered all the same.
                 for head in dict.fromkeys([*(h for h in (*(p["head"] for p in found.values()), *sorted(delivered_here))
                                              if h not in commits), *commits]):
-                    made = session.created(head, moment(commits[head]), shas) if head in commits else None
+                    made = session.creation(head, moment(commits[head]), shas) if head in commits else None
                     if made is not None or head in delivered_here:
                         revisions[head] = revisions.pop(head, False) or made is not None
+                        named[head] = max(named.get(head) or "", given.get(head, ""), made[1] if made else "", key=len)
                     if made is not None:
-                        created[head] = made
+                        created[head] = made[0]
                 for head, last_push in timeline(pushes).items():
                     was = pushed.get(head)
                     # Known without its push, one from before that may not be the one that delivered it.
@@ -796,6 +831,19 @@ class OrcaRuntime:
                     elif was and last_push["pushed_at"] == since:  # the same one, of which more may be told now, or less
                         after = {**last_push.get("pushed_after", {}), **was.get("pushed_after", {})}
                         pushed[head] = {**last_push, **was, **({"pushed_after": after} if after else {})}
+        # Another one that it may be takes back what only a short name had shown, and nothing else.
+        ambiguous = {head: names for head in revisions if len(names := sorted(
+            sha for sha in seen_shas if sha == head or any(sha.startswith(short) for short in (
+                [named[head]] if named.get(head) else [short for short in unidentified if head.startswith(short)])))) > 1}
+        for head, names in ambiguous.items():
+            unidentified.setdefault(named.get(head) or next(short for short in unidentified if head.startswith(short)), names)
+            for records in (revisions, pushed, known_at, created):
+                records.pop(head, None)
+            known.pop(f"revision:{head}", None)
+        if ambiguous:
+            earlier = catalogue.without(contract, earlier, ambiguous)
+            if (kept := snapshots.get("delivered")) and kept["source"] == "git" and kept["head"] in ambiguous:
+                snapshots = {**snapshots, "delivered": None}
         others: dict[str, set[str]] = {}
         for row in rest:  # by the proof each one has, not by what was concluded of it, which depends on who was first
             told = json.loads(row["observation"] or "{}")
@@ -804,7 +852,7 @@ class OrcaRuntime:
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         seen = catalogue.Seen(
             target=f"{repository}#{pr}", current=current, accepted=accepted,
-            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, pushed=pushed, known_at=known_at,
+            unread=[r for r in rejected if not acp.foreign(r)], revisions=revisions, named=named, pushed=pushed, known_at=known_at,
             unidentified=unidentified, whole=whole, unlisted=tuple(pull["unlisted"]),
             links=links, others=others, at=at,
             normalized=acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
@@ -876,6 +924,8 @@ class OrcaRuntime:
         worker = result["observation"]["worker"]["status"]
         if result["state"] != "worker_completed" or worker != "ended":
             raise JournalError(f"operation not abandoned: it is {result['state']} and its worker is {worker}")
+        if unread := result["observation"].get("unread"):  # it may be proven there
+            raise JournalError(f"operation not abandoned: not read: {'; '.join(f'{k}: {v}' for k, v in unread.items())}")
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
                                     at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')

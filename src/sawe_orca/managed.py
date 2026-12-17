@@ -22,8 +22,10 @@ def evidence(publication: Mapping[str, Any], session: Session, repository: str, 
     ``contract``: whether the operation has one; without it, the rule is that of version 0.3.0.
     """
     artifact = publication["artifact"]
-    remote = re.search(r"#(?:issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
-    receipt = (session.receipt if contract else session.answered)(remote[1], publication["at"], repository, pr) if remote else None
+    remote = re.search(r"#(issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
+    receipt = None if remote is None else (
+        session.receipt(remote[2], publication["at"], repository, pr, remote[1]) if contract else
+        session.answered(remote[2], publication["at"], repository, pr))
     if receipt is None:
         return None
     found = {**receipt, "unedited": None if artifact.get("edited") is None else artifact["edited"] is False}

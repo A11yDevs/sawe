@@ -251,7 +251,7 @@ def unclassified(pull: Mapping[str, Any], known: Iterable[Any]) -> dict[str, Any
     known, items = set(known), []
     for kind, date in (("comments", "createdAt"), ("reviews", "submittedAt")):
         for item in pull.get(kind) or ():
-            if item.get("url") not in known:
+            if item.get("url") not in known and item.get("state") != "PENDING":
                 items.append({"by": (item.get("author") or {}).get("login"), "at": item.get(date),
                               "ref": reference(item.get("url")), **({} if item.get("body") else {"empty": True})})
     items.sort(key=lambda i: (str(i["at"]), str(i["ref"])))
