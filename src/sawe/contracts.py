@@ -30,6 +30,8 @@ _BOUND = ("domain", "work_unit", "target", "snapshot")
 
 # How witnesses are judged and put together. Another meaning of these rules is another version of them.
 RULES = Rules(Module("sawe.contracts", 1, Path(__file__).with_name("contracts.clp")))
+# The words for what each witness shows, for the domain to load before its own rules.
+WITNESSES = Module("sawe.witnesses", 1, Path(__file__).with_name("witnesses.clp"))
 # What a contract that does not say its rules was made with. It is history: it does not follow the line above.
 BASELINE = {"sawe.contracts": 1}
 _CONCLUSIONS = ("satisfied", "best", "counts", "rated", "realized", "applies", "disputed", "stands", "absent", "reason", "sees-less",
@@ -115,6 +117,7 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
 
     ``rules``: the versions of those the domain judges it with, which are fixed with it, as are the ones of here.
     A domain always says them, even if it has none (``{}``): a contract that does not is taken for an old one.
+    It only speaks for its own: those of the kernel are the ones that are installed.
     """
     if not isinstance(definition, Mapping) or set(definition) != {"id", "version", "requires"}:
         raise ContractError("a contract has an id, a version and what it requires")
@@ -122,6 +125,8 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
         raise ContractError("a contract needs an id and a positive version")
     if lacking := [name for name in _BOUND if not binding.get(name)]:
         raise ContractError(f"contract not bound to: {', '.join(lacking)}")
+    if taken := _taken(rules):
+        raise ContractError(f"rules of the kernel, which a domain cannot give a version: {', '.join(taken)}")
     expression = _expression(definition["requires"], catalog, ())
     if len(requirements(expression)) > LEAVES:
         raise ContractError(f"more than {LEAVES} effects")
@@ -134,6 +139,12 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
     return {**contract, "digest": digest(contract)}
 
 
+def _taken(rules: Mapping[str, int] | None) -> list[str]:
+    """Names of rules of the kernel that a domain uses for something else than what the kernel has by that name."""
+    return sorted(name for name, version in (rules or {}).items() if name in RULES.versions
+                  or name == WITNESSES.name and version != WITNESSES.version)
+
+
 def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None = None,
                 baseline: Mapping[str, int] | None = None) -> str | None:
     """Why this contract cannot be judged by what is installed; None if it can.
@@ -143,14 +154,20 @@ def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None
     """
     if not isinstance(contract, Mapping) or contract.get("schema") != SCHEMA:
         return "contract_form_not_supported"
-    if contract.get("digest") != digest(contract):
+    try:
+        altered = contract.get("digest") != digest(contract)
+    except (TypeError, ValueError, RecursionError):  # nothing that was bound is like that: it has no digest
+        altered = True
+    if altered:
         return "contract_altered"
     try:
         known = _expression(_plain(contract["requires"]), catalog, ())
-    except (ContractError, KeyError, TypeError):
+    except (ContractError, KeyError, TypeError, AttributeError):
         return "effect_not_supported"
     if known != contract["requires"]:
         return "effect_not_supported"
+    if _taken(rules) or set(baseline or {}) & set(RULES.versions):
+        return "rules_not_supported"
     if "rules" in contract:
         made_with = contract["rules"]
     elif rules is None or baseline is not None:
@@ -193,8 +210,6 @@ def witness(ref: str, *, realization: bool | None, reference: bool | None, attri
             "basis": sorted(set(basis)), "against": list(against)}
 
 
-# The words for what each witness shows, for the domain to load before its own rules.
-WITNESSES = Module("sawe.witnesses", 1, Path(__file__).with_name("witnesses.clp"))
 SHOWN = ("candidate", "condition", "about", "differs", "applies", "contender", "objection", "looked", "realization")
 
 

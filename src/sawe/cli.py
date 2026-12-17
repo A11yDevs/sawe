@@ -368,6 +368,16 @@ def _chosen(argv: list[str]) -> argparse.Namespace:
     return parser.parse_known_args(argv)[0]
 
 
+def _json(result: Any) -> str:
+    """The answer as JSON that anybody can read, also if something recorded is not: that is told as it can be."""
+    try:
+        text = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        text.encode()
+        return text
+    except ValueError:  # a number that is none, or half of a character
+        return json.dumps(json.loads(json.dumps(result), parse_constant=str))
+
+
 def _failed(exc: Exception) -> int:
     # Never retry a possibly dispatched action. Check the journal and the executor.
     print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
@@ -397,7 +407,7 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
         if not callable(getattr(args, "handler", None)):
             raise CompositionError(f"{args.cmd}: the command has no handler")
         result = args.handler(Context(args, composition))
-        print(json.dumps(result, ensure_ascii=False))
+        print(_json(result))
         if isinstance(result, dict) and result.get("status") == "denied":
             return 2
         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):

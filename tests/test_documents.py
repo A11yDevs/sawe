@@ -12,8 +12,10 @@ import pytest
 
 from orca_fixtures import listing
 from sawe.cli import main
+from sawe.contracts import digest
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.profile import load_profile
+from sawe.rules import Module, Rules
 from sawe.transitions import evaluate
 from sawe.work_unit import ResourceRef
 
@@ -401,6 +403,121 @@ def test_C22_a_proven_export_survives_a_restart_and_a_folder_that_cannot_be_read
     assert outcome(result) == ('committed', 'proven')
     for requirement in result['observation']['evaluation']['requirements']:
         assert requirement['applicability'] == 'historical' and requirement['later']['reasons'] == ['export_unreadable']
+
+
+def digested(content):
+    return json.dumps({**content, 'sha256': demo._digest(content['text'])})
+
+
+@needs_opa
+@pytest.mark.parametrize('now, proven', [
+    (lambda c: json.dumps(c, indent=3), True),  # the same content, written in another way
+    (None, False), (lambda c: digested({**c, 'text': 'Something else'}), False), (lambda c: json.dumps({**c, 'sha256': '0' * 64}), False),
+    (lambda c: json.dumps({**c, 'of': {**c['of'], 'structure': '0' * 64}}), False), (lambda c: json.dumps([c]), False), (lambda c: '{', False)])
+def test_F03_18_the_goal_is_the_export_there_is(library, now, proven):
+    operation, artifact, _ = exported(library)
+    assert again(library, operation)['state'] == 'committed'
+    content = json.loads(artifact.read_text())
+    artifact.unlink() if now is None else artifact.write_text(now(content))
+    for told in (library.next(), library.run('context', 'report', '--profile', 'documents')):
+        assert told['goal'] == {'name': demo.GOAL, 'proven': proven, **({} if proven else {'was_proven': True})}
+    artifact.write_text(json.dumps(content))
+    assert library.next()['goal'] == {'name': demo.GOAL, 'proven': True}
+
+
+@needs_opa
+@pytest.mark.parametrize('change', ['nothing', 'export', 'log', 'folder'])
+def test_F03_19_what_was_settled_is_not_looked_at_again(library, change):
+    operation, artifact, log = exported(library)
+    settled = again(library, operation)
+    row, events = library.journal.get(operation), library.journal.events(operation)
+    if change == 'export':
+        artifact.write_text('[]')
+    elif change == 'log':
+        log.write_text('{')
+    elif change == 'folder':
+        shutil.rmtree(library.document)
+    for _ in range(2):
+        result = again(library, operation)
+        assert (result['state'], result['observation']) == (settled['state'], settled['observation'])
+    assert library.journal.get(operation) == row and library.journal.events(operation) == events
+
+
+@needs_opa
+@pytest.mark.parametrize('semantics, state', [('installed', 'committed'), ('later', 'worker_completed')])
+def test_F03_20_a_contract_from_before_the_rules_is_judged_while_they_mean_the_same(library, monkeypatch, semantics, state):
+    """Its record is as f227e6e wrote it: of the rules it says nothing."""
+    operation, _, _ = exported(library)
+    row = library.journal.get(operation)
+    expectation = json.loads(row['expectation'])
+    del expectation['contract']['rules']
+    expectation['contract']['digest'] = digest(expectation['contract'])
+    with library.journal.transaction() as db:
+        db.execute('UPDATE operations SET expectation = ? WHERE operation_id = ?', (json.dumps(expectation), operation))
+    if semantics == 'later':
+        module = demo.RULES.modules[-1]
+        monkeypatch.setattr(demo, 'RULES', Rules(*demo.RULES.modules[:-1], Module(module.name, module.version + 1, module.file)))
+    result = again(library, operation)
+    assert result['state'] == state
+    assert result['observation']['evaluation'].get('unsupported') == (None if semantics == 'installed' else 'rules_not_supported')
+
+
+@needs_opa
+def test_F03_21_each_artifact_is_read_once(library, monkeypatch):
+    """Another process replaces the files right after each one is read."""
+    operation, artifact, _ = exported(library)
+    read, counted = Path.read_bytes, []
+
+    def replaced(path):
+        told = read(path)
+        if path.parent == library.document:
+            counted.append(path.name)
+            path.write_text('{"producer": "somebody", "of": {}, "text": "Another", "sha256": "0"}')
+        return told
+    monkeypatch.setattr(Path, 'read_bytes', replaced)
+    result = again(library, operation)
+    assert outcome(result) == ('committed', 'proven') and len(counted) == len(set(counted))
+
+
+@needs_opa
+@pytest.mark.parametrize('name, content', [
+    (name, content) for name in ('structure', 'validation', 'export') for content in ('null', '[]', '"text"', '7', '{"of": []}', '{"of": {"source": 1}}')] + [
+    ('structure', '{"of": {}}'), ('structure', '{"of": {}, "blocks": {}}'), ('structure', '{"of": {}, "blocks": [1]}'),
+    ('structure', '{"of": {}, "blocks": [{"type": "text"}]}'), ('validation', '{"of": {}, "findings": {}}'), ('validation', '{"of": {}, "findings": [1]}'),
+    ('export', '\udcff'), ('structure', '[' * 100000)])
+def test_F03_23_an_artifact_of_another_form_cannot_be_read(library, name, content):
+    """It is told as such, it enables nothing, and once it is mended everything goes on."""
+    library.ready()
+    file = library.document / f'{name}.json'
+    before = file.read_bytes() if file.exists() else None
+    file.write_bytes(content.encode('utf-8', 'surrogateescape'))
+    result = library.next()
+    assert result['facts'][{'structure': 'structure_available', 'validation': 'validated', 'export': 'exported'}[name]] is None and not result['goal']['proven']
+    assert name in json.dumps(library.run('context', 'report', '--profile', 'documents'))
+    file.write_bytes(before) if before is not None else file.unlink()
+    assert library.do('export_document', options=library.authorize())['state'] == 'committed'
+
+
+@needs_opa
+@pytest.mark.parametrize('content', ['null', '[]', '{"execution": 1}', '{"execution": null, "outcome": [], "left": {}}', '{"left": []}', '{"left": {"export": 1}}'])
+def test_F03_23_a_log_of_another_form_does_not_tell_an_end(library, content):
+    operation, _, log = exported(library)
+    before = log.read_text()
+    log.write_text(content)
+    result = again(library, operation)
+    assert result['state'] not in ('committed', 'failed')
+    log.write_text(before)
+    assert outcome(again(library, operation)) == ('committed', 'proven')
+
+
+@needs_opa
+def test_F03_23_an_execution_that_left_nothing_is_judged(library):
+    """It says that it ended well, and that there is no export of it."""
+    operation, artifact, log = exported(library)
+    artifact.unlink()
+    log.write_text(json.dumps({**json.loads(log.read_text()), 'left': {'export': None}}))
+    result = again(library, operation)
+    assert result['state'] not in ('committed', 'submitted') and 'unsupported' not in result['observation']['evaluation']
 
 
 @needs_opa

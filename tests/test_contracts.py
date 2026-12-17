@@ -343,3 +343,52 @@ def test_C14_an_effect_needs_no_publication_unless_the_contract_is_not_versioned
     # Silence still counts as giving up there: those operations keep the rules they were judged by.
     silent = assess(**{**legacy, 'claimed': None, 'effects': {'made': False}})
     assert next_state('submitted', silent, True) == 'failed'
+
+
+# --- what cannot be read, and whose the rules are --------------------------------------------
+
+LOOP = []
+LOOP.append(LOOP)
+DEEP = []
+for _ in range(200_000):
+    DEEP = [DEEP]
+
+
+@pytest.mark.parametrize('change', [
+    {'version': float('nan')}, {'title': float('inf')}, {'id': '\ud800'}, {'\ud800': 1}, {'binding': {1, 2}}, {'binding': LOOP}, {'binding': DEEP}, {1: 2, 'a': 3}])
+def test_F03_22_a_contract_without_a_digest_is_an_altered_one(change):
+    """With what was shown of it before, too. Nothing looks for evidence of it, and what was recorded is kept."""
+    contract = bound({'all_of': [made()]})
+    before = evaluate(contract, CATALOG, lambda leaf: ((seen(),), True, None))
+    broken = {**contract, **change}
+    assert unsupported(broken, CATALOG) == 'contract_altered'
+    for last in (None, before):
+        result = evaluate(broken, CATALOG, lambda leaf: pytest.fail('it was looked at'), last)
+        assert (result['satisfaction'], result['unsupported'], result.get('last')) == (None, 'contract_altered', last)
+
+
+@pytest.mark.parametrize('requires', [[1], 7, None, 'made', {'any': 3}, {'any': [None]}, {'effect': ['made']}, {'effect': 'made', 'version': 1, 'with': 3}])
+def test_F03_22_one_with_a_digest_whose_parts_are_of_another_form_is_not_judged(requires):
+    contract = {**bound({'all_of': [made()]}), 'requires': requires}
+    contract['digest'] = digest(contract)
+    assert unsupported(contract, CATALOG) is not None
+
+
+@pytest.mark.parametrize('name, version', [('sawe.contracts', 1), ('sawe.contracts', 99), ('sawe.witnesses', 99)])
+def test_F03_24_a_domain_does_not_speak_for_the_rules_of_the_kernel(name, version):
+    """Neither when it binds, nor when it judges, nor of those old contracts that say none."""
+    taken = {name: version, 'mine': 1}
+    with pytest.raises(ContractError, match=name):
+        bind({'id': 'c', 'version': 1, 'requires': {'all_of': [made()]}}, CATALOG, BINDING, rules=taken)
+    contract = bound({'all_of': [made()]})
+    assert unsupported(contract, CATALOG, taken) == 'rules_not_supported'
+    old = {k: v for k, v in contract.items() if k != 'rules'}
+    old['digest'] = digest(old)
+    assert unsupported(old, CATALOG, None, None) is None and unsupported(old, CATALOG, None, {name: version}) == 'rules_not_supported'
+
+
+def test_F03_24_a_domain_says_its_own_rules_and_the_words_it_loads():
+    for rules in ({}, {'mine': 3}, {'sawe.witnesses': 1, 'mine': 3}):
+        contract = bind({'id': 'c', 'version': 1, 'requires': {'all_of': [made()]}}, CATALOG, BINDING, rules=rules)
+        assert unsupported(contract, CATALOG, rules) is None
+        assert unsupported(contract, CATALOG, {**rules, 'mine': 4}) == 'rules_not_supported'
