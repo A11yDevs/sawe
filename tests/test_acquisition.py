@@ -237,7 +237,7 @@ class Hall(Room):
         del self.pull.published
 
     def reading(self):
-        return OrcaRuntime(**self.transports(), validator=self.validate)._read(
+        return OrcaRuntime(**self.transports(), validator=self.validate).read(
             ProjectProfile(name='p', file=self.path / 'p.json', domain='d', config={'repository': REPO}), PR, REPO)
 
     def prior(self, reference):

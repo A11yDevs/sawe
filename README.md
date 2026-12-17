@@ -214,6 +214,10 @@ Register right after the dispatch: the current HEAD and base become the starting
 
 `config.operations` of the profile says what each purpose means: `roles` (capability, runtime `profiles` that may serve it, actions it `requires`, whether it `writes`) and `purposes` (role, report types and effects: `head_advanced`, `report_published`, `findings_answered`).
 
+`operations.contracts` lists the purposes whose operations are judged by a versioned contract, frozen when they are registered. Only `technical_review` has one, and no profile asks for it by default. It needs a PR as the target, with its HEAD and base known. Then `report_published` is proven by the receipt of the publisher and by the review as it is read again, and never by the session of the agent. `observation.evaluation` says what it came to, and `calls` what was asked of GitHub.
+
+That publisher is not part of the `sawe` command: a host gives one to `OrcaRuntime(publisher=…)`, and its domain has to declare the capability `publish_review` of the adapter `github` with a policy that allows it. It posts one review as a comment, about the frozen HEAD, only while the worker runs and with an authorization for that exact text. The call is recorded before it is made and is made once: if its answer is lost it stays `unresolved`, nobody calls again and the effect stays unproven.
+
 `track` keeps these answers apart:
 
 | Field | Meaning |

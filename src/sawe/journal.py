@@ -454,6 +454,64 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
+    # One call for one effect of one execution, to whoever keeps that effect. It is recorded before it is
+    # made, so that a lost answer is known to be lost. What it is about is for the domain to say and to judge.
+
+    def begin_call(self, operation_id: str, *, execution: str, effect: str,
+                   intent: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Take the only call that this execution may make for this effect: (call, whether it was taken now).
+
+        Whoever did not take it does not make it, however long ago it was and whatever came of it.
+        """
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            for known in self._calls(connection, operation_id):
+                if (known["execution"], known["effect"]) == (execution, effect):
+                    return known, False
+            if row["state"] != "submitted" or execution != f"{row['executor']}:{row['dispatch_id']}":
+                raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
+            self._event(connection, operation_id, "call_begun", {
+                "call_id": "call_" + uuid.uuid4().hex, "execution": execution, "effect": effect, "intent": dict(intent)})
+            return self._calls(connection, operation_id)[-1], True
+
+    def record_call(self, operation_id: str, call_id: str, *, answer: Mapping[str, Any] | None = None,
+                    doubt: str | None = None) -> dict[str, Any]:
+        """Keep what a call was answered, or why nobody knows. It changes no state: an answer may come after the end."""
+        if (answer is None) == (doubt is None):
+            raise JournalError("a call is either answered or in doubt")
+        with self.transaction() as connection:
+            call = next((c for c in self._calls(connection, operation_id) if c["call_id"] == call_id), None)
+            if call is None:
+                raise JournalError(f"unknown call of {operation_id}: {call_id}")
+            if answer is not None and call["answer"] is not None:
+                if call["answer"] != json.loads(json.dumps(answer)):
+                    raise JournalError(f"{call_id} was already answered, and not the same")
+                return call
+            self._event(connection, operation_id, "call_answered" if doubt is None else "call_in_doubt",
+                        {"call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": doubt})})
+            return next(c for c in self._calls(connection, operation_id) if c["call_id"] == call_id)
+
+    def calls(self, operation_id: str) -> list[dict[str, Any]]:
+        """The calls of an operation, oldest first. One without an answer may have had its effect."""
+        with closing(self._connect()) as connection:
+            return self._calls(connection, operation_id)
+
+    @staticmethod
+    def _calls(connection: sqlite3.Connection, operation_id: str) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for row in connection.execute("select at, kind, detail from events where operation_id=? and kind in"
+                                      " ('call_begun','call_answered','call_in_doubt') order by id", (operation_id,)):
+            told = json.loads(row["detail"])
+            if row["kind"] == "call_begun":
+                found[told["call_id"]] = {**told, "at": row["at"], "answer": None, "doubts": []}
+            elif row["kind"] == "call_answered":
+                found[told["call_id"]]["answer"] = told["answer"]
+            else:
+                found[told["call_id"]]["doubts"].append(told["why"])
+        return list(found.values())
+
     @staticmethod
     def _insert_unit(connection: sqlite3.Connection, unit: WorkUnit, locator: str | None, at: float) -> None:
         connection.execute(

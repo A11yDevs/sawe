@@ -16,6 +16,11 @@ SCOPES = {COMMENT: "comments", REVIEW: "reviews"}
 PENDING = "PENDING"  # a review that only its author sees
 
 
+def version_of(body: str) -> str:
+    """Which text it is, as it was sent or as it was read."""
+    return sha256(body.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 @dataclass(frozen=True)
 class Publication:
     """``number`` and ``node`` are the identity its source gives it; ``url`` is only where a person finds it."""
@@ -39,7 +44,7 @@ class Publication:
     @property
     def version(self) -> str | None:
         """Of the text: an edition is another one, of the same publication."""
-        return None if self.body is None else sha256(self.body.encode("utf-8", "surrogatepass")).hexdigest()
+        return None if self.body is None else version_of(self.body)
 
     def artifact(self) -> dict[str, Any]:
         """As reports are looked for in it."""
