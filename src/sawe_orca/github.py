@@ -64,8 +64,9 @@ def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
     """Where the branch of a PR is: its repository or a fork; None if GitHub does not tell, as when it was deleted."""
     if pull.get("isCrossRepository") is False:
         return repository
-    owner, name = pull.get("headRepositoryOwner") or {}, pull.get("headRepository") or {}
-    return f"{owner['login']}/{name['name']}" if owner.get("login") and name.get("name") else None
+    owner, name = (part.get(key) if isinstance(part := pull.get(field), Mapping) else None
+                   for field, key in (("headRepositoryOwner", "login"), ("headRepository", "name")))
+    return f"{owner}/{name}" if all(isinstance(part, str) and part for part in (owner, name)) else None
 
 
 class GitHub:

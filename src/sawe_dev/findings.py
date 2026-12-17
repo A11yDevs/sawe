@@ -131,6 +131,7 @@ class Correction:
     fixed: frozenset[str] = frozenset()  # finding keys claimed as fixed
     disputed: frozenset[str] = frozenset()  # finding keys contested by the author
     responds_to: frozenset[str] = frozenset()  # reports it answers, transitively
+    unproven: bool = False  # it, or one it continues, names something that does not show what it answers
 
     @property
     def answers(self) -> frozenset[str]:

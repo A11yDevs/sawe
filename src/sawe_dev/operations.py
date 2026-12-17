@@ -181,7 +181,7 @@ def effects(expectation: Mapping[str, Any], *, current: str | None, delivered: s
     targets = set(expectation["findings"])
     answered = lambda reports: targets <= {k for r in reports for k in answers.get(r, ())}  # noqa: E731
     # One that names what does not stand answered something: what, nobody can tell.
-    unclear = doubtful or any(g.reason == "reference_without_force" and g.source in published for g in normalized.gaps)
+    unclear = doubtful or any(c.unproven for c in normalized.corrections if c.report_id in published)
     values: dict[str, bool | None] = {
         "head_advanced": True if delivered else False if start and current == start else None,
         "report_published": True if proven else None if published or doubtful else False,

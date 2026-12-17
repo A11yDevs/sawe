@@ -50,8 +50,7 @@ from .github import identified as of_pull
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaUnreachable, directory
 from .orca import ended as is_over
-from .orca import identified as of_dispatch
-from .orca import observed
+from .orca import observed, summarized
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -1008,8 +1007,7 @@ class OrcaRuntime:
 
     def _seen(self, orca: contexts.Lookup, dispatch: str) -> dict[str, Any]:
         def ask() -> dict[str, Any] | None:
-            worker = self.orca.seen(dispatch)
-            worker = None if worker is None else of_dispatch(worker, dispatch, "dispatchId")
+            worker = summarized(self.orca.seen(dispatch), dispatch)
             return worker and {"claimed": worker["state"], "liveness": worker["liveness"]}
         return orca(("dispatch", dispatch), ask)
 
@@ -1028,7 +1026,8 @@ class OrcaRuntime:
         recorded = dict.fromkeys(w for r in rows if (
             w := (json.loads(r["expectation"] or "{}").get("execution") or {}).get("worktree")))
         asked = [(f"id:{worktree}", "operation") for worktree in recorded]
-        if not asked and pull.get("headRefName"):
+        # The branch of a fork, or of nobody knows where, may have the name of another one here.
+        if not asked and pull.get("headRefName") and head_repository(pull, repository) == repository:
             asked = [(f"branch:{pull['headRefName']}", "linked_by_orca")]
         elif not asked and issue:
             asked = [(f"issue:{issue['number']}", "linked_by_orca")]

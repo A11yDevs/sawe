@@ -353,17 +353,27 @@ def test_M10_the_end_of_another_dispatch_settles_nothing(hall, what):
         ('committed', 'ended', True) if what == 'same' else ('submitted', 'unknown', True))
 
 
-@pytest.mark.parametrize('change', [{}, {'launch': ['x']}, {'launch': {'requested': 'x', 'effective': 7}}, 'host'])
-def test_M11_an_answer_of_another_form_is_not_a_crash(hall, change):
-    """What it says of the end is still there."""
+@pytest.mark.parametrize('change', [None, 'launch', 'effective', 'host', 'projection', 'liveness', 'dispatch'])
+def test_M11_an_odd_part_takes_only_what_depends_on_it(hall, change):
+    """How it was launched says nothing of its end. Its projection and its identity do."""
     dispatch = confirmed_review(hall)
-    if change == 'host':
-        hall.host.workers[dispatch]['dispatch']['hostScope'] = 'local'
-    else:
-        hall.host.workers[dispatch]['worker']['startOptions'].update(change)
-    found = Orca(runner=hall.orca).worker(dispatch)
-    assert found['dispatch'] == dispatch and found['liveness'] == 'live'
-    assert ends(hall, dispatch)['state'] == 'committed'
+    hall.host.finish(dispatch)
+    told = hall.host.workers[dispatch]
+    options = told['worker']['startOptions']
+    if change == 'launch':
+        options['launch'] = ['x']
+    elif change == 'effective':
+        options['launch']['effective'] = ['x']
+    elif change == 'host':
+        told['dispatch']['hostScope'] = ['x']
+    elif change == 'projection':
+        told['projection'] = ['x']
+    elif change == 'liveness':
+        told['projection']['liveness'] = {'verdict': {'x': 'exited'}}
+    elif change == 'dispatch':
+        told['dispatch']['id'] = 'ctx_another'
+    assert outcome(hall.track(dispatch)) == (
+        ('submitted', 'unknown', True) if change in ('projection', 'liveness', 'dispatch') else ('committed', 'ended', True))
 
 
 @pytest.mark.parametrize('then', ['ends_again', 'unavailable', 'another'])
@@ -449,6 +459,125 @@ def test_M14_giving_up_needs_an_authority_and_the_whole_list(hall, what):
     else:
         hall.close(dispatch, code=1, bound=('pr', PR), **({'authority_id': None} if what == 'no_authority' else {}))
         assert hall.run('operation', 'show', dispatch)['state'] == 'worker_completed'
+
+
+# What a review that stands nowhere is worth ------------------------------------------------------------
+
+BROKEN = {'another_commit': {'commit': {'oid': H3}}, 'no_commit': {'commit': None}, 'not_known_submitted': {'state': None}}
+
+
+def answering(hall):
+    """A dispatch that has to answer the only finding of a review published once."""
+    hall.pull.report('implementation-report')
+    cited = hall.pull.report('technical-review', [finding('RV-01')])
+    key, = [f['key'] for f in hall.next()['findings']['items']]
+    dispatch = hall.host.dispatch(1, 'developer')
+    hall.register(dispatch, 'correction', '--finding', key)
+    return dispatch, cited, hall.pull.reviews[-1]
+
+
+def answered(hall, dispatch):
+    found, = hall.next()['findings']['items']
+    result = ends(hall, dispatch)
+    return found['state'], result['observation']['objective']['effects']['findings_answered'], result['state']
+
+
+@pytest.mark.parametrize('simulated', [False, True], ids=['gh', 'simulated'])
+@pytest.mark.parametrize('broken', [None, 'edited', *BROKEN])
+def test_P1_an_answer_to_what_stands_nowhere_answers_nothing(hall, broken, simulated):
+    """What was found is still shown, and that it was discussed. An edited review still says which finding it is."""
+    hall.simulated = simulated
+    dispatch, cited, review = answering(hall)
+    review.update({'includesCreatedEdit': True} if broken == 'edited' else BROKEN.get(broken, {}))
+    hall.deliver(dispatch, H2, 'correction-report', [proposal('RV-01')], [responds_to(cited)])
+    found = gaps(hall.next())
+    assert ('reference_without_force' in found) is (broken in BROKEN)
+    state, effect, operation = answered(hall, dispatch)
+    assert hall.track(dispatch)['observation']['objective']['effects']['report_published'] is True
+    assert (state, effect, operation) == (('revalidation_required', None, 'worker_completed') if broken in BROKEN else
+                                          ('awaiting_reassessment', True, 'committed'))
+
+
+@pytest.mark.parametrize('broken', [None, *BROKEN, 'first_edited', 'only_a_copy_stands'])
+def test_P1_neither_does_what_continues_it(hall, broken):
+    """The second correction names only the first one. If that was edited, nothing tells that it was the one continued."""
+    dispatch, cited, review = answering(hall)
+    if broken == 'only_a_copy_stands':
+        hall.pull.post(review['body'])
+        review['commit'] = None
+    review.update(BROKEN.get(broken, {}))
+    first = hall.pull.report('correction-report', [proposal('RV-01')], [responds_to(cited)])
+    shift(hall.pull, first, -600)  # of an earlier attempt
+    edit(hall, first, broken == 'first_edited')
+    hall.deliver(dispatch, H2, 'correction-report', [proposal('RV-01')], [supersedes(first)])
+    seen = hall.reading().normalized({}).corrections
+    assert bool(seen[-1].answers) is (broken is None)
+    _, effect, operation = answered(hall, dispatch)
+    assert (effect, operation) == ((True, 'committed') if broken is None else (None, 'worker_completed'))
+
+
+@pytest.mark.parametrize('relation', ['responds_to', 'considers'])
+def test_P1_the_maintainer_may_say_what_was_answered(hall, relation):
+    _, cited, review = answering(hall)
+    review['commit'] = None
+    last = hall.pull.report('correction-report', [proposal('RV-01')], [{**responds_to(cited), 'relation': relation}])
+    read = hall.reading()
+    ids = {r['artifacts'][0]['number']: r['report_id'] for r in read.accepted}
+    correction = lambda links: read.normalized({'report_links': links}).corrections[-1]  # noqa: E731
+    assert not correction({}).answers and correction({}).unproven
+    said = correction({ids[last[1]]: {relation: [ids[cited[1]]]}})
+    assert said.answers and (ids[cited[1]] in said.responds_to) is (relation == 'responds_to') and not said.unproven
+
+
+def test_P1_an_answer_to_something_else_is_still_no_answer(hall):
+    """Everything it names stands, and the finding is not there: that is known."""
+    dispatch, *_ = answering(hall)
+    other = hall.pull.report('technical-review', [finding('RV-02')])
+    hall.deliver(dispatch, H2, 'correction-report', [proposal('RV-02')], [responds_to(other)])
+    effects = ends(hall, dispatch)['observation']['objective']['effects']
+    assert (effects['report_published'], effects['findings_answered']) == (True, False)
+
+
+# What is asked of Orca and of a fork in short -----------------------------------------------------------
+
+@pytest.mark.parametrize('change, good', [({}, True), ({'state': None}, False), ({'liveness': None}, False),
+                                          ({'liveness': {'x': 'exited'}}, False), ({'state': ['succeeded']}, False),
+                                          ({'state': ''}, False), (None, False)])
+def test_P2_a_summary_that_lacks_something_settles_nothing(hall, change, good):
+    """The other sources still tell theirs. ``None``: an empty answer, which is not that there is no such dispatch."""
+    dispatch = reviewer(hall)
+    told = {} if change is None else {
+        k: v for k, v in {'dispatchId': dispatch, 'state': 'succeeded', 'liveness': 'exited', **change}.items() if v is not None}
+
+    class Short(Orca):
+        def seen(self, asked):
+            return told
+    hall.transports = lambda: {'orca': Short(runner=hall.orca), 'github': GitHub(runner=hall.gh)}
+    seen = hall.context()
+    assert (seen['sources']['orca']['status'], seen['sources']['github']['status']) == ('read' if good else 'partial', 'read')  # its worktree was told
+    assert seen['now']['next'] and ('exited' in json.dumps(seen['operations'])) is good
+    found, = reconcile_operations(Journal(hall.path / 'state/journal.db'), Short())
+    assert (found.get('reconciled'), found['orca'] == 'unavailable') == (('worker_completed', False) if good else (None, True))
+    assert hall.run('operation', 'show', dispatch)['state'] == ('worker_completed' if good else 'submitted')
+
+
+@pytest.mark.parametrize('simulated', [False, True], ids=['gh', 'simulated'])
+@pytest.mark.parametrize('change, where', [
+    ({}, 'me/fork'), ({'headRepositoryOwner': ['me']}, None), ({'headRepository': ['fork']}, None), ({'headRepository': 'fork'}, None),
+    ({'headRepositoryOwner': {'login': 7}}, None), ({'headRepository': {'name': ''}}, None), ({'headRepository': None}, None),
+    ({'isCrossRepository': None, 'headRepository': None}, None), ({'isCrossRepository': False}, REPO)])
+def test_P2_where_the_branch_is_may_be_unknown_and_is_not_presumed(hall, change, where, simulated):
+    """Orca is asked for the worktree of a branch only if the branch is known to be of this repository."""
+    hall.simulated = simulated
+    hall.pull.fork = {'isCrossRepository': True, 'headRepositoryOwner': {'login': 'me'}, 'headRepository': {'name': 'fork'}, **change}
+    result = hall.next()
+    assert result['pull_request']['head_repository'] == where and result['next']
+    asked = []
+    transports = hall.transports()
+    transports['orca'].place = lambda selector, repository: asked.append(selector)
+    hall.transports = lambda: transports
+    assert hall.context()['sources']['github']['status'] == 'read'
+    assert any(s.startswith('branch:') for s in asked) is (where == REPO)
 
 
 # Around them ------------------------------------------------------------------------------------------------------

@@ -306,12 +306,20 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         gaps.append(EvidenceGap(reason, report_id, snapshot(contents[report_id]), frozenset(r for r in contents if report_id in (
             targets(r, "supersedes") if reason == "supersedes_other_role" else replaced[r]))))
 
+    def responded(report_id: str) -> set[str]:
+        """The reports it answers by a publication that stands: one that stands nowhere may be discussed, and is not answered."""
+        return {t for t in targets(report_id, "responds_to") & edges[report_id]
+                if linked(report_id, "responds_to", t) or _admissible(referenced(report_id, "responds_to", t))}
+
     def answers(report_id: str) -> set[str]:
-        """The reports a correction names by a publication that stands."""
-        return {t for t in edges[report_id] if any(
-            t in targets(report_id, relation) and not without_force(report_id, relation, t) for relation in _RELATIONS)}
+        """What a correction shows that it is about, each relation by what it needs."""
+        return responded(report_id) | replaced[report_id] | {
+            t for t in targets(report_id, "considers") & edges[report_id]
+            if linked(report_id, "considers", t) or t not in unsustained and not without_force(report_id, "considers", t)}
 
     traced = {r: answers(r) if c["role"] == "developer" else edges[r] for r, c in contents.items()}
+    corrected = {r: {t for t in edges[r] if contents[t]["role"] == "developer"} for r, c in contents.items() if c["role"] == "developer"}
+    unproven = {r for r in corrected if edges[r] - traced[r]}
     considered = {}
     for report_id in contents:
         # What a report took into account, including through versions it replaces,
@@ -324,7 +332,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
 
     for report_id in contents:
         if report_id not in unsustained and ("reference_without_force", report_id) not in refused and any(
-                without_force(report_id, "responds_to", t) for t in targets(report_id, "responds_to") & edges[report_id]):
+                t not in responded(report_id) for t in targets(report_id, "responds_to") & edges[report_id]):
             gaps.append(EvidenceGap("reference_without_force", report_id, snapshot(contents[report_id]), frozenset(
                 r for r in contents if report_id in considered[r] | superseded[r])))
 
@@ -449,8 +457,8 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                        if (kind, number) not in published}}.items()))))
         elif content["role"] == "developer":
             correction = Correction(report_id, at, responds_to=frozenset(
-                t for r in superseded[report_id] | {report_id} for t in targets(r, "responds_to") & edges[r]
-                if not without_force(r, "responds_to", t)))
+                t for r in superseded[report_id] | {report_id} for t in responded(r)),
+                unproven=bool(unproven & (_closure(report_id, corrected) | {report_id})))
             delivery = content.get("delivery")
             if report_id in unsustained or not isinstance(delivery, Mapping) or delivery.get("state") != "PUBLISHED":
                 corrections.append(correction)  # nothing was delivered, or nothing tells that it was

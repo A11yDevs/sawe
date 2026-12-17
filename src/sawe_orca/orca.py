@@ -89,6 +89,17 @@ def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, An
     return dict(found)
 
 
+def summarized(found: Any, dispatch: str) -> dict[str, Any] | None:
+    """State and liveness of one dispatch, whoever asked; None if there is none. Without both it says nothing that can be used."""
+    if found is None:
+        return None
+    found = identified(found, dispatch, "dispatchId")
+    for key in ("state", "liveness"):
+        if not isinstance(found.get(key), str) or not found[key]:
+            raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
+    return found
+
+
 def observed(found: Any, dispatch: str) -> dict[str, Any]:
     """The same of a whole worker record. What has to be known of it is, and the rest is None if it did not come as it should."""
     found = identified(found, dispatch)
@@ -204,7 +215,7 @@ class Orca:
             if exc.code == "dispatch_not_found":
                 return None
             raise
-        return identified(worker, dispatch, "dispatchId")
+        return summarized(worker, dispatch)
 
     def worker(self, dispatch: str) -> dict[str, Any]:
         """One dispatch as Orca recorded it: identifiers, launch settings and state.
