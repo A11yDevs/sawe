@@ -70,33 +70,43 @@ def unaccepted(rules: Mapping[str, Mapping[str, Sequence[str]]], checks: Mapping
     return [check for check, value in checks.items() if value not in accepted.get(check, (SATISFIED,))]
 
 
-def assess(*, ended: bool | None, claimed: str | None, effects: Mapping[str, bool | None],
-           confirmed: Iterable[str], associated: Iterable[str], consistent: Iterable[str]) -> dict[str, Any]:
+def assess(*, ended: bool | None, claimed: str | None, effects: Mapping[str, bool | None] | None = None,
+           confirmed: Iterable[str], associated: Iterable[str], consistent: Iterable[str],
+           evaluation: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Deliveries by strength of evidence; each is listed only under the strongest.
 
     ``confirmed``: the publication itself was observed inside this operation.
     ``associated``: something links it to this operation, not its publication.
     ``consistent``: nothing but its date and type.
+
+    ``evaluation`` is the one of a versioned contract (``sawe.contracts``), which proves each
+    effect by itself. Without one the operation is judged as before there were any: by
+    ``effects``, and by a confirmed delivery whatever they are.
     """
     confirmed = sorted(set(confirmed))
     associated = sorted(set(associated) - set(confirmed))
     consistent = sorted(set(consistent) - set(confirmed) - set(associated))
-    missing = [name for name, value in effects.items() if value is not True]
-    missing += [] if confirmed else ["confirmed_delivery"]
-    if effects and not missing:
+    if evaluation is not None:
+        effects = {leaf["id"]: leaf["satisfaction"] for leaf in evaluation["requirements"]}
+        missing, value = evaluation["impeded_by"], evaluation["satisfaction"]
+    else:
+        effects = effects or {}
+        missing = [name for name, value in effects.items() if value is not True]
+        missing += [] if confirmed else ["confirmed_delivery"]
+        value = True if effects and not missing else False if False in effects.values() else None
+    if value is True:
         objective = PROVEN
     elif ended is not True:
         objective = PENDING
-    elif False in effects.values():
-        objective = UNMET
     else:
-        objective = UNPROVEN
+        objective = UNMET if value is False else UNPROVEN
     return {
         "worker": {"status": {True: "ended", False: "running"}.get(ended, "unknown"), "claimed": claimed},
         "delivery": {"status": "confirmed" if confirmed else "associated" if associated else
                      "consistent" if consistent else "none",
                      "confirmed": confirmed, "associated": associated, "consistent": consistent},
         "objective": {"status": objective, "effects": dict(effects), "missing": missing},
+        **({"evaluation": dict(evaluation)} if evaluation is not None else {}),
     }
 
 
@@ -110,7 +120,13 @@ def next_state(state: str, assessment: Mapping[str, Any], accepted: bool) -> str
         return state
     if assessment["objective"]["status"] == PROVEN:
         return "committed" if accepted else "worker_completed"
-    nothing = set(assessment["objective"]["effects"].values()) == {False}
-    if nothing and assessment["delivery"]["status"] == "none" and assessment["worker"]["claimed"] != "succeeded":
+    claimed = assessment["worker"]["claimed"]
+    if "evaluation" in assessment:
+        # What was done and is not what was asked is not nothing, and whoever says nothing did not say it failed.
+        effects = assessment["evaluation"]["requirements"]
+        nothing, gave_up = bool(effects) and all(leaf["absent"] for leaf in effects), claimed == "failed"
+    else:
+        nothing, gave_up = set(assessment["objective"]["effects"].values()) == {False}, claimed != "succeeded"
+    if nothing and assessment["delivery"]["status"] == "none" and gave_up:
         return "failed"  # it says so, and nothing observed contradicts it
     return "worker_completed"

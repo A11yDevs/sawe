@@ -18,12 +18,14 @@ from typing import Any, Iterable, Mapping
 
 from . import context
 from .composition import Composition, CompositionError, Extension, Runtime
+from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
 from .journal import VERSION, Journal, JournalReading
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
+from .rules import RuleError
 
 # Names no extension may take, also when a composition does not offer the command.
 COMMANDS = ("domain", "profile", "next", "context", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
@@ -180,7 +182,8 @@ def _record(ctx: Context) -> dict[str, Any]:
 
 def _show(ctx: Context) -> Mapping[str, Any]:
     record = _record(ctx)
-    return {**ctx.shown(record), "expectation": json.loads(record["expectation"] or "null"),
+    expectation = json.loads(record["expectation"] or "null")
+    return {**ctx.shown(record), **({"judged_by": semantics(expectation)} if expectation else {}), "expectation": expectation,
             "observation": json.loads(record["observation"] or "null"),
             "events": ctx.journal.events(record["operation_id"])}
 
@@ -225,6 +228,10 @@ def _doctor(ctx: Context) -> Mapping[str, Any]:
             checks.append({"check": f"profile:{name}", "ok": True, "runtime": runtime and runtime.domain})
         except ProfileError as exc:
             checks.append({"check": f"profile:{name}", "ok": False, "detail": str(exc)})
+    try:
+        checks.append({"check": "rules", "ok": True, "versions": RULES.conclude((), ()).trace["rules"]})
+    except RuleError as exc:
+        checks.append({"check": "rules", "ok": False, "detail": str(exc)})
     checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
     ok = Journal.compatible(ctx.journal_path) is not False
     checks.append({"check": "journal", "ok": ok, **({} if ok else {"detail": f"this SAWE needs format {VERSION}"})})
@@ -361,6 +368,16 @@ def _chosen(argv: list[str]) -> argparse.Namespace:
     return parser.parse_known_args(argv)[0]
 
 
+def _json(result: Any) -> str:
+    """The answer as JSON that anybody can read, also if something recorded is not: that is told as it can be."""
+    try:
+        text = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        text.encode()
+        return text
+    except ValueError:  # a number that is none, or half of a character
+        return json.dumps(json.loads(json.dumps(result), parse_constant=str))
+
+
 def _failed(exc: Exception) -> int:
     # Never retry a possibly dispatched action. Check the journal and the executor.
     print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
@@ -390,7 +407,7 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
         if not callable(getattr(args, "handler", None)):
             raise CompositionError(f"{args.cmd}: the command has no handler")
         result = args.handler(Context(args, composition))
-        print(json.dumps(result, ensure_ascii=False))
+        print(_json(result))
         if isinstance(result, dict) and result.get("status") == "denied":
             return 2
         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):

@@ -40,6 +40,8 @@ def test_dependencies_point_to_the_kernel():
         assert files
         for file in files:
             extra = {m for m in _imports(file) if m not in sys.stdlib_module_names} - allowed
+            if file == SRC / "sawe" / "rules.py":
+                extra -= {"clips"}
             assert not extra, f"{file} imports {extra}"
 
 

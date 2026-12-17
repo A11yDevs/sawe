@@ -8,7 +8,8 @@ version = "0.3.0"
 description = "Symbolic Agentic Workflow Engine: a domain-independent execution kernel"
 requires-python = ">=3.11"
 readme = "README.md"
-dependencies = []
+# The engine of the rules. It has native code: there are wheels for the versions of Python that CI runs.
+dependencies = ["clipspy>=1.0.6,<1.1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "build>=1.2,<2"]
@@ -18,6 +19,9 @@ sawe = "sawe_orca.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.clp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
