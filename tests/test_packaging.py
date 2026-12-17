@@ -2,6 +2,7 @@
 import ast
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -40,6 +41,8 @@ def test_dependencies_point_to_the_kernel():
         assert files
         for file in files:
             extra = {m for m in _imports(file) if m not in sys.stdlib_module_names} - allowed
+            if file == SRC / "sawe" / "rules.py":
+                extra -= {"clips"}
             assert not extra, f"{file} imports {extra}"
 
 
@@ -51,9 +54,50 @@ def test_only_adapters_and_the_policy_engine_run_programs():
                 assert "urllib.request" not in file.read_text(), file
 
 
+def test_the_versions_of_python_are_the_ones_that_are_tested():
+    """The engine of the rules has native code: where nobody tried it, it is not offered."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    tested = re.findall(r"'3\.(\d+)'", re.search(r"python: \[(.*)\]", (ROOT / ".github/workflows/ci.yml").read_text())[1])
+    assert project["requires-python"] == f">=3.{tested[0]},<3.{int(tested[-1]) + 1}"
+    assert any(d.startswith("clipspy") for d in project["dependencies"])
+
+
 def test_nothing_is_imported_by_a_configured_name():
     for file in SRC.rglob("*.py"):
         assert not re.search(r"import_module|__import__|entry_points|\bexec\(|\beval\(", file.read_text()), file
+
+
+RULES = [*SRC.rglob("*.clp"), *(ROOT / "examples").rglob("*.clp")]
+
+
+def _code(file: Path) -> str:
+    """Rules without their comments."""
+    return re.sub(r";[^\n]*", "", re.sub(r'"(?:\\.|[^"\\])*"', lambda m: m[0].replace(";", ","), file.read_text(encoding="utf-8")))
+
+
+def test_every_file_of_rules_is_named_in_the_source_next_to_it():
+    """None is loaded from a place that is configured or read, and none is left out of the package."""
+    for file in RULES:
+        assert any(f'Path(__file__).with_name("{file.name}")' in p.read_text() for p in file.parent.glob("*.py")), file
+    for file in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")]:
+        for call in re.findall(r"\bModule\((.*)", file.read_text()):
+            assert re.match(r'"[\w.]+", \d+, Path\(__file__\)\.with_name\("\w+\.clp"\)\)', call), (file, call)
+
+
+def test_rules_only_conclude():
+    """They reach nothing outside, set no order among themselves, always end, and take back nothing that was concluded."""
+    banned = re.compile(r"\((?:open|close|printout|print|println|read(?:line|-number)?(?=\s*\)|\s+(?:t|stdin)\b)|format|system|load\*?|batch\*?|bload|save|bsave|remove|rename|eval|build|"
+                        r"get-\w+|set-\w+|while|loop-for-count|retract|undefrule|clear|reset|run|halt|exit|random|seed|time|gensym\*?|defglobal)\b|salience")
+    for file in RULES:
+        assert not banned.search(_code(file)), (file, banned.search(_code(file)))
+        for rule in re.findall(r"\(defrule\s+(\S+)(.*?)(?=\n\(def|\Z)", _code(file), re.S):
+            assert "(logical" in rule[1], f"{file}: {rule[0]} concludes something that nothing supports"
+
+
+def test_the_rules_of_the_kernel_have_no_words_of_a_domain():
+    words = re.compile(r"\b(?:pull|pr|issue|merge|github|orca|acp|reviewer|developer|architect|finding|report|head|publication|document|export)s?\b", re.I)
+    for file in (SRC / "sawe").glob("*.clp"):
+        assert not words.search(_code(file)), (file, words.search(_code(file)))
 
 
 def test_the_second_domain_only_knows_the_kernel():
