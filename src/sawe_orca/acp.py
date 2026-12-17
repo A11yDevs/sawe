@@ -319,7 +319,8 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
 
     traced = {r: answers(r) if c["role"] == "developer" else edges[r] for r, c in contents.items()}
     corrected = {r: {t for t in edges[r] if contents[t]["role"] == "developer"} for r, c in contents.items() if c["role"] == "developer"}
-    unproven = {r for r in corrected if edges[r] - traced[r]}
+    # What it names and nobody finds, or is no report any more, may be what it answers.
+    unproven = {r for r in corrected if edges[r] - traced[r] or _references(contents[r]) - published.keys()}
     considered = {}
     for report_id in contents:
         # What a report took into account, including through versions it replaces,

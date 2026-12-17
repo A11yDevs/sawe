@@ -529,6 +529,31 @@ def test_P1_the_maintainer_may_say_what_was_answered(hall, relation):
     assert said.answers and (ids[cited[1]] in said.responds_to) is (relation == 'responds_to') and not said.unproven
 
 
+@pytest.mark.parametrize('simulated', [False, True], ids=['gh', 'simulated'])
+@pytest.mark.parametrize('continued', [False, True])
+@pytest.mark.parametrize('what', ['kept', 'deleted', 'rewritten'])
+def test_P1_what_it_names_and_nobody_finds_may_be_what_it_answers(hall, what, continued, simulated):
+    """That it was published is proven all the same. What it answered is not known, which is not that it answered nothing."""
+    hall.simulated = simulated
+    dispatch, cited, review = answering(hall)
+    reference = responds_to(cited)
+    if continued:
+        first = hall.pull.report('correction-report', [proposal('RV-01')], [reference])
+        shift(hall.pull, first, -600)
+        reference = supersedes(first)
+    if what == 'deleted':
+        hall.pull.reviews.remove(review)
+    elif what == 'rewritten':
+        review.update(body='Ordinary.', includesCreatedEdit=True)
+    hall.deliver(dispatch, H2, 'correction-report', [proposal('RV-01')], [reference])
+    kept = what == 'kept'
+    assert ('correction_finding_not_linked' in gaps(hall.next())) is not kept
+    result = ends(hall, dispatch)
+    objective = result['observation']['objective']
+    assert objective['effects'] == {**objective['effects'], 'report_published': True, 'findings_answered': True if kept else None}
+    assert (result['state'], objective['status']) == (('committed', 'proven') if kept else ('worker_completed', 'unproven'))
+
+
 def test_P1_an_answer_to_something_else_is_still_no_answer(hall):
     """Everything it names stands, and the finding is not there: that is known."""
     dispatch, *_ = answering(hall)
