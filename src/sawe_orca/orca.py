@@ -18,6 +18,11 @@ def directory(worktree: str) -> str:
     return worktree.partition("::")[2].partition("::workspace:")[0]
 
 
+def ended(liveness: Any) -> bool | None:
+    """Whether a worker is no longer there. Only these answers of Orca tell; any other one does not."""
+    return {"exited": True, "live": False, "running": False}.get(liveness) if isinstance(liveness, str) else None
+
+
 class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any."""
 
@@ -185,13 +190,16 @@ class Orca:
         result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
         record, worker = result.get("dispatch"), result.get("worker")
         options = worker.get("startOptions") if isinstance(worker, dict) else None
-        verdict = (result.get("projection") or {}).get("liveness")
+        projection = result.get("projection") if isinstance(result.get("projection"), dict) else {}
+        verdict = projection.get("liveness") if isinstance(projection.get("liveness"), dict) else {}
         if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
             raise OrcaError(f"invalid worker record for {dispatch}")
+        if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
+            raise OrcaError(f"Orca answered with another dispatch than {dispatch}")  # its end would not be of this one
         launch, host = options.get("launch") or {}, (record.get("hostScope") or {}).get("hostId")
         asked, launched = launch.get("requested") or {}, launch.get("effective") or {}
         found = {"dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),
-                 "state": worker.get("state"), "liveness": (verdict or {}).get("verdict"),
+                 "state": worker.get("state"), "liveness": verdict.get("verdict"),
                  "host": host if isinstance(host, str) else None, "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
                  "model": {"requested": asked.get("model"), "launched": launched.get("model")}}

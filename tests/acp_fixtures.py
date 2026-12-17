@@ -1,9 +1,10 @@
 """Synthetic PR published as ``gh`` returns it, with complete ACP 1.0 envelopes."""
 import json
 import os
+import re
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sawe.journal import Journal, JournalReading
@@ -84,6 +85,7 @@ class PullRequest:
         self.renamed = {}  # new name: old name
         # Names, or (name, application id); None: the rules cannot be read.
         self.ruleset, self.held, self.applications, self.others = ['tests'], [], {}, {}
+        self.fork = {'isCrossRepository': False}  # or where the branch of the PR is
         self._number = 100
 
     def post(self, body, channel='comment'):
@@ -96,6 +98,14 @@ class PullRequest:
         self.comments.append({'id': f'IC_{n}', 'createdAt': now(), 'body': body, 'includesCreatedEdit': False,
                               'url': f'https://github.com/{REPO}/pull/{PR}#issuecomment-{n}'})
         return 'issue_comment', n
+
+    def _date_before(self, number, at, now):
+        """What a report replaces was published in an earlier second, and so was what that one replaced: the clock here is too fast."""
+        for item, date in ((i, d) for some, d in ((self.comments, 'createdAt'), (self.reviews, 'submittedAt')) for i in some):
+            if item['id'].endswith(f'_{number}') and at <= datetime.fromisoformat(item[date].replace('Z', '+00:00')) <= now:
+                item[date] = (at - timedelta(seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+                for found in re.findall(r'"id": (\d+),\s*"relation": "supersedes"', item['body']):
+                    self._date_before(found, at - timedelta(seconds=1), now)
 
     def report(self, report_type, findings=(), references=(), *, verdict=None, channel=None, **changes):
         """Publish a conforming report; ``changes`` deliberately break or vary it."""
@@ -121,11 +131,32 @@ class PullRequest:
                     administrative='READY', additional_reviewer_required=False, reviewer_reason='Synthetic.',
                     verdict=verdict or ('MERGE_NOT_RECOMMENDED' if blocking else 'MERGE_RECOMMENDED'))
         data.update(changes)
+        for ref in references:
+            if ref['relation'] == 'supersedes':
+                self._date_before(ref['id'], *[datetime.now(timezone.utc).replace(microsecond=0)] * 2)
         self.reports.append(data)
         return self.post(envelope(data), channel or ('review' if role == 'reviewer' else 'comment'))
 
+    def published(self, asked, size=100):
+        """One page of the comments or of the reviews, as GitHub's GraphQL gives it."""
+        if asked['number'] != str(PR):
+            if int(asked['number']) not in self.others:
+                return json.dumps({'data': {'repository': {'pullRequest': None}}})
+            return self.others[int(asked['number'])].published({**asked, 'number': str(PR)}, size)
+        channel = 'comments' if ' comments(' in asked['query'] else 'reviews'
+        items = getattr(self, channel)
+        first = int(asked.get('after', 'page:0').partition(':')[2])
+        nodes = [{'fullDatabaseId': i['id'].partition('_')[2], 'includesCreatedEdit': False,
+                  'url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{i["id"][4:]}', **i} for i in items[first:first + size]]
+        more = first + size < len(items)
+        return json.dumps({'data': {'repository': {'pullRequest': {'headRefOid': self.head, 'baseRefOid': self.base, channel: {
+            'totalCount': len(items), 'nodes': nodes,
+            'pageInfo': {'hasNextPage': more, 'endCursor': f'page:{first + len(nodes)}' if nodes else None}}}}}})
+
     def gh(self, args):
         self.calls.append(args[1:])
+        if args[1:3] == ['api', 'graphql']:
+            return self.published(dict(a.split('=', 1) for a in args[3:] if '=' in a))
         if args[1] == 'api' and '/rules/branches/' in args[2]:
             if self.ruleset is None:
                 raise GitHubError('HTTP 403')
@@ -148,23 +179,17 @@ class PullRequest:
         for number, other in self.others.items():
             if args[1] == 'api' and f'/pulls/{number}/' in args[2]:
                 return other.gh([*args[:2], args[2].replace(f'/pulls/{number}/', f'/pulls/{PR}/'), *args[3:]])
-        if args[1] == 'api':
-            assert args[2].startswith(f'repos/{REPO}/pulls/{PR}/reviews')
-            return json.dumps([[{'id': int(r['id'][4:]), 'node_id': r['id'],
-                                 'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{r["id"][4:]}'}
-                                for r in self.reviews]])
         assert args[1:3] == ['pr', 'view']
         if args[3] != str(PR):
             if int(args[3]) not in self.others:
                 raise GitHubError('not a pull request')
-            return self.others[int(args[3])].gh([*args[:3], str(PR), *args[4:]])
+            return json.dumps({**json.loads(self.others[int(args[3])].gh([*args[:3], str(PR), *args[4:]])), 'number': int(args[3])})
         return json.dumps({
             'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title, 'body': self.body,
             'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,
-            'baseRefName': 'develop', 'mergeable': self.mergeable, 'comments': self.comments,
-            'reviews': self.reviews, 'statusCheckRollup': self.checks,
+            'baseRefName': 'develop', 'mergeable': self.mergeable, 'statusCheckRollup': self.checks,
             'changedFiles': self.changed or len(self.files),
-            'closingIssuesReferences': [{'number': n} for n in self.closing]})
+            'closingIssuesReferences': [{'number': n} for n in self.closing], **self.fork})
 
 
 def envelope(data, marker='acessilia-agent-report'):

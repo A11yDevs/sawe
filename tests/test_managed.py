@@ -158,13 +158,15 @@ class Desk:
                 {'oid': c, 'committedDate': self.dates.get(c)} for c in self.commits]})
         return self.pull.gh(args)
 
+    def transports(self):
+        return {'orca': Orca(runner=self.host.orca), 'github': GitHub(runner=self.gh)}
+
     def composition(self, runtime):
         return {'runtimes': [runtime]}
 
     def run(self, *args, code=0):
         self.host.save_pi()
-        runtime = OrcaRuntime(orca=Orca(runner=self.host.orca), github=GitHub(runner=self.gh),
-                              validator=lambda report: True,
+        runtime = OrcaRuntime(**self.transports(), validator=lambda report: True,
                               runtimes={'opencode': OpenCode(runner=self.host.opencode), 'pi': Pi(self.host.pi)})
         got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],
                    **self.composition(runtime))
@@ -467,7 +469,7 @@ def test_what_github_does_not_say_confirms_nothing(desk, missing):
     desk.register(dispatch, 'technical_review')
     desk.pull.report('technical-review')
     desk.host.publish(dispatch, desk.pull)
-    del desk.pull.reviews[-1][missing]
+    desk.pull.reviews[-1][missing] = None
     assert status(desk.track(dispatch))[2] == 'associated'
 
 

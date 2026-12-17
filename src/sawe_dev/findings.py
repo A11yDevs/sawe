@@ -109,6 +109,10 @@ class Assessment:
     decisive: bool = False  # it concludes on the whole change, not only on findings
     additional_review: bool | None = None
     recommends: bool | None = None  # a decisive report's conclusion on the merge
+    role: str | None = None  # whose it is
+    at: float | None = None  # when it was first published, as it is now: None if it was edited since, or nothing tells
+    # Each one it says itself that it supersedes, and whether it does: False if it cannot, None if nothing tells.
+    alleged: tuple[tuple[str, bool | None], ...] = ()
 
     @property
     def accounts_for(self) -> frozenset[str]:
@@ -142,6 +146,15 @@ class EvidenceGap:
 
 
 @dataclass(frozen=True)
+class Doubt:
+    """What may be an assessment, and nobody could admit or read. ``role``: whose it would be, if that is known."""
+    reason: str
+    source: str | None = None
+    at: float | None = None
+    role: str | None = None
+
+
+@dataclass(frozen=True)
 class Normalized:
     """What the published reports of one PR say, once translated."""
     assessments: tuple[Assessment, ...]
@@ -149,6 +162,37 @@ class Normalized:
     gaps: tuple[EvidenceGap, ...]
     # What reports cite and no publication of this PR explains: traceable, never facts.
     cited: tuple[Mapping[str, Any], ...] = ()
+    doubts: tuple[Doubt, ...] = ()
+
+
+PRIOR, NO_PRIOR, PRIOR_UNKNOWN = "admissible", "absent", "unknown"
+
+
+def antecedent(normalized: Normalized, report_id: str) -> dict[str, Any]:
+    """Whether there was an assessment of the same role before this one, and which ones it replaces.
+
+    ``prior``: one was admitted; or it is proven that there was none, which takes everything to
+    have been read; or nobody can tell. Whoever judges a contract decides what each one is worth.
+    """
+    mine = next((a for a in normalized.assessments if a.report_id == report_id), None)
+    if mine is None:
+        return {"prior": PRIOR_UNKNOWN, "supersedes": [], "why": ["not_an_admitted_assessment"]}
+    doubts = [d for d in normalized.doubts if d.role in (None, mine.role)]
+    doubted = {d.source for d in doubts}
+    others = [a for a in normalized.assessments if a.role == mine.role and a.report_id not in (report_id, *doubted)]
+    superseded = sorted({a.report_id for a in others} & mine.supersedes)
+    before = lambda at: None if at is None or mine.at is None or at == mine.at else at < mine.at  # noqa: E731
+    why = sorted({d.reason for d in doubts if d.source == report_id or before(d.at) is not False}
+                 | ({"supersedes_not_sustained"} if any(holds is None for _, holds in mine.alleged) else set())
+                 | ({"order_unknown"} if any(before(a.at) is None for a in others if a.report_id not in superseded) else set()))
+    if report_id in doubted:
+        prior = PRIOR_UNKNOWN
+    elif superseded or any(before(a.at) for a in others):
+        prior, why = PRIOR, []
+    else:
+        prior = PRIOR_UNKNOWN if why else NO_PRIOR
+    return {"prior": prior, "supersedes": superseded, **({"why": why} if why else {}),
+            **({"not_superseded": refused} if (refused := sorted(r for r, holds in mine.alleged if holds is not True)) else {})}
 
 
 def _heads(observations: Sequence[Observation], reports: Mapping[str, Assessment]) -> list[Observation]:

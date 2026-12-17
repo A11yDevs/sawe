@@ -24,7 +24,7 @@ def delivered(accepted: Sequence[Mapping[str, Any]], head: Any) -> bool:
     Each correction-report continues the delivery of its ``previous_head_sha``. The
     base is not part of it: when only the base moves, nothing new was delivered.
     """
-    deliveries = [r["content"] for r in accepted if not r.get("unverified") and r["role"] == "developer"
+    deliveries = [r["content"] for r in accepted if not r.get("unverified") and not r.get("unsustained") and r["role"] == "developer"
                   and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"]
     seen, reached = set(), {head}
     while reached - seen:

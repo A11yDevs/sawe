@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe.journal import SLOT_STATES
 from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
@@ -188,6 +188,17 @@ def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[st
         if VIOLATED in accepted.get("profile", ()):
             raise ValueError(f"operations.compliance.{name}: another profile is never accepted")
     return {name: dict(accepted) for name, accepted in rules.items()}
+
+
+def versions(reports: Iterable[str], published: Mapping[str, Mapping[str, Any]], earlier: Mapping[str, Any]) -> dict[str, Any]:
+    """The text each of these reports had when it was observed, which is what was proven of it."""
+    return {r: published[r]["artifact"].get("version") if r in published else earlier.get(r) for r in sorted(reports)}
+
+
+def unchanged(report: str, published: Mapping[str, Mapping[str, Any]], earlier: Mapping[str, Any]) -> bool:
+    """Whether what is published is what was proven then. What was recorded before there were versions is, unless it was edited."""
+    artifact = published[report]["artifact"]
+    return artifact.get("version") == earlier[report] if earlier.get(report) else artifact.get("edited") is not True
 
 
 def published_since(artifact: Mapping[str, Any], moment: float) -> bool:

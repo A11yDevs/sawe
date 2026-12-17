@@ -2,18 +2,53 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import quote
 
 from sawe.context import Span
+from sawe_dev.published import COMMENT, REVIEW, SCOPES, Page, Publication, Published, gather, publication
 
 
 class GitHubError(RuntimeError):
-    """gh is unavailable or returned invalid data."""
+    """gh is unavailable or returned invalid data. ``output``: what it printed all the same, if it ended with an error."""
+
+    def __init__(self, message: str, output: str = ""):
+        super().__init__(message)
+        self.output = output
 
 
 Runner = Callable[[list[str]], Any]
+
+_PAGES = 100  # of one hundred: more than that is not read
+_QUERIES = {kind: "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
+            f"pullRequest(number:$number){{headRefOid baseRefOid {SCOPES[kind]}(first:100,after:$after){{"
+            "totalCount pageInfo{hasNextPage endCursor} nodes{id fullDatabaseId url body includesCreatedEdit author{login} "
+            f"{fields}}}}}}}}}}}" for kind, fields in ((COMMENT, "createdAt"), (REVIEW, "state submittedAt commit{oid}"))}
+_ADDRESS = {COMMENT: re.compile(r"#issuecomment-(\d+)$"), REVIEW: re.compile(r"#pullrequestreview-(\d+)$")}
+
+
+def _publication(kind: str, item: Any) -> Publication | None:
+    """A node of one of those lists. An address that names another object leaves it without a number."""
+    if not isinstance(item, Mapping):
+        return None
+    inside = lambda name, key: found.get(key) if isinstance(found := item.get(name), Mapping) else None  # noqa: E731
+    number, address = item.get("fullDatabaseId"), _ADDRESS[kind].search(str(item.get("url") or ""))
+    if address and str(number) != address[1]:
+        number = None
+    return publication(kind, number=number, node=item.get("id"), body=item.get("body"), url=item.get("url"),
+                       at=item.get("createdAt" if kind == COMMENT else "submittedAt"), edited=item.get("includesCreatedEdit"),
+                       author=inside("author", "login"), **({} if kind == COMMENT else {
+                           "state": item.get("state"), "commit": inside("commit", "oid")}))
+
+
+def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
+    """Where the branch of a PR is: its repository or a fork; None if GitHub does not tell, as when it was deleted."""
+    if pull.get("isCrossRepository") is False:
+        return repository
+    owner, name = pull.get("headRepositoryOwner") or {}, pull.get("headRepository") or {}
+    return f"{owner['login']}/{name['name']}" if owner.get("login") and name.get("name") else None
 
 
 class GitHub:
@@ -28,7 +63,7 @@ class GitHub:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise GitHubError(f"gh unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}")
+            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}", proc.stdout)
         return proc.stdout
 
     def _json(self, args: list[str]) -> Any:
@@ -51,22 +86,58 @@ class GitHub:
                            "--json", "number,state,url,title,headRefOid,baseRefName,mergeable,isDraft"])
 
     def pull_request_state(self, repository: str, number: int) -> dict[str, Any]:
-        """PR identity, merge state, comments, reviews and checks."""
+        """PR identity, revisions, merge state and checks, without what was published on it."""
         pull = self._json(["pr", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
-                           "mergeable,comments,reviews,statusCheckRollup,closingIssuesReferences,"
-                           "changedFiles,headRefName,milestone"])
-        reviews = pull.get("reviews") or []
-        if any(not review.get("url") for review in reviews):
-            # ``gh pr view`` exposes only the node id of a review; reports refer to
-            # reviews by the numeric id that REST publishes.
-            pages = self._json(["api", f"repos/{repository}/pulls/{number}/reviews?per_page=100",
-                                "--paginate", "--slurp"])
-            urls = {item.get("node_id"): item.get("html_url")
-                    for page in pages for item in (page if isinstance(page, list) else [page])}
-            pull["reviews"] = [{**review, "url": review.get("url") or urls.get(review.get("id"))}
-                               for review in reviews]
+                           "mergeable,statusCheckRollup,closingIssuesReferences,"
+                           "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
+        if not isinstance(pull, dict) or pull.get("number", number) != number:
+            raise GitHubError(f"invalid PR from gh: {repository}#{number}")
         return pull
+
+    def publications(self, repository: str, number: int) -> Published:
+        """The comments and the reviews of a PR, each list with how much of it was read.
+
+        ``gh pr view`` gives lists that do not say whether they are whole. Here a list is whole
+        only if GitHub says that there is no other page and how many there are. What failed is in
+        the coverage of its own list, and what was read before it still counts.
+        """
+        return Published(tuple(gather(kind, self._pages(repository, number, kind)) for kind in SCOPES))
+
+    def _pages(self, repository: str, number: int, kind: str) -> Iterator[Page]:
+        channel, (owner, _, name) = SCOPES[kind], repository.partition("/")
+        cursor, passed = None, set()
+        while True:
+            failed = None
+            try:
+                answer = self._json(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+                                     *(["-f", f"after={cursor}"] if cursor else []), "-f", f"query={_QUERIES[kind]}"])
+            except GitHubError as exc:  # gh ends with an error if there is any in the answer, which may have the rest
+                failed = str(exc)
+                try:
+                    answer = json.loads(exc.output)
+                except ValueError:
+                    answer = None
+            try:
+                pull = answer["data"]["repository"]["pullRequest"]
+                page = pull[channel]
+                items, info, total = page.get("nodes"), page.get("pageInfo"), page.get("totalCount")
+            except (AttributeError, KeyError, TypeError):
+                yield Page((), False, None, failed or "GitHub did not tell of them")
+                return
+            why = failed or ("GitHub answered with errors" if answer.get("errors") else None)
+            more, after = (info.get("hasNextPage"), info.get("endCursor")) if isinstance(info, Mapping) else (None, None)
+            if type(total) is not int or type(more) is not bool:
+                why, total = why or "GitHub did not tell how many there are", total if type(total) is int else None
+            if not isinstance(items, list):
+                items, why = [], why or "a page of them was not told"
+            at = (pull.get("headRefOid"), pull.get("baseRefOid"))
+            yield Page([_publication(kind, item) for item in items], more is False, total, why,
+                       at if all(isinstance(revision, str) for revision in at) else None)
+            if more is not True or not isinstance(after, str) or not after or after in passed or len(passed) >= _PAGES:
+                return  # the last one, or no way to go on
+            passed.add(after)
+            cursor = after
 
     def issue_state(self, repository: str, number: int) -> dict[str, Any]:
         """An issue and the PRs that GitHub says close it."""
@@ -161,23 +232,6 @@ class GitHub:
         for run in sorted(runs, key=lambda r: str(r.get("created_at") or "")):
             latest[run.get("workflow_id") or run.get("name"), run.get("event")] = run
         return sorted({str(run.get("name")) for run in latest.values() if run.get("conclusion") == "action_required"})
-
-    @staticmethod
-    def pull_artifacts(pull: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """Normalize comments and reviews as observable artifacts."""
-        artifacts = []
-        for comment in pull.get("comments") or []:
-            artifacts.append({"channel": "comment", "id": comment.get("id") or comment.get("url"),
-                              "url": comment.get("url"), "snapshot": comment.get("createdAt"),
-                              "edited": comment.get("includesCreatedEdit"),
-                              "body": comment.get("body") or ""})
-        for review in pull.get("reviews") or []:
-            artifacts.append({"channel": "review", "id": review.get("id") or review.get("url"),
-                              "url": review.get("url"), "snapshot": review.get("submittedAt"),
-                              "edited": review.get("includesCreatedEdit"),
-                              "commit": (review.get("commit") or {}).get("oid"),
-                              "state": review.get("state"), "body": review.get("body") or ""})
-        return artifacts
 
     def auth_status(self) -> str:
         raw = self.runner([self.executable, "auth", "status"])
