@@ -35,10 +35,9 @@ from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev import context as projected
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, engaged, moment,
-                                 published_since, stage_mismatch, unchanged)
+from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged, moment,
+                                 published_since, recorded_proofs, stage_mismatch, standing)
 from sawe_dev.operations import purpose as purpose_of
-from sawe_dev.operations import versions as versions_of
 from sawe_dev.projection import compact
 from sawe_dev.published import Published, describe_pull
 from sawe_dev.variants import work_class
@@ -279,7 +278,7 @@ class OrcaRuntime:
                 statements[target] = (set(), {})
                 if len(statements) > _MENTIONS_READ:
                     return statements[target]
-                there = self.github.publications(*target)
+                there = self.github.publications(*target).of(*target)
                 if there.gaps:  # an issue, or not read whole: another finding of that name may be where nobody read
                     return statements[target]
                 artifacts = there.artifacts
@@ -287,8 +286,8 @@ class OrcaRuntime:
                     artifacts, repository=target[0], pr=target[1], validator=validation, versions=versions,
                     role_types=config.get("acp_role_types") or acp.ROLE_TYPES)
                 found: dict[str, list[str]] = {}
-                for report in reports:
-                    if not report.get("unverified") and acp.incoherence(report) is None and report["report_type"] in acp.ASSESSMENT_TYPES:
+                for report in map(acp.classified, reports):
+                    if not report.get("unverified") and not report.get("unsustained") and report["report_type"] in acp.ASSESSMENT_TYPES:
                         for item in report["content"].get("findings") or ():
                             found.setdefault(item.get("id"), []).append(report["report_id"])
                 statements[target] = ({acp.publication(a) for a in artifacts}, found)
@@ -345,7 +344,7 @@ class OrcaRuntime:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
         pull = self.github.pull_request_state(repository, pr)
-        published = self.github.publications(repository, pr).at(pull.get("headRefOid"), pull.get("baseRefOid"))
+        published = self.github.publications(repository, pr).of(repository, pr).at(pull.get("headRefOid"), pull.get("baseRefOid"))
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
         validation = NormativeValidation(self.validator or (
@@ -354,7 +353,7 @@ class OrcaRuntime:
         accepted, rejected = collect_reports(
             published.artifacts, repository=repository, pr=pr, validator=validation, versions=versions,
             role_types=profile.config.get("acp_role_types") or acp.ROLE_TYPES)
-        accepted = [{**r, "unsustained": why} if (why := acp.incoherence(r)) else r for r in accepted]
+        accepted = [acp.classified(r) for r in accepted]
         return Reading(repository, pr, pull, published, versions, validation, accepted, rejected)
 
     def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
@@ -377,7 +376,7 @@ class OrcaRuntime:
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
         worker = self.orca.worker(dispatch)
-        started_at, running = moment(worker["started_at"]), worker["liveness"] != "exited"
+        started_at, running = moment(worker["started_at"]), {False: True, True: False}.get(is_over(worker["liveness"]))
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
         issue = pr = result = None
@@ -398,7 +397,7 @@ class OrcaRuntime:
             start = {**snapshot, "source": "declared"}
         elif result is None:  # nothing was published yet
             start = {"head": None, "base": None, "source": "no_pull_request"}
-        elif not running:  # what it found is no longer observable
+        elif running is not True:  # what it found is no longer observable, or nothing tells that it is
             start = {"head": None, "base": None, "source": "unknown"}
         else:
             start = {"head": result["snapshot"]["head"], "base": result["snapshot"]["base"], "source": "observed"}
@@ -572,7 +571,7 @@ class OrcaRuntime:
         assessment = assess(ended=ended, claimed=claimed, effects=produced["effects"],
                             confirmed=produced["confirmed"], associated=produced["associated"],
                             consistent=produced["consistent"])
-        assessment["delivery"].update({k: produced[k] for k in ("evidence", "versions") if produced[k] or k == "evidence"})
+        assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs") if produced[k] or k == "evidence"})
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
         rules = compliance_rules(profile.config, self._names(profile))
@@ -611,7 +610,7 @@ class OrcaRuntime:
             then = {name: registered["permissions"].get(name) for name in now}
             latest = {"at": time.time(), "permissions": now,
                       "changed": None if None in then.values() else then != now}
-        timely = registered["running"] and bool(profiles) and set(profiles) <= set(registered["permissions"])
+        timely = registered["running"] is True and bool(profiles) and set(profiles) <= set(registered["permissions"])
         source = registered["permissions"] if timely else (latest or {}).get("permissions") or {}
         permissions = None
         if profiles and set(profiles) <= set(source):
@@ -628,7 +627,7 @@ class OrcaRuntime:
         start = expectation["snapshot"]
         if pr is None:
             return {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
-                    "effects": dict.fromkeys(expectation["effects"]), "versions": {}, "unread": {},
+                    "effects": dict.fromkeys(expectation["effects"]), "proofs": [], "unread": {},
                     "snapshots": {"initial": start, "delivered": None, "current": None, "applies_to_current": None}}
         read = self._read(profile, pr, repository)
         pull, accepted, rejected = read.pull, read.accepted, read.rejected
@@ -636,22 +635,25 @@ class OrcaRuntime:
         published = deliveries(expectation, accepted)
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         earlier, snapshots = before.get("delivery") or {}, before.get("snapshots") or {}
-        known = earlier.get("versions") or {}
-        # What was proven was proven of a text: another one has nothing yet but the link of the first.
-        confirmed = {r for r in earlier.get("confirmed", ()) if r in published and unchanged(r, published, known)}
-        associated = {r for r in (*earlier.get("associated", ()), *earlier.get("confirmed", ())) if r in published} - confirmed
-        lost = set(earlier.get("confirmed", ())) - confirmed
-        # Not read now is not withdrawn: it keeps what it had, and proves no effect meanwhile.
-        kept = {r for r in earlier.get("confirmed", ()) if r not in published} if unread else set()
-        delivered = snapshots.get("delivered")
-        head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
-        evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published and r not in lost or r in kept}
+        proofs = recorded_proofs(earlier)
+        # What was proven is history. It counts now only for the same publication, as long as it is there and admissible.
+        evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published and r not in {p["report"] for p in proofs}}
+        associated = {r for r in earlier.get("associated", ()) if r in published}
+        was = snapshots.get("delivered") or {}
+        head = was.get("head") if was.get("source") == "git" else None
         if session is not None:
-            evidence.update({r: e for r, p in published.items()
-                             if (e := managed.evidence(p, session, repository, pr)) is not None})
-            # Anything unknown or contrary leaves it an association.
-            found = {r for r, e in evidence.items() if r in published and all(value is True for value in e.values())}
-            associated |= (set(evidence) & set(published)) - found
+            found = []
+            for report, p in published.items():
+                for copy in p["copies"]:
+                    shown = managed.evidence({**p, "artifact": copy, "at": moment(copy["snapshot"])}, session, repository, pr)
+                    if shown is None:
+                        continue
+                    associated.add(report)
+                    if sum(v is True for v in shown.values()) >= sum(v is True for v in evidence.get(report, {}).values()):
+                        evidence[report] = shown
+                    # Anything unknown or contrary leaves it an association.
+                    if all(value is True for value in shown.values()):
+                        found.append({"report": report, "publication": bound(copy, repository, pr), "evidence": shown})
             if expectation["writes"]:
                 branch, commits = self.github.pull_commits(repository, pr)
                 heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
@@ -660,24 +662,31 @@ class OrcaRuntime:
                 head = mine[-1] if mine else head
                 if "head_advanced" in expectation["effects"]:
                     # A report on a HEAD this operation did not deliver is not its delivery.
-                    associated |= {r for r in found if published[r]["head"] not in mine}
-                    found = {r for r in found if published[r]["head"] in mine}
-            confirmed |= found
+                    found = [f for f in found if published[f["report"]]["head"] in mine]
+            proofs = [p for p in proofs if p["publication"] not in [f["publication"] for f in found]] + found
             associated |= {r for r, p in published.items() if session.mentions(r, p["at"])}
-        last = published[max(confirmed, key=lambda r: published[r]["at"])] if confirmed else None
+        confirmed: dict[str, Mapping[str, Any]] = {}
+        for proof in proofs:
+            if (there := standing(proof, published, repository, pr)) is not None:
+                confirmed[proof["report"]] = there
+                evidence[proof["report"]] = proof["evidence"]
+        once = {p["report"] for p in proofs}
+        associated |= once - set(confirmed)
+        last = max(confirmed, key=lambda r: moment(confirmed[r]["snapshot"])) if confirmed else None
+        delivered = None
         if head or last:
-            same = last is not None and (head is None or last["head"] == head)
+            same = last is not None and (head is None or published[last]["head"] == head)
             # Who says it is the HEAD: git, for this operation; GitHub, for a review; else the report.
-            source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
-            delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
+            source = "git" if head else "github" if confirmed[last].get("channel") == "review" else "report"
+            delivered = {"head": head or published[last]["head"], "base": published[last]["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
-        doubtful = bool(read.published.gaps) or any(r.get("unverified") or r.get("unsustained") for r in accepted) or any(
+        doubtful = bool(read.published.gaps) or bool(once - set(confirmed)) or any(r.get("unverified") or r.get("unsustained") for r in accepted) or any(
             published_since(r["artifact"], expectation["started_at"]) for r in rejected)
         return {
-            "confirmed": confirmed | kept, "associated": associated, "consistent": published, "evidence": evidence,
-            "versions": versions_of(confirmed | kept, published, known), "unread": unread,
+            "confirmed": set(confirmed), "associated": associated, "consistent": published, "evidence": evidence,
+            "proofs": proofs, "unread": unread,
             "effects": effects(expectation, current=current["head"], delivered=head, published=published,
-                                       proven=confirmed, doubtful=doubtful, normalized=normalized),
+                                       proven=set(confirmed), doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
                           "applies_to_current": None if delivered is None else matches(
                               {k: delivered[k] for k in ("head", "base")}, current)}}

@@ -142,14 +142,16 @@ class PullRequest:
         if asked['number'] != str(PR):
             if int(asked['number']) not in self.others:
                 return json.dumps({'data': {'repository': {'pullRequest': None}}})
-            return self.others[int(asked['number'])].published({**asked, 'number': str(PR)}, size)
+            answer = json.loads(self.others[int(asked['number'])].published({**asked, 'number': str(PR)}, size))
+            answer['data']['repository']['pullRequest']['number'] = int(asked['number'])
+            return json.dumps(answer)
         channel = 'comments' if ' comments(' in asked['query'] else 'reviews'
         items = getattr(self, channel)
         first = int(asked.get('after', 'page:0').partition(':')[2])
         nodes = [{'fullDatabaseId': i['id'].partition('_')[2], 'includesCreatedEdit': False,
                   'url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{i["id"][4:]}', **i} for i in items[first:first + size]]
         more = first + size < len(items)
-        return json.dumps({'data': {'repository': {'pullRequest': {'headRefOid': self.head, 'baseRefOid': self.base, channel: {
+        return json.dumps({'data': {'repository': {'nameWithOwner': REPO, 'pullRequest': {'number': PR, 'headRefOid': self.head, 'baseRefOid': self.base, channel: {
             'totalCount': len(items), 'nodes': nodes,
             'pageInfo': {'hasNextPage': more, 'endCursor': f'page:{first + len(nodes)}' if nodes else None}}}}}})
 
@@ -183,7 +185,8 @@ class PullRequest:
         if args[3] != str(PR):
             if int(args[3]) not in self.others:
                 raise GitHubError('not a pull request')
-            return json.dumps({**json.loads(self.others[int(args[3])].gh([*args[:3], str(PR), *args[4:]])), 'number': int(args[3])})
+            return json.dumps({**json.loads(self.others[int(args[3])].gh([*args[:3], str(PR), *args[4:]])),
+                               'number': int(args[3]), 'url': f'https://github.com/{REPO}/pull/{args[3]}'})
         return json.dumps({
             'number': PR, 'state': self.state, 'url': f'https://github.com/{REPO}/pull/{PR}', 'title': self.title, 'body': self.body,
             'isDraft': self.draft, 'mergedAt': None, 'headRefOid': self.head, 'baseRefOid': self.base,

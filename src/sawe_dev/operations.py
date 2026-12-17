@@ -132,7 +132,10 @@ def moment(value: Any) -> float | None:
 
 
 def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Verified reports this operation may have published: {report id: what was published}."""
+    """Verified reports this operation may have published: {report id: what was published}.
+
+    ``copies`` are all its publications. ``artifact`` is the first one that sustains it, if any does.
+    """
     found = {}
     for report in accepted:
         if report.get("unverified") or report["report_type"] not in expectation["reports"]:
@@ -144,9 +147,10 @@ def deliveries(expectation: Mapping[str, Any], accepted: Sequence[Mapping[str, A
         dated = sorted((at, n) for n, a in enumerate(report["artifacts"])
                        if (at := moment(a.get("snapshot"))) is not None)
         if dated and dated[0][0] >= int(expectation["started_at"]):
-            at, first = dated[0]
+            copies = [report["artifacts"][n] for _, n in dated]
+            first = next((a for a in copies if "inadmissible" not in a), copies[0])
             found[report["report_id"]] = {
-                "at": at, "artifact": report["artifacts"][first], "head": report["head_sha"],
+                "at": moment(first["snapshot"]), "artifact": first, "copies": copies, "head": report["head_sha"],
                 "base": (report["content"].get("base") or {}).get("sha")}
     return found
 
@@ -190,15 +194,30 @@ def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[st
     return {name: dict(accepted) for name, accepted in rules.items()}
 
 
-def versions(reports: Iterable[str], published: Mapping[str, Mapping[str, Any]], earlier: Mapping[str, Any]) -> dict[str, Any]:
-    """The text each of these reports had when it was observed, which is what was proven of it."""
-    return {r: published[r]["artifact"].get("version") if r in published else earlier.get(r) for r in sorted(reports)}
+def bound(artifact: Mapping[str, Any], repository: str, pr: int) -> dict[str, Any]:
+    """Which publication something was proven of, and which text it had."""
+    return {"repository": repository, "pr": pr, **{k: artifact.get(k) for k in ("kind", "number", "node", "version")}}
 
 
-def unchanged(report: str, published: Mapping[str, Mapping[str, Any]], earlier: Mapping[str, Any]) -> bool:
-    """Whether what is published is what was proven then. What was recorded before there were versions is, unless it was edited."""
-    artifact = published[report]["artifact"]
-    return artifact.get("version") == earlier[report] if earlier.get(report) else artifact.get("edited") is not True
+def recorded_proofs(delivery: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every delivery ever proven. Before they named the publication they were of, what is left of them is only history."""
+    proofs = [dict(p) for p in delivery.get("proofs") or ()]
+    named = {p["report"] for p in proofs}
+    return proofs + [{"report": r, "publication": None, "evidence": (delivery.get("evidence") or {}).get(r) or {}}
+                     for r in delivery.get("confirmed") or () if r not in named]
+
+
+def standing(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str, pr: int) -> Mapping[str, Any] | None:
+    """The publication a proof is of, if it is there, says the same and is admissible; another copy does not stand for it."""
+    was = proof["publication"]
+    if not was or None in (was.get("number"), was.get("version")):
+        return None
+    for artifact in (published.get(proof["report"]) or {}).get("copies", ()):
+        now = bound(artifact, repository, pr)
+        if "inadmissible" not in artifact and all(now[k] == was.get(k) for k in now if k != "node") and (
+                None in (now["node"], was.get("node")) or now["node"] == was["node"]):
+            return artifact
+    return None
 
 
 def published_since(artifact: Mapping[str, Any], moment: float) -> bool:
@@ -241,7 +260,7 @@ def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
             r["report_id"] for r in reports
             if correcting and not r.get("unverified") and r["role"] == "developer"
             and (r["content"].get("delivery") or {}).get("state") == "PUBLISHED"
-            and any(published_since(a, record["created_at"]) for a in r["artifacts"]))
+            and any("inadmissible" not in a and published_since(a, record["created_at"]) for a in r["artifacts"]))
         objective = ("not_assessed" if not correcting or not finished else
                      "delivery_consistent" if deliveries else "unproven")
         answering = set(deliveries)

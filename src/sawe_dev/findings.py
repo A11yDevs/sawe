@@ -111,6 +111,7 @@ class Assessment:
     recommends: bool | None = None  # a decisive report's conclusion on the merge
     role: str | None = None  # whose it is
     at: float | None = None  # when it was first published, as it is now: None if it was edited since, or nothing tells
+    by: float | None = None  # when it is known to have been published already
     # Each one it says itself that it supersedes, and whether it does: False if it cannot, None if nothing tells.
     alleged: tuple[tuple[str, bool | None], ...] = ()
 
@@ -152,6 +153,7 @@ class Doubt:
     source: str | None = None
     at: float | None = None
     role: str | None = None
+    copy_of: str | None = None  # the report it is one more copy of, which other copies sustain
 
 
 @dataclass(frozen=True)
@@ -177,7 +179,7 @@ def antecedent(normalized: Normalized, report_id: str) -> dict[str, Any]:
     mine = next((a for a in normalized.assessments if a.report_id == report_id), None)
     if mine is None:
         return {"prior": PRIOR_UNKNOWN, "supersedes": [], "why": ["not_an_admitted_assessment"]}
-    doubts = [d for d in normalized.doubts if d.role in (None, mine.role)]
+    doubts = [d for d in normalized.doubts if d.role in (None, mine.role) and d.copy_of != report_id]
     doubted = {d.source for d in doubts}
     others = [a for a in normalized.assessments if a.role == mine.role and a.report_id not in (report_id, *doubted)]
     superseded = sorted({a.report_id for a in others} & mine.supersedes)
@@ -187,7 +189,7 @@ def antecedent(normalized: Normalized, report_id: str) -> dict[str, Any]:
                  | ({"order_unknown"} if any(before(a.at) is None for a in others if a.report_id not in superseded) else set()))
     if report_id in doubted:
         prior = PRIOR_UNKNOWN
-    elif superseded or any(before(a.at) for a in others):
+    elif superseded or any(before(a.by) for a in others):
         prior, why = PRIOR, []
     else:
         prior = PRIOR_UNKNOWN if why else NO_PRIOR

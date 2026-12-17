@@ -42,7 +42,7 @@ class Publication:
 
     def artifact(self) -> dict[str, Any]:
         """As reports are looked for in it."""
-        return {"channel": "review" if self.kind == REVIEW else "comment", "kind": self.kind, "number": self.number, "id": self.key,
+        return {"channel": "review" if self.kind == REVIEW else "comment", "kind": self.kind, "number": self.number, "node": self.node, "id": self.key,
                 "url": self.url, "snapshot": self.at, "edited": self.edited, "version": self.version, "body": self.body or "",
                 **({"commit": self.commit, "state": self.state} if self.kind == REVIEW else {})}
 
@@ -67,6 +67,7 @@ class Page:
     total: int | None = None  # how many its source says there are, if it does
     why: str | None = None  # what is missing from this one
     snapshot: tuple[str, str] | None = None  # HEAD and base of the PR in the same answer
+    about: tuple[str, int] | None = None  # the repository and the PR that the answer itself says it is about
 
 
 @dataclass(frozen=True)
@@ -92,19 +93,32 @@ class Listed:
     items: tuple[Publication, ...]
     coverage: Coverage
     snapshots: frozenset[tuple[str, str]] = frozenset()
+    about: tuple[str, int] | None = None  # the one PR all of it was verified to be of
 
 
-def gather(kind: str, pages: Iterable[Page]) -> Listed:
+def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = None) -> Listed:
     """The pages of one list together, however each one was asked for.
+
+    ``about``: the PR they were asked of. A page whose answer does not say that it is of that
+    one tells nothing of it. What was asked is never taken for what was answered.
 
     The same publication told twice counts once. Told in two ways, which one is there is not
     known: neither is chosen, and it stays as one whose text nobody knows.
     """
     found: dict[str, Publication] = {}
-    why, last, total, snapshots = None, False, None, set()
+    why, last, totals, snapshots = None, False, [], set()
     for page in pages:
-        why, last, total = why or page.why, page.last, total if page.total is None else page.total
-        if page.snapshot is not None:
+        if about is not None and page.about != about:
+            why, last = why or page.why or f"an answer was not about {about[0]}#{about[1]}", False
+            break  # nor is what it says that comes next
+        why, last = why or page.why, page.last
+        if type(page.total) is int and page.total >= 0:
+            totals += [page.total] if page.total not in totals else []
+        else:
+            why = why or "a page did not tell how many there are"
+        if page.snapshot is None:
+            why = why or "a page did not tell of which revisions of the PR it is"
+        else:
             snapshots.add(page.snapshot)
         for item in page.items:
             if item is None:
@@ -121,6 +135,9 @@ def gather(kind: str, pages: Iterable[Page]) -> Listed:
     numbers = [item.number for item in found.values() if item.number is not None]
     if why is None and len(set(numbers)) < len(numbers):
         why = "two of them came with the same number"
+    if why is None and len(totals) > 1:  # even if the last one is what was counted
+        why = f"how many there are changed while they were read: {', '.join(map(str, totals))}"
+    total = totals[0] if len(totals) == 1 else None
     if why is None and not last:
         why = f"the end was not reached after {len(found)}{'' if total is None else f' of {total}'}"
     if why is None and total not in (None, len(found)):
@@ -128,7 +145,7 @@ def gather(kind: str, pages: Iterable[Page]) -> Listed:
     if why is None and len(snapshots) > 1:
         why = "the PR changed while it was read"
     ordered = sorted(found.values(), key=lambda item: (item.number is None, item.number or 0, item.key))  # not by how it arrived
-    return Listed(tuple(ordered), Coverage(SCOPES[kind], len(found), total, why), frozenset(snapshots))
+    return Listed(tuple(ordered), Coverage(SCOPES[kind], len(found), total, why), frozenset(snapshots), about)
 
 
 @dataclass(frozen=True)
@@ -159,6 +176,13 @@ class Published:
         """(reason, where): what could change a conclusion, and nobody read."""
         return [*((f"{scope}_not_read", None) for scope in self.missing),
                 *(("conflicting_versions", item.url) for item in self.items if item.conflicting)]
+
+    def of(self, repository: str, number: int) -> "Published":
+        """The same, as what is known of this PR: a list that was not verified to be of it tells nothing."""
+        return replace(self, lists=tuple(
+            listed if listed.about == (repository, number) else
+            Listed((), Coverage(listed.coverage.scope, 0, None, f"it was not verified to be about {repository}#{number}"))
+            for listed in self.lists))
 
     def at(self, head: str | None, base: str | None) -> "Published":
         """The same, for a PR that was read at these revisions: one that moved meanwhile was not seen whole."""

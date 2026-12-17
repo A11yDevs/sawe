@@ -22,10 +22,11 @@ class GitHubError(RuntimeError):
 Runner = Callable[[list[str]], Any]
 
 _PAGES = 100  # of one hundred: more than that is not read
-_QUERIES = {kind: "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
-            f"pullRequest(number:$number){{headRefOid baseRefOid {SCOPES[kind]}(first:100,after:$after){{"
+_QUERIES = {kind: "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){nameWithOwner "
+            f"pullRequest(number:$number){{number headRefOid baseRefOid {SCOPES[kind]}(first:100,after:$after){{"
             "totalCount pageInfo{hasNextPage endCursor} nodes{id fullDatabaseId url body includesCreatedEdit author{login} "
             f"{fields}}}}}}}}}}}" for kind, fields in ((COMMENT, "createdAt"), (REVIEW, "state submittedAt commit{oid}"))}
+_PULL = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)$")
 _ADDRESS = {COMMENT: re.compile(r"#issuecomment-(\d+)$"), REVIEW: re.compile(r"#pullrequestreview-(\d+)$")}
 
 
@@ -41,6 +42,13 @@ def _publication(kind: str, item: Any) -> Publication | None:
                        at=item.get("createdAt" if kind == COMMENT else "submittedAt"), edited=item.get("includesCreatedEdit"),
                        author=inside("author", "login"), **({} if kind == COMMENT else {
                            "state": item.get("state"), "commit": inside("commit", "oid")}))
+
+
+def _about(repository: Any, number: Any, asked: str) -> tuple[str, int] | None:
+    """The PR an answer says it is about, under the name it was asked by: GitHub does not distinguish letter case in them."""
+    if not isinstance(repository, str) or type(number) is not int:
+        return None
+    return (asked if repository.casefold() == asked.casefold() else repository), number
 
 
 def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
@@ -91,18 +99,21 @@ class GitHub:
                            "--json", "number,state,url,title,body,isDraft,mergedAt,headRefOid,baseRefOid,baseRefName,"
                            "mergeable,statusCheckRollup,closingIssuesReferences,"
                            "changedFiles,headRefName,milestone,isCrossRepository,headRepository,headRepositoryOwner"])
-        if not isinstance(pull, dict) or pull.get("number", number) != number:
-            raise GitHubError(f"invalid PR from gh: {repository}#{number}")
+        # ``gh pr view`` names the repository of a PR nowhere but in its address.
+        said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
+        if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
+            raise GitHubError(f"invalid PR from gh: the answer is not about {repository}#{number}")
         return pull
 
     def publications(self, repository: str, number: int) -> Published:
         """The comments and the reviews of a PR, each list with how much of it was read.
 
         ``gh pr view`` gives lists that do not say whether they are whole. Here a list is whole
-        only if GitHub says that there is no other page and how many there are. What failed is in
+        only if every answer says that it is of this PR, at the same revisions, how many there are and that
+        there is no other page. What failed is in
         the coverage of its own list, and what was read before it still counts.
         """
-        return Published(tuple(gather(kind, self._pages(repository, number, kind)) for kind in SCOPES))
+        return Published(tuple(gather(kind, self._pages(repository, number, kind), (repository, number)) for kind in SCOPES))
 
     def _pages(self, repository: str, number: int, kind: str) -> Iterator[Page]:
         channel, (owner, _, name) = SCOPES[kind], repository.partition("/")
@@ -120,6 +131,7 @@ class GitHub:
                     answer = None
             try:
                 pull = answer["data"]["repository"]["pullRequest"]
+                about = _about(answer["data"]["repository"].get("nameWithOwner"), pull.get("number"), repository)
                 page = pull[channel]
                 items, info, total = page.get("nodes"), page.get("pageInfo"), page.get("totalCount")
             except (AttributeError, KeyError, TypeError):
@@ -133,7 +145,7 @@ class GitHub:
                 items, why = [], why or "a page of them was not told"
             at = (pull.get("headRefOid"), pull.get("baseRefOid"))
             yield Page([_publication(kind, item) for item in items], more is False, total, why,
-                       at if all(isinstance(revision, str) for revision in at) else None)
+                       at if all(isinstance(revision, str) and revision for revision in at) else None, about)
             if more is not True or not isinstance(after, str) or not after or after in passed or len(passed) >= _PAGES:
                 return  # the last one, or no way to go on
             passed.add(after)

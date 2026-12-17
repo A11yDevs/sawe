@@ -400,7 +400,9 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "publication": [{"type": r["report_type"], "role": r["role"], "stage": report_stages.get(r["report_type"]),
                          "channel": r.get("channel"), "head": r.get("head_sha"), "base": r.get("base_sha"),
                          "url": r.get("url"), "verified": not r.get("unverified"),
-                         **({"unsustained": r["unsustained"]} if r.get("unsustained") else {})}
+                         **({"unsustained": r["unsustained"]} if r.get("unsustained") else {}),
+                         **({"inadmissible_copies": copies} if not r.get("unsustained") and (copies := {
+                             a["url"]: a["inadmissible"] for a in r.get("artifacts") or () if "inadmissible" in a}) else {})}
                         for r in [*current, *observed_only]],
         "assessment": {"decisions": decisions, "primary": primary,
                        "conflicting": conflicting,

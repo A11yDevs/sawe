@@ -37,12 +37,14 @@ def answering(pulls):
     """GitHub with these PRs, by number: their state from ``gh pr view`` and what was published on them by pages."""
     def run(args):
         if args[1:3] != ['api', 'graphql']:
-            return [] if args[1] == 'api' else {**pulls(int(args[3])), 'number': int(args[3])}
+            return [] if args[1] == 'api' else {
+                **pulls(int(args[3])), 'number': int(args[3]), 'url': f'https://github.com/demo/repo/pull/{args[3]}'}
         asked = dict(a.split('=', 1) for a in args[3:] if '=' in a)
         found, channel = pulls(int(asked['number'])), 'comments' if ' comments(' in asked['query'] else 'reviews'
         nodes = [{'id': item['url'], 'fullDatabaseId': str(n), 'includesCreatedEdit': False, **item}
                  for n, item in enumerate(found[channel], 1)]
-        return {'data': {'repository': {'pullRequest': {'headRefOid': found['headRefOid'], 'baseRefOid': found['baseRefOid'], channel: {
+        return {'data': {'repository': {'nameWithOwner': 'demo/repo', 'pullRequest': {
+            'number': int(asked['number']), 'headRefOid': found['headRefOid'], 'baseRefOid': found['baseRefOid'], channel: {
             'totalCount': len(nodes), 'nodes': nodes, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}}}
     return run
 
