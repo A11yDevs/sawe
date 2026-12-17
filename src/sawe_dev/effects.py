@@ -130,6 +130,15 @@ def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: 
     return found, not doubtful, min(doubtful, default=None)
 
 
+def unresolved(calls: Sequence[Mapping[str, Any]], seen: Iterable[int]) -> list[str]:
+    """The calls that may have published something that nobody has found: ``seen`` are the numbers of the reviews read.
+
+    One without an answer may have published anything; one with an answer, the review it names, until it is found.
+    """
+    seen = set(seen)
+    return [c["call_id"] for c in calls if not c["answer"] or (c["answer"].get("publication") or {}).get("number") not in seen]
+
+
 def evaluated(found: Any, look: Mapping[str, Any], before: Mapping[str, Any] | None) -> dict[str, Any]:
     """What a contract comes to with what was read (``look``, as ``publications`` takes it), after what was known ``before``."""
     complete = SCOPES[REVIEW] not in look["unread"]

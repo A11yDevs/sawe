@@ -26,7 +26,9 @@ from .orca import OrcaError
 from .orca import ended as is_over
 
 ADAPTER, CAPABILITY = "github", "publish_review"
-_ABOUT = re.compile(r"/([^/]+/[^/]+)/pulls?/(\d+)(?:#.*)?$")
+# Where GitHub says the review is: its PR in the API, and the review itself on the page of the PR.
+_API = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/pulls/(\d+)")
+_PAGE = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)#pullrequestreview-(\d+)")
 
 
 class PublisherError(RuntimeError):
@@ -51,15 +53,26 @@ class ReviewPublisher:
         number = told.get("id") if isinstance(told, Mapping) else None
         if type(number) is not int or number <= 0:
             raise PublisherError("the answer does not say which review it made")
-        text = lambda name: value if isinstance(value := told.get(name), str) and value else None  # noqa: E731
-        about = _ABOUT.search(text("pull_request_url") or text("html_url") or "")
+        # What it leaves out is not known; what it says has to be what was asked for, and to agree with itself.
+        said = {name: told[name] for name in ("node_id", "commit_id", "state", "body", "pull_request_url", "html_url")
+                if name in told and (told[name] is not None or name == "body")}
+        api = _API.fullmatch(said["pull_request_url"]) if isinstance(said.get("pull_request_url"), str) else None
+        page = _PAGE.fullmatch(said["html_url"]) if isinstance(said.get("html_url"), str) else None
         conflict = [name for name, wrong in (
-            ("target", about is not None and (about[1].casefold(), int(about[2])) != (repository.casefold(), pr)),
-            ("commit", text("commit_id") not in (None, commit)), ("state", text("state") not in (None, "COMMENTED")),
-            ("text", text("body") is not None and text("body") != body)) if wrong]
-        return {"publisher": self.name, "commit": text("commit_id"), "state": text("state"),
-                "publication": {"repository": repository, "pr": pr, "kind": REVIEW, "number": number, "node": text("node_id")},
-                **({"conflict": conflict} if conflict else {}), "diagnostics": {"submitted_at": text("submitted_at")}}
+            ("node", "node_id" in said and not (isinstance(said["node_id"], str) and said["node_id"])),
+            ("commit", "commit_id" in said and said["commit_id"] != commit),
+            ("state", "state" in said and said["state"] != "COMMENTED"),
+            ("text", "body" in said and said["body"] != body),
+            ("target", any(found is None and name in said or found is not None and (found[1].casefold(), int(found[2])) != (
+                repository.casefold(), pr) for name, found in (("pull_request_url", api), ("html_url", page)))),
+            ("identity", page is not None and int(page[3]) != number)) if wrong]
+        submitted = told.get("submitted_at")
+        return {"publisher": self.name, "commit": commit if "commit_id" in said else None,
+                "state": said.get("state") if "state" not in conflict else None,
+                "publication": {"repository": repository, "pr": pr, "kind": REVIEW, "number": number,
+                                "node": said.get("node_id") if "node" not in conflict else None},
+                **({"conflict": conflict} if conflict else {}),
+                "diagnostics": {"submitted_at": submitted if isinstance(submitted, str) else None}}
 
 
 def material(operation: Mapping[str, Any], expectation: Mapping[str, Any], body: str) -> dict[str, Any]:

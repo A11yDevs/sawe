@@ -313,6 +313,8 @@ A sequência comum com `export_document`, como insumo ao PR 04, onde entram a ex
 | Formar testemunhas e julgar | `effects.publications`, `evaluate` | `look`, `evaluate` |
 | Resposta perdida | pendente, o POST não se repete | pendente, o log da tentativa a resolve |
 
+Uma chamada sem resposta, ou cujo review ainda não foi encontrado, impede `failed` e o abandono comum. `record_observation` e `abandon` recebem a revisão das chamadas sobre a qual a decisão foi tomada e a recusam (`StaleError`) se ela mudou. `track` observa de novo uma vez. A guarda geral contra observação obsoleta, inclusive sem transição, continua sendo o M17 do PR 04.
+
 Diferem no que o executor deixa para trás: o export grava o próprio recibo junto ao efeito e o recupera depois de uma queda. O GitHub não guarda o identificador da chamada, por isso uma resposta perdida não volta a ser confirmada. A extração precisa preservar essa diferença.
 
 Operações experimentais abertas da #17 com critérios de evidência diferentes ficam em reconciliação ou recebem indicação explícita de incompatibilidade. Registros terminais continuam históricos. No domínio documental, o log anterior ao recibo não prova escrita, e um contrato de `documents.effects` 1 ainda aberto recebe `rules_not_supported`. A v0.3.0 conserva sua semântica legada. O mantenedor decide quando a cobertura operacional do produtor de recibos permite ativar perfis.

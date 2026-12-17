@@ -143,6 +143,10 @@ class JournalError(RuntimeError):
     """Invalid journal transition or corrupted record."""
 
 
+class StaleError(JournalError):
+    """What a decision was made on changed before it was recorded: observe again, and decide again."""
+
+
 class CapacityError(JournalError):
     """No worker slot available under the configured limit."""
 
@@ -427,8 +431,12 @@ class Journal:
             ).fetchone()), True
 
     def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
-                           states: tuple[str, ...] = ()) -> dict[str, Any]:
-        """Keep the latest observation and follow ``states`` in order, atomically."""
+                           states: tuple[str, ...] = (), calls: int | None = None) -> dict[str, Any]:
+        """Keep the latest observation and follow ``states`` in order, atomically.
+
+        ``calls``: the revision of the calls of the operation (``revision``) that the states were judged on.
+        If it is not the one there is now, nothing is recorded (``StaleError``).
+        """
         encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
         with self.transaction() as connection:
             row = connection.execute(
@@ -436,6 +444,8 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            if states:
+                self._unchanged(connection, operation_id, calls)
             if row["observation"] != encoded:
                 connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
                                    (encoded, time.time(), operation_id))
@@ -492,6 +502,16 @@ class Journal:
             self._event(connection, operation_id, "call_answered" if doubt is None else "call_in_doubt",
                         {"call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": doubt})})
             return next(c for c in self._calls(connection, operation_id) if c["call_id"] == call_id)
+
+    @staticmethod
+    def revision(calls: Iterable[Mapping[str, Any]]) -> int:
+        """Which state of the calls of an operation these are: each event of them changes it."""
+        return sum(1 + (c["answer"] is not None) + len(c["doubts"]) for c in calls)
+
+    @classmethod
+    def _unchanged(cls, connection: sqlite3.Connection, operation_id: str, calls: int | None) -> None:
+        if calls is not None and (now := cls.revision(cls._calls(connection, operation_id))) != calls:
+            raise StaleError(f"the calls of {operation_id} changed while it was judged ({calls} -> {now}): observe it again")
 
     def calls(self, operation_id: str) -> list[dict[str, Any]]:
         """The calls of an operation, oldest first. One without an answer may have had its effect."""
@@ -613,7 +633,8 @@ class Journal:
         with closing(self._connect()) as connection:
             return self._units_with(connection, domain, ref)
 
-    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any]) -> dict[str, Any]:
+    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any],
+                calls: int | None = None) -> dict[str, Any]:
         """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
         if not reason.strip():
             raise JournalError("a reason is required")
@@ -621,6 +642,7 @@ class Journal:
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
             if row is None or row["state"] != "worker_completed":
                 raise JournalError(f"operation {operation_id} is {row['state'] if row else 'unknown'}: not abandoned")
+            self._unchanged(connection, operation_id, calls)
             connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
                                (reason[:500], time.time(), operation_id))
             self._event(connection, operation_id, "abandoned", {

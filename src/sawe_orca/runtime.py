@@ -25,7 +25,7 @@ from sawe.authorization import check_binding, valid_at
 from sawe.contracts import unsupported
 from sawe.coordination import held
 from sawe.engine import Capability
-from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading
+from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
@@ -40,7 +40,7 @@ from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, de
                                  recorded_proofs, since, stage_mismatch, undated, witness)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
-from sawe_dev.published import Published, describe_pull
+from sawe_dev.published import PENDING, REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
 from . import publishing
@@ -542,7 +542,16 @@ class OrcaRuntime:
         return created[0] if len(created) == 1 else None
 
     def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Observe a followed operation: its worker, what it delivered and whether that is its objective."""
+        """Observe a followed operation: its worker, what it delivered and whether that is its objective.
+
+        If a call of it changed while it was judged, it is observed once more; then it is left to whoever asks again.
+        """
+        try:
+            return self._track(journal, profile, operation)
+        except StaleError:
+            return self._track(journal, profile, journal.get(operation["operation_id"]) or operation)
+
+    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         expectation = self.followed(profile, operation)
         before = json.loads(operation["observation"] or "{}")
         repository = operation["target"].partition("#")[0]
@@ -609,7 +618,8 @@ class OrcaRuntime:
         state = next_state(operation["state"], assessment, accepted=not any(
             unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
         path = ("worker_completed", state) if ended else ()
-        return self._described(journal.record_observation(operation["operation_id"], observation, states=path))
+        return self._described(journal.record_observation(operation["operation_id"], observation, states=path,
+                                                          calls=journal.revision(produced.get("calls") or ())))
 
     @staticmethod
     def _names(profile: ProjectProfile) -> list[str]:
@@ -653,14 +663,25 @@ class OrcaRuntime:
     def _by_contract(self, journal: Journal, profile: ProjectProfile, repository: str, operation: Mapping[str, Any],
                 expectation: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
         """The same as ``_produced``, by the contract of the operation: its calls and the PR, read by itself. No session is asked."""
-        read, calls = self.read(profile, expectation["pr"], repository), journal.calls(operation["operation_id"])
-        current = {"head": read.pull.get("headRefOid"), "base": read.pull.get("baseRefOid")}
+        calls = journal.calls(operation["operation_id"])
+        try:
+            read = self.read(profile, expectation["pr"], repository)
+        except GitHubError as exc:  # what is known of the calls stays, and nothing is concluded of what was not read
+            why = f"the PR was not read: {exc}"
+            look = {"accepted": [], "rejected": [], "unread": {"comments": why, "reviews": why}, "gaps": [],
+                    "now": {"head": None, "base": None}}
+            seen: set[int] = set()
+        else:
+            look = {"accepted": read.accepted, "rejected": read.rejected, "unread": read.published.missing,
+                    "gaps": read.published.gaps, "now": {"head": read.pull.get("headRefOid"), "base": read.pull.get("baseRefOid")}}
+            seen = {item.number for item in read.published.items if item.kind == REVIEW and item.state != PENDING}
+        current, pending = look["now"], contracted_effects.unresolved(calls, seen)
         evaluation = contracted_effects.evaluated(expectation["contract"], {
-            "calls": calls, "accepted": read.accepted, "rejected": read.rejected, "unread": read.published.missing,
-            "gaps": read.published.gaps, "now": current, "started": expectation["started_at"]}, before.get("evaluation"))
+            **look, "calls": calls, "started": expectation["started_at"]}, before.get("evaluation"))
         strengths, delivered = contracted_effects.delivered(evaluation)
-        return {**strengths, "effects": {}, "evidence": {}, "proofs": [], "lapsed": [], "unread": read.published.missing,
-                "evaluation": evaluation, "calls": [{k: c[k] for k in ("call_id", "effect", "answer", "doubts")} for c in calls],
+        return {**strengths, "effects": {}, "evidence": {}, "proofs": [], "lapsed": [], "unread": look["unread"],
+                "evaluation": evaluation, "calls": [{**{k: c[k] for k in ("call_id", "effect", "answer", "doubts")},
+                                                     "resolved": c["call_id"] not in pending} for c in calls],
                 "snapshots": {"initial": expectation["snapshot"], "delivered": delivered, "current": current,
                               "applies_to_current": None if delivered is None else matches(
                                   {k: delivered[k] for k in ("head", "base")}, current)}}
@@ -756,6 +777,9 @@ class OrcaRuntime:
             raise JournalError(f"operation not abandoned: it is {result['state']} and its worker is {worker}")
         if unread := result["observation"].get("unread"):  # what would settle it may be there
             raise JournalError(f"operation not abandoned: not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}")
+        calls = result["observation"].get("calls") or []
+        if pending := [c["call_id"] for c in calls if not c["resolved"]]:  # it may have been made: whoever finds it settles it
+            raise JournalError(f"operation not abandoned: a call may have published what nobody found yet: {', '.join(pending)}")
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
                                     at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')
@@ -764,7 +788,8 @@ class OrcaRuntime:
                 or authority.get("association") == "declared"):
             raise ValueError(f"abandoning needs an authorization with an authority_id for {ABANDON}:"
                              f" {authority.get('reason', authority['status'])}")
-        return self._described(journal.abandon(operation["operation_id"], reason, authority=authority))
+        return self._described(journal.abandon(operation["operation_id"], reason, authority=authority,
+                                               calls=journal.revision(calls)))
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:

@@ -5,6 +5,7 @@ nothing here reaches GitHub, and the composition by default has no publisher.
 """
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -13,11 +14,12 @@ from acp_fixtures import BASE, H1, H2, H3, PR, REPO, PullRequest, finding, propo
 from sawe.authorization import parameters_digest
 from sawe.contracts import digest
 from sawe.engine import Action, Decision, Engine
-from sawe.journal import Journal, JournalError
+from sawe.journal import Journal, JournalError, StaleError
 from sawe.opa import OPA
 from sawe_dev.published import version_of
 from sawe_orca import publishing
 from sawe_orca.publishing import PublisherError, ReviewPublisher
+from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import Hall, calm, hall_profile, shift
 from test_documents import needs_opa
@@ -43,6 +45,9 @@ class Says:
         return Decision(self.allowed, () if self.allowed else ('NO',))
 
 
+OMITTED = object()  # a field the answer leaves out
+
+
 class Press(Hall):
     """A hall with a publisher whose requests to GitHub are simulated: ``posted`` has each one that was made."""
 
@@ -60,8 +65,10 @@ class Press(Hall):
         number = self.pull.post(payload['body'], 'review')[1]
         self.pull.reviews[-1]['commit'] = {'oid': payload['commit_id']}
         self.after_post()
-        return {'id': number, 'node_id': f'PRR_{number}', 'commit_id': payload['commit_id'], 'state': 'COMMENTED', 'body': payload['body'],
-                'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{number}', 'submitted_at': '2026-01-01T00:00:00Z', **self.answer}
+        answer = {'id': number, 'node_id': f'PRR_{number}', 'commit_id': payload['commit_id'], 'state': 'COMMENTED', 'body': payload['body'],
+                  'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{number}',
+                  'pull_request_url': f'https://api.github.com/repos/{REPO}/pulls/{PR}', 'submitted_at': '2026-01-01T00:00:00Z', **self.answer}
+        return {k: v for k, v in answer.items() if v is not OMITTED}
 
     def starts(self, number=1, purpose='technical_review'):
         dispatch = self.host.dispatch(number, 'reviewer')
@@ -590,7 +597,7 @@ def test_A6_an_answer_that_contradicts_the_call_is_kept_as_a_conflict(press, ans
     press.answer = answer
     press.publishes(dispatch, written())
     call, = press.journal.calls(press.operation(dispatch)['operation_id'])
-    assert call['answer']['conflict'] == [conflict]
+    assert conflict in call['answer']['conflict']
     result = press.ends(dispatch)
     assert told(result) == ('worker_completed', 'unproven', None, 'associated') and 'receipt_in_conflict' in leaf(result)['reasons']
 
@@ -845,3 +852,209 @@ def test_the_publisher_only_comments():
     for odd in (None, [], 'x', {}):
         with pytest.raises(PublisherError):
             ReviewPublisher(lambda *_: odd).publish('o/r', 1, H1, 'b')
+
+
+# F20-01: no end on what a call may still change ---------------------------------------------------
+
+def timeout(press):
+    press.after_post = lambda: (_ for _ in ()).throw(TimeoutError())
+
+
+@pytest.mark.parametrize('how', [None, 'timeout', 'no_identity', 'not_found', 'not_submitted'])
+def test_F20_01_a_call_that_may_have_published_is_not_given_up(press, how):
+    dispatch = press.starts()
+    if how == 'timeout':
+        timeout(press)
+    elif how == 'no_identity':
+        press.answer = {'id': None}
+    if how:
+        press.publishes(dispatch, written())
+    if how == 'not_found':
+        press.pull.reviews.clear()  # answered, and its review is not where it should be
+    if how == 'not_submitted':
+        press.pull.reviews[-1]['state'] = 'PENDING'
+    press.host.finish(dispatch)
+    result = press.track(dispatch)
+    assert result['state'] == 'worker_completed' and not result['observation'].get('unread')
+    if how is None:
+        assert press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
+        return
+    closed = press.close(dispatch, code=1, bound=('pr', PR))
+    assert 'may have published' in closed['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    assert len(press.posted) == 1 and len(press.journal.calls(press.operation(dispatch)['operation_id'])) == 1
+
+
+def test_F20_01_a_late_answer_still_settles_what_was_not_given_up(press):
+    dispatch = press.starts()
+    timeout(press)
+    press.publishes(dispatch, written())
+    press.host.finish(dispatch)
+    press.close(dispatch, code=1, bound=('pr', PR))
+    operation = press.operation(dispatch)
+    call, = press.journal.calls(operation['operation_id'])
+    number = int(press.pull.reviews[-1]['id'].partition('_')[2])
+    press.journal.record_call(operation['operation_id'], call['call_id'], answer={
+        'publisher': ReviewPublisher.name, 'commit': H1, 'state': 'COMMENTED',
+        'publication': {'repository': REPO, 'pr': PR, 'kind': 'review', 'number': number, 'node': None}})
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+def test_F20_01_a_reservation_after_the_absence_was_judged_takes_the_failure_away(press, monkeypatch):
+    """The publisher found the execution running; the worker failed; ``track`` saw nothing and the call was taken before it wrote."""
+    dispatch, body = press.starts(), written()
+    ready, reserve, posting, post = (threading.Event() for _ in range(4))
+    begin, judged, turns = Journal.begin_call, OrcaRuntime._by_contract, []
+
+    def held_begin(self, *args, **known):
+        ready.set()
+        assert reserve.wait(20)
+        return begin(self, *args, **known)
+
+    def judged_then_reserved(self, *args, **known):
+        found = judged(self, *args, **known)
+        turns.append(found['evaluation']['requirements'][0]['absent'])
+        if len(turns) == 1:
+            reserve.set()
+            assert posting.wait(20)
+        return found
+
+    def held_post():
+        posting.set()
+        assert post.wait(20)
+    monkeypatch.setattr(Journal, 'begin_call', held_begin)
+    monkeypatch.setattr(OrcaRuntime, '_by_contract', judged_then_reserved)
+    press.before_post = held_post
+    with ThreadPoolExecutor(1) as pool:
+        publishing = pool.submit(press.publishes, dispatch, body)
+        try:
+            assert ready.wait(20)
+            during = press.ends(dispatch, 'failed')
+        finally:
+            reserve.set()
+            post.set()
+        assert publishing.result(20)['receipt']['outcome'] == 'answered'
+    # Judged again once, with the call that may publish: not failed, and nothing given up.
+    assert turns == [True, False] and during['state'] == 'worker_completed'
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+def test_F20_01_a_failure_recorded_first_refuses_the_reservation(press, monkeypatch):
+    dispatch, body = press.starts(), written()
+    ready, reserve = threading.Event(), threading.Event()
+    begin = Journal.begin_call
+
+    def held_begin(self, *args, **known):
+        ready.set()
+        assert reserve.wait(20)
+        return begin(self, *args, **known)
+    monkeypatch.setattr(Journal, 'begin_call', held_begin)
+    with ThreadPoolExecutor(1) as pool:
+        publishing = pool.submit(press.publishes, dispatch, body)
+        try:
+            assert ready.wait(20)
+            assert told(press.ends(dispatch, 'failed')) == ('failed', 'unmet', False, 'none')
+        finally:
+            reserve.set()
+        with pytest.raises(JournalError, match='not the execution in progress'):
+            publishing.result(20)
+    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
+
+
+def test_F20_01_what_changed_between_the_look_of_close_and_its_record_is_not_given_up(press, monkeypatch):
+    dispatch = press.starts()
+    press.answer = {'state': 'APPROVED'}  # answered, found, and still not its delivery: it may be given up
+    press.publishes(dispatch, written())
+    press.host.finish(dispatch)
+    assert press.track(dispatch)['state'] == 'worker_completed'
+    authority, operation = OrcaRuntime._authority, press.operation(dispatch)['operation_id']
+
+    def then_a_doubt(self, *args, **known):
+        found = authority(self, *args, **known)
+        journal = press.journal
+        journal.record_call(operation, journal.calls(operation)[0]['call_id'], doubt='late')
+        return found
+    monkeypatch.setattr(OrcaRuntime, '_authority', then_a_doubt)
+    closed = press.close(dispatch, code=1, bound=('pr', PR))
+    assert 'changed while it was judged' in closed['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    monkeypatch.undo()
+    assert press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned' and len(press.posted) == 1
+
+
+def test_F20_01_a_record_on_other_calls_than_the_judged_ones_is_refused(press):
+    dispatch = press.starts()
+    operation = press.operation(dispatch)['operation_id']
+    journal = press.journal
+    journal.begin_call(operation, execution=f'orca:{dispatch}', effect='e', intent={})
+    with pytest.raises(StaleError):
+        journal.record_observation(operation, {'x': 1}, states=('worker_completed',), calls=0)
+    assert journal.get(operation)['state'] == 'submitted'
+    assert journal.record_observation(operation, {'x': 1}, states=('worker_completed',), calls=1)['state'] == 'worker_completed'
+    with pytest.raises(StaleError):
+        journal.abandon(operation, 'r', authority={}, calls=0)
+    assert journal.abandon(operation, 'r', authority={}, calls=1)['state'] == 'abandoned'
+
+
+# F20-02: what the answer says has to agree -----------------------------------------------------------
+
+@pytest.mark.parametrize('answer, conflict', [
+    ({'body': ''}, 'text'), ({'body': ['not an ACP body']}, 'text'), ({'body': None}, 'text'),
+    ({'html_url': f'https://github.com/{REPO}/pull/{PR + 1}#pullrequestreview-{{n}}'}, 'target'),
+    ({'pull_request_url': f'https://api.github.com/repos/o/r/pulls/{PR}'}, 'target'),
+    ({'pull_request_url': 'somewhere'}, 'target'), ({'html_url': 7}, 'target'),
+    ({'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{{m}}'}, 'identity'),
+    ({'node_id': ''}, 'node'), ({'commit_id': ''}, 'commit'), ({'state': 5}, 'state')])
+def test_F20_02_an_answer_that_contradicts_itself_or_the_call_confirms_nothing(press, answer, conflict):
+    dispatch, number = press.starts(), press.pull._number + 1
+    press.answer = {k: v.format(n=number, m=number + 1) if isinstance(v, str) else v for k, v in answer.items()}
+    press.publishes(dispatch, written())
+    call, = press.journal.calls(press.operation(dispatch)['operation_id'])
+    assert conflict in call['answer']['conflict'] and 'not an ACP body' not in json.dumps(call)
+    result = press.ends(dispatch)
+    assert told(result) == ('worker_completed', 'unproven', None, 'associated') and 'receipt_in_conflict' in leaf(result)['reasons']
+    assert len(press.posted) == 1 and press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'  # it was found
+
+
+@pytest.mark.parametrize('left_out', [(), ('node_id',), ('commit_id', 'state', 'body', 'html_url', 'pull_request_url', 'submitted_at')])
+def test_F20_02_what_it_leaves_out_is_only_not_known(press, left_out):
+    dispatch = press.starts()
+    press.answer = dict.fromkeys(left_out, OMITTED)
+    press.publishes(dispatch, written())
+    assert told(press.ends(dispatch)) == COMMITTED
+
+
+# F20-03: the PR not read -------------------------------------------------------------------------
+
+def unavailable(*args, **known):
+    raise GitHubError('HTTP 502')
+
+
+@pytest.mark.parametrize('liveness, state, worker', [('exited', 'worker_completed', 'ended'), ('unverifiable', 'submitted', 'unknown')])
+def test_F20_03_without_the_pr_the_end_is_kept_and_nothing_is_concluded(press, monkeypatch, liveness, state, worker):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    with monkeypatch.context() as down:
+        down.setattr(GitHub, 'pull_request_state', unavailable)
+        result = press.ends(dispatch, 'failed', liveness)
+        assert (result['state'], result['observation']['worker']['status']) == (state, worker)
+        assert leaf(result)['satisfaction'] is None and leaf(result)['absent'] is False and 'reviews' in result['observation']['unread']
+        assert [c['resolved'] for c in result['observation']['calls']] == [False]
+        if worker == 'ended':
+            assert 'not all was read' in press.close(dispatch, code=1, bound=('pr', PR))['message']
+    press.host.finish(dispatch, 'failed')
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+def test_F20_03_what_was_proven_stays_while_the_pr_is_not_read(press, monkeypatch):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    assert leaf(press.track(dispatch))['satisfaction'] is True
+    monkeypatch.setattr(GitHub, 'pull_request_state', unavailable)
+    assert told(press.ends(dispatch)) == COMMITTED
+
+
+def test_F20_03_only_a_reading_that_fails_is_a_gap(press, monkeypatch):
+    dispatch = press.starts()
+    monkeypatch.setattr(GitHub, 'pull_request_state', lambda *args: (_ for _ in ()).throw(KeyError('x')))
+    with pytest.raises(KeyError):
+        OrcaRuntime(**press.transports(), validator=press.validate, runtimes={}).track(
+            press.journal, hall_profile(press), press.operation(dispatch))
