@@ -869,10 +869,12 @@ def test_a_long_report_does_not_make_the_context_long(room):
     """C22: as in #1232, 22 thousand characters around a small envelope."""
     _, _, _, review, fix = room.reassessed()
     room.concluded(review, fix)
-    before = len(json.dumps(room.context('--compact')))
+    short = room.context('--compact')
     room.pull.reviews[-1]['body'] += 'x' * 22_000
     found = room.context('--compact')
-    assert abs(len(json.dumps(found)) - before) < 10 and before < 1.25 * contexts.TARGET_SIZE
+    # When each source was read is no part of what the report says: ``until`` appears when a reading crosses a second.
+    assert abs(len(json.dumps(timeless(found))) - len(json.dumps(timeless(short)))) < 10
+    assert all(len(json.dumps(one)) < 1.25 * contexts.TARGET_SIZE for one in (short, found))
     kept = record(found, 'architectural-review')
     assert kept['declares'] == 'MERGE_RECOMMENDED' and kept['considers']
 

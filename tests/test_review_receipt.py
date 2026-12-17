@@ -141,6 +141,21 @@ def test_A1_only_who_asks_for_a_contract_has_one_and_it_is_frozen(press):
     assert 'evaluation' not in press.track(other)['observation']
 
 
+def test_A1_an_operation_of_before_the_contract_keeps_what_it_was_registered_with(tmp_path, capsys):
+    hall = Hall(tmp_path, capsys)
+    dispatch = hall.host.dispatch(1, 'reviewer')
+    hall.register(dispatch, 'technical_review')
+    path = tmp_path / 'profiles/p.json'
+    profile = json.loads(path.read_text())
+    profile['config']['operations'] = CONTRACTED
+    path.write_text(json.dumps(profile))
+    hall.pull.report('technical-review')
+    hall.host.publish(dispatch, hall.pull)
+    hall.host.finish(dispatch)
+    result = hall.track(dispatch)
+    assert 'evaluation' not in result['observation'] and result['observation']['objective']['effects']['report_published'] is True
+
+
 def test_A1_the_other_purposes_keep_their_meaning(press):
     dispatch = press.host.dispatch(1, 'developer')
     press.register(dispatch)
@@ -317,6 +332,24 @@ def test_A4_the_publication_has_to_stand(press, change, why):
         assert told(result) == COMMITTED
         return
     assert told(result) == ('worker_completed', 'unproven', None, 'associated') and why in leaf(result)['reasons']
+
+
+def test_A4_a_review_nobody_submitted_is_not_the_one_of_the_receipt(press):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    press.pull.reviews[-1]['state'] = 'PENDING'
+    result = press.ends(dispatch, 'failed')
+    assert told(result) == ('worker_completed', 'unproven', None, 'none') and leaf(result)['reasons'] == ['receipt_not_observed']
+
+
+def test_A4_two_reviews_with_the_number_of_the_receipt_prove_neither(press):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    mine = press.pull.reviews[-1]
+    press.pull.reviews.append({**mine, 'id': f'{mine["id"]}x', 'fullDatabaseId': mine['id'].partition('_')[2]})
+    result = press.ends(dispatch)
+    assert told(result)[:3] == ('worker_completed', 'unproven', None)
+    assert {'publication_ambiguous', 'attribution_associated'} <= set(leaf(result)['reasons'])
 
 
 @pytest.mark.parametrize('verdict', [None, False])
