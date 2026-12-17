@@ -6,7 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "sawe-engine"
 version = "0.3.0"
 description = "Symbolic Agentic Workflow Engine: a domain-independent execution kernel"
-requires-python = ">=3.11"
+# clipspy is needed, and 1.0.6 has no wheels for 3.15. Raise the limit once it installs there, its rules load and the suite passes.
+requires-python = ">=3.11,<3.15"
 readme = "README.md"
 # The engine of the rules. It has native code: there are wheels for the versions of Python that CI runs.
 dependencies = ["clipspy>=1.0.6,<1.1"]

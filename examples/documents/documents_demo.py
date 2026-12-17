@@ -42,14 +42,15 @@ GOAL = "accessible_export"
 PRODUCES = {"extract_structure": ("structure", "structure_available"), "validate_structure": ("validation", "validated"),
             "correct_structure": ("structure", "findings_corrected"), "export_document": ("export", "exported")}
 # An export has a versioned contract; the other capabilities are judged by their one effect, as before.
-# ``written``: this execution left the artifact. ``faithful``: it says what the structure of that revision says.
+# ``written``: this execution wrote the artifact. ``faithful``: it says what the structure of that revision says.
 EFFECTS = {"written": {1: {"artifact": ("export",)}}, "faithful": {1: {"artifact": ("export",)}}}
 CONTRACTS = {"export_document": {"id": "documents.export", "version": 1, "requires": {"all_of": [
     {"effect": "written", "version": 1, "with": {"artifact": "export"}},
     {"effect": "faithful", "version": 1, "with": {"artifact": "export"}}]}}}
 # What each of them asks of the artifact that is there.
-RULES = Rules(WITNESSES, Module("documents.effects", 1, Path(__file__).with_name("documents.clp")))
-# What the contracts that do not say their rules were made with: the same meaning, before it was written as rules. It is history.
+RULES = Rules(WITNESSES, Module("documents.effects", 2, Path(__file__).with_name("documents.clp")))
+# What the contracts that do not say their rules were made with. It is history: there, what was found at the path of the
+# artifact when the execution ended counted as made by it. Nothing tells it apart now, so those are not judged any more.
 BASELINE = {"sawe.witnesses": 1, "documents.effects": 1}
 TRANSITIONS = (
     {"name": "extract", "capability": "extract_structure",
@@ -63,46 +64,55 @@ HUMAN = {"validated": True, "findings_open": False}
 CHECKS = ("executor", "authorization")
 
 
-# --- deterministic tools: each one writes an artifact, and says who made it ---
+# --- deterministic tools: each one writes an artifact, says in it who made it, and answers with the receipt ---
 
-def _write(folder: Path, name: str, producer: str, **content: Any) -> None:
-    (folder / f"{name}.json").write_text(json.dumps({"producer": producer, **content}, sort_keys=True))
+def _write(folder: Path, name: str, producer: str, **content: Any) -> dict[str, str]:
+    """The receipt is of the bytes it writes itself, never of what is at the path, where others write too."""
+    told = json.dumps({"producer": producer, **content}, sort_keys=True).encode()
+    (folder / f"{name}.json").write_bytes(told)
+    return _receipt(name, producer, hashlib.sha256(told).hexdigest())
 
 
-def extract(folder: Path, producer: str) -> None:
+def _receipt(artifact: str, producer: str, revision: str | None) -> dict[str, Any]:
+    return {"artifact": artifact, "producer": producer, "revision": revision}
+
+
+def extract(folder: Path, producer: str) -> dict[str, str]:
     lines = (folder / "source.txt").read_text().splitlines()
-    _write(folder, "structure", producer, of={"source": _revision(folder / "source.txt")}, blocks=[
+    return _write(folder, "structure", producer, of={"source": _revision(folder / "source.txt")}, blocks=[
         {"type": "heading", "text": line[2:]} if line.startswith("# ") else
         {"type": "image", "alt": line[2:line.index("]")]} if line.startswith("![") else
         {"type": "text", "text": line} for line in lines])
 
 
-def validate(folder: Path, producer: str) -> None:
+def validate(folder: Path, producer: str) -> dict[str, str]:
     structure = json.loads((folder / "structure.json").read_text())
-    _write(folder, "validation", producer, of=_revisions(folder), findings=[
+    return _write(folder, "validation", producer, of=_revisions(folder), findings=[
         {"id": f"F{n}", "block": n, "problem": "image without description"}
         for n, block in enumerate(structure["blocks"]) if block["type"] == "image" and not block["alt"]])
 
 
-def correct(folder: Path, producer: str) -> None:
+def correct(folder: Path, producer: str) -> dict[str, str]:
     structure = json.loads((folder / "structure.json").read_text())
     findings = json.loads((folder / "validation.json").read_text())["findings"]
     for finding in findings:
         structure["blocks"][finding["block"]]["alt"] = "Chart of results by region"
-    _write(folder, "structure", producer, of=structure["of"], blocks=structure["blocks"],
-           corrects=[finding["id"] for finding in findings])
+    return _write(folder, "structure", producer, of=structure["of"], blocks=structure["blocks"],
+                  corrects=[finding["id"] for finding in findings])
 
 
 def rendered(structure: Mapping[str, Any]) -> str:
     return "\n".join(f"[{b['alt']}]" if b["type"] == "image" else b["text"] for b in structure["blocks"])
 
 
-def export(folder: Path, producer: str) -> None:
+def export(folder: Path, producer: str) -> dict[str, str]:
     text = rendered(json.loads((folder / "structure.json").read_text()))
-    _write(folder, "export", producer, of=_revisions(folder), text=text, sha256=_digest(text))
+    return _write(folder, "export", producer, of=_revisions(folder), text=text, sha256=_digest(text))
 
 
-TOOLS: Mapping[str, Callable[[Path, str], None]] = {
+# One that answers with no receipt of its own may have done its work, but proves nothing of an export.
+Tool = Callable[[Path, str], Mapping[str, Any] | None]
+TOOLS: Mapping[str, Tool] = {
     "extract_structure": extract, "validate_structure": validate,
     "correct_structure": correct, "export_document": export}
 
@@ -136,6 +146,7 @@ def _artifact(folder: Path, name: str) -> tuple[bool | None, dict[str, Any], str
     revision = hashlib.sha256(told).hexdigest()
     try:
         content = json.loads(told)
+        json.dumps(content, ensure_ascii=False).encode()  # JSON can spell a text that is none: nobody could write it again
     except (ValueError, RecursionError):
         return None, {}, revision
     if not _formed(name, content):
@@ -158,12 +169,18 @@ def _formed(name: str, content: Any) -> bool:
     if name not in ("structure", "validation", "export"):
         return (content.get("execution") == name
                 and content.get("outcome") in (None, "succeeded", "failed")
-                and texts(content.get("left", {}), "structure", "validation", "export"))
+                and texts(content.get("wrote", {}), "artifact", "producer", "revision"))
     return texts(content, "producer") and texts(content.get("of", {}), "source", "structure") and (
         name != "structure" or each(content.get("blocks"), lambda b: isinstance(b, dict) and isinstance(b.get("type"), str) and (
             isinstance(b.get("alt" if b["type"] == "image" else "text"), str)))) and (
         name != "validation" or each(content.get("findings"), lambda f: isinstance(f, dict) and all(
             isinstance(f.get(n), str) for n in ("id", "problem"))))
+
+
+def _own(wrote: Any, artifact: str, attempt_id: str) -> bool:
+    """Whether a tool answered with the receipt of this artifact, written by this attempt."""
+    revision = wrote.get("revision") if isinstance(wrote, dict) else None
+    return isinstance(revision, str) and bool(revision) and wrote == _receipt(artifact, attempt_id, revision)
 
 
 def _seen(folder: Path) -> tuple[dict[str, str | None], dict[str, tuple[bool | None, dict[str, Any], str | None]]]:
@@ -218,7 +235,7 @@ def look(folder: Path, binding: Mapping[str, Any], leaf: Mapping[str, Any], log:
                       "intact": _whole(content)}),
         ("text", {"artifact": artifact, "equal": rendered(structure) == text if same else None}),
         ("execution", {"id": log.get("execution")}),
-        *(("left", {"artifact": name, "revision": left}) for name, left in (log.get("left") or {}).items() if left is not None)], SHOWN)
+        ("receipt", {k: (log.get("wrote") or {}).get(k) for k in ("artifact", "producer", "revision")})], SHOWN)
     if traces is not None:
         traces.append(concluded.trace)
     return witnesses(concluded, leaf["id"], lambda ref, strength: {
@@ -231,7 +248,7 @@ class DocumentsHost:
 
     domain = DOMAIN
 
-    def __init__(self, tools: Mapping[str, Callable[[Path, str], None]] = TOOLS):
+    def __init__(self, tools: Mapping[str, Tool] = TOOLS):
         self.tools = dict(tools)
         self.capabilities = {("local", name) for name in self.tools if name in PRODUCES}
 
@@ -412,12 +429,11 @@ class DocumentsHost:
         log.write_text(json.dumps({"execution": attempt_id, "outcome": None}))
         outcome = "failed"
         try:
-            self.tools[name](folder, attempt_id)
+            wrote = self.tools[name](folder, attempt_id)
             outcome = "succeeded"
         finally:
-            artifact = PRODUCES[name][0]
             log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **(
-                {"left": {artifact: _revision(folder / f"{artifact}.json")}} if outcome == "succeeded" else {})}))
+                {"wrote": wrote} if outcome == "succeeded" and _own(wrote, PRODUCES[name][0], attempt_id) else {})}))
         return {"execution": attempt_id, "outcome": outcome}
 
     def retry(self, journal: Journal, profile, operation_id: str, reason: str,
@@ -458,8 +474,8 @@ class DocumentsHost:
             before, traces = json.loads(record["observation"] or "{}").get("evaluation"), []
             evaluation = judge(expectation["contract"], EFFECTS, lambda leaf: look(
                 folder, expectation["contract"]["binding"], leaf, log, traces, seen), before, rules=RULES.versions, baseline=BASELINE, traces=lambda: traces)
-            # Its own word is not enough here: the executor has to have logged this very content.
-            mine = revision is not None and (log.get("left") or {}).get(artifact) == revision
+            # Its own word is not enough here: the executor has to have the receipt of this very content.
+            mine = mine and log.get("wrote") == _receipt(artifact, last["attempt_id"], revision)
         assessment = assess(ended=ended, claimed=log.get("outcome"), effects={effect: value}, evaluation=evaluation,
                             confirmed=[revision] if mine else [], associated=[],
                             consistent=[revision] if there and value is None else [])

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
 import time
 from dataclasses import dataclass
 from hashlib import sha256
@@ -76,14 +78,15 @@ class Rules:
         if len(self.versions) != len(modules):
             raise ValueError("two modules of rules with the same name")
 
-    def digest(self) -> str:
-        """Of the very text of the rules, to tell which ones gave an answer."""
-        return sha256(b"\0".join(m.file.read_bytes() for m in self.modules)).hexdigest()
-
     def conclude(self, facts: Iterable[Fact], wanted: Sequence[str], *, limit: int = FIRINGS,
                  seconds: float = SECONDS) -> Conclusions:
-        """Everything of the ``wanted`` templates that follows from ``facts``, or ``RuleError``."""
-        given = _canonical(facts)
+        """Everything of the ``wanted`` templates that follows from ``facts``, or ``RuleError``.
+
+        Each file is read once. CLIPS only loads from a path, so it is given a private copy of
+        what was read: the digest is of the very rules that gave the answer, whatever happens to
+        the files meanwhile.
+        """
+        given, private = _canonical(facts), ""
         told, until = _Told(), time.monotonic() + seconds
 
         def in_time() -> None:
@@ -92,9 +95,13 @@ class Rules:
         try:
             environment = clips.Environment()
             environment.add_router(told)
-            for module in self.modules:
-                environment.load(str(module.file))
-                in_time()
+            texts = [module.file.read_bytes() for module in self.modules]
+            with tempfile.TemporaryDirectory(prefix="sawe-rules-") as private:
+                for n, text in enumerate(texts):
+                    copy = Path(private, f"{n}-{self.modules[n].file.name}")
+                    copy.write_bytes(text)
+                    environment.load(str(copy))
+                    in_time()
             environment.reset()
             templates = {t.name: t for t in environment.templates()}
             for _, name, slots in given:
@@ -116,8 +123,11 @@ class Rules:
         except RuleError:
             raise
         except (clips.CLIPSError, KeyError, TypeError, ValueError, IndexError, OverflowError, OSError) as exc:
-            raise RuleError(" ".join(f"{type(exc).__name__}: {exc} {told.text}".split())) from exc
-        trace = {"rules": dict(self.versions), "digest": self.digest(), "facts": sha256(
+            why = f"{type(exc).__name__}: {exc} {told.text}"
+            if private:  # it is another one each time, and what is told of one same error is not
+                why = why.replace(f"{private}{os.sep}", "")
+            raise RuleError(" ".join(why.split())) from exc
+        trace = {"rules": dict(self.versions), "digest": sha256(b"\0".join(texts)).hexdigest(), "facts": sha256(
             "\n".join(text for text, _, _ in given).encode()).hexdigest()}
         in_time()
         return Conclusions(found, trace)

@@ -48,6 +48,16 @@ jobs:
       - run: python -m pip install build
       - run: python -m build
       - run: python -m pip install dist/*.whl
+      - name: Run the rules that the installed package brings
+        run: |
+          python -I - <<'EOF'
+          from sawe.contracts import bind, evaluate, witness
+          effects, binding = {"done": {1: {}}}, dict.fromkeys(("domain", "work_unit", "target", "snapshot"), "x")
+          contract = bind({"id": "c", "version": 1, "requires": {"all_of": [{"effect": "done", "version": 1, "with": {}}]}}, effects, binding)
+          for attribution, expected in (("confirmed", True), ("associated", None)):
+              shown = witness("w", realization=True, reference=True, attribution=attribution, applicability="current")
+              assert evaluate(contract, effects, lambda leaf: ([shown], True, None))["satisfaction"] is expected
+          EOF
       - run: sawe demo README.md
       - uses: actions/upload-artifact@v4
         with:

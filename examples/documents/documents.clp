@@ -1,7 +1,9 @@
-;;; Module documents.effects, version 1: what an export of a document has to be.
+;;; Module documents.effects, version 2: what an export of a document has to be.
 ;;;
-;;;   written   this execution left the artifact, and it is whole
+;;;   written   this execution wrote the artifact, and it is whole
 ;;;   faithful  the same, and it says what the structure of that revision says
+;;;
+;;; Version 1 took for its own whatever was at the path of the artifact when the execution ended.
 ;;;
 ;;; The conclusions are in the words of sawe.witnesses. Nothing here is published anywhere.
 
@@ -14,9 +16,9 @@
   (slot intact (allowed-symbols TRUE FALSE nil)))
 ; What the structure there is now says, next to what the artifact says.
 (deftemplate text (slot artifact (type STRING)) (slot equal (allowed-symbols TRUE FALSE nil)))
-; What the executor logged: which execution it was, and what it left.
+; What the executor logged: which execution it was, and the receipt of what it wrote: which artifact, as whom, and its bytes.
 (deftemplate execution (slot id (type STRING SYMBOL)))
-(deftemplate left (slot artifact (type STRING)) (slot revision (type STRING)))
+(deftemplate receipt (slot artifact (type STRING SYMBOL)) (slot producer (type STRING SYMBOL)) (slot revision (type STRING SYMBOL)))
 
 (defrule the-library-was-read
   (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE)))
@@ -28,17 +30,18 @@
   (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there nil)))
   => (assert (looked (requirement ?r) (complete FALSE) (reason (str-cat ?a "_unreadable")))))
 
-; Who made it is what the executor logged, not what the artifact says.
-(defrule the-executor-logged-this-very-content
-  (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE) (revision ?w)) (left (artifact ?a) (revision ?w)))
+; Who made it is shown by the receipt of the write. What is read now has to be that very content, and to say the same of who made it.
+(defrule the-receipt-is-of-this-very-content
+  (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE) (revision ?w&~nil) (producer ?id&~nil)) (execution (id ?id))
+           (receipt (artifact ?a) (producer ?id) (revision ?w)))
   => (assert (candidate (requirement ?r) (ref (str-cat ?a ":" ?w)) (strength "confirmed"))))
 (defrule it-only-says-it-is-of-this-execution
-  (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE) (revision ?w&~nil) (producer ?id)) (execution (id ?id))
-           (not (left (artifact ?a) (revision ?w))))
+  (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE) (revision ?w&~nil) (producer ?id&~nil)) (execution (id ?id))
+           (not (receipt (artifact ?a) (producer ?id) (revision ?w))))
   => (assert (candidate (requirement ?r) (ref (str-cat ?a ":" ?w)) (strength "associated"))))
 (defrule nothing-links-it-to-this-execution
   (logical (wanted (requirement ?r) (artifact ?a)) (artifact (name ?a) (there TRUE) (revision ?w&~nil) (producer ?id))
-           (not (execution (id ?id))) (not (left (artifact ?a) (revision ?w))))
+           (not (execution (id ?id&~nil))))
   => (assert (candidate (requirement ?r) (ref (str-cat ?a ":" ?w)))))
 
 (defrule it-is-whole

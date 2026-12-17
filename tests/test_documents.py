@@ -15,7 +15,6 @@ from sawe.cli import main
 from sawe.contracts import digest
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.profile import load_profile
-from sawe.rules import Module, Rules
 from sawe.transitions import evaluate
 from sawe.work_unit import ResourceRef
 
@@ -335,6 +334,11 @@ def rewrite(file, **changes):
     file.write_text(json.dumps({**json.loads(file.read_text()), **changes}, sort_keys=True))
 
 
+def receipted(log, file, **changes):
+    """As if the execution itself had written what is there now."""
+    rewrite(log, wrote={**json.loads(log.read_text())['wrote'], 'revision': demo._revision(file), **changes})
+
+
 @needs_opa
 @pytest.mark.parametrize('break_it, objective, reason', [
     ('absent', 'unmet', 'export_missing'), ('unreadable', 'unproven', 'export_unreadable'), ('hash', 'unmet', 'hash_mismatch'),
@@ -358,8 +362,8 @@ def test_C22_the_export_is_judged_by_its_content_its_revision_and_its_execution(
         rewrite(artifact, note='the same text, from another hand')  # it still names this execution
     else:
         rewrite(library.document / 'structure.json', note='changed')
-    if break_it in ('hash', 'text', 'revision'):  # as if the execution itself had left it so
-        rewrite(log, left={'export': demo._revision(artifact)})
+    if break_it in ('hash', 'text', 'revision'):
+        receipted(log, artifact)
     result = again(library, operation)
     assert outcome(result) == ('worker_completed', objective)
     requirements = result['observation']['evaluation']['requirements']
@@ -368,25 +372,112 @@ def test_C22_the_export_is_judged_by_its_content_its_revision_and_its_execution(
 
 
 @needs_opa
-def test_C22_the_log_of_the_execution_tells_who_made_it_whatever_the_export_says(library):
+@pytest.mark.parametrize('receipt', [{}, {'producer': 'att_of_somebody'}, {'artifact': 'structure'}])
+def test_PR18_01_the_receipt_and_the_export_have_to_say_the_same_of_who_made_it(library, receipt):
+    """One of these very bytes is not enough if they say that they are of another attempt, or if it is of another write."""
     operation, artifact, log = exported(library)
-    rewrite(artifact, producer='att_of_somebody')
-    rewrite(log, left={'export': demo._revision(artifact)})
+    rewrite(artifact, producer=json.loads(log.read_text())['execution'] if 'artifact' in receipt else 'att_of_somebody')
+    receipted(log, artifact, **receipt)
     result = again(library, operation)
-    assert outcome(result) == ('committed', 'proven')
-    assert all(r['applicability'] == 'current' for r in result['observation']['evaluation']['requirements'])
+    assert outcome(result) == ('worker_completed', 'unproven') and result['observation']['delivery']['status'] != 'confirmed'
+    strength = 'attribution_associated' if 'artifact' in receipt else 'attribution_none'
+    assert [r['reasons'] for r in result['observation']['evaluation']['requirements']] == [[strength]] * 2
+
+
+def another(folder, _):
+    return demo.export(folder, 'att_of_somebody')
+
+
+def replaced(folder, attempt):
+    receipt = demo.export(folder, attempt)
+    another(folder, attempt)
+    return receipt
+
+
+def edited(folder, attempt):
+    receipt = demo.export(folder, attempt)
+    rewrite(folder / 'export.json', note='from another hand')  # it still names this attempt
+    return receipt
+
+
+@needs_opa
+@pytest.mark.parametrize('tool, logged', [
+    (lambda folder, attempt: another(folder, attempt) and None, False),  # somebody else publishes meanwhile
+    (another, False),  # and the tool passes it off as its own
+    (lambda folder, attempt: demo.export(folder, attempt) and None, False),  # nothing tells what it wrote
+    (lambda folder, attempt: {**demo.export(folder, attempt), 'artifact': 'structure'}, False),
+    (lambda folder, attempt: {k: v for k, v in demo.export(folder, attempt).items() if k != 'revision'}, False),
+    (lambda folder, attempt: [demo.export(folder, attempt)], False),
+    (replaced, True), (edited, True),
+], ids=['of_another', 'passed_off', 'without_receipt', 'of_another_kind', 'cut', 'of_another_form', 'replaced', 'edited'])
+def test_PR18_01_only_the_receipt_of_its_own_write_makes_an_export_of_the_attempt(tmp_path, capsys, tool, logged):
+    library = Library(tmp_path, capsys, export_document=tool)
+    operation, _, log = exported(library)
+    assert ('wrote' in json.loads(log.read_text())) is logged
+    result = again(library, operation)
+    assert outcome(result) == ('worker_completed', 'unproven') and result['observation']['delivery']['status'] != 'confirmed'
+    assert result['observation']['worker'] == {'status': 'ended', 'claimed': 'succeeded'}
+    assert library.next()['goal']['proven'] is False
+
+
+@needs_opa
+def test_PR18_01_the_receipt_is_of_the_bytes_and_outlives_a_lost_answer(library):
+    """Whoever goes on after a cut finds it in the log, with the kind, the attempt and the content."""
+    operation, artifact, log = exported(library)
+    told = json.loads(log.read_text())
+    assert told['wrote'] == {'artifact': 'export', 'producer': log.stem, 'revision': demo._revision(artifact)}
+    with library.journal.transaction() as db:
+        db.execute("UPDATE operations SET state = 'intended', receipt = NULL, dispatch_id = NULL WHERE operation_id = ?", (operation,))
+        db.execute("UPDATE attempts SET state = 'started' WHERE operation_id = ?", (operation,))
+    assert outcome(again(library, operation)) == ('committed', 'proven')
+
+
+@needs_opa
+def test_PR18_01_a_log_from_before_the_receipt_shows_no_write(library):
+    """It told what was at the path when the execution ended."""
+    operation, artifact, log = exported(library)
+    log.write_text(json.dumps({'execution': log.stem, 'outcome': 'succeeded', 'left': {'export': demo._revision(artifact)}}))
+    assert outcome(again(library, operation)) == ('worker_completed', 'unproven')
+
+
+@needs_opa
+@pytest.mark.parametrize('name, place', [('structure', 'blocks'), ('structure', 'of'), ('validation', 'producer'), ('export', 'text'), ('export', 'note')])
+def test_PR18_03_a_text_that_is_none_makes_an_artifact_unreadable_and_nothing_more(library, name, place):
+    operation, _, _ = exported(library)
+    file = library.document / f'{name}.json'
+    before, wrong = file.read_text(), '\ud800'
+    rewrite(file, **{place: {'blocks': [{'type': 'text', 'text': wrong}], 'of': {'source': wrong}}.get(place, wrong)})
+    result, context = library.next(), library.run('context', 'report', '--profile', 'documents')
+    assert result['facts'][{'structure': 'structure_available', 'validation': 'validated', 'export': 'exported'}[name]] is None
+    assert not result['goal']['proven'] and not context['goal']['proven']
+    assert (context['sources']['library']['status'], context['sources']['library']['why']) == ('partial', f'unreadable: {name}')
+    tracked = again(library, operation)
+    if name == 'validation':  # the export is not made from it
+        assert outcome(tracked) == ('committed', 'proven')
+    else:
+        assert outcome(tracked) == ('worker_completed', 'unproven')
+        file.write_text(before)
+        assert outcome(again(library, operation)) == ('committed', 'proven')
+
+
+@needs_opa
+def test_PR18_03_any_text_there_is_can_be_exported(library):
+    (library.document / 'source.txt').write_text('# Ação 日本 \U0001f600\n\ne\u0301\n', encoding='utf-8')
+    library.do('extract_structure')
+    library.do('validate_structure')
+    assert outcome(library.do('export_document', options=library.authorize())) == ('committed', 'proven')
 
 
 @needs_opa
 def test_C22_an_export_of_a_source_that_changed_later_is_proven_and_of_before(library):
-    operation, artifact, _ = exported(library)
+    operation, artifact, log_file = exported(library)
     again(library, operation)
     log = demo._revisions(library.document)
     (library.document / 'source.txt').write_text('# Another one\n')
     assert demo._revisions(library.document) != log
     binding = {'domain': 'documents-demo', 'work_unit': 'report', 'target': 'report', 'snapshot': log}
     leaf = {'id': 'written@0', 'effect': 'written', 'version': 1, 'with': {'artifact': 'export'}}
-    (shown,), complete, _ = demo.look(library.document, binding, leaf, {'left': {'export': demo._revision(artifact)}})
+    (shown,), complete, _ = demo.look(library.document, binding, leaf, json.loads(log_file.read_text()))
     assert (shown['realization'], shown['reference'], shown['applicability'], complete) == (True, True, 'historical', True)
 
 
@@ -444,22 +535,24 @@ def test_F03_19_what_was_settled_is_not_looked_at_again(library, change):
 
 
 @needs_opa
-@pytest.mark.parametrize('semantics, state', [('installed', 'committed'), ('later', 'worker_completed')])
-def test_F03_20_a_contract_from_before_the_rules_is_judged_while_they_mean_the_same(library, monkeypatch, semantics, state):
-    """Its record is as f227e6e wrote it: of the rules it says nothing."""
+@pytest.mark.parametrize('semantics, state', [('same', 'committed'), ('installed', 'worker_completed')])
+@pytest.mark.parametrize('named', [True, False])
+def test_F03_20_PR18_01_a_contract_is_judged_only_while_its_rules_mean_the_same(library, monkeypatch, named, semantics, state):
+    """``installed``: made before there was a receipt, whether or not it says with which rules (f227e6e did not)."""
     operation, _, _ = exported(library)
     row = library.journal.get(operation)
     expectation = json.loads(row['expectation'])
-    del expectation['contract']['rules']
+    rules = expectation['contract'].pop('rules')
+    if named:
+        expectation['contract']['rules'] = {**rules, **({'documents.effects': 1} if semantics == 'installed' else {})}
     expectation['contract']['digest'] = digest(expectation['contract'])
     with library.journal.transaction() as db:
         db.execute('UPDATE operations SET expectation = ? WHERE operation_id = ?', (json.dumps(expectation), operation))
-    if semantics == 'later':
-        module = demo.RULES.modules[-1]
-        monkeypatch.setattr(demo, 'RULES', Rules(*demo.RULES.modules[:-1], Module(module.name, module.version + 1, module.file)))
+    if semantics == 'same':
+        monkeypatch.setattr(demo, 'BASELINE', demo.RULES.versions)
     result = again(library, operation)
     assert result['state'] == state
-    assert result['observation']['evaluation'].get('unsupported') == (None if semantics == 'installed' else 'rules_not_supported')
+    assert result['observation']['evaluation'].get('unsupported') == (None if semantics == 'same' else 'rules_not_supported')
 
 
 @needs_opa
@@ -499,23 +592,25 @@ def test_F03_23_an_artifact_of_another_form_cannot_be_read(library, name, conten
 
 
 @needs_opa
-@pytest.mark.parametrize('content', ['null', '[]', '{"execution": 1}', '{"execution": null, "outcome": [], "left": {}}', '{"left": []}', '{"left": {"export": 1}}'])
+@pytest.mark.parametrize('content', ['null', '[]', '{"execution": 1}', '{"execution": ID, "outcome": []}', '{"execution": ID, "outcome": "succeeded", "wrote": []}',
+                                     '{"execution": ID, "outcome": "succeeded", "wrote": {"revision": 1}}',
+                                     '{"execution": ID, "outcome": "succeeded", "wrote": {"revision": "\\ud800"}}'])
 def test_F03_23_a_log_of_another_form_does_not_tell_an_end(library, content):
     operation, _, log = exported(library)
     before = log.read_text()
-    log.write_text(content)
+    log.write_text(content.replace('ID', json.dumps(log.stem)))
     result = again(library, operation)
-    assert result['state'] not in ('committed', 'failed')
+    assert result['state'] not in ('committed', 'failed', 'worker_completed')
     log.write_text(before)
     assert outcome(again(library, operation)) == ('committed', 'proven')
 
 
 @needs_opa
-def test_F03_23_an_execution_that_left_nothing_is_judged(library):
-    """It says that it ended well, and that there is no export of it."""
+def test_F03_23_an_execution_that_wrote_nothing_is_judged(library):
+    """It says that it ended well, and has no receipt."""
     operation, artifact, log = exported(library)
     artifact.unlink()
-    log.write_text(json.dumps({**json.loads(log.read_text()), 'left': {'export': None}}))
+    log.write_text(json.dumps({'execution': log.stem, 'outcome': 'succeeded'}))
     result = again(library, operation)
     assert result['state'] not in ('committed', 'submitted') and 'unsupported' not in result['observation']['evaluation']
 
@@ -659,7 +754,7 @@ def test_document_log_must_name_the_journal_attempt(library, integrity):
         if integrity == "other_attempt":
             exported["producer"] = logged["execution"]
             export.write_text(json.dumps(exported))
-            logged["left"]["export"] = demo._revision(export)
+            logged["wrote"].update(producer=logged["execution"], revision=demo._revision(export))
         log.write_text(json.dumps(logged))
     result = library.run("operation", "track", attempt, "--profile", "documents")
     assert (outcome(result) == ("committed", "proven")) == (integrity == "matches")

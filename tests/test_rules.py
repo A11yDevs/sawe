@@ -2,6 +2,8 @@
 import itertools
 import json
 import random
+from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -313,6 +315,56 @@ def test_what_a_domain_does_not_say_of_a_candidate_is_not_known(tmp_path):
     (shown,), complete, reason = witnesses(concluded, 'made@0', lambda ref, strength: {})
     assert (shown['realization'], shown['reference'], shown['attribution'], shown['applicability'], complete, reason) == (
         None, None, 'none', 'unknown', False, None)
+
+
+@pytest.mark.parametrize('change', ['replace', 'remove', 'before'])
+def test_PR18_02_what_is_told_of_the_rules_is_of_the_ones_that_ran(tmp_path, monkeypatch, change):
+    """The files change once the first one was loaded, or between the reading of one and the other: never two versions of one."""
+    old, new = ([f'(deftemplate {name} (slot value)) (deffacts {name} ({name} (value {value})))\n' for name in ('one', 'two')] for value in ('old', 'new'))
+    files = [tmp_path / 'one.clp', tmp_path / 'two.clp']
+    for file, text in zip(files, old):
+        file.write_text(text)
+    load, read = engine.clips.Environment.load, Path.read_bytes
+
+    def swap():
+        for file, text in zip(files, new):
+            file.unlink(missing_ok=True) if change == 'remove' else file.write_text(text)
+
+    def loaded(environment, path):
+        load(environment, path)
+        swap()
+
+    def told(path):
+        text = read(path)
+        if path == files[0]:
+            swap()
+        return text
+    monkeypatch.setattr(*((Path, 'read_bytes', told) if change == 'before' else (engine.clips.Environment, 'load', loaded)))
+    concluded = Rules(*(Module(f.stem, 1, f) for f in files)).conclude([], ('one', 'two'))
+    ran = [concluded[name][0]['value'] for name in ('one', 'two')]
+    assert ran == (['old', 'new'] if change == 'before' else ['old', 'old'])
+    assert concluded.trace['digest'] == sha256('\0'.join((old if value == 'old' else new)[n] for n, value in enumerate(ran)).encode()).hexdigest()
+
+
+def test_PR18_02_rules_that_cannot_be_read_or_kept_conclude_nothing(tmp_path, monkeypatch, rules):
+    with pytest.raises(RuleError, match='FileNotFoundError'):
+        Rules(Module('m', 1, tmp_path / 'nowhere.clp')).conclude([], ())
+
+    def full(*_, **__):
+        raise OSError('disk')
+    monkeypatch.setattr(engine.tempfile, 'TemporaryDirectory', full)
+    with pytest.raises(RuleError, match='disk'):
+        rules(BASIC).conclude([says('a', 'yes')], WANTED)
+
+
+def test_PR18_02_the_same_error_is_told_in_the_same_words(rules):
+    """It is recorded with the operation."""
+    wrong, told = rules(BASIC, '(defrule r (says (nope 1)) =>)'), set()
+    for _ in range(2):
+        with pytest.raises(RuleError, match='nope') as error:
+            wrong.conclude([], ())
+        told.add(str(error.value))
+    assert len(told) == 1 and 'm1.clp' in told.pop()
 
 
 # --- the rules that are shipped ---------------------------------------------------

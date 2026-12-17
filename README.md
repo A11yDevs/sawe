@@ -2,7 +2,7 @@
 
 Domain-independent, library-first orchestration kernel. v0.2 is an execution/policy pilot, not yet a PDDL planner.
 
-## Quick start (macOS/Linux, Python 3.11+)
+## Quick start (macOS/Linux, Python 3.11 to 3.14)
 
 ```sh
 python3 -m venv .venv
@@ -301,7 +301,7 @@ The config and journal are not a privilege boundary: a same-user process with ar
 
 ## CI
 
-- Mandatory on pushes and pull requests: Ubuntu only, Python 3.11 and 3.13, OPA checks, pytest and packaging. Superseded runs of the same branch are cancelled.
+- Mandatory on pushes and pull requests: Ubuntu only, Python 3.11 to 3.14, OPA checks, pytest and packaging. Superseded runs of the same branch are cancelled.
 - macOS compatibility runs on demand (`workflow_dispatch`) and on release publication (`.github/workflows/macos-compat.yml`); it is not a required check for merge.
 
 ## Architecture
