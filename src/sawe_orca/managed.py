@@ -5,11 +5,11 @@ the agent runtimes recorded. What an operation has to achieve is the domain's.
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping, Sequence
 
 from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN, VIOLATED
 
+from . import acp
 from .transcript import Session
 
 
@@ -20,12 +20,14 @@ def evidence(publication: Mapping[str, Any], session: Session, repository: str, 
     the publication to the commit the report names, which it does for reviews only.
     """
     artifact = publication["artifact"]
-    remote = re.search(r"#(?:issuecomment|pullrequestreview)-(\d+)$", str(artifact.get("url") or ""))
-    receipt = session.receipt(remote[1], publication["at"], repository, pr) if remote else None
+    known = acp.publication(artifact)
+    receipt = session.receipt(str(known[1]), publication["at"], repository, pr) if known else None
     if receipt is None:
         return None
     found = {**receipt, "unedited": None if artifact.get("edited") is None else artifact["edited"] is False}
     if artifact.get("channel") == "review":
+        if acp.submitted(artifact) is None:
+            found["submitted"] = None
         found["snapshot"] = None if artifact.get("commit") is None else artifact["commit"] == publication["head"]
     return found
 

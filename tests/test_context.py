@@ -82,13 +82,16 @@ class Room(Desk):
         if args[1:3] == ['pr', 'view'] and args[3] == str(ISSUE):
             raise GitHubError('Could not resolve to a PullRequest')
         answer = super().gh(args)
-        if args[1:3] == ['pr', 'view'] and 'headRefName' in args[-1] and 'reviews' in args[-1]:
+        if args[1:3] == ['pr', 'view'] and 'headRefName' in args[-1] and 'milestone' in args[-1]:
             return json.dumps({**json.loads(answer), 'headRefName': BRANCH, 'milestone': {'title': '0.3.0'}})
         return answer
 
+    def transports(self):
+        return {'orca': Orca(runner=self.orca), 'github': GitHub(runner=self.gh)}
+
     def run(self, *args, code=0):
         self.host.save_pi()
-        runtime = OrcaRuntime(orca=Orca(runner=self.orca), github=GitHub(runner=self.gh), validator=self.validate,
+        runtime = OrcaRuntime(**self.transports(), validator=self.validate,
                               runtimes={'opencode': OpenCode(runner=self.host.opencode), 'pi': Pi(self.host.pi)})
         got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args], runtimes=[runtime])
         out = json.loads(self.capsys.readouterr().out)

@@ -33,6 +33,22 @@ def pull(comments, *, head=HEAD, base=BASE, state='OPEN', merged=None, draft=Fal
             'comments': comments, 'reviews': reviews or []}
 
 
+def answering(pulls):
+    """GitHub with these PRs, by number: their state from ``gh pr view`` and what was published on them by pages."""
+    def run(args):
+        if args[1:3] != ['api', 'graphql']:
+            return [] if args[1] == 'api' else {
+                **pulls(int(args[3])), 'number': int(args[3]), 'url': f'https://github.com/demo/repo/pull/{args[3]}'}
+        asked = dict(a.split('=', 1) for a in args[3:] if '=' in a)
+        found, channel = pulls(int(asked['number'])), 'comments' if ' comments(' in asked['query'] else 'reviews'
+        nodes = [{'id': item['url'], 'fullDatabaseId': str(n), 'includesCreatedEdit': False, **item}
+                 for n, item in enumerate(found[channel], 1)]
+        return {'data': {'repository': {'nameWithOwner': 'demo/repo', 'pullRequest': {
+            'number': int(asked['number']), 'headRefOid': found['headRefOid'], 'baseRefOid': found['baseRefOid'], channel: {
+            'totalCount': len(nodes), 'nodes': nodes, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}}}
+    return run
+
+
 def test_evidence_extraction():
     comments = [{'body': envelope('technical-review'), 'url': 'u1'},
                 {'body': '<!-- {"report_type": "technical-review"} -->', 'url': 'u2'},
@@ -80,10 +96,10 @@ def test_draft_is_blocked():
 
 
 def test_work_unit_survives_restart(tmp_path):
-    def runner(_):
+    def found(_):
         return pull([{'body': envelope('technical-review'), 'url': 'u1'}])
 
-    runtime = OrcaRuntime(github=GitHub(runner=runner), validator=lambda report: True)
+    runtime = OrcaRuntime(github=GitHub(runner=answering(found)), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'lifecycle': ['technical_review'],
                                      'report_stages': {'technical-review': 'technical_review'}})
@@ -97,7 +113,7 @@ def test_work_unit_survives_restart(tmp_path):
 
 
 def test_next_rejects_repository_mismatch(tmp_path):
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([])))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([]))))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo'})
     import pytest
@@ -132,9 +148,9 @@ def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
 
 
 def test_review_channel_is_recognized(tmp_path):
-    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
+    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('technical-review')}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)), validator=lambda report: True)
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))), validator=lambda report: True)
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo',
                                      'lifecycle': ['technical_review', 'architectural_review'],
@@ -164,7 +180,7 @@ def test_invalid_envelopes_report_reasons():
 def test_work_unit_links_issue_and_pr_across_restart(tmp_path):
     linked = pull([])
     linked['closingIssuesReferences'] = [{'number': 42}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: linked))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: linked)))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
@@ -258,7 +274,7 @@ def test_gate_vocabulary_is_normalized():
 
 def test_issue_pr_association_is_not_presumed(tmp_path):
     pulls = {100: pull([]), 200: pull([])}
-    runtime = OrcaRuntime(github=GitHub(runner=lambda args: [] if args[1] == 'api' else pulls[int(args[3])]))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(pulls.get)))
     profile = ProjectProfile(name='p', file=tmp_path / 'p.json', domain='demo',
                              config={'repository': 'demo/repo', 'issue': 42})
     journal = Journal(tmp_path / 'j.db')
@@ -339,10 +355,10 @@ def test_external_acp_validator_is_applied(tmp_path):
     validator = tmp_path / 'validator.py'
     validator.write_text("import json,sys\nsys.exit(0 if json.load(open(sys.argv[1])).get('report_type')=='technical-review' else 1)\n")
     profile = _profile(tmp_path, acp_validator=str(validator))
-    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': 's',
+    reviews = [{'id': 'r1', 'url': 'u1', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('technical-review')},
-               {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': 's',
+               {'id': 'r2', 'url': 'u2', 'state': 'COMMENTED', 'submittedAt': '2026-01-01T00:00:00Z', 'commit': {'oid': HEAD},
                 'body': envelope('architectural-review')}]
-    runtime = OrcaRuntime(github=GitHub(runner=lambda _: pull([], reviews=reviews)))
+    runtime = OrcaRuntime(github=GitHub(runner=answering(lambda _: pull([], reviews=reviews))))
     result = runtime.next(Journal(tmp_path / 'j.db'), profile, 7)
     assert [r['type'] for r in result['publication']] == ['technical-review']

@@ -238,9 +238,9 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     snapshot_known = isinstance(head, str) and bool(head)
     base_known = isinstance(base_sha, str) and bool(base_sha)
 
-    # Reports nobody could verify are shown, but prove no stage nor decision.
-    observed_only = [r for r in reports if r.get("unverified")]
-    reports = [r for r in reports if not r.get("unverified")]
+    # Reports nobody could verify, or that their own publication does not sustain, are shown, but prove no stage nor decision.
+    observed_only = [r for r in reports if r.get("unverified") or r.get("unsustained")]
+    reports = [r for r in reports if not r.get("unverified") and not r.get("unsustained")]
 
     current: list[Mapping[str, Any]] = []
     stale: list[Mapping[str, Any]] = []
@@ -399,7 +399,10 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "delivered": snapshot_known and state in ("OPEN", "MERGED"),
         "publication": [{"type": r["report_type"], "role": r["role"], "stage": report_stages.get(r["report_type"]),
                          "channel": r.get("channel"), "head": r.get("head_sha"), "base": r.get("base_sha"),
-                         "url": r.get("url"), "verified": not r.get("unverified")}
+                         "url": r.get("url"), "verified": not r.get("unverified"),
+                         **({"unsustained": r["unsustained"]} if r.get("unsustained") else {}),
+                         **({"inadmissible_copies": copies} if not r.get("unsustained") and (copies := {
+                             a["url"]: a["inadmissible"] for a in r.get("artifacts") or () if "inadmissible" in a}) else {})}
                         for r in [*current, *observed_only]],
         "assessment": {"decisions": decisions, "primary": primary,
                        "conflicting": conflicting,

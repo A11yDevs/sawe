@@ -14,6 +14,7 @@ from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
 from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
 from .operations import moment
 from .projection import reference
+from .published import Published
 
 # Fixed words of an assessment. Its reasons are free text, and stay out.
 _DIMENSIONS = ("technical", "ci", "administrative", "verdict", "additional_reviewer_required")
@@ -50,6 +51,11 @@ def stands_without_checks(result: Mapping[str, Any]) -> bool:
         return not result["merge_ready"]
     before = [t["name"] for t in result["transitions"]].index(result["selected_transition"])
     return not any(t["unmet"] == ["required_checks_passed"] for t in result["transitions"][:before])
+
+
+def stands_without_publications(result: Mapping[str, Any]) -> bool:
+    """Whether the conclusion is the same whatever else was published: that a PR is over is said by the PR itself."""
+    return result["merged"] or result["state"] == "CLOSED"
 
 
 def check_addresses(pull: Mapping[str, Any]) -> dict[str, str]:
@@ -101,7 +107,8 @@ class Reports:
                 "ref": self.refs[identifier], "type": report["report_type"], "role": report["role"],
                 "published_at": report.get("snapshot"), "about": report["head_sha"], "current": self._about(report).matches(self.snapshot),
                 **{k: v for k, v in (("declares", said.get("verdict") or said.get("technical")),
-                                     ("unverified", report.get("unverified") or None)) if v},
+                                     ("unverified", report.get("unverified") or None),
+                                     ("unsustained", report.get("unsustained"))) if v},
                 **{k: v for k, v in links.items() if v},
                 "detail": {"report_id": identifier, "base": report["base_sha"],
                            "assessment": {k: said[k] for k in _DIMENSIONS if isinstance(said.get(k), (str, bool))},
@@ -242,13 +249,10 @@ def decisions(result: Mapping[str, Any] | None, records: Sequence[Mapping[str, A
     return found
 
 
-def unclassified(pull: Mapping[str, Any], known: Iterable[Any]) -> dict[str, Any]:
+def unclassified(published: Published, known: Iterable[Any]) -> dict[str, Any]:
     """Publications of a PR that carry no report: how many, whose, and where. Their text is not read."""
-    known, items = set(known), []
-    for kind, date in (("comments", "createdAt"), ("reviews", "submittedAt")):
-        for item in pull.get(kind) or ():
-            if item.get("url") not in known:
-                items.append({"by": (item.get("author") or {}).get("login"), "at": item.get(date),
-                              "ref": reference(item.get("url")), **({} if item.get("body") else {"empty": True})})
+    known = set(known)
+    items = [{"by": item.author, "at": item.at, "ref": reference(item.url), **({} if item.body else {"empty": True})}
+             for item in published.items if item.key not in known and item not in published.withheld]
     items.sort(key=lambda i: (str(i["at"]), str(i["ref"])))
     return {"count": len(items), "latest": items[-1] if items else None, "detail": items}

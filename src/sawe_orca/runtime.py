@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
@@ -32,20 +33,24 @@ from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, lifecycle, units
 from sawe_dev import context as projected
-from sawe_dev.findings import Snapshot, derive_facts
+from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, compliance_rules, deliveries, describe, effects, engaged, moment,
-                                 published_since, stage_mismatch)
+from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged, moment,
+                                 recorded_proofs, since, stage_mismatch, undated, witness)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
+from sawe_dev.published import Published, describe_pull
 from sawe_dev.variants import work_class
 
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
-from .github import GitHub, GitHubError
+from .github import GitHub, GitHubError, head_repository
+from .github import identified as of_pull
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaUnreachable, directory
+from .orca import ended as is_over
+from .orca import observed, summarized
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -54,6 +59,25 @@ ABANDON = "abandon_operation"
 # What an authorization is given for, and what it may not set by itself.
 _MATERIAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
 _OPERATIONAL = (*_MATERIAL, "worker_limit")
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One PR as it was read once: which one, what was published on it, how much of that, and the reports admitted from it."""
+    repository: str
+    number: int
+    pull: Mapping[str, Any]
+    published: Published
+    versions: frozenset[str]
+    validation: NormativeValidation
+    accepted: Sequence[Mapping[str, Any]]
+    rejected: Sequence[Mapping[str, Any]]
+
+    def normalized(self, config: Mapping[str, Any], **how: Any) -> Normalized:
+        """What the reports say, and what nobody could read: the same for whoever asks."""
+        return acp.normalize(self.accepted, self.rejected, report_links=config.get("report_links"),
+                             finding_links=config.get("finding_links"), unread=self.published.gaps,
+                             located=[acp.publication(a) for a in self.published.artifacts], **how)
 
 
 class ValidatorUnavailable(RuntimeError):
@@ -256,16 +280,16 @@ class OrcaRuntime:
                 statements[target] = (set(), {})
                 if len(statements) > _MENTIONS_READ:
                     return statements[target]
-                try:
-                    artifacts = self.github.pull_artifacts(self.github.pull_request_state(*target))
-                except GitHubError:
-                    return statements[target]  # an issue, or not readable: nothing is verified
+                there = self.github.publications(*target).of(*target)
+                if there.gaps:  # an issue, or not read whole: another finding of that name may be where nobody read
+                    return statements[target]
+                artifacts = there.artifacts
                 reports, _ = collect_reports(
                     artifacts, repository=target[0], pr=target[1], validator=validation, versions=versions,
                     role_types=config.get("acp_role_types") or acp.ROLE_TYPES)
                 found: dict[str, list[str]] = {}
-                for report in reports:
-                    if not report.get("unverified") and report["report_type"] in acp.ASSESSMENT_TYPES:
+                for report in map(acp.classified, reports):
+                    if not report.get("unverified") and not report.get("unsustained") and report["report_type"] in acp.ASSESSMENT_TYPES:
                         for item in report["content"].get("findings") or ():
                             found.setdefault(item.get("id"), []).append(report["report_id"])
                 statements[target] = ({acp.publication(a) for a in artifacts}, found)
@@ -313,25 +337,33 @@ class OrcaRuntime:
                 detail = str(exc)
         return pull, required, awaiting, detail
 
-    def _read(self, profile: ProjectProfile, pr: int, repository: str | None) -> tuple:
-        """One PR with its published reports, validated."""
+    # Whatever an adapter answers is verified here to be of what was asked, and to come as it should.
+    def _pull(self, repository: str, pr: int) -> dict[str, Any]:
+        return of_pull(self.github.pull_request_state(repository, pr), repository, pr)
+
+    def _worker(self, dispatch: str) -> dict[str, Any]:
+        return observed(self.orca.worker(dispatch), dispatch)
+
+    def _read(self, profile: ProjectProfile, pr: int, repository: str | None) -> Reading:
+        """One PR with its published reports, validated. Everything that looks at a PR starts here."""
         profile_repository = profile.config.get("repository")
         if not isinstance(profile_repository, str) or not profile_repository:
             raise ValueError("profile config requires repository")
         if repository is not None and repository != profile_repository:
             raise ValueError(f"target repository {repository} does not match profile {profile_repository}")
         repository = profile_repository
-        pull = self.github.pull_request_state(repository, pr)
-        artifacts = self.github.pull_artifacts(pull)
+        pull = self._pull(repository, pr)
+        published = self.github.publications(repository, pr).of(repository, pr).at(pull.get("headRefOid"), pull.get("baseRefOid"))
         versions = frozenset(profile.config.get("acp_versions") or ["1.0"])
         validator_path = profile.config.get("acp_validator")
         validation = NormativeValidation(self.validator or (
             external_validator(validator_path, profile.config.get("acp_validator_python"))
             if isinstance(validator_path, str) and validator_path else None))
         accepted, rejected = collect_reports(
-            artifacts, repository=repository, pr=pr, validator=validation, versions=versions,
+            published.artifacts, repository=repository, pr=pr, validator=validation, versions=versions,
             role_types=profile.config.get("acp_role_types") or acp.ROLE_TYPES)
-        return repository, pull, artifacts, versions, validation, accepted, rejected
+        accepted = [acp.classified(r) for r in accepted]
+        return Reading(repository, pr, pull, published, versions, validation, accepted, rejected)
 
     def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
                  findings: Sequence[str] = (), snapshot: Mapping[str, Any] | None = None,
@@ -352,8 +384,8 @@ class OrcaRuntime:
             return self._registered(known, asked)
         if "findings_answered" in spec["effects"] and not findings:
             raise ValueError(f"purpose {purpose} needs the finding keys it has to address")
-        worker = self.orca.worker(dispatch)
-        started_at, running = moment(worker["started_at"]), worker["liveness"] != "exited"
+        worker = self._worker(dispatch)
+        started_at, running = moment(worker["started_at"]), {False: True, True: False}.get(is_over(worker["liveness"]))
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
         issue = pr = result = None
@@ -374,7 +406,7 @@ class OrcaRuntime:
             start = {**snapshot, "source": "declared"}
         elif result is None:  # nothing was published yet
             start = {"head": None, "base": None, "source": "no_pull_request"}
-        elif not running:  # what it found is no longer observable
+        elif running is not True:  # what it found is no longer observable, or nothing tells that it is
             start = {"head": None, "base": None, "source": "unknown"}
         else:
             start = {"head": result["snapshot"]["head"], "base": result["snapshot"]["base"], "source": "observed"}
@@ -478,7 +510,7 @@ class OrcaRuntime:
         if expectation["issue"] is None:
             raise ValueError(f"{operation['operation_id']} already started from a PR")
         repository = operation["target"].partition("#")[0]
-        pull = self.github.pull_request_state(repository, pr)
+        pull = self._pull(repository, pr)
         closes = any(ref.get("number") == expectation["issue"] and _same_repository(ref, repository)
                      for ref in pull.get("closingIssuesReferences") or ())
         return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
@@ -506,12 +538,13 @@ class OrcaRuntime:
             return self._described(operation)  # settled: what was proven then is not judged again
         execution, notes = expectation["execution"], []
         try:
-            worker = self.orca.worker(operation["dispatch_id"])
-            ended = None if worker["liveness"] == "unverifiable" else worker["liveness"] == "exited"
+            worker = self._worker(operation["dispatch_id"])
+            ended = is_over(worker["liveness"])
             claimed = worker["state"]
         except OrcaError as exc:
             notes.append(str(exc))
-            ended, claimed = (True, None) if operation["state"] == "worker_completed" else (None, None)
+            # It ended, as far as it was last seen. If it was seen otherwise since, it may have resumed: only a new end tells.
+            ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -548,7 +581,7 @@ class OrcaRuntime:
         assessment = assess(ended=ended, claimed=claimed, effects=produced["effects"],
                             confirmed=produced["confirmed"], associated=produced["associated"],
                             consistent=produced["consistent"])
-        assessment["delivery"]["evidence"] = produced["evidence"]
+        assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs", "lapsed") if produced[k] or k == "evidence"})
         divergences = managed.divergences(execution, seen, compatibility)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
         rules = compliance_rules(profile.config, self._names(profile))
@@ -556,7 +589,8 @@ class OrcaRuntime:
             **assessment, "compliance": compliance, "pr": pr,
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
             "snapshots": produced["snapshots"], "compatibility": compatibility, "configuration": configuration,
-            "session": seen, "notes": notes, "divergences": divergences}
+            "session": seen, "notes": notes, "divergences": divergences,
+            **({"unread": produced["unread"]} if produced["unread"] else {})}
         state = next_state(operation["state"], assessment, accepted=not any(
             unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
         path = ("worker_completed", state) if ended else ()
@@ -586,7 +620,7 @@ class OrcaRuntime:
             then = {name: registered["permissions"].get(name) for name in now}
             latest = {"at": time.time(), "permissions": now,
                       "changed": None if None in then.values() else then != now}
-        timely = registered["running"] and bool(profiles) and set(profiles) <= set(registered["permissions"])
+        timely = registered["running"] is True and bool(profiles) and set(profiles) <= set(registered["permissions"])
         source = registered["permissions"] if timely else (latest or {}).get("permissions") or {}
         permissions = None
         if profiles and set(profiles) <= set(source):
@@ -603,26 +637,33 @@ class OrcaRuntime:
         start = expectation["snapshot"]
         if pr is None:
             return {"confirmed": (), "associated": (), "consistent": (), "evidence": {},
-                    "effects": dict.fromkeys(expectation["effects"]),
+                    "effects": dict.fromkeys(expectation["effects"]), "proofs": [], "lapsed": [], "unread": {},
                     "snapshots": {"initial": start, "delivered": None, "current": None, "applies_to_current": None}}
-        _, pull, artifacts, _, _, accepted, rejected = self._read(profile, pr, repository)
-        normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
-                                   finding_links=profile.config.get("finding_links"),
-                                   located=[acp.publication(a) for a in artifacts])
+        read = self._read(profile, pr, repository)
+        pull, accepted, rejected = read.pull, read.accepted, read.rejected
+        normalized, unread = read.normalized(profile.config), read.published.missing
         published = deliveries(expectation, accepted)
         current = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
         earlier, snapshots = before.get("delivery") or {}, before.get("snapshots") or {}
-        confirmed = {r for r in earlier.get("confirmed", ()) if r in published}
+        proofs = recorded_proofs(earlier)
+        # What was proven is history. It counts now only for the same publication, as long as it is there and admissible.
+        evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published and r not in {p["report"] for p in proofs}}
         associated = {r for r in earlier.get("associated", ()) if r in published}
-        delivered = snapshots.get("delivered")
-        head = (delivered or {}).get("head") if (delivered or {}).get("source") == "git" else None
-        evidence = {r: e for r, e in (earlier.get("evidence") or {}).items() if r in published}
+        was = snapshots.get("delivered") or {}
+        head = was.get("head") if was.get("source") == "git" else None
         if session is not None:
-            evidence.update({r: e for r, p in published.items()
-                             if (e := managed.evidence(p, session, repository, pr)) is not None})
-            # Anything unknown or contrary leaves it an association.
-            found = {r for r, e in evidence.items() if all(value is True for value in e.values())}
-            associated |= set(evidence) - found
+            found = []
+            for report, p in published.items():
+                for copy in p["copies"]:
+                    shown = managed.evidence({**p, "artifact": copy, "at": moment(copy["snapshot"])}, session, repository, pr)
+                    if shown is None:
+                        continue
+                    associated.add(report)
+                    if sum(v is True for v in shown.values()) >= sum(v is True for v in evidence.get(report, {}).values()):
+                        evidence[report] = shown
+                    # Anything unknown or contrary leaves it an association.
+                    if all(value is True for value in shown.values()):
+                        found.append({"report": report, "publication": bound(copy, repository, pr), "evidence": shown})
             if expectation["writes"]:
                 branch, commits = self.github.pull_commits(repository, pr)
                 heads = [p["head"] for p in published.values() if p["head"] not in commits] + [*commits]
@@ -631,23 +672,36 @@ class OrcaRuntime:
                 head = mine[-1] if mine else head
                 if "head_advanced" in expectation["effects"]:
                     # A report on a HEAD this operation did not deliver is not its delivery.
-                    associated |= {r for r in found if published[r]["head"] not in mine}
-                    found = {r for r in found if published[r]["head"] in mine}
-            confirmed |= found
+                    found = [f for f in found if published[f["report"]]["head"] in mine]
+            proofs = [p for p in proofs if p["publication"] not in [f["publication"] for f in found]] + found
             associated |= {r for r, p in published.items() if session.mentions(r, p["at"])}
-        last = published[max(confirmed, key=lambda r: published[r]["at"])] if confirmed else None
+        confirmed: dict[str, Mapping[str, Any]] = {}
+        lapsed = []  # why each of the others, kept as history, proves nothing now
+        for proof in proofs:
+            there, why = witness(proof, published, repository, pr)
+            if there is None:
+                lapsed.append({"report": proof["report"], "publication": proof["publication"], "why": why})
+            else:
+                confirmed[proof["report"]] = there
+                evidence[proof["report"]] = proof["evidence"]
+        once = {p["report"] for p in proofs}
+        associated |= once - set(confirmed)
+        last = max(confirmed, key=lambda r: moment(confirmed[r]["snapshot"])) if confirmed else None
+        delivered = None
         if head or last:
-            same = last is not None and (head is None or last["head"] == head)
+            same = last is not None and (head is None or published[last]["head"] == head)
             # Who says it is the HEAD: git, for this operation; GitHub, for a review; else the report.
-            source = "git" if head else "github" if last["artifact"].get("channel") == "review" else "report"
-            delivered = {"head": head or last["head"], "base": last["base"] if same else None, "source": source}
+            source = "git" if head else "github" if confirmed[last].get("channel") == "review" else "report"
+            delivered = {"head": head or published[last]["head"], "base": published[last]["base"] if same else None, "source": source}
         # A report nobody could judge may be the delivery.
-        doubtful = any(r.get("unverified") for r in accepted) or any(
-            published_since(r["artifact"], expectation["started_at"]) for r in rejected)
+        doubtful = bool(read.published.gaps) or bool(once - set(confirmed)) or undated(expectation, accepted) or any(
+            r.get("unverified") or r.get("unsustained") for r in accepted) or any(
+            since(r["artifact"], expectation["started_at"]) is not False for r in rejected)
         return {
-            "confirmed": confirmed, "associated": associated, "consistent": published, "evidence": evidence,
+            "confirmed": set(confirmed), "associated": associated, "consistent": published, "evidence": evidence,
+            "proofs": proofs, "lapsed": lapsed, "unread": unread,
             "effects": effects(expectation, current=current["head"], delivered=head, published=published,
-                                       proven=confirmed, doubtful=doubtful, normalized=normalized),
+                                       proven=set(confirmed), doubtful=doubtful, normalized=normalized),
             "snapshots": {"initial": start, "delivered": delivered, "current": current,
                           "applies_to_current": None if delivered is None else matches(
                               {k: delivered[k] for k in ("head", "base")}, current)}}
@@ -666,6 +720,8 @@ class OrcaRuntime:
         worker = result["observation"]["worker"]["status"]
         if result["state"] != "worker_completed" or worker != "ended":
             raise JournalError(f"operation not abandoned: it is {result['state']} and its worker is {worker}")
+        if unread := result["observation"].get("unread"):  # what would settle it may be there
+            raise JournalError(f"operation not abandoned: not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}")
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
                                     at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')
@@ -682,7 +738,7 @@ class OrcaRuntime:
         if isinstance(pr, str):
             repository, pr = units.parse(pr)
         read = self._read(profile, pr, repository)
-        repository, pull = read[:2]
+        repository, pull = read.repository, read.pull
         link = self._link(journal, profile, repository, pr, pull)
         units.observe(journal, repository, issue=link["issue"], pr=pr, profile=profile.name, basis=link["observed"],
                       url=pull.get("url"))
@@ -708,10 +764,10 @@ class OrcaRuntime:
                       units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))
         return {"unit": identifier, "issue": linked, "configured": issue, "observed": observed, "basis": basis}
 
-    def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: tuple,
-               link: Mapping[str, Any]) -> tuple[dict[str, Any], acp.Normalized, dict[str, str]]:
+    def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: Reading,
+               link: Mapping[str, Any]) -> tuple[dict[str, Any], Normalized, dict[str, str]]:
         """The calculation itself, which writes nothing; what the reports say, and what GitHub did not tell, by what it is about."""
-        repository, pull, artifacts, versions, validation, accepted, rejected = read
+        repository, pull, accepted, rejected = read.repository, read.pull, read.accepted, read.rejected
         identifier, linked, issue, basis = (link[k] for k in ("unit", "issue", "configured", "basis"))
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
@@ -732,11 +788,8 @@ class OrcaRuntime:
         paths = self._paths(profile.config, repository, pr, pull)
         work = work_class(profile.config, pull, paths)
         reviewer_concludes = report_stages.get("architectural-review") in work["omitted"]
-        normalized = acp.normalize(accepted, rejected, report_links=profile.config.get("report_links"),
-                                   finding_links=profile.config.get("finding_links"),
-                                   reviewer_concludes=reviewer_concludes,
-                                   located=[acp.publication(a) for a in artifacts],
-                                   locate=self._locator(profile.config, repository, pr, validation, versions))
+        normalized = read.normalized(profile.config, reviewer_concludes=reviewer_concludes, locate=self._locator(
+            profile.config, repository, pr, read.validation, read.versions))
         operations = [describe(r, accepted, normalized) for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
@@ -778,7 +831,9 @@ class OrcaRuntime:
         result["work_class"] = {**work, "waived": list(waived)}
         result["cited_evidence"] = [dict(item) for item in normalized.cited]
         result["required_checks"]["detail"] = checks_detail
-        result["acp_validation"] = {"status": validation.status, "detail": validation.detail}
+        result["acp_validation"] = {"status": read.validation.status, "detail": read.validation.detail}
+        result["pull_request"] = describe_pull(pull, repository, pr, head_repository(pull, repository))
+        result["publications"] = read.published.describe()
         result["operations"] = operations
         result["resource_conflicts"] = {r["operation_id"]: others for r in running
                                         if (others := journal.contenders(r["operation_id"]))}
@@ -795,6 +850,8 @@ class OrcaRuntime:
         untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
             untold["classification"] = "the files of the PR are not fully known"
+        if read.published.missing:
+            untold["publications"] = "; ".join(f"not all {kind} of the PR were read: {why}" for kind, why in read.published.missing.items())
         return result, normalized, untold
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
@@ -815,18 +872,19 @@ class OrcaRuntime:
         # Without a PR there is no calculation to withhold, unless GitHub did not say that there is none.
         needed, apart = ["github"] if pr is not None or found["github"]["status"] != contexts.READ else [], []
         if read is not None:
-            link = self._link(journal, profile, repository, pr, read[1])
+            link = self._link(journal, profile, repository, pr, read.pull)
             identifier = link["unit"]
             result, normalized, untold = self._state(journal, profile, pr, read, link)
             # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
-            if "classification" not in untold and ("checks" not in untold or projected.stands_without_checks(result)):
+            if "classification" not in untold and (
+                    "publications" not in untold or projected.stands_without_publications(result)) and ("checks" not in untold or projected.stands_without_checks(result)):
                 apart.append("github")
             if untold:
                 sources["github"] = contexts.source(contexts.PARTIAL, "; ".join(filter(
                     None, (sources["github"].get("why"), *untold.values()))))
-            sources["acp_validator"], judged = self._judged(read[4], len(read[5]) + len(read[6]))
+            sources["acp_validator"], judged = self._judged(read.validation, len(read.accepted) + len(read.rejected))
             needed += ["acp_validator"] if judged else []
-            reports = projected.Reports(read[5], normalized, Snapshot(read[1].get("headRefOid"), read[1].get("baseRefOid")))
+            reports = projected.Reports(read.accepted, normalized, Snapshot(read.pull.get("headRefOid"), read.pull.get("baseRefOid")))
 
         rows = contexts.operations(journal, DOMAIN, (identifier, found["unit"]), also=[
             o["operation_id"] for o in (*result["operations"], *result["settled_operations"])] if result else ())
@@ -842,7 +900,7 @@ class OrcaRuntime:
         asked = self._asked(journal, orca, dispatch, {row["operation_id"] for row in rows}) if dispatch else {}
         if asked and "operation" not in asked:
             gaps.append(contexts.gap("possible_writer", "dispatch_not_registered_for_this_work", "operation register", dispatch=dispatch))
-        resources = self._places(orca, rows, repository, (read[1] if read else {}), found["issue"])
+        resources = self._places(orca, rows, repository, (read.pull if read else {}), found["issue"])
         records = reports.records() if reports else []
         # With a gap, a finding may be missing: an empty list would not mean that there is none.
         findings = ({**reports.findings(result["findings"]["items"]), "complete": not result["findings"]["gaps"]} if result
@@ -859,14 +917,14 @@ class OrcaRuntime:
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=identifier, profile=profile.name, goal=units.GOAL,
             snapshot=result["snapshot"] if result else {"head": None, "base": None, "known": False},
-            now=projected.now(result, projected.check_addresses(read[1])) if result else
+            now=projected.now(result, projected.check_addresses(read.pull)) if result else
             {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"},
-            work=self._work(read[1] if read else None, pr, found, result),
+            work=self._work(read.pull if read else None, pr, found, result),
             references=contexts.references(journal, DOMAIN, identifier),
             records=records, findings=findings, operations=operations, resources=resources,
             **({"dispatch": asked} if asked else {}),
-            **({"unclassified": projected.unclassified(read[1], {
-                a.get("url") for r in read[5] for a in r["artifacts"]} | {r["url"] for r in read[6]})} if read else {}),
+            **({"unclassified": projected.unclassified(read.published, {
+                a["id"] for r in read.accepted for a in r["artifacts"]} | {r["artifact"]["id"] for r in read.rejected})} if read else {}),
             decisions=projected.decisions(result, records, findings["items"], operations, resources),
             needed=needed, apart=apart, concluded=projected.CONCLUDED, sources=sources, gaps=gaps)
 
@@ -949,7 +1007,7 @@ class OrcaRuntime:
 
     def _seen(self, orca: contexts.Lookup, dispatch: str) -> dict[str, Any]:
         def ask() -> dict[str, Any] | None:
-            worker = self.orca.seen(dispatch)
+            worker = summarized(self.orca.seen(dispatch), dispatch)
             return worker and {"claimed": worker["state"], "liveness": worker["liveness"]}
         return orca(("dispatch", dispatch), ask)
 
@@ -968,7 +1026,8 @@ class OrcaRuntime:
         recorded = dict.fromkeys(w for r in rows if (
             w := (json.loads(r["expectation"] or "{}").get("execution") or {}).get("worktree")))
         asked = [(f"id:{worktree}", "operation") for worktree in recorded]
-        if not asked and pull.get("headRefName"):
+        # The branch of a fork, or of nobody knows where, may have the name of another one here.
+        if not asked and pull.get("headRefName") and head_repository(pull, repository) == repository:
             asked = [(f"branch:{pull['headRefName']}", "linked_by_orca")]
         elif not asked and issue:
             asked = [(f"issue:{issue['number']}", "linked_by_orca")]

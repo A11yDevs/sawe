@@ -23,7 +23,8 @@ repeats it lead to the report that originated it: for tracing an id any
 relation serves, because none of them changes what the id means.
 
 Replacing a conclusion is different (ACP sections 3 and 4): ``supersedes``
-replaces an earlier report of the same role; ``considers`` only takes a report
+replaces an earlier report of the same role, and only if both are sustained by
+what GitHub says of them, and in that order; ``considers`` only takes a report
 into account, and the Architect consolidates the Reviewer's findings that way,
 never the opposite; ``responds_to`` is the Developer's answer and settles
 nothing. ACP has no field for the operation that produced a report, so that
@@ -35,7 +36,8 @@ import re
 from dataclasses import replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from sawe_dev.findings import Assessment, Correction, EvidenceGap, Finding, Normalized, Observation, Snapshot
+from sawe_dev.findings import Assessment, Correction, Doubt, EvidenceGap, Finding, Normalized, Observation, Snapshot
+from sawe_dev.operations import moment
 
 ASSESSMENT_TYPES = ("technical-review", "architectural-review", "architectural-reassessment")
 # ACP section 3: which role may publish each report type.
@@ -49,6 +51,8 @@ _RESOLVED = {"RESOLVED": True, "WITHDRAWN": True,
              "OPEN": False, "PARTIALLY_RESOLVED": False, "REOPENED": False}
 _RECOMMENDS = {"MERGE_RECOMMENDED": True, "MERGE_NOT_RECOMMENDED": False}
 _PUBLICATION = re.compile(r"#(issuecomment|pullrequestreview)-(\d+)$")
+# What GitHub says of a review that was submitted. One that was dismissed was published all the same.
+_SUBMITTED = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 _KINDS = {"issuecomment": "issue_comment", "pullrequestreview": "review"}
 _MENTION = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+")  # prose: shown for tracing, proves nothing
 _FOREIGN = {"repository_mismatch", "pr_mismatch"}
@@ -66,9 +70,91 @@ def snapshot(data: Mapping[str, Any]) -> Snapshot:
 
 
 def publication(artifact: Mapping[str, Any]) -> Publication | None:
-    """(kind, numeric id) as ACP references name a GitHub publication."""
+    """(kind, numeric id) as ACP references name a GitHub publication. Its address only tells where nothing else does."""
+    if "number" in artifact:
+        return (artifact["kind"], artifact["number"]) if artifact["number"] is not None else None
     match = _PUBLICATION.search(str(artifact.get("url") or ""))
     return (_KINDS[match[1]], int(match[2])) if match else None
+
+
+def foreign(rejected: Mapping[str, Any]) -> bool:
+    """It was not accepted because it is about another PR, so nothing of this one is hidden in it."""
+    return bool(_FOREIGN & set(rejected["reasons"]))
+
+
+def submitted(artifact: Mapping[str, Any]) -> bool | None:
+    """Whether a publication was submitted: None if GitHub does not say so of a review. A comment always was."""
+    return True if artifact.get("channel") != "review" or artifact.get("state") in _SUBMITTED and moment(
+        artifact.get("snapshot")) is not None else None
+
+
+def inadmissible(artifact: Mapping[str, Any], head: Any) -> str | None:
+    """Why what GitHub says of one publication does not sustain the report it carries, about ``head``; None if it does.
+
+    GitHub ties a review to a commit, and that is the one it can be about. A comment has none: its report is all there is.
+    """
+    if artifact.get("ambiguous"):
+        return "publication_ambiguous"  # a reference or a receipt that names it may be of the other
+    if artifact.get("channel") != "review":
+        return None
+    if submitted(artifact) is None:
+        return "review_submission_unknown"
+    if artifact.get("commit") is None:
+        return "review_commit_unknown"
+    return None if artifact["commit"] == head else "review_of_another_commit"
+
+
+def classified(report: Mapping[str, Any]) -> dict[str, Any]:
+    """A report with what each publication of it is worth, for everybody who asks.
+
+    One that is ``inadmissible`` is shown, and witnesses nothing: neither its id nor its date.
+    If none is admissible the report is ``unsustained``. The first one published that is stands for the
+    report where only one is shown, and of two of the same second the one with the first kind and number.
+    """
+    artifacts = []
+    for artifact in report["artifacts"]:
+        why = inadmissible(artifact, report["content"].get("head_sha"))
+        artifacts.append({**{k: v for k, v in artifact.items() if k != "inadmissible"}, **({"inadmissible": why} if why else {})})
+    found = {**{k: v for k, v in report.items() if k != "unsustained"}, "artifacts": artifacts}
+    if not artifacts:
+        return found
+    artifacts.sort(key=_order)  # not by how they arrived
+    good = _admissible(artifacts)
+    return {**found, **{k: (good or artifacts)[0].get(k) for k in ("channel", "url", "snapshot")},
+            **({} if good else {"unsustained": min(a["inadmissible"] for a in artifacts)})}
+
+
+def _order(artifact: Mapping[str, Any]) -> tuple[Any, ...]:
+    at, (kind, number) = moment(artifact.get("snapshot")), publication(artifact) or ("", 0)
+    return at is None, at or 0, kind, number, str(artifact.get("node") or ""), str(artifact.get("url") or "")
+
+
+def _admissible(artifacts: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return [a for a in artifacts if "inadmissible" not in a]
+
+
+def _unedited(artifacts: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Those whose text is the one they were published with, so that their date is the date of what they say."""
+    return [a for a in artifacts if a.get("edited") is False]
+
+
+def _dated(artifacts: Iterable[Mapping[str, Any]]) -> float | None:
+    return min((at for a in artifacts if (at := moment(a.get("snapshot"))) is not None), default=None)
+
+
+def _doubt(reason: str, source: str | None, report_type: Any, artifacts: Iterable[Mapping[str, Any]],
+           copy_of: str | None = None) -> list[Doubt]:
+    """A report that was not admitted, as what it may have been: none if its type assesses nothing."""
+    if report_type in ROLE_TYPES["developer"]:
+        return []
+    roles = [role for role, types in ROLE_TYPES.items() if report_type in types]
+    return [Doubt(reason, source, _as_it_is(artifacts), roles[0] if len(roles) == 1 else None, copy_of)]
+
+
+def _as_it_is(artifacts: Iterable[Mapping[str, Any]]) -> float | None:
+    """When something was first published with the text it has now: None if one of them may say otherwise, as an edition has no date."""
+    artifacts = list(artifacts)
+    return _dated(artifacts) if all(a.get("edited") is False and moment(a.get("snapshot")) is not None for a in artifacts) else None
 
 
 def _references(content: Mapping[str, Any], *relations: str) -> set[Publication]:
@@ -103,6 +189,7 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
               reviewer_concludes: bool = False,
               located: Iterable[Publication | None] = (),
               locate: Callable[[str, Sequence[str], set[Publication]], Mapping[str, Any] | None] | None = None,
+              unread: Iterable[tuple[str, str | None]] = (),
               ) -> Normalized:
     """Assessments, corrections and gaps of one PR.
 
@@ -118,7 +205,8 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
 
     ``located``: every publication of this PR, conforming report or not.
     ``locate(id, mentions, publications)``: where another PR verifiably states a
-    finding, or None.
+    finding, or None. ``unread``: (reason, where) of what was published on this PR and
+    nobody read, so that no report can have accounted for it.
     """
     report_links = _links(report_links, "report_links")
     finding_links = _links(finding_links, "finding_links")
@@ -130,14 +218,17 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         raise ValueError("finding_links must map a finding key to another")
 
     unverified = [r for r in accepted if r.get("unverified")]
-    accepted = [r for r in accepted if not r.get("unverified")]
+    accepted = [classified(r) for r in accepted if not r.get("unverified")]
     contents = {r["report_id"]: r["content"] for r in accepted}
     published = {publication(a): r["report_id"] for r in accepted for a in r["artifacts"]}
     published.pop(None, None)
+    copies = {publication(a): a for r in accepted for a in r["artifacts"]}
     here = set(published) | set(located)
-    gaps: list[EvidenceGap] = []
+    gaps = [EvidenceGap(reason, where) for reason, where in unread]
+    doubts = [Doubt(gap.reason, gap.source) for gap in gaps]
     for report in unverified:  # no reference to it can be trusted to settle it
         gaps.append(EvidenceGap("not_normatively_verified", report.get("url"), snapshot(report["content"])))
+        doubts += _doubt("not_normatively_verified", report["report_id"], report["report_type"], report["artifacts"])
 
     def targets(report_id: str, *relations: str) -> set[str]:
         linked = {published[p] for p in _references(contents[report_id], *relations) if p in published}
@@ -153,21 +244,98 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         edges[report_id] = set()
     lineage = {r: _closure(r, edges) for r in edges}  # traces ids; decides nothing
 
-    replaced: dict[str, set[str]] = {}
+    unsustained = {r["report_id"]: r["unsustained"] for r in accepted if r.get("unsustained")}
+    sources = {r["report_id"]: r["artifacts"] for r in accepted}
+    dated = {r: _dated(_admissible(artifacts)) for r, artifacts in sources.items()}
+    versioned = {r: _dated(_unedited(_admissible(artifacts))) for r, artifacts in sources.items()}  # when it already said this
+
+    def linked(report_id: str, relation: str, target: str) -> bool:
+        return target in (report_links.get(report_id) or {}).get(relation, ())
+
+    def referenced(report_id: str, relation: str, target: str) -> list[Mapping[str, Any]]:
+        """The very publications of ``target`` that a report names: another copy of it does not answer for them."""
+        return [copies[p] for p in _references(contents[report_id], relation) if published.get(p) == target]
+
+    def follows(later: str, earlier: str) -> bool | None:
+        """Whether a report was published after what it names to replace, each as it is now; None if nothing tells.
+
+        An edition has no date, so it has no place in an order. There, as in the same second, the maintainer may say so.
+        """
+        confirmed = linked(later, "supersedes", earlier)
+        mine = (dated if confirmed else versioned)[later]
+        dates = [moment(a.get("snapshot")) if "inadmissible" not in a and a.get("edited") is False else None
+                 for a in referenced(later, "supersedes", earlier)]
+        dates += [dated[earlier]] if confirmed else []
+        holds = {None if at is None or mine is None else confirmed or None if at == mine else at < mine for at in dates}
+        return True if True in holds else None if None in holds else False
+
+    def without_force(report_id: str, relation: str, target: str) -> bool:
+        """It names only copies that witness nothing, of a report that others sustain.
+
+        Who considered one that was edited may have considered another text.
+        """
+        named = _admissible(referenced(report_id, relation, target))
+        return target not in unsustained and not linked(report_id, relation, target) and not (
+            _unedited(named) if relation == "considers" else named)
+
+    def shown_before(report_id: str, target: str) -> bool:
+        confirmed = linked(report_id, "supersedes", target)
+        seen, mine = (_dated(sources[target]), dated[report_id]) if confirmed else (_as_it_is(sources[target]), versioned[report_id])
+        return None not in (seen, mine) and seen < mine
+
+    # What each one says it replaces, and whether it can. Only those that hold lead to the next one.
+    alleged: dict[str, dict[str, bool | None]] = {}
+    refused: list[tuple[str, str]] = []
     for report_id, content in contents.items():
         claimed = targets(report_id, "supersedes") & edges[report_id]
-        replaced[report_id] = {t for t in claimed if contents[t]["role"] == content["role"]}
-        if claimed - replaced[report_id]:
-            gaps.append(EvidenceGap("supersedes_other_role", report_id, snapshot(content),
-                                    frozenset(r for r in contents if report_id in targets(r, "supersedes"))))
+        alleged[report_id] = {t: follows(report_id, t) for t in claimed if contents[t]["role"] == content["role"]}
+        if claimed - alleged[report_id].keys():
+            refused.append(("supersedes_other_role", report_id))
+        if report_id in unsustained:
+            continue
+        powerless = {t for relation in ("supersedes", "considers") for t in targets(report_id, relation) & edges[report_id]
+                     if without_force(report_id, relation, t)}
+        if powerless:
+            refused.append(("reference_without_force", report_id))
+        if any(not holds and t not in powerless and not (t in unsustained and shown_before(report_id, t))
+               for t, holds in alleged[report_id].items()):
+            refused.append(("supersedes_not_earlier", report_id))
+    replaced = {r: {t for t, holds in edges_.items() if holds} for r, edges_ in alleged.items()}
     superseded = {r: _closure(r, replaced) for r in replaced}
+    for reason, report_id in refused:
+        gaps.append(EvidenceGap(reason, report_id, snapshot(contents[report_id]), frozenset(r for r in contents if report_id in (
+            targets(r, "supersedes") if reason == "supersedes_other_role" else replaced[r]))))
+
+    def responded(report_id: str) -> set[str]:
+        """The reports it answers by a publication that stands: one that stands nowhere may be discussed, and is not answered."""
+        return {t for t in targets(report_id, "responds_to") & edges[report_id]
+                if linked(report_id, "responds_to", t) or _admissible(referenced(report_id, "responds_to", t))}
+
+    def answers(report_id: str) -> set[str]:
+        """What a correction shows that it is about, each relation by what it needs."""
+        return responded(report_id) | replaced[report_id] | {
+            t for t in targets(report_id, "considers") & edges[report_id]
+            if linked(report_id, "considers", t) or t not in unsustained and not without_force(report_id, "considers", t)}
+
+    traced = {r: answers(r) if c["role"] == "developer" else edges[r] for r, c in contents.items()}
+    corrected = {r: {t for t in edges[r] if contents[t]["role"] == "developer"} for r, c in contents.items() if c["role"] == "developer"}
+    # What it names and nobody finds, or is no report any more, may be what it answers.
+    unproven = {r for r in corrected if edges[r] - traced[r] or _references(contents[r]) - published.keys()}
     considered = {}
     for report_id in contents:
         # What a report took into account, including through versions it replaces,
         # and the versions those reports had themselves replaced.
         direct = {t for r in superseded[report_id] | {report_id}
-                  for t in targets(r, "considers") & edges[r]}
+                  for t in {t for t in targets(r, "considers") & edges[r] if not without_force(r, "considers", t)} | {
+                      # one that cannot be replaced was taken into account all the same
+                      t for t in alleged[r] if t in unsustained and r not in unsustained and shown_before(r, t)}}
         considered[report_id] = frozenset(direct.union(*(superseded[t] for t in direct)))
+
+    for report_id in contents:
+        if report_id not in unsustained and ("reference_without_force", report_id) not in refused and any(
+                t not in responded(report_id) for t in targets(report_id, "responds_to") & edges[report_id]):
+            gaps.append(EvidenceGap("reference_without_force", report_id, snapshot(contents[report_id]), frozenset(
+                r for r in contents if report_id in considered[r] | superseded[r])))
 
     def considered_by(reference: Publication | None) -> frozenset[str]:
         direct = {r for r, c in contents.items()
@@ -175,9 +343,20 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
         return frozenset(r for r in contents if r in direct or direct & superseded[r])
 
     for item in rejected:
-        if not _FOREIGN & set(item["reasons"]):
+        if not foreign(item):
+            doubts += _doubt(",".join(item["reasons"]), item.get("url"), item.get("report_type"), [item["artifact"]])
             gaps.append(EvidenceGap(",".join(item["reasons"]), item.get("url"), snapshot(item),
                                     considered_by(publication(item["artifact"]))))
+
+    for report_id, why in unsustained.items():
+        # What it found is still there. What it would settle is not settled by it.
+        gaps.append(EvidenceGap(why, report_id, snapshot(contents[report_id]), frozenset(
+            r for r in contents if r not in unsustained and report_id in considered[r] | superseded[r])))
+        doubts += _doubt(why, report_id, contents[report_id]["report_type"], sources[report_id])
+    for report_id, artifacts in sources.items():
+        for artifact in artifacts:  # it may have been there before the copy that counts
+            if report_id not in unsustained and "inadmissible" in artifact:
+                doubts += _doubt(artifact["inadmissible"], artifact.get("url"), contents[report_id]["report_type"], [artifact], report_id)
 
     stated = {r: _items(c) for r, c in contents.items() if c["report_type"] in ASSESSMENT_TYPES}
     origins: dict[tuple[str, str], frozenset[Finding]] = {}
@@ -185,7 +364,9 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
     def origin(report_id: str, local_id: str) -> frozenset[Finding]:
         """Originating findings of an id, following the report's lineage."""
         if (report_id, local_id) not in origins:
-            found = frozenset(f for other in lineage[report_id]
+            # What a correction answers is what it names; an id alone does not say which finding it is.
+            named = _closure(report_id, traced) if contents[report_id]["role"] == "developer" else lineage[report_id]
+            found = frozenset(f for other in named
                               if any(i.get("id") == local_id for i in stated.get(other, ()))
                               for f in origin(other, local_id))
             if not found and report_id in stated:
@@ -256,22 +437,32 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
                     # The id was recycled: what it says applies to none of them.
                     gaps.append(EvidenceGap("ambiguous_finding", f"{report_id}:{item['id']}", at))
                     continue
-                observations.append(_observation(findings.pop(), report_id, at, item, content))
+                observation = _observation(findings.pop(), report_id, at, item, content)
+                if report_id in unsustained and observation.resolved:
+                    observation = replace(observation, resolved=None, blocking=None)
+                observations.append(observation)
             detail = content.get("assessment")
             detail = detail if isinstance(detail, Mapping) else {}
             additional = detail.get("additional_reviewer_required")
             assessments.append(Assessment(
                 report_id, at, tuple(observations),
                 supersedes=superseded[report_id], considers=considered[report_id],
-                complete=_complete(content), decisive=isinstance(detail.get("verdict"), str),
-                recommends=_RECOMMENDS.get(detail.get("verdict")),
-                additional_review=additional if type(additional) is bool else None))
+                complete=_complete(content),
+                decisive=isinstance(detail.get("verdict"), str) and report_id not in unsustained,
+                recommends=None if report_id in unsustained else _RECOMMENDS.get(detail.get("verdict")),
+                additional_review=additional if type(additional) is bool else None,
+                role=content["role"], at=_as_it_is(_admissible(sources[report_id])),
+                by=versioned[report_id], alleged=tuple(sorted({
+                    **alleged[report_id], **dict.fromkeys(targets(report_id, "supersedes") - edges[report_id]),
+                    **{f"{kind}:{number}": None for kind, number in _references(content, "supersedes")
+                       if (kind, number) not in published}}.items()))))
         elif content["role"] == "developer":
             correction = Correction(report_id, at, responds_to=frozenset(
-                t for r in superseded[report_id] | {report_id} for t in targets(r, "responds_to") & edges[r]))
+                t for r in superseded[report_id] | {report_id} for t in responded(r)),
+                unproven=bool(unproven & (_closure(report_id, corrected) | {report_id})))
             delivery = content.get("delivery")
-            if not isinstance(delivery, Mapping) or delivery.get("state") != "PUBLISHED":
-                corrections.append(correction)  # nothing was delivered
+            if report_id in unsustained or not isinstance(delivery, Mapping) or delivery.get("state") != "PUBLISHED":
+                corrections.append(correction)  # nothing was delivered, or nothing tells that it was
                 continue
             answered: dict[str, set[str]] = {"FIX_REPORTED": set(), "DISPUTED": set()}
             for item in _items(content):
@@ -292,9 +483,9 @@ def normalize(accepted: Sequence[Mapping[str, Any]], rejected: Iterable[Mapping[
             corrections.append(replace(correction, fixed=frozenset(answered["FIX_REPORTED"]),
                                        disputed=frozenset(answered["DISPUTED"])))
     if reviewer_concludes and not any(a.decisive for a in assessments) and not any(c.answers for c in corrections):
-        assessments = [replace(a, decisive=True, additional_review=False,
-                               recommends=_reviewer_recommends(contents[a.report_id])) for a in assessments]
-    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited))
+        assessments = [a if a.report_id in unsustained else replace(
+            a, decisive=True, additional_review=False, recommends=_reviewer_recommends(contents[a.report_id])) for a in assessments]
+    return Normalized(tuple(assessments), tuple(corrections), tuple(gaps), tuple(cited), tuple(doubts))
 
 
 def _reviewer_recommends(content: Mapping[str, Any]) -> bool | None:
