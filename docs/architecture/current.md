@@ -12,7 +12,7 @@ Rótulos usados: **em `main`** (código e testes integrados), **na tag** (presen
 | Última tag verificada | `v0.3.0`, objeto `372f5da` (merge da [#16](https://github.com/A11yDevs/sawe/pull/16), F10) | Também existem `v0.2.0` ([#14](https://github.com/A11yDevs/sawe/pull/14), F17) e `v0.2.1` ([#15](https://github.com/A11yDevs/sawe/pull/15)). |
 | `main` | `e0cd222` (merge da [#19](https://github.com/A11yDevs/sawe/pull/19)); `pyproject.toml` declara `0.3.0` | Contém as [#18](https://github.com/A11yDevs/sawe/pull/18) e #19, do F03, posteriores à tag. Não há tag nem versão para elas. |
 | [#17](https://github.com/A11yDevs/sawe/pull/17) | aberta, `2f5e5b3` | Implementação anterior do F03 (0.4.0 candidata). Serve de referência de desenho da série #18–#20. Esta página não determina seu encerramento. |
-| [#20](https://github.com/A11yDevs/sawe/pull/20) | rascunho aberto, `a4346b0` | Recibo estruturado do review técnico. **Fora de `main`**: nada nela é descrito aqui como vigente. |
+| [#20](https://github.com/A11yDevs/sawe/pull/20) | rascunho aberto | Recibo estruturado do review técnico. O que ela traz está descrito em [Contratos de efeito](#contratos-de-efeito-f03) e vale a partir da integração; até lá, fica fora de `main`. |
 
 Instalação, ativação e uso em piloto são fatos distintos de integração. Este repositório registra o código; qual versão está instalada, ativada ou em uso é decisão do mantenedor e não é deduzida daqui.
 
@@ -22,8 +22,8 @@ Instalação, ativação e uso em piloto são fatos distintos de integração. E
 | `sawe context` e leitura focalizada (F10) | sim | sim | em `main` e na tag |
 | Avaliação de contratos de efeito versionados (núcleo e export documental) | não | sim, [#18](https://github.com/A11yDevs/sawe/pull/18) | em `main`, fora da tag |
 | Aquisição canônica e admissibilidade das publicações de software | não | sim, [#19](https://github.com/A11yDevs/sawe/pull/19) | em `main`, fora da tag |
-| Contrato de efeito no acompanhamento de software (`track`) | não | não: usa a atribuição pelo transcript | **parcial** (F03) |
-| Recibo estruturado do review técnico | não | não | proposta, [#20](https://github.com/A11yDevs/sawe/pull/20) |
+| Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); o resto usa o transcript | **parcial** (F03) |
+| Recibo estruturado do review técnico | não | publicador injetável, sem transporte real, [#20](https://github.com/A11yDevs/sawe/pull/20) | sem ativação; R21 é proposta |
 | Proteção contra leitura obsoleta (M17) | não | não: teste `xfail(strict=True)` | planejado |
 | Planejamento simbólico (PDDL) | não | não | planejado |
 
@@ -186,7 +186,8 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 | --- | --- | --- |
 | `examples/documents` (export) | **em `main`**: o contrato é congelado no registro, avaliado por efeito, com recibo da própria tentativa | log do executor, recuperado depois de uma queda |
 | `sawe` núcleo | **em `main`**: tipos, composição, lógica trivalente, agregação | — |
-| Software (`track`, `next`, `context`) | **não**: caminho legado | transcript do runtime (ver Observação gerenciada) |
+| Software, review técnico (`operations.contracts: ["technical_review"]`) | opt-in, [#20](https://github.com/A11yDevs/sawe/pull/20): contrato `dev.technical-review` 1 congelado no registro | recibo do publicador e releitura do review |
+| Software, demais finalidades (`track`, `next`, `context`) | **não**: caminho legado | transcript do runtime (ver Observação gerenciada) |
 
 **O que o núcleo faz** (`sawe.contracts`, `contracts.clp`, `witnesses.clp`).
 
@@ -196,9 +197,28 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 **O que a #19 entregou para software** (`sawe_dev.published`, `sawe_orca.github`/`acp`/`evidence`): leitura paginada com identidade e cobertura, reviews submetidos e versionados, arestas de precedência admissíveis, as mesmas entradas para `next`, `context` e `track`. Uma publicação admissível já lida pode sustentar um fato mesmo quando a lista está incompleta. As conclusões que dependem da parte não lida, como a de que não havia parecer anterior, ficam indeterminadas (M01 e M02 em `tests/test_acquisition_matrix.py`). Para atribuir a entrega a uma tentativa, aplicam-se as exigências de identidade e versão da publicação e de vínculo com a execução.
 
+**O que a #20 traz para o review técnico** (`sawe_orca.publishing`, `sawe_dev.effects`, `sawe.managed.admitted`; trabalho em [#22](https://github.com/A11yDevs/sawe/issues/22)).
+
+- *Opt-in.* O perfil lista em `operations.contracts` as finalidades julgadas por contrato. Só `technical_review` tem contrato, e nenhum perfil o pede por padrão. O alvo precisa ser um PR com HEAD e base conhecidos. `report_published` é provado pelo recibo do publicador e pela releitura do review, nunca pela sessão do agente. `observation.evaluation` diz a que se chegou, e `calls` o que foi pedido ao GitHub.
+- *Publicador.* Não faz parte do comando `sawe`: um host o passa a `OrcaRuntime(publisher=…)`, e o domínio declara `publish_review` com uma política que o permita. Ele publica um review como comentário, sobre o HEAD congelado, só com o worker em execução e com autorização para aquele texto exato. A chamada é reservada no journal antes de ser feita e é feita uma vez. Se a resposta se perde, a chamada fica `unresolved`, ninguém chama de novo, e o efeito fica sem prova. Uma resposta que contradiz a chamada, ou traz um campo material nulo ou malformado, fica como `conflict` e não confirma nada.
+- *Leitura na fronteira.* O adaptador entrega quatro resultados:
+  - fato;
+  - leitura parcial: o que não veio numa resposta com erros, ou uma página posterior que falhou;
+  - indisponibilidade ou falha explícita;
+  - integridade.
+
+  Integridade é uma parte da resposta que veio em outra forma (envelope, `data`, `repository`, `pullRequest`, conexão, nome, número ou revisões), um nome ou número de outro PR, uma paginação incoerente, um envelope do Orca ilegível ou fora de forma, ou um review cujo localizador (lido por caminho, query e fragmento) aponta outro repositório, PR ou id. A mesma resposta tem a mesma classificação, quer o `gh` a devolva, quer termine com ela. A cobertura guarda a integridade mesmo quando descarta os itens de uma página de escopo não verificado. Os fatos das páginas verificadas continuam valendo.
+- *Decisão terminal.* `track`, no caminho com contrato, e `close` passam pela mesma decisão antes de gravar:
+  - integridade violada no ciclo impede `committed` e `failed`;
+  - uma chamada pendente impede `failed` e o abandono;
+  - o abandono exige também worker encerrado e leitura completa.
+
+  A gravação só acontece na revisão julgada (`StaleError`). Uma releitura válida conclui com o mesmo recibo, sem novo POST.
+- *Localização do recibo.* O review de uma chamada é localizado por alvo, número, node, estado de submissão reconhecido (`SUBMITTED_REVIEW_STATES`, o mesmo da admissibilidade ACP) e janela da execução. Uma data sem estado reconhecido deixa a chamada pendente.
+- **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
+
 **O que ainda não existe em `main`.**
 
-- *Recibo do review técnico* ([#20](https://github.com/A11yDevs/sawe/pull/20), aberta): sem ele, a atribuição de um review a uma tentativa de software continua por transcript. **R21 é proposta**, sem decisão registrada. Trabalho: [#22](https://github.com/A11yDevs/sawe/issues/22).
 - *M17*: dois `track` intercalados podem deixar uma operação `committed` com a observação do primeiro, que ainda dizia `running`. O teste `test_M17_a_stale_reading_does_not_overwrite_what_settled_it`, em `tests/test_acquisition_matrix.py`, está `xfail(strict=True)`: a suíte falha quando a correção chegar, para a marca ser retirada. Trabalho: [#23](https://github.com/A11yDevs/sawe/issues/23).
 - *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
 

@@ -120,7 +120,7 @@ def node(number, **change):
     ([([node(1)], 'x', 2), ([node(2)], None, 2)], [1, 2], None),
     ([([node(1)], 'x', 2), GitHubError('HTTP 502')], [1], 'HTTP 502'),
     ([([node(1)], 'x', 2), ([node(2)], 'x', 2)], [1, 2], 'the end was not reached'),  # the same cursor again
-    ([([node(1)], '', 2)], [1], 'the end was not reached'),
+    ([([node(1)], '', 2)], [1], 'endCursor in no form'),  # more is said to come, and not where: integrity (257ed8f)
     ([([node(1), None], None, 2)], [1], 'could not be read'),
     ([([node(1), node(2, body=None)], None, 2)], [1], 'could not be read'),
     ([([node(1)], None, '1')], [1], 'how many there are'),
@@ -144,8 +144,10 @@ def test_each_list_has_its_own_coverage():
 
 
 def test_an_address_that_names_another_object_gives_no_number():
-    found, _ = graphql(([node(1, url='https://github.com/o/r/pull/1#pullrequestreview-2')], None, 1))
-    assert found.items[0].number is None and 'without its number' in found.missing['reviews']
+    """F20-13: a locator that names another review is integrity; the review is not lent, as the list is not whole."""
+    found, _ = graphql(([node(1, url='https://github.com/o/r/pull/1#pullrequestreview-2'), node(3)], None, 2))
+    for seen in (found, found.of('o/r', 1)):
+        assert [p.number for p in seen.items] == [3] and 'reviews' in seen.missing and seen.integrity
 
 
 def test_a_pr_that_moved_while_it_was_read_was_not_seen_whole():
@@ -237,7 +239,7 @@ class Hall(Room):
         del self.pull.published
 
     def reading(self):
-        return OrcaRuntime(**self.transports(), validator=self.validate)._read(
+        return OrcaRuntime(**self.transports(), validator=self.validate).read(
             ProjectProfile(name='p', file=self.path / 'p.json', domain='d', config={'repository': REPO}), PR, REPO)
 
     def prior(self, reference):

@@ -143,6 +143,10 @@ class JournalError(RuntimeError):
     """Invalid journal transition or corrupted record."""
 
 
+class StaleError(JournalError):
+    """What a decision was made on changed before it was recorded: observe again, and decide again."""
+
+
 class CapacityError(JournalError):
     """No worker slot available under the configured limit."""
 
@@ -427,8 +431,12 @@ class Journal:
             ).fetchone()), True
 
     def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
-                           states: tuple[str, ...] = ()) -> dict[str, Any]:
-        """Keep the latest observation and follow ``states`` in order, atomically."""
+                           states: tuple[str, ...] = (), revision: int | None = None) -> dict[str, Any]:
+        """Keep the latest observation and follow ``states`` in order, atomically.
+
+        ``revision``: the one of the operation (``current``) that this was judged on. If anything was
+        recorded of it since, nothing is recorded (``StaleError``).
+        """
         encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
         with self.transaction() as connection:
             row = connection.execute(
@@ -436,6 +444,7 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            self._unchanged(connection, operation_id, revision)
             if row["observation"] != encoded:
                 connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
                                    (encoded, time.time(), operation_id))
@@ -453,6 +462,79 @@ class Journal:
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
+
+    # One call for one effect of one execution, to whoever keeps that effect. It is recorded before it is
+    # made, so that a lost answer is known to be lost. What it is about is for the domain to say and to judge.
+
+    def begin_call(self, operation_id: str, *, execution: str, effect: str,
+                   intent: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        """Take the only call that this execution may make for this effect: (call, whether it was taken now).
+
+        Whoever did not take it does not make it, however long ago it was and whatever came of it.
+        """
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            for known in self._calls(connection, operation_id):
+                if (known["execution"], known["effect"]) == (execution, effect):
+                    return known, False
+            if row["state"] != "submitted" or execution != f"{row['executor']}:{row['dispatch_id']}":
+                raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
+            self._event(connection, operation_id, "call_begun", {
+                "call_id": "call_" + uuid.uuid4().hex, "execution": execution, "effect": effect, "intent": dict(intent)})
+            return self._calls(connection, operation_id)[-1], True
+
+    def record_call(self, operation_id: str, call_id: str, *, answer: Mapping[str, Any] | None = None,
+                    doubt: str | None = None) -> dict[str, Any]:
+        """Keep what a call was answered, or why nobody knows. It changes no state: an answer may come after the end."""
+        if (answer is None) == (doubt is None):
+            raise JournalError("a call is either answered or in doubt")
+        with self.transaction() as connection:
+            call = next((c for c in self._calls(connection, operation_id) if c["call_id"] == call_id), None)
+            if call is None:
+                raise JournalError(f"unknown call of {operation_id}: {call_id}")
+            if answer is not None and call["answer"] is not None:
+                if call["answer"] != json.loads(json.dumps(answer)):
+                    raise JournalError(f"{call_id} was already answered, and not the same")
+                return call
+            self._event(connection, operation_id, "call_answered" if doubt is None else "call_in_doubt",
+                        {"call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": doubt})})
+            return next(c for c in self._calls(connection, operation_id) if c["call_id"] == call_id)
+
+    def current(self, operation_id: str) -> tuple[dict[str, Any] | None, int]:
+        """An operation and its revision, read together: anything recorded of it, its state, its observation or its calls, changes it."""
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            return (None if row is None else _row(row)), self._revision(connection, operation_id)
+
+    @staticmethod
+    def _revision(connection: sqlite3.Connection, operation_id: str) -> int:
+        return connection.execute("select coalesce(max(id), 0) from events where operation_id=?", (operation_id,)).fetchone()[0]
+
+    @classmethod
+    def _unchanged(cls, connection: sqlite3.Connection, operation_id: str, revision: int | None) -> None:
+        if revision is not None and (now := cls._revision(connection, operation_id)) != revision:
+            raise StaleError(f"{operation_id} changed while it was judged ({revision} -> {now}): observe it again")
+
+    def calls(self, operation_id: str) -> list[dict[str, Any]]:
+        """The calls of an operation, oldest first. One without an answer may have had its effect."""
+        with closing(self._connect()) as connection:
+            return self._calls(connection, operation_id)
+
+    @staticmethod
+    def _calls(connection: sqlite3.Connection, operation_id: str) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for row in connection.execute("select at, kind, detail from events where operation_id=? and kind in"
+                                      " ('call_begun','call_answered','call_in_doubt') order by id", (operation_id,)):
+            told = json.loads(row["detail"])
+            if row["kind"] == "call_begun":
+                found[told["call_id"]] = {**told, "at": row["at"], "answer": None, "doubts": []}
+            elif row["kind"] == "call_answered":
+                found[told["call_id"]]["answer"] = told["answer"]
+            else:
+                found[told["call_id"]]["doubts"].append(told["why"])
+        return list(found.values())
 
     @staticmethod
     def _insert_unit(connection: sqlite3.Connection, unit: WorkUnit, locator: str | None, at: float) -> None:
@@ -555,7 +637,8 @@ class Journal:
         with closing(self._connect()) as connection:
             return self._units_with(connection, domain, ref)
 
-    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any]) -> dict[str, Any]:
+    def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any],
+                revision: int | None = None) -> dict[str, Any]:
         """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
         if not reason.strip():
             raise JournalError("a reason is required")
@@ -563,6 +646,7 @@ class Journal:
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
             if row is None or row["state"] != "worker_completed":
                 raise JournalError(f"operation {operation_id} is {row['state'] if row else 'unknown'}: not abandoned")
+            self._unchanged(connection, operation_id, revision)
             connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
                                (reason[:500], time.time(), operation_id))
             self._event(connection, operation_id, "abandoned", {

@@ -1,0 +1,209 @@
+"""Publishing one technical review, for an operation whose contract asks for it.
+
+Nothing of this is in the composition by default: ``OrcaRuntime`` publishes only if it
+is given a publisher, and then only what the policy, an authorization for this very text
+and the contract of the operation allow. The call is recorded before it is made and made
+once: if its answer is lost, what there is on GitHub is read, and nobody calls again.
+"""
+from __future__ import annotations
+
+import re
+import time
+from typing import Any, Callable, Mapping
+
+from sawe.authorization import AuthorizationError, check_binding, valid_at
+from sawe.engine import Action, Capability
+from sawe.journal import Journal, JournalError
+from sawe.profile import ProjectProfile
+
+from sawe_dev.effects import requirement
+from sawe_dev.published import REVIEW, version_of
+
+from . import acp
+from .evidence import collect_reports
+from .github import GitHubError
+from .orca import OrcaError
+from .orca import ended as is_over, same_execution
+
+ADAPTER, CAPABILITY = "github", "publish_review"
+# Where GitHub says the review is: its PR in the API, and the review itself on the page of the PR.
+_API = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/pulls/(\d+)")
+_PAGE = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)#pullrequestreview-(\d+)")
+# What is kept of an answer has the form it should; anything else would be whatever it said.
+_SHA, _NODE = re.compile(r"[0-9a-f]{40}"), re.compile(r"[A-Za-z0-9_=-]{1,100}")
+_MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+_STATES = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED", "PENDING")
+
+
+class PublisherError(RuntimeError):
+    """Nobody knows which publication a call made, if any."""
+
+
+class ReviewPublisher:
+    """Creates one review of a PR, about one commit, as a comment: it approves nothing and asks for no change.
+
+    ``post(path, payload)`` makes one request to the REST API and returns its answer as an object. It must not
+    repeat it by itself: after a failure the review may be there.
+    """
+
+    name = "github-review@1"
+
+    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any]):
+        self._post = post
+
+    def publish(self, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
+        """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
+        told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body})
+        number = told.get("id") if isinstance(told, Mapping) else None
+        if type(number) is not int or not 0 < number < 2 ** 63:  # as every reading of a publication has it
+            raise PublisherError("the answer does not say which review it made")
+        return _receipt(told, number, repository, pr, commit, body) | {"publisher": self.name}
+
+
+def _receipt(told: Mapping[str, Any], number: int, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
+    """What an answer says, apart from what was asked: a field it leaves out is not known, and one it gives has to be right.
+
+    ``conflict`` names what is given and is not, or contradicts the call or the answer itself. Only values in
+    the form they have are kept; the text never is.
+    """
+    def given(*path: str) -> tuple[bool, Any]:
+        found: Any = told
+        for depth, name in enumerate(path):
+            if not isinstance(found, Mapping):  # what holds it is there, and is not what holds anything
+                return depth > 0, None
+            if name not in found:  # a locator whose object is there, without its value, is not left out
+                return depth >= 2, None
+            found = found[name]
+        return True, found
+
+    conflict: set[str] = set()
+    sha, node, state = given("commit_id"), given("node_id"), given("state")
+    if given("body")[0] and given("body")[1] != body:
+        conflict.add("text")
+    if sha[0] and sha[1] != commit:
+        conflict.add("commit")
+    if node[0] and not (isinstance(node[1], str) and _NODE.fullmatch(node[1])):
+        conflict.add("node")
+    if state[0] and state[1] != "COMMENTED":
+        conflict.add("state")
+    for path, form in ((("pull_request_url",), _API), (("_links", "pull_request", "href"), _API),
+                       (("html_url",), _PAGE), (("_links", "html", "href"), _PAGE)):
+        there, value = given(*path)
+        found = form.fullmatch(value) if there and isinstance(value, str) else None
+        if there and found is None:
+            conflict.add("locator")
+        elif found is not None and (found[1].casefold(), int(found[2])) != (repository.casefold(), pr):
+            conflict.add("target")
+        elif found is not None and form is _PAGE and int(found[3]) != number:
+            conflict.add("identity")
+    submitted = given("submitted_at")[1]
+    at = submitted if isinstance(submitted, str) and _MOMENT.fullmatch(submitted) else None
+    return {"commit": sha[1] if isinstance(sha[1], str) and _SHA.fullmatch(sha[1]) else None,
+            "state": state[1] if state[1] in _STATES else None,
+            "publication": {"repository": repository, "pr": pr, "kind": REVIEW, "number": number,
+                            "node": node[1] if "node" not in conflict and node[0] else None},
+            **({"conflict": sorted(conflict)} if conflict else {}),
+            "diagnostics": {"submitted_at": at, **({"submitted_at_invalid": True} if given("submitted_at")[0] and at is None else {})}}
+
+
+def material(operation: Mapping[str, Any], expectation: Mapping[str, Any], body: str) -> dict[str, Any]:
+    """What an authorization to publish is for: this text, by this execution of this operation, about these revisions."""
+    binding = expectation["contract"]["binding"]
+    return {"operation": operation["operation_id"], "execution": binding["execution"], "repository": binding["repository"],
+            "pr": binding["pr"], **binding["snapshot"], "version": version_of(body)}
+
+
+class Publishing:
+    """The capability, for one request: what has to hold, which the policy decides on, and the call itself."""
+
+    def __init__(self, runtime: Any, publisher: Any, profile: ProjectProfile, authorization: Mapping[str, Any], journal: Journal):
+        self.runtime, self.publisher, self.profile = runtime, publisher, profile
+        self.authorization, self.journal = authorization, journal
+
+    def capability(self) -> Capability:
+        return Capability(lambda action: self._examined(action)[0], self._execute)
+
+    def _asked(self, action: Action) -> tuple[Mapping[str, Any], dict[str, Any], Mapping[str, Any], str]:
+        """(operation, what it expects, what its contract asks for, the text), all of what was recorded and not of who asks."""
+        body, operation = action.parameters.get("body"), self.journal.get(str(action.parameters.get("operation")))
+        if not isinstance(body, str) or not body or operation is None:
+            raise ValueError("publishing needs a recorded operation and the body of its report")
+        expectation = self.runtime.followed(self.profile, operation)
+        leaf = requirement(expectation.get("contract"))
+        if leaf is None or operation["target"] != action.target or self.runtime.unsupported(expectation.get("contract")):
+            raise ValueError(f"{operation['operation_id']} has no contract to publish a report on {action.target}")
+        return operation, expectation, leaf, body
+
+    def _examined(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        """(facts for the policy, the call there would be, why not). Everything is read again each time."""
+        operation, expectation, leaf, body = self._asked(action)
+        binding, notes = expectation["contract"]["binding"], []
+        asked = material(operation, expectation, body)
+        intent = {**{k: v for k, v in asked.items() if k not in ("operation", "execution")}, "kind": REVIEW,
+                  "report": None, "report_type": leaf["with"]["report"], "publisher": self.publisher.name,
+                  "authority": self.authorization.get("authority_id")}
+        try:
+            check_binding(self.authorization, profile=self.profile.name, target=action.target, capability=CAPABILITY, material=asked)
+            authorized = valid_at(self.authorization, time.time()) and bool(intent["authority"])
+        except AuthorizationError as exc:
+            authorized = False
+            notes.append(str(exc))
+        running = own = current = admissible = False
+        try:
+            worker = self.runtime.worker(operation["dispatch_id"])
+            own = same_execution(worker, expectation["execution"])
+            running = is_over(worker["liveness"]) is False
+        except OrcaError as exc:
+            notes.append(str(exc))
+        try:
+            read = self.runtime.read(self.profile, binding["pr"], binding["repository"])
+            current = read.pull.get("state") == "OPEN" and {
+                "head": read.pull.get("headRefOid"), "base": read.pull.get("baseRefOid")} == binding["snapshot"]
+            reports, _ = collect_reports(
+                [{"channel": "review", "kind": REVIEW, "body": body}], repository=binding["repository"], pr=binding["pr"],
+                validator=read.validation, versions=read.versions, role_types=self.profile.config.get("acp_role_types") or acp.ROLE_TYPES)
+            if len(reports) == 1:  # of a body with several, none is
+                report, = reports
+                content, intent["report"] = report["content"], report["report_id"]
+                admissible = not report["unverified"] and (report["report_type"], report["role"]) == (
+                    leaf["with"]["report"], expectation["role"]) and {
+                        "head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")} == binding["snapshot"]
+        except GitHubError as exc:
+            notes.append(str(exc))
+        facts = {"authorized": authorized, "operation_open": operation["state"] == "submitted",
+                 "contract_supported": not self.runtime.unsupported(expectation["contract"]),
+                 "execution_verified": own, "execution_running": running, "snapshot_current": current, "report_admissible": admissible,
+                 "already_called": self._call(operation, binding, leaf) is not None}
+        return facts, intent, notes
+
+    def _call(self, operation: Mapping[str, Any], binding: Mapping[str, Any], leaf: Mapping[str, Any]) -> dict[str, Any] | None:
+        return next((c for c in self.journal.calls(operation["operation_id"])
+                     if (c["execution"], c["effect"]) == (binding["execution"], leaf["id"])), None)
+
+    def _execute(self, action: Action) -> dict[str, Any]:
+        operation, expectation, leaf, body = self._asked(action)
+        binding = expectation["contract"]["binding"]
+        facts, intent, notes = self._examined(action)  # again, right before the effect
+        call = self._call(operation, binding, leaf)
+        if call is None:
+            if lacking := sorted(k for k, v in facts.items() if not v and k != "already_called"):
+                raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
+            call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
+        else:
+            mine = False
+        if not mine:
+            # Who authorized it may have changed; what is published, no.
+            if different := sorted(k for k in ("version", "head", "base", "repository", "pr", "kind", "publisher")
+                                   if call["intent"].get(k) != intent[k]):
+                raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
+            return _told(call)
+        try:
+            answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body)
+        except Exception as exc:  # it may have been published: what is recorded is that nobody knows
+            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=type(exc).__name__))
+        return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+
+
+def _told(call: Mapping[str, Any]) -> dict[str, Any]:
+    return {"call_id": call["call_id"], "outcome": "answered" if call["answer"] else "unresolved",
+            "publication": (call["answer"] or {}).get("publication"), **({"doubts": call["doubts"]} if call["doubts"] else {})}
