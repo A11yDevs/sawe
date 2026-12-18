@@ -43,13 +43,17 @@ class ReviewPublisher:
     """Creates one review of a PR, about one commit, as a comment: it approves nothing and asks for no change.
 
     ``post(path, payload)`` makes one request to the REST API and returns its answer as an object. It must not
-    repeat it by itself: after a failure the review may be there.
+    repeat it by itself: after a failure the review may be there. ``repository``, if given, is the only one it
+    publishes on: an operation on another one is refused before anything is reserved or sent.
     """
 
     name = "github-review@1"
 
-    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any]):
-        self._post = post
+    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any], repository: str | None = None):
+        self._post, self.repository = post, repository
+
+    def covers(self, repository: str) -> bool:
+        return self.repository is None or str(repository).casefold() == self.repository.casefold()
 
     def publish(self, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
@@ -172,6 +176,7 @@ class Publishing:
             notes.append(str(exc))
         facts = {"authorized": authorized, "operation_open": operation["state"] == "submitted",
                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
+                 "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
                  "execution_verified": own, "execution_running": running, "snapshot_current": current, "report_admissible": admissible,
                  "already_called": self._call(operation, binding, leaf) is not None}
         return facts, intent, notes

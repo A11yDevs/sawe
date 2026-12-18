@@ -12,3 +12,33 @@ test_each_required_fact if {
   }
 }
 test_unsupported if { not allow with input as object.union(valid, {"action": {"name": "dispatch_reviewer"}}) }
+
+publication := {"action": {"name": "publish_review", "target": "demo/repo#1"}, "facts": {"authorized": true, "operation_open": true, "contract_supported": true, "execution_verified": true, "execution_running": true, "snapshot_current": true, "report_admissible": true, "publisher_in_scope": true, "already_called": false}}
+
+test_publish_allow if { allow with input as publication }
+test_publish_refused_by_default if { not allow with input as {"action": {"name": "publish_review"}, "facts": {}} }
+test_publish_each_fact_false if {
+  every key, value in publication.facts {
+    bad := object.union(publication, {"facts": object.union(publication.facts, {key: value == false})})
+    not allow with input as bad
+  }
+}
+test_publish_each_fact_missing if {
+  every key, _ in publication.facts {
+    bad := {"action": publication.action, "facts": object.remove(publication.facts, [key])}
+    not allow with input as bad
+  }
+}
+test_publish_each_fact_null if {
+  every key, _ in publication.facts {
+    bad := object.union(publication, {"facts": object.union(publication.facts, {key: null})})
+    not allow with input as bad
+  }
+}
+test_publish_reasons if {
+  d := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"already_called": true, "authorized": false})})
+  d == {"allow": false, "reasons": ["ALREADY_CALLED", "UNAUTHORIZED_PUBLICATION"]}
+}
+test_publish_facts_do_not_open_dispatch if {
+  not allow with input as {"action": {"name": "dispatch_developer"}, "facts": publication.facts}
+}

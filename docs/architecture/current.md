@@ -320,6 +320,16 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Ficam em Python: a seleção de candidatas (tipo do relatório, canal e janela), a completude para ausência, `locate()`, `unresolved()` e a refutação de prova anterior (`refuted`).
   - Oráculos: os 19 casos da #30 rodam pelo módulo novo (`tests/test_clips_realization.py`), e a tabela em Python fica como controle.
 - **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
+- *Piloto da R21 (proposto, em fixtures; nada ativado).*
+  - `sawe_orca.review_transport.ReviewTransport` é o `post` do `ReviewPublisher`. Ele envia uma única requisição REST, `POST repos/{repo}/pulls/{pr}/reviews`, só no repositório para o qual foi feito, só com `event=COMMENT`, um `commit_id` e um texto.
+  - Qualquer outro pedido é recusado antes de enviar. O transporte não segue redirecionamento e não repete. Uma resposta que não diz o que foi feito é falha, e o publicador registra a dúvida.
+  - A credencial é pedida a quem compõe o host, a cada requisição. Ela nunca é gravada, registrada em log ou dita num erro, e não é a do worker.
+  - `review_transport.publisher(repo, credential)` monta o publicador com escopo. `publisher_in_scope` entra nos fatos da política, e um repositório alheio é recusado antes de qualquer reserva.
+  - A política do perfil piloto de fixture (`tests/fixtures/domains/orca-pilot`) recusa `publish_review` por padrão. Exige cada fato positivo, inclusive o escopo, e `already_called == false`. Fato ausente, nulo ou falso recusa.
+  - A autorização humana continua vinculada por `check_binding`/`valid_at`: texto, execução, alvo, revisões, perfil e autoridade.
+  - Até um POST por chamada, zero quando recusada. Uma resposta perdida fica `call_unresolved`, sem reenvio, e um review semelhante não a confirma.
+  - A composição padrão (`sawe_orca.cli`) continua observacional. Não há App, credencial nem perfil real.
+  - Os testes estão em `tests/test_review_pilot.py` e nos testes Rego da fixture.
 - *Reconciliação concorrente (M17, [#23](https://github.com/A11yDevs/sawe/issues/23); **em `main`** pela [#27](https://github.com/A11yDevs/sawe/pull/27), `e27ba9f`).* Os três caminhos de `track` seguem o mesmo protocolo de leitura e gravação: o legado de software, o review técnico por contrato e o export documental.
   - Leem a operação e a sua revisão juntas (`Journal.current()`). A observação, os eventos e as transições são gravados só se a revisão ainda for a mesma (`record_observation(..., revision=...)`), também quando nada transita (`states=()`) ou a observação é igual à anterior.
   - Uma operação assentada é devolvida como está, sem consultar o executor nem regravar a evidência.
