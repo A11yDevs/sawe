@@ -138,7 +138,8 @@ def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepte
 
     ``observation`` is an assessment with what its sources left out: ``integrity`` (an answer of
     something else, or in no form one has), ``unread`` ({list: why}) and ``calls``, each with
-    ``unresolved`` if it may have done what nobody identified. Which facts an effect needs is not
+    ``unresolved`` if it may have done what nobody identified, and ``evaluation``, whose rules may have reached no answer
+    (``rules_failed``): then nobody knows what it shows, and nothing is given up. Which facts an effect needs is not
     decided here; whether the record is still the one judged is the journal's.
     """
     integrity = observation.get("integrity")
@@ -157,6 +158,10 @@ def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepte
     worker = observation["worker"]["status"]
     if state != "worker_completed" or worker != "ended":
         return state, f"it is {state} and its worker is {worker}"
+    evaluation = observation.get("evaluation") or {}
+    if evaluation.get("unsupported") == "rules_failed":  # nothing was judged now: what would settle it may be there
+        detail = f": {evaluation['detail']}" if evaluation.get("detail") else ""
+        return state, f"its evaluation is not available (rules_failed){detail}"
     if unread := observation.get("unread"):  # what would settle it may be there
         return state, f"not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}"
     if pending:  # whoever finds it settles it

@@ -215,6 +215,14 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
   A gravação só acontece na revisão julgada (`StaleError`). Uma releitura válida conclui com o mesmo recibo, sem novo POST.
 - *Localização do recibo.* O review de uma chamada é localizado por alvo, número, node, estado de submissão reconhecido (`SUBMITTED_REVIEW_STATES`, o mesmo da admissibilidade ACP) e janela da execução. Uma data sem estado reconhecido deixa a chamada pendente.
+- *Atribuição por regras* (`sawe_dev/attribution.clp`, módulo `sawe_dev.attribution` 1). É a força com que o recibo da chamada liga um review à tentativa: `consistent`, `associated` ou `confirmed`, com os motivos.
+  - A decisão fica no módulo. `effects.py` só converte em fatos o review, o recibo, a intenção, o vínculo e o resultado de `locate()`, e monta a testemunha. Todos os candidatos de uma avaliação vão numa só execução, e cada um tem uma única força.
+  - O avaliador vem do campo `rules` do contrato gravado (`effects.made_with`), e a checagem preliminar e a avaliação recebem o mesmo conjunto:
+    - um contrato novo leva `sawe.witnesses` 1 e `sawe_dev.attribution` 1, e a execução fica em `derivation.runs`;
+    - um contrato gravado antes, só com as regras do núcleo, continua julgado pela tabela anterior em Python (`_receipt`), com o mesmo digest;
+    - outro conjunto de regras, ou uma versão que não seja um inteiro positivo (`true`, `1.0`, `"1"`), é `rules_not_supported` mesmo com o digest válido, porque `sawe.contracts.unsupported` valida o mapa antes de compará-lo com o instalado.
+  - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last` como histórico. `close` também recusa o abandono enquanto isso durar (`admitted`). O `track` seguinte, com as regras disponíveis, conclui com o mesmo recibo.
+  - Realização, referência e aplicabilidade continuam em Python, e a localização do recibo continua compartilhada com `unresolved()`.
 - **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
 
 **O que ainda não existe em `main`.**
