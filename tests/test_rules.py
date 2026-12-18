@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from sawe import contracts
+from sawe.effect_verification import contracts as effect_contracts
 from sawe import rules as engine
 from sawe.contracts import CURRENT, SHOWN, WITNESSES, bind, evaluate, unsupported, witness, witnesses
 from sawe.managed import assess, next_state
@@ -204,7 +205,7 @@ def test_no_failure_of_the_rules_is_an_answer(monkeypatch, tmp_path, broken):
     elif broken == 'own_rules':
         wrong = tmp_path / 'contracts.clp'
         wrong.write_text(contracts.RULES.modules[0].file.read_text() + '\n(defrule x (node) => (assert (value (node (/ 1 0)))))')
-        monkeypatch.setattr(contracts, 'RULES', Rules(Module('sawe.contracts', 1, wrong)))
+        monkeypatch.setattr(effect_contracts, 'RULES', Rules(Module('sawe.contracts', 1, wrong)))  # where they are run from
     else:
         callbacks[broken] = fails
     got = evaluate(contract(), CATALOG, look, known, **callbacks)

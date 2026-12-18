@@ -25,14 +25,30 @@ def test_no_embedded_policies_in_integration_package():
     assert not (SRC / "sawe_orca/policies").exists()
 
 
+def _package(file: Path, level: int) -> str:
+    """The top package a relative import of ``file`` stays in. One that climbs out of it names no package of this project."""
+    base = file.parent
+    for _ in range(level - 1):
+        base = base.parent
+    inside = base.relative_to(SRC).parts if base.is_relative_to(SRC) else ()
+    return inside[0] if inside else base.name
+
+
 def _imports(file: Path) -> set[str]:
     modules: set[str] = set()
     for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             modules.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            modules.add(node.module.split(".")[0] if node.module and not node.level else file.parent.name)
+            modules.add(node.module.split(".")[0] if node.module and not node.level else _package(file, node.level))
     return modules
+
+
+def test_a_relative_import_is_of_the_package_it_is_in(tmp_path):
+    nested = SRC / "sawe" / "effect_verification" / "evaluate.py"
+    assert _package(nested, 1) == _package(nested, 2) == _package(SRC / "sawe" / "rules.py", 1) == "sawe"
+    assert _package(SRC / "sawe_dev" / "effects.py", 1) == "sawe_dev"
+    assert _package(nested, 3) == "src"  # out of every package: no layer allows it
 
 
 def test_dependencies_point_to_the_kernel():
@@ -76,12 +92,17 @@ def _code(file: Path) -> str:
 
 
 def test_every_file_of_rules_is_named_in_the_source_next_to_it():
-    """None is loaded from a place that is configured or read, and none is left out of the package."""
+    """None is loaded from a place that is configured or read, and none is left out of the package.
+
+    A file of rules is named, by a fixed path from the module, next to it or from a subpackage of the package it is in.
+    """
     for file in RULES:
-        assert any(f'Path(__file__).with_name("{file.name}")' in p.read_text() for p in file.parent.glob("*.py")), file
+        named = (f'Path(__file__).with_name("{file.name}")', f'Path(__file__).parents[1] / "{file.name}"')
+        sources = [*file.parent.glob("*.py"), *file.parent.glob("*/*.py")]
+        assert any(n in p.read_text() for p in sources for n in named), file
     for file in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")]:
         for call in re.findall(r"\bModule\((.*)", file.read_text()):
-            assert re.match(r'"[\w.]+", \d+, Path\(__file__\)\.with_name\("\w+\.clp"\)\)', call), (file, call)
+            assert re.match(r'"[\w.]+", \d+, Path\(__file__\)(?:\.with_name\("\w+\.clp"\)|\.parents\[1\] / "\w+\.clp")\)', call), (file, call)
 
 
 def test_rules_only_conclude():
@@ -96,7 +117,7 @@ def test_rules_only_conclude():
 
 def test_the_rules_of_the_kernel_have_no_words_of_a_domain():
     words = re.compile(r"\b(?:pull|pr|issue|merge|github|orca|acp|reviewer|developer|architect|finding|report|head|publication|document|export)s?\b", re.I)
-    for file in (SRC / "sawe").glob("*.clp"):
+    for file in (SRC / "sawe").rglob("*.clp"):
         assert not words.search(_code(file)), (file, words.search(_code(file)))
 
 
@@ -109,7 +130,7 @@ def test_the_kernel_has_no_words_of_a_domain():
     """Names and strings of the code; prose may give an example."""
     words = re.compile(r"(?:^|[^a-z])(pull|pr|issue|merge|worktree|github|orca|acp|reviewer|developer|architect|head_sha|"
                        r"document|export)(?:$|[^a-z])")
-    for file in (SRC / "sawe").glob("*.py"):
+    for file in (SRC / "sawe").rglob("*.py"):
         tree = ast.parse(file.read_text(encoding="utf-8"))
         prose = {id(n.body[0].value) for n in ast.walk(tree)
                  if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
