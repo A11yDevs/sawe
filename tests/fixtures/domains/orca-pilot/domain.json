@@ -10,6 +10,9 @@
   "capabilities": {
     "dispatch_developer": {
       "adapter": "orca"
+    },
+    "publish_review": {
+      "adapter": "github"
     }
   }
 }

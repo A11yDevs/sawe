@@ -2,29 +2,40 @@ package sawe.pilot
 import rego.v1
 
 # Synthetic Orca adapter fixture. No application-specific rules.
-reasons contains "UNSUPPORTED_ACTION" if { input.action.name != "dispatch_developer" }
-reasons contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
-reasons contains "ISSUE_NOT_OPEN" if { not input.facts.issue_open == true }
-reasons contains "LAUNCH_BUDGET_UNVERIFIED" if { not input.facts.budget_attested == true }
-reasons contains "MODEL_OR_ACCOUNT_UNVERIFIED" if { not input.facts.profile_attested == true }
-reasons contains "DEPENDENCIES_OR_WORKTREE_UNVERIFIED" if { not input.facts.prerequisites_attested == true }
-reasons contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
-reasons contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
-reasons contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
-reasons contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+# Two actions: dispatching a developer, and publishing the technical review of an operation whose contract asks
+# for it. Anything else is refused, and so is every fact that is missing, null or not the value asked for.
+supported := {"dispatch_developer", "publish_review"}
+
+reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in supported }
+
+reasons contains r if { input.action.name == "dispatch_developer"; some r in dispatch }
+reasons contains r if { input.action.name == "publish_review"; some r in publish }
+
+dispatch contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
+dispatch contains "ISSUE_NOT_OPEN" if { not input.facts.issue_open == true }
+dispatch contains "LAUNCH_BUDGET_UNVERIFIED" if { not input.facts.budget_attested == true }
+dispatch contains "MODEL_OR_ACCOUNT_UNVERIFIED" if { not input.facts.profile_attested == true }
+dispatch contains "DEPENDENCIES_OR_WORKTREE_UNVERIFIED" if { not input.facts.prerequisites_attested == true }
+dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
+dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+
+# The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at).
+publish contains "UNAUTHORIZED_PUBLICATION" if { not input.facts.authorized == true }
+publish contains "OPERATION_NOT_OPEN" if { not input.facts.operation_open == true }
+publish contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
+publish contains "EXECUTION_UNVERIFIED" if { not input.facts.execution_verified == true }
+publish contains "EXECUTION_NOT_RUNNING" if { not input.facts.execution_running == true }
+publish contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
+publish contains "REPORT_NOT_ADMISSIBLE" if { not input.facts.report_admissible == true }
+publish contains "PUBLISHER_OUT_OF_SCOPE" if { not input.facts.publisher_in_scope == true }
+# Only a new publication: a call already reserved is followed by track, and never made again.
+publish contains "ALREADY_CALLED" if { not input.facts.already_called == false }
 
 default allow := false
 allow if {
-  input.action.name == "dispatch_developer"
-  input.facts.authorized == true
-  input.facts.issue_open == true
-  input.facts.budget_attested == true
-  input.facts.profile_attested == true
-  input.facts.prerequisites_attested == true
-  input.facts.unused == true
-  input.facts.orca_available == true
-  input.facts.capacity_available == true
-  input.facts.no_duplicate == true
+  input.action.name in supported
   count(reasons) == 0
 }
 

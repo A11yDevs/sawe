@@ -7,6 +7,7 @@ once: if its answer is lost, what there is on GitHub is read, and nobody calls a
 """
 from __future__ import annotations
 
+import builtins
 import re
 import time
 from typing import Any, Callable, Mapping
@@ -43,13 +44,17 @@ class ReviewPublisher:
     """Creates one review of a PR, about one commit, as a comment: it approves nothing and asks for no change.
 
     ``post(path, payload)`` makes one request to the REST API and returns its answer as an object. It must not
-    repeat it by itself: after a failure the review may be there.
+    repeat it by itself: after a failure the review may be there. ``repository``, if given, is the only one it
+    publishes on: an operation on another one is refused before anything is reserved or sent.
     """
 
     name = "github-review@1"
 
-    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any]):
-        self._post = post
+    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any], repository: str | None = None):
+        self._post, self.repository = post, repository
+
+    def covers(self, repository: str) -> bool:
+        return self.repository is None or str(repository).casefold() == self.repository.casefold()
 
     def publish(self, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
@@ -172,6 +177,7 @@ class Publishing:
             notes.append(str(exc))
         facts = {"authorized": authorized, "operation_open": operation["state"] == "submitted",
                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
+                 "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
                  "execution_verified": own, "execution_running": running, "snapshot_current": current, "report_admissible": admissible,
                  "already_called": self._call(operation, binding, leaf) is not None}
         return facts, intent, notes
@@ -200,8 +206,23 @@ class Publishing:
         try:
             answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body)
         except Exception as exc:  # it may have been published: what is recorded is that nobody knows
-            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=type(exc).__name__))
+            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
         return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+
+
+# What a transport may say of a failure, and nothing else: a status in fixed words, a fixed reason, a known kind.
+_DIAGNOSTIC = re.compile(r"HTTP [1-5][0-9]{2}(?: \((?:[a-z]+(?: [a-z]+)?|redirected: not followed)\))?|no usable credential|no status")
+_KINDS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException)) | {
+    "URLError", "SSLError", "SSLCertVerificationError", "SSLEOFError", "RemoteDisconnected", "IncompleteRead", "BadStatusLine",
+    "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
+
+
+def _doubt(exc: BaseException) -> str:
+    """Its kind, and what it says only if it is of the words a transport says: never the text of an error."""
+    said = getattr(exc, "diagnostic", None)
+    if isinstance(said, str) and (_DIAGNOSTIC.fullmatch(said) or said in _KINDS) and said != type(exc).__name__:
+        return f"{type(exc).__name__}: {said}"
+    return type(exc).__name__
 
 
 def _told(call: Mapping[str, Any]) -> dict[str, Any]:
