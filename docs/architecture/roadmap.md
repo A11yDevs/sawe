@@ -2,28 +2,30 @@
 
 Direções de alto nível. Cada tema diz o propósito, o próximo marco verificável e onde o trabalho acionável está. O que já está implementado fica em [current.md](current.md). Escopo detalhado, dependências, critérios de aceite e decisões pendentes ficam nas issues; datas e listas de tarefas não entram aqui.
 
-Estado em `main@e0cd222`, tag mais recente `v0.3.0`. Rótulos: **parcial** (parte entregue), **proposta** (depende de decisão), **planejado** (sem recorte executável).
+Estado em `main@e27ba9f`, tag mais recente `v0.3.0`. Rótulos: **parcial** (parte entregue), **proposta** (depende de decisão), **planejado** (sem recorte executável).
 
 | Tema | Estado | Próximo marco verificável | Trabalho |
 | --- | --- | --- | --- |
-| [Contratos de efeito (F03)](#f03) | parcial | Atribuição de um review técnico à tentativa por recibo estruturado, integrada e descrita em `current.md#contratos-de-efeito-f03` | [#21](https://github.com/A11yDevs/sawe/issues/21) |
-| [Proteção concorrente e reconciliação comum](#m17) | parcial | M17 e o equivalente documental passam como testes regulares (em revisão); confirmação no commit integrado pela qualificação | [#23](https://github.com/A11yDevs/sawe/issues/23) |
+| [Contratos de efeito (F03)](#f03) | parcial | Decisão de R21 registrada, e realização, referência e aplicabilidade de `report_published` julgadas em CLIPS com paridade no caminho público | [#21](https://github.com/A11yDevs/sawe/issues/21) |
+| [Proteção concorrente e reconciliação comum](#m17) | parcial | Entregue em `main` (#27, `e27ba9f`): M17 e o equivalente documental passam como testes regulares; falta a confirmação no commit integrado, pela qualificação | [#23](https://github.com/A11yDevs/sawe/issues/23) (fechada), [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | [Qualificação para ativação](#qualificacao) | planejado | Relatório C01–C26 e regressões sobre o commit integrado, com recomendação e limites | [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | [Planejamento simbólico (PDDL)](#pddl) | planejado | Um recorte executável que justifique abrir issue | nenhuma ainda |
 | [Execução supervisionada e autorização](#execucao) | planejado | Autorização, inventário e fronteiras de runtime implementados e testados antes de qualquer execução autônoma | nenhuma ainda |
 
-Sequência indicativa: o recibo (#22) e a proteção concorrente (#23) precedem a qualificação (#24); a ativação é decisão do mantenedor depois dela. PDDL e execução supervisionada dependem de que o F03 tenha fatos atribuíveis e guardas confiáveis.
+Sequência indicativa: o recibo (#22, #20 e #26) e a proteção concorrente (#23, #27) estão integrados; a ampliação em CLIPS (#29) precede a qualificação (#24), salvo se o mantenedor escolher qualificar antes o recorte já integrado; a ativação é decisão do mantenedor depois dela. PDDL e execução supervisionada dependem de que o F03 tenha fatos atribuíveis e guardas confiáveis.
 
 <a id="f03"></a>
 ## Contratos de efeito (F03)
 
 **Propósito.** Completar o acompanhamento de operações de software com evidência atribuível e reconciliação confiável, usando o avaliador de contratos já integrado: distinguir o objetivo do trabalho do efeito atribuído a uma operação, sem converter desconhecido em falso.
 
-**Já entregue.** Núcleo de avaliação e caso documental ([#18](https://github.com/A11yDevs/sawe/pull/18)); aquisição canônica, cobertura e admissibilidade das publicações de software ([#19](https://github.com/A11yDevs/sawe/pull/19)). Está em `main` e fora da tag `v0.3.0`.
+**Já entregue.** Núcleo de avaliação e caso documental ([#18](https://github.com/A11yDevs/sawe/pull/18)); aquisição canônica, cobertura e admissibilidade das publicações de software ([#19](https://github.com/A11yDevs/sawe/pull/19)); recibo estruturado do review técnico, opt-in, com publicador injetável e releitura ([#20](https://github.com/A11yDevs/sawe/pull/20)); atribuição desse review por regras CLIPS versionadas, com a tabela anterior para contratos já gravados ([#26](https://github.com/A11yDevs/sawe/pull/26)); proteção concorrente nos três `track` ([#27](https://github.com/A11yDevs/sawe/pull/27), `e27ba9f`). Está em `main`, fora da tag `v0.3.0` e inativo por padrão. A [#17](https://github.com/A11yDevs/sawe/pull/17) foi fechada sem merge e fica como referência histórica do desenho.
 
-**Em andamento.** Iniciativa [#21](https://github.com/A11yDevs/sawe/issues/21), com [#22](https://github.com/A11yDevs/sawe/issues/22) (recibo do review técnico, implementação na PR [#20](https://github.com/A11yDevs/sawe/pull/20), em rascunho). A [#17](https://github.com/A11yDevs/sawe/pull/17) continua aberta como referência de desenho da série.
+**Em andamento.** Iniciativa [#21](https://github.com/A11yDevs/sawe/issues/21):
+- ampliação do julgamento declarativo em CLIPS, [#29](https://github.com/A11yDevs/sawe/issues/29): inventário e linha de base; depois realização, referência e aplicabilidade de `report_published`; só com paridade, um segundo efeito (candidato: `findings_answered`);
+- qualificação, [#24](https://github.com/A11yDevs/sawe/issues/24).
 
-**Depende de decisão.** R21 é proposta, sem decisão registrada do Architect e do mantenedor. Merge, tag, instalação e ativação são decisões posteriores e independentes.
+**Depende de decisão.** R21 é proposta, sem decisão registrada do Architect e do mantenedor; a pendência passa a ser acompanhada na #21. Merge, tag, instalação e ativação são decisões posteriores e independentes.
 
 **Fonte.** [F03 integral](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f03-expected-effect-contracts.md): decisões D01–D07, requisitos R01–R30, critérios C01–C26, a série (§15) e M17.
 
@@ -32,12 +34,12 @@ Sequência indicativa: o recibo (#22) e a proteção concorrente (#23) precedem 
 
 **Propósito.** Que uma leitura obsoleta nunca substitua a observação que assentou a operação, e que o mesmo caminho de gravação sirva ao acompanhamento de desenvolvimento e de documentos. Trabalho em [#23](https://github.com/A11yDevs/sawe/issues/23).
 
-**Em revisão.** Os três `track` gravam só na revisão julgada, com uma nova observação em conflito (ver [current.md](current.md#contratos-de-efeito-f03)). M17 passa sem `xfail`, e `tests/test_reconciliation.py` cobre o equivalente documental, as escritas preparatórias, a troca de tentativa e o conflito persistente. Histórico, compatibilidade e rollback no commit integrado ficam para a [#24](https://github.com/A11yDevs/sawe/issues/24).
+**Entregue em `main`** pela [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`; [#23](https://github.com/A11yDevs/sawe/issues/23) fechada). Os três `track` gravam só na revisão julgada, com uma nova observação em conflito (ver [current.md](current.md#contratos-de-efeito-f03)). M17 passa sem `xfail`, e `tests/test_reconciliation.py` cobre o equivalente documental, as escritas preparatórias, a troca de tentativa e o conflito persistente. Histórico, compatibilidade e rollback no commit integrado ficam para a [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 <a id="qualificacao"></a>
 ## Qualificação para ativação
 
-**Propósito.** Demonstrar comportamento e compatibilidade do caminho integrado antes de uma decisão operacional. Inclui C01–C26, regressões de F10, F17 e Q01–Q06, leitura de histórico, compatibilidade com a versão instalada aplicável, recuperação de resposta incerta e rollback. Versão, instalação e ativação ficam identificadas segundo o que realmente ocorrer. Trabalho em [#24](https://github.com/A11yDevs/sawe/issues/24).
+**Propósito.** Demonstrar comportamento e compatibilidade do caminho integrado antes de uma decisão operacional. Inclui C01–C26, regressões de F10, F17 e Q01–Q06, P2/P3 da #26, M17 nos dois domínios, leitura de histórico, compatibilidade com contratos e digests já gravados (pré-CLIPS e da #26), recuperação de resposta incerta, rollback, a wheel com os módulos CLIPS e o custo da avaliação. Qualifica-se um SHA integrado que contenha a #23 e o recorte CLIPS escolhido; se o mantenedor qualificar antes da ampliação, o recorte menor é nomeado e a #29 fica aberta. Versão, instalação e ativação ficam identificadas segundo o que realmente ocorrer. Trabalho em [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 <a id="pddl"></a>
 ## Planejamento simbólico (PDDL)

@@ -10,9 +10,8 @@ Rótulos usados: **em `main`** (código e testes integrados), **na tag** (presen
 | Referência | Identificação | Observação |
 | --- | --- | --- |
 | Última tag verificada | `v0.3.0`, objeto `372f5da` (merge da [#16](https://github.com/A11yDevs/sawe/pull/16), F10) | Também existem `v0.2.0` ([#14](https://github.com/A11yDevs/sawe/pull/14), F17) e `v0.2.1` ([#15](https://github.com/A11yDevs/sawe/pull/15)). |
-| `main` | `e0cd222` (merge da [#19](https://github.com/A11yDevs/sawe/pull/19)); `pyproject.toml` declara `0.3.0` | Contém as [#18](https://github.com/A11yDevs/sawe/pull/18) e #19, do F03, posteriores à tag. Não há tag nem versão para elas. |
-| [#17](https://github.com/A11yDevs/sawe/pull/17) | aberta, `2f5e5b3` | Implementação anterior do F03 (0.4.0 candidata). Serve de referência de desenho da série #18–#20. Esta página não determina seu encerramento. |
-| [#20](https://github.com/A11yDevs/sawe/pull/20) | rascunho aberto | Recibo estruturado do review técnico. O que ela traz está descrito em [Contratos de efeito](#contratos-de-efeito-f03) e vale a partir da integração; até lá, fica fora de `main`. |
+| `main` | `e27ba9f` (merge da [#27](https://github.com/A11yDevs/sawe/pull/27)); `pyproject.toml` declara `0.3.0` | Contém, do F03 e posteriores à tag: [#18](https://github.com/A11yDevs/sawe/pull/18) (`5c67a07`), [#19](https://github.com/A11yDevs/sawe/pull/19) (`e0cd222`), [#20](https://github.com/A11yDevs/sawe/pull/20) (`0beddc7`), [#26](https://github.com/A11yDevs/sawe/pull/26) (`e42bec4`) e #27. Não há tag nem versão para elas; a qualificação do conjunto integrado é a [#24](https://github.com/A11yDevs/sawe/issues/24). A [#25](https://github.com/A11yDevs/sawe/pull/25) (`39e4525`) consolidou esta documentação. |
+| [#17](https://github.com/A11yDevs/sawe/pull/17) | fechada sem merge (2026-12-18), último HEAD `2f5e5b3` | Implementação anterior do F03 (0.4.0 candidata). Referência histórica secundária do desenho; o código vigente é o das #18–#20 e #26. |
 
 Instalação, ativação e uso em piloto são fatos distintos de integração. Este repositório registra o código; qual versão está instalada, ativada ou em uso é decisão do mantenedor e não é deduzida daqui.
 
@@ -22,9 +21,10 @@ Instalação, ativação e uso em piloto são fatos distintos de integração. E
 | `sawe context` e leitura focalizada (F10) | sim | sim | em `main` e na tag |
 | Avaliação de contratos de efeito versionados (núcleo e export documental) | não | sim, [#18](https://github.com/A11yDevs/sawe/pull/18) | em `main`, fora da tag |
 | Aquisição canônica e admissibilidade das publicações de software | não | sim, [#19](https://github.com/A11yDevs/sawe/pull/19) | em `main`, fora da tag |
-| Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); o resto usa o transcript | **parcial** (F03) |
+| Atribuição do review por regras CLIPS (`sawe_dev.attribution` 1) | não | contratos novos de `technical_review`, [#26](https://github.com/A11yDevs/sawe/pull/26); os gravados antes seguem a tabela em Python | em `main`, fora da tag |
+| Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); as demais finalidades usam o caminho legado (transcript) | **parcial** (F03) |
 | Recibo estruturado do review técnico | não | publicador injetável, sem transporte real, [#20](https://github.com/A11yDevs/sawe/pull/20) | sem ativação; R21 é proposta |
-| Proteção contra leitura obsoleta (M17) | não | os três `track` (legado, por contrato e documental) só gravam na revisão julgada, [#23](https://github.com/A11yDevs/sawe/issues/23) | em revisão; qualificação na [#24](https://github.com/A11yDevs/sawe/issues/24) |
+| Proteção contra leitura obsoleta (M17) | não | os três `track` (legado, por contrato e documental) só gravam na revisão julgada, [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`, [#23](https://github.com/A11yDevs/sawe/issues/23)) | em `main`, fora da tag; qualificação na [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | Planejamento simbólico (PDDL) | não | não | planejado |
 
 <a id="fronteiras-e-composicao"></a>
@@ -180,13 +180,13 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 <a id="contratos-de-efeito-f03"></a>
 ## Contratos de efeito (F03)
 
-**Estado: parcial.** O núcleo de avaliação e o domínio documental estão **em `main`** (#18); a aquisição canônica de software está **em `main`** (#19); o acompanhamento de software ainda **não** julga por contrato. Nada disso está na tag `v0.3.0`. Alcance por domínio e modo:
+**Estado: parcial.** O núcleo de avaliação e o domínio documental estão **em `main`** (#18); a aquisição canônica de software está **em `main`** (#19); o acompanhamento de software julga por contrato **só** o review técnico, por opt-in (#20, com a atribuição em CLIPS da #26), e as demais finalidades seguem o caminho legado. Nada disso está na tag `v0.3.0`, e nada disso está ativado por padrão. Alcance por domínio e modo:
 
 | Domínio e modo | Contrato versionado | Fonte do vínculo com a tentativa |
 | --- | --- | --- |
 | `examples/documents` (export) | **em `main`**: o contrato é congelado no registro, avaliado por efeito, com recibo da própria tentativa | log do executor, recuperado depois de uma queda |
 | `sawe` núcleo | **em `main`**: tipos, composição, lógica trivalente, agregação | — |
-| Software, review técnico (`operations.contracts: ["technical_review"]`) | opt-in, [#20](https://github.com/A11yDevs/sawe/pull/20): contrato `dev.technical-review` 1 congelado no registro | recibo do publicador e releitura do review |
+| Software, review técnico (`operations.contracts: ["technical_review"]`) | **em `main`**, opt-in ([#20](https://github.com/A11yDevs/sawe/pull/20), [#26](https://github.com/A11yDevs/sawe/pull/26)): contrato `dev.technical-review` 1 congelado no registro | recibo do publicador e releitura do review |
 | Software, demais finalidades (`track`, `next`, `context`) | **não**: caminho legado | transcript do runtime (ver Observação gerenciada) |
 
 **O que o núcleo faz** (`sawe.contracts`, `contracts.clp`, `witnesses.clp`).
@@ -197,7 +197,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 **O que a #19 entregou para software** (`sawe_dev.published`, `sawe_orca.github`/`acp`/`evidence`): leitura paginada com identidade e cobertura, reviews submetidos e versionados, arestas de precedência admissíveis, as mesmas entradas para `next`, `context` e `track`. Uma publicação admissível já lida pode sustentar um fato mesmo quando a lista está incompleta. As conclusões que dependem da parte não lida, como a de que não havia parecer anterior, ficam indeterminadas (M01 e M02 em `tests/test_acquisition_matrix.py`). Para atribuir a entrega a uma tentativa, aplicam-se as exigências de identidade e versão da publicação e de vínculo com a execução.
 
-**O que a #20 traz para o review técnico** (`sawe_orca.publishing`, `sawe_dev.effects`, `sawe.managed.admitted`; trabalho em [#22](https://github.com/A11yDevs/sawe/issues/22)).
+**O que as #20 e #26 entregaram para o review técnico** (`sawe_orca.publishing`, `sawe_dev.effects`, `sawe_dev/attribution.clp`, `sawe.managed.admitted`; trabalho em [#22](https://github.com/A11yDevs/sawe/issues/22)). Está **em `main`**, fora da tag e inativo por padrão.
 
 - *Opt-in.* O perfil lista em `operations.contracts` as finalidades julgadas por contrato. Só `technical_review` tem contrato, e nenhum perfil o pede por padrão. O alvo precisa ser um PR com HEAD e base conhecidos. `report_published` é provado pelo recibo do publicador e pela releitura do review, nunca pela sessão do agente. `observation.evaluation` diz a que se chegou, e `calls` o que foi pedido ao GitHub.
 - *Publicador.* Não faz parte do comando `sawe`: um host o passa a `OrcaRuntime(publisher=…)`, e o domínio declara `publish_review` com uma política que o permita. Ele publica um review como comentário, sobre o HEAD congelado, só com o worker em execução e com autorização para aquele texto exato. A chamada é reservada no journal antes de ser feita e é feita uma vez. Se a resposta se perde, a chamada fica `unresolved`, ninguém chama de novo, e o efeito fica sem prova. Uma resposta que contradiz a chamada, ou traz um campo material nulo ou malformado, fica como `conflict` e não confirma nada.
@@ -224,7 +224,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last` como histórico. `close` também recusa o abandono enquanto isso durar (`admitted`). O `track` seguinte, com as regras disponíveis, conclui com o mesmo recibo.
   - Realização, referência e aplicabilidade continuam em Python, e a localização do recibo continua compartilhada com `unresolved()`.
 - **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
-- *Reconciliação concorrente (M17, [#23](https://github.com/A11yDevs/sawe/issues/23)).* Os três caminhos de `track` seguem o mesmo protocolo de leitura e gravação: o legado de software, o review técnico por contrato e o export documental.
+- *Reconciliação concorrente (M17, [#23](https://github.com/A11yDevs/sawe/issues/23); **em `main`** pela [#27](https://github.com/A11yDevs/sawe/pull/27), `e27ba9f`).* Os três caminhos de `track` seguem o mesmo protocolo de leitura e gravação: o legado de software, o review técnico por contrato e o export documental.
   - Leem a operação e a sua revisão juntas (`Journal.current()`). A observação, os eventos e as transições são gravados só se a revisão ainda for a mesma (`record_observation(..., revision=...)`), também quando nada transita (`states=()`) ou a observação é igual à anterior.
   - Uma operação assentada é devolvida como está, sem consultar o executor nem regravar a evidência.
   - Em `StaleError`, o `track` julga uma vez mais a partir do registro atual. Um segundo conflito é devolvido como `StaleError`, e o registro mais novo fica intacto.
@@ -236,6 +236,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 **O que ainda não existe em `main`.**
 
 - *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
+- *Julgamento declarativo além da atribuição*: realização, referência HEAD/base e aplicabilidade de `report_published` continuam em Python. A ampliação em CLIPS é a [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21), com paridade antes de qualquer segundo efeito.
 
 **Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.
 
