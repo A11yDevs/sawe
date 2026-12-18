@@ -23,6 +23,7 @@ Sequência indicativa: o recibo (#22, #20 e #26) e a proteção concorrente (#23
 
 **Em andamento.** Iniciativa [#21](https://github.com/A11yDevs/sawe/issues/21):
 - ampliação do julgamento declarativo em CLIPS, [#29](https://github.com/A11yDevs/sawe/issues/29): inventário e linha de base em `main` ([#30](https://github.com/A11yDevs/sawe/pull/30)); realização, referência e aplicabilidade de `report_published` em `main` ([#31](https://github.com/A11yDevs/sawe/pull/31), `ebbdbe2`); `findings_answered` caracterizado, com a recomendação de manter em Python até existir um recibo da correção e uma decisão sobre as divergências registradas em `current.md`;
+- modularização da F03 em `effect_verification`, sem mudança de semântica ([current.md](current.md#modularizacao-f03)): documentação de capacidades e fronteiras; extração funcional Python com `sawe.contracts` e `sawe_dev.effects` mantidos por reexportação; árvore `rules/` com os mesmos bytes e digests. São três PRs em sequência, cada um com os oráculos antes e depois;
 - qualificação, [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 **Depende de decisão.** R21 é proposta, sem decisão registrada do Architect e do mantenedor; a pendência passa a ser acompanhada na #21. Merge, tag, instalação e ativação são decisões posteriores e independentes.
