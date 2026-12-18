@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping, Sequence
 COMMENT, REVIEW = "issue_comment", "review"
 SCOPES = {COMMENT: "comments", REVIEW: "reviews"}
 PENDING = "PENDING"  # a review that only its author sees
+SUBMITTED_REVIEW_STATES = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 
 
 def version_of(body: str) -> str:

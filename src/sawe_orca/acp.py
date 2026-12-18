@@ -38,6 +38,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe_dev.findings import Assessment, Correction, Doubt, EvidenceGap, Finding, Normalized, Observation, Snapshot
 from sawe_dev.operations import moment
+from sawe_dev.published import SUBMITTED_REVIEW_STATES
 
 ASSESSMENT_TYPES = ("technical-review", "architectural-review", "architectural-reassessment")
 # ACP section 3: which role may publish each report type.
@@ -51,8 +52,6 @@ _RESOLVED = {"RESOLVED": True, "WITHDRAWN": True,
              "OPEN": False, "PARTIALLY_RESOLVED": False, "REOPENED": False}
 _RECOMMENDS = {"MERGE_RECOMMENDED": True, "MERGE_NOT_RECOMMENDED": False}
 _PUBLICATION = re.compile(r"#(issuecomment|pullrequestreview)-(\d+)$")
-# What GitHub says of a review that was submitted. One that was dismissed was published all the same.
-_SUBMITTED = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 _KINDS = {"issuecomment": "issue_comment", "pullrequestreview": "review"}
 _MENTION = re.compile(r"(?:[\w.-]+/[\w.-]+)?#\d+")  # prose: shown for tracing, proves nothing
 _FOREIGN = {"repository_mismatch", "pr_mismatch"}
@@ -84,7 +83,7 @@ def foreign(rejected: Mapping[str, Any]) -> bool:
 
 def submitted(artifact: Mapping[str, Any]) -> bool | None:
     """Whether a publication was submitted: None if GitHub does not say so of a review. A comment always was."""
-    return True if artifact.get("channel") != "review" or artifact.get("state") in _SUBMITTED and moment(
+    return True if artifact.get("channel") != "review" or artifact.get("state") in SUBMITTED_REVIEW_STATES and moment(
         artifact.get("snapshot")) is not None else None
 
 

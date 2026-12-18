@@ -323,6 +323,12 @@ Cada adaptador classifica a resposta na entrada, e a aplicação recebe só a cl
 
 Integridade é identidade, coleção, paginação ou revisões em outra forma, `hasNextPage` sem cursor numa resposta sem erros, total negativo, JSON ilegível ou envelope de sucesso fora de forma. Uma página de PR verificado conserva os nós tipados ao lado do diagnóstico. Uma página sem identidade verificável não empresta nada.
 
+A identidade da página é conferida antes da conexão, inclusive com `errors` ou com o JSON de um erro do `gh`. Um nome ou número presente que contradiz o pedido é integridade, mesmo se o outro faltar. Se só faltar, a leitura é parcial.
+
+Um review cujo URL canônico aponta para outro PR ou repositório é descartado e a página leva integridade. A comparação do repositório não distingue maiúsculas, e o review sem URL continua valendo.
+
+A localização do recibo e a admissibilidade da evidência usam os mesmos estados de submissão (`SUBMITTED_REVIEW_STATES`, com `DISMISSED`). Uma data sem estado reconhecido deixa a chamada pendente.
+
 No caminho com contrato, `track` e `close` passam pela mesma decisão, `sawe.managed.admitted`, antes de gravar:
 - `committed` e `failed` exigem que nenhuma integridade tenha sido violada no ciclo;
 - `failed` exige também que nenhuma chamada esteja pendente;

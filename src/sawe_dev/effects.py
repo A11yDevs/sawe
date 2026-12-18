@@ -17,7 +17,7 @@ from sawe.snapshot import matches
 
 from . import DOMAIN
 from .operations import moment, since
-from .published import PENDING, REVIEW, SCOPES
+from .published import PENDING, REVIEW, SCOPES, SUBMITTED_REVIEW_STATES
 
 # {effect: {version: {parameter: values it admits}}}. 1: one review of the PR has the report, about the snapshot of the contract.
 CATALOG = {"report_published": {1: {"report": ("technical-review",)}}}
@@ -103,7 +103,7 @@ def locate(call: Mapping[str, Any] | None, binding: Mapping[str, Any], observed:
         return None, "receipt_of_another_node"
     if found.get("state") == PENDING:
         return None, "receipt_not_submitted"
-    if at is None:
+    if found.get("state") not in SUBMITTED_REVIEW_STATES or at is None:
         return None, "receipt_submission_unknown"
     if at < int(started):
         return None, "receipt_before_the_execution"

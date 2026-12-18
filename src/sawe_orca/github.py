@@ -32,6 +32,14 @@ _QUERIES = {kind: "query($owner:String!,$name:String!,$number:Int!,$after:String
             f"{fields}}}}}}}}}}}" for kind, fields in ((COMMENT, "createdAt"), (REVIEW, "state submittedAt commit{oid}"))}
 _PULL = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)$")
 _ADDRESS = {COMMENT: re.compile(r"#issuecomment-(\d+)$"), REVIEW: re.compile(r"#pullrequestreview-(\d+)$")}
+_REVIEW_SCOPE = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/([0-9]+)#pullrequestreview-[0-9]+$")
+
+
+def _foreign_review(node: Any, repository: str, number: int) -> bool:
+    """Whether a recognizable review locator explicitly contradicts the collection's target."""
+    url = node.get("url") if isinstance(node, Mapping) else None
+    scope = _REVIEW_SCOPE.fullmatch(url) if isinstance(url, str) else None
+    return scope is not None and (scope[1].casefold() != repository.casefold() or scope[2] != str(number))
 
 
 def _publication(kind: str, item: Any) -> Publication | None:
@@ -165,9 +173,23 @@ class GitHub:
                 except ValueError:
                     answer = None
             outage = bool(failed or isinstance(answer, Mapping) and answer.get("errors"))
+            data = answer.get("data") if isinstance(answer, Mapping) else None
+            scope = data.get("repository") if isinstance(data, Mapping) else None
+            named = scope.get("nameWithOwner") if isinstance(scope, Mapping) else None
+            pull = scope.get("pullRequest") if isinstance(scope, Mapping) else None
+            told = pull.get("number") if isinstance(pull, Mapping) else None
+            wrong_repository = isinstance(named, str) and named.casefold() != repository.casefold()
+            wrong_pr = type(told) is int and told != number
+            if wrong_repository or wrong_pr:
+                integrity = f"an answer was of {named}#{told}, not about {repository}#{number}"
+                yield Page((), False, None, failed or integrity, integrity=integrity)
+                return
+            if (named is not None and not isinstance(named, str)
+                    or told is not None and type(told) is not int):
+                integrity = f"an answer of the {channel} of {repository}#{number} does not say in its form which PR it is of"
+                yield Page((), False, None, failed or integrity, integrity=integrity)
+                return
             try:
-                named, pull = answer["data"]["repository"].get("nameWithOwner"), answer["data"]["repository"]["pullRequest"]
-                told = pull.get("number")
                 page = pull[channel]
                 items, info, total = page.get("nodes"), page.get("pageInfo"), page.get("totalCount")
             except (AttributeError, KeyError, TypeError):  # failed, it may say nothing; answered without errors, it has to
@@ -176,8 +198,7 @@ class GitHub:
                 return
             about = _about(named, told, repository)
             # Of which PR it is, in no form a name or a number has, or not said by an answer without errors: nothing of it is lent.
-            if not isinstance(named, (str, type(None))) or not isinstance(told, (int, type(None))) or type(told) is bool or (
-                    about is None and not outage):
+            if about is None and not outage:
                 why = f"an answer of the {channel} of {repository}#{number} does not say in its form which PR it is of"
                 yield Page((), False, None, failed or why, integrity=why)
                 return
@@ -189,8 +210,15 @@ class GitHub:
                 why, total = why or "GitHub did not tell how many there are", total if type(total) is int and total >= 0 else None
             if not isinstance(items, list):
                 items, why = [], why or "a page of them was not told"
+            observations = []
+            for item in items:
+                if kind == REVIEW and _foreign_review(item, repository, number):
+                    malformed = malformed or "a review locator contradicts the PR of its collection"
+                    observations.append(None)
+                else:
+                    observations.append(_publication(kind, item))
             # What it is of was verified: what came of it in its form still counts, beside what did not.
-            yield Page([_publication(kind, item) for item in items], more is False and not malformed, total, why or malformed,
+            yield Page(observations, more is False and not malformed, total, why or malformed,
                        at if all(isinstance(revision, str) and revision for revision in at) else None, about, malformed)
             if malformed or more is not True or not isinstance(after, str) or not after or after in passed or len(passed) >= _PAGES:
                 return  # the last one, or no way to go on
