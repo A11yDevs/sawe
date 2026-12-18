@@ -29,7 +29,7 @@ from sawe.contracts import SHOWN, WITNESSES, bind, requirements, witnesses
 from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
-from sawe.journal import ACTIVE, Journal, JournalReading
+from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -450,16 +450,37 @@ class DocumentsHost:
     def track(self, journal: Journal, profile, record: Mapping[str, Any]) -> dict[str, Any]:
         """Observe the last attempt: whether it ended, what it made and whether that is the effect.
 
-        What was settled is not looked at again: ``next`` and ``context`` tell what there is now.
+        What was settled is not looked at again: ``next`` and ``context`` tell what there is now. It is judged on what is
+        recorded of it now, and recorded only if that is still it: if it changed meanwhile, it is observed once more,
+        and then left to whoever asks again (``StaleError``).
         """
+        try:
+            return self._track(journal, profile, record["operation_id"])
+        except StaleError:
+            return self._track(journal, profile, record["operation_id"])
+
+    @staticmethod
+    def _shown(record: Mapping[str, Any]) -> dict[str, Any]:
+        return {"operation_id": record["operation_id"], "state": record["state"], "observation": json.loads(record["observation"] or "null")}
+
+    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None) -> dict[str, Any]:
+        """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
+        record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
         if record["state"] not in ACTIVE:
-            return {"operation_id": record["operation_id"], "state": record["state"], "observation": json.loads(record["observation"] or "null")}
+            return self._shown(record)
         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
         last = (journal.attempts(record["operation_id"]) or [{"attempt_id": "", "state": None}])[-1]
         logged, log, _ = _artifact(folder / "executions", last["attempt_id"])
         ended = True if log.get("outcome") else None
-        if ended and record["state"] == "intended" and last["state"] == "started":  # it was cut off before the receipt
-            record = journal.record_receipt(record["operation_id"], last["attempt_id"], log, dispatch_id=log["execution"])
+        if ended and record["state"] == "intended" and last["state"] == "started":
+            if prepared is not None:
+                # Another attempt was cut off since the one it recovered: what it prepared is not of now. It is
+                # judged again from the start, by the one reading ``track`` allows, or told.
+                raise StaleError(f"{operation_id} has another attempt to recover ({prepared} -> {last['attempt_id']})")
+            # It was cut off before the receipt: that of this attempt, if nothing changed since; then judged on it.
+            journal.record_receipt(record["operation_id"], last["attempt_id"], log, dispatch_id=log["execution"],
+                                   revision=at)
+            return self._track(journal, profile, operation_id, prepared=last["attempt_id"])
         artifact, effect = PRODUCES[record["capability"]]
         seen = _seen(folder)
         there, content, revision = seen[1][artifact]
@@ -486,15 +507,14 @@ class DocumentsHost:
         delivered = content.get("of") if mine else None
         observation = {**assessment, "compliance": comply(checks), "snapshots": {
             "initial": expectation["snapshot"], "delivered": delivered, "current": seen[0]}}
-        if mine:
-            journal.refer(DOMAIN, record["target"], ResourceRef(NAMESPACE, artifact, revision or ""),
-                          basis="produced", source=record["operation_id"], verified=True,
-                          operation_id=record["operation_id"])
+        # What it made is kept with what was judged of it, in the same commit: neither without the other.
+        produced = [{"domain": DOMAIN, "unit_id": record["target"], "ref": ResourceRef(NAMESPACE, artifact, revision or ""),
+                     "basis": "produced", "source": record["operation_id"], "verified": True}] if mine else []
         state = next_state(record["state"], assessment, accepted=not any(
             unaccepted(rules, checks, name) for name in ("*", *rules)))
-        record = journal.record_observation(record["operation_id"], observation,
-                                            states=("worker_completed", state) if ended and state != record["state"] else ())
-        return {"operation_id": record["operation_id"], "state": record["state"], "observation": observation}
+        return self._shown(journal.record_observation(
+            record["operation_id"], observation, states=("worker_completed", state) if ended and state != record["state"] else (),
+            revision=at, references=produced))
 
     def status(self, journal: Journal) -> dict[str, Any]:
         return {"executor": EXECUTOR}
