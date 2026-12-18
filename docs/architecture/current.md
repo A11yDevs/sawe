@@ -1,0 +1,229 @@
+# SAWE — Arquitetura vigente
+
+Descreve o que está implementado na base integrada e o que os testes sustentam. Direções e trabalho pendente estão em [roadmap.md](roadmap.md). Decisões, baselines e matrizes de aceite de cada época estão nas referências históricas listadas em [README.md](README.md#historico).
+
+Rótulos usados: **em `main`** (código e testes integrados), **na tag** (presente em `v0.3.0`), **parcial**, **proposta** (decisão não ratificada) e **planejado**. Uma PR aberta, um resultado de CI ou uma decisão arquitetural, isoladamente, não tornam algo vigente.
+
+<a id="versao-e-maturidade"></a>
+## Versão e maturidade
+
+| Referência | Identificação | Observação |
+| --- | --- | --- |
+| Última tag verificada | `v0.3.0`, objeto `372f5da` (merge da [#16](https://github.com/A11yDevs/sawe/pull/16), F10) | Também existem `v0.2.0` ([#14](https://github.com/A11yDevs/sawe/pull/14), F17) e `v0.2.1` ([#15](https://github.com/A11yDevs/sawe/pull/15)). |
+| `main` | `e0cd222` (merge da [#19](https://github.com/A11yDevs/sawe/pull/19)); `pyproject.toml` declara `0.3.0` | Contém as [#18](https://github.com/A11yDevs/sawe/pull/18) e #19, do F03, posteriores à tag. Não há tag nem versão para elas. |
+| [#17](https://github.com/A11yDevs/sawe/pull/17) | aberta, `2f5e5b3` | Implementação anterior do F03 (0.4.0 candidata). Serve de referência de desenho da série #18–#20. Esta página não determina seu encerramento. |
+| [#20](https://github.com/A11yDevs/sawe/pull/20) | rascunho aberto, `257ed8f` | Recibo estruturado do review técnico. **Fora de `main`**: nada nela é descrito aqui como vigente. |
+
+Instalação, ativação e uso em piloto são fatos distintos de integração. Este repositório registra o código; qual versão está instalada, ativada ou em uso é decisão do mantenedor e não é deduzida daqui.
+
+| Recurso | `v0.3.0` | `main` | Estado |
+| --- | --- | --- | --- |
+| Núcleo independente de domínio, composição por `runtimes` e `extensions` (F17) | sim | sim | em `main` e na tag |
+| `sawe context` e leitura focalizada (F10) | sim | sim | em `main` e na tag |
+| Avaliação de contratos de efeito versionados (núcleo e export documental) | não | sim, [#18](https://github.com/A11yDevs/sawe/pull/18) | em `main`, fora da tag |
+| Aquisição canônica e admissibilidade das publicações de software | não | sim, [#19](https://github.com/A11yDevs/sawe/pull/19) | em `main`, fora da tag |
+| Contrato de efeito no acompanhamento de software (`track`) | não | não: usa a atribuição pelo transcript | **parcial** (F03) |
+| Recibo estruturado do review técnico | não | não | proposta, [#20](https://github.com/A11yDevs/sawe/pull/20) |
+| Proteção contra leitura obsoleta (M17) | não | não: teste `xfail(strict=True)` | planejado |
+| Planejamento simbólico (PDDL) | não | não | planejado |
+
+<a id="fronteiras-e-composicao"></a>
+## Fronteiras e composição
+
+Quatro pacotes, com dependências apontando para o núcleo. Os testes de arquitetura (`tests/test_packaging.py`, `tests/test_composition.py`) verificam a direção.
+
+| Pacote | Responsabilidade | Não conhece |
+| --- | --- | --- |
+| `sawe` | Work Units, recursos, snapshots, operações e tentativas, journal, transições, autorização, avaliação de resultados e de contratos, OPA e a CLI universal | Domínio, Orca, GitHub, ACP, LLMs |
+| `sawe_dev` | O que issues, PRs, reviews, achados, gates de merge, variantes de ciclo de vida e efeitos significam | Qualquer integração concreta |
+| `sawe_orca` | Operações e formatos concretos: Orca, GitHub, ACP, runtimes de agentes, e a composição com `sawe_dev` sob o comando `sawe` | — |
+| `examples/documents` | Segundo domínio, local e sintético: extrair, validar, corrigir e exportar um documento. Usa só `sawe` | `sawe_dev`, `sawe_orca`, GitHub, ACP |
+
+Um novo domínio não pode exigir alteração em `sawe`; `examples/documents` é o teste disso (`AGENTS.md`).
+
+**Composição.** O host entrega o que é particular por `main(runtimes=[...], extensions=[...])` (`sawe.composition`), com objetos já construídos. Nada é importado por um nome configurado.
+
+- Um `Runtime` é um domínio: o que um alvo significa, suas opções, observadores e capacidades executáveis, registradas explicitamente por adaptador e nome.
+- Uma `Extension` é um namespace de comandos próprios. Namespace repetido ou reservado é recusado na montagem. Um efeito passa por `Context.perform`, o mesmo caminho de `sawe dispatch`.
+- O perfil escolhe o domínio: o runtime com o nome da definição do domínio ou, na falta, o único capaz de executar algo que a definição declara. Nenhum ou vários é erro; não há padrão. Escolher não autoriza nada. Por isso todo comando com `--profile` exige a definição de domínio instalada, `sawe next` inclusive. Uma operação acompanhada só aceita perfil do próprio domínio.
+
+**Perfis suportados.**
+
+| Composição | Domínio | Comandos |
+| --- | --- | --- |
+| `sawe` instalado (CLI padrão) | Software (`sawe_orca` + `sawe_dev`) | `domain`, `profile`, `next`, `context`, `operation`, `status`, `doctor`, `reconcile`, `check`, `dispatch`, `demo` |
+| `python examples/documents/documents_demo.py` (host de exemplo) | `documents-demo` | os universais aplicáveis e o namespace `document` (`sawe document inspect`) |
+
+A CLI padrão não contém o segundo domínio; ele só existe no host de exemplo. `sawe demo` usa um domínio mínimo em memória, sem journal, Orca ou OPA.
+
+<a id="modelo-e-journal"></a>
+## Modelo e journal
+
+**Modelo (F17).** Uma Work Unit é a identidade durável de um trabalho, sem sintaxe de issue ou PR; sua identidade não muda quando uma associação aparece. Recursos são `ResourceRef` (namespace, tipo, identificador opaco). Um snapshot reúne as revisões relevantes (`head`/`base` em software; fonte e estrutura no documental). Fatos são trivalentes (`true`, `false`, `null`): a ausência de um fato requerido impede a conclusão positiva. Uma operação é intenção material; a tentativa é a execução concreta, com identificadores externos.
+
+**Quatro dimensões da operação, independentes.** Nenhuma é deduzida de outra.
+
+| Dimensão | Valores |
+| --- | --- |
+| Worker | `running`, `ended`, `unknown` (e a alegação do próprio worker, mantida como alegação) |
+| Entrega | `confirmed`, `associated`, `consistent`, `none` |
+| Objetivo | `proven`, `unmet`, `unproven`, `pending` |
+| Conformidade | `compliant`, `non_compliant`, `unknown`, com verificações `satisfied`, `violated`, `conditional`, `unknown` |
+
+Invariantes preservadas (F17 I01–I10): o fim do worker não prova entrega, e a entrega não prova o objetivo; efeito esperado não é fato por previsão ou por sucesso do comando; atribuir uma entrega à tentativa exige evidência, nunca coincidência de horário; objetivo e conformidade são independentes (`proven` convive com `unknown`); violação observada não vira compatibilidade por política; operação possivelmente ativa ou incerta não é repetida nem libera o recurso sem reconciliação; abandono exige autoridade, evidência de término e motivo.
+
+**Journal.** SQLite único em `~/.local/state/sawe/journal.db` (`XDG_STATE_HOME`; `--state-dir` substitui), fora do diretório de configuração.
+
+- Registro de operações com chave semântica (independente de modelo e agente), tentativas e estados `intended → submitted → worker_completed → committed/failed`. `uncertain` fica protegido contra repetição automática. `sawe reconcile` pergunta ao Orca por cada dispatch pelo seu id e nunca transforma o término do worker em sucesso da tarefa; o que não pôde ser lido é `unavailable` e mantém a reserva.
+- O formato é versão e estrutura (`user_version`). Um arquivo de outro formato, como os das versões anteriores à 0.2.0, é recusado sem alteração e não há importação. Versões anteriores também falham ao abrir o formato novo, mas isso é só uma guarda: cada versão usa o seu diretório de estado e nunca duas versões usam o mesmo.
+- Um recurso exclusivo tem um escritor, despachado pelo SAWE ou registrado a partir do Coordinator. No Orca é um diretório de um host, qualquer que seja o seletor: duas workspaces no mesmo diretório são o mesmo recurso. Despacho cuja worktree o Orca não identifica é recusado, e também qualquer despacho enquanto um escritor registrado estiver em worktree desconhecida. O **registro** nunca é recusado por isso (o trabalho já começou): `resource_conflict` lista quem mais pode estar escrevendo. A garantia cobre o que está no journal, não o que ninguém registrou, e não é lock distribuído.
+- F10 e F03 não alteraram o schema (decisões D05/R23); registros de operação evoluem de forma aditiva em JSON.
+
+**Compatibilidade.** `0.2.0` é a fronteira incompatível com os formatos experimentais anteriores. O procedimento histórico de transição está em [F17 §8.4](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f17-domain-independence.md#L213-L222) e só se aplica com autorização do mantenedor. Entre `0.2.1` e `0.3.0` o journal não muda. Esta documentação não deduz o estado de sessões ou workers de versões antigas.
+
+<a id="operacao-e-guardas"></a>
+## Operação e guardas
+
+**Autoridade.** Recomendação, autorização, estado do worker, efeito observado, atribuição e objetivo são coisas separadas.
+
+- `sawe next` nunca escreve no GitHub nem despacha; `request_merge_decision` só significa que um humano pode ser consultado. Mas `next` **grava** no journal a Work Unit que viu.
+- Perfil e domínio não carregam autorização. Campos de autorização (`approved`, `expires_at`, atestações) são recusados no perfil e vivem no arquivo de autorização, de responsabilidade humana (`pilot.json`; `--authorization`, com `--config` como alias). Uma autorização pode vincular-se a perfil, alvo, digest de parâmetros e limite de capacidade; autorização que não corresponde é recusada. Um arquivo de autorização registra uma decisão humana e **não é fronteira de segurança**: um processo do mesmo usuário com acesso a shell e arquivos pode contorná-lo ou chamar o Orca diretamente.
+- Opções só valem pelo nome inteiro, em todos os comandos e extensões (`allow_abbrev=False`): uma abreviação passaria por uma regra de permissão que procura o nome (Q01).
+
+**Modo de observação e superfície de execução supervisionada.** São separados.
+
+| Superfície | Comandos | O que faz |
+| --- | --- | --- |
+| Observação | `next`, `context`, `status`, `doctor`, `reconcile`, `check`, `operation register/track/associate/show` | Lê Orca, GitHub e agentes; só o journal local é escrito. `check` avalia a política sem executar. |
+| Execução supervisionada, só humana | `dispatch --live`; `operation close` | Só depois da política e de autorização vinculada. `dispatch` sem `--live` observa. Um agente (Coordinator) não recebe essas permissões. |
+
+`integration/opencode/coordinator-sawe.json` traz as regras do Coordinator para o OpenCode: permite `register`, `track`, `associate` e `show`; nega `close` e todo `sawe dispatch` (uma regra vê o comando como foi escrito, e o shell ainda poderia transformar `--li""ve` em `--live`). Isso restringe um agente, não um processo. O piloto fica somente leitura por padrão, nenhum teste ou CI lança worker real, e a integração com o Orca real não é exercitada no empacotamento. Habilitar execução autônoma continua adiado até haver configuração confiável, inventário, autorização e fronteiras de runtime implementados e testados.
+
+**Inventário e capacidade (Q03).** A capacidade conta todas as páginas da lista de workers do Orca, qualquer que seja o estado; só `exited` libera uma vaga. Página que falha, repete ou contradiz outra, ou um Orca que listou um único Run por ser chamado de um terminal ligado a ele, tornam o inventário incompleto: prova quem está lá, nunca que ninguém mais está, e nada é despachado. `sawe status` e `sawe doctor` mostram as páginas lidas e se foram todas. As páginas são lidas em sequência, portanto não são um retrato de um instante. `next` e `operation` não leem o inventário; o acompanhamento de um dispatch conhecido usa a consulta direta por id.
+
+**Liveness (Q04).** Um worker visto encerrado é tratado como encerrado enquanto o Orca não responde, a menos que tenha sido visto de outro modo desde então: ele pode ter retomado, e só um novo término o assenta. Término não é deduzido por sumir da primeira página nem pela alegação do executor.
+
+**Qualificação 0.2.1 (Q01–Q06).** Os critérios, o procedimento por versão e os registros específicos da época continuam na [fonte histórica](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/v0.2.1-operational-qualification.md). Esta documentação não cria nova campanha de ativação.
+
+<a id="fluxo-de-software-next"></a>
+## Fluxo de software: `sawe next`
+
+`sawe next OWNER/REPO#PR --profile NAME` lê uma PR e seus relatórios ACP publicados e responde com uma decisão.
+
+1. **Evidência** (`sawe_orca.github`, `sawe_orca.evidence.collect_reports`, `sawe_dev.published`). Comentários e reviews são lidos página a página e `publications.coverage` diz quanto de cada lista foi lido. Uma lista é inteira só se toda resposta disser que é desta PR, no mesmo HEAD e base, e quantos itens existem, sempre igual. Isso é conferido onde a leitura entra, qualquer que seja o adaptador. Lista que pode não estar inteira deixa a lacuna `comments_not_read` ou `reviews_not_read`: o que foi lido conta, e o que dependeria do resto é desconhecido. Publicação contada de dois modos fica em nenhum (`conflicting_versions`). Review não submetido é `withheld`; um cujo estado, data ou commit o GitHub não informa, ou cujo commit não é o do relatório, e qualquer publicação cujo número é de outra, nada conclui: o relatório aparece como `unsustained`, ou a cópia em `inadmissible_copies` se outra o sustenta. `next`, `context` e `operation track` partem desta mesma leitura (#19). Recusado vai para `rejected_reports` e não sustenta fato; se é desta PR, mantém desconhecidas as afirmações de ausência até que um relatório do Architect que o referencie conclua.
+2. **Identidade e relações** (`sawe_orca.acp`). Um achado é identificado pelo relatório que o originou. Id repetido é o mesmo achado só se as `references` ACP tipadas levam de volta àquele relatório. Só `supersedes` substitui um relatório, do mesmo papel e publicado antes; o que se nomeia é uma publicação, e se ela não se sustenta, outra cópia não lhe empresta id nem data (`reference_without_force`). `considers` leva um relatório em conta enquanto não for editado; a conclusão do Architect consolida os achados do Reviewer assim, nunca o contrário. `responds_to` é a resposta do Developer à publicação que nomeia e não resolve nada; se essa publicação não é encontrada ou não se sustenta, o achado fica onde estava e `findings_answered` é desconhecido. `report_links` do perfil pode confirmar uma relação que o mantenedor ratificou. Sem relação, relatórios nunca são ordenados por horário ou ordem de coleta.
+3. **Fatos** (`sawe_dev.findings`). Cada achado é classificado pela observação que prevalece: `open`, `awaiting_reassessment`, `revalidation_required`, `resolved`, `not_blocking`, `unknown`. Uma precondição exige prova positiva.
+4. **Decisão** (`sawe_dev.observation`). Fatos dos achados e gates da PR formam uma base; `next`, `merge_ready`, `blocked` e `transitions` saem da mesma avaliação, em ordem de precedência.
+
+`next_kind` diz como ler `next`; só `action` é recomendação.
+
+| `next_kind` | Significado |
+| --- | --- |
+| `action` | A primeira transição cujas precondições estão todas provadas |
+| `pending_stage` | Nomeia o que ainda não foi reportado; nenhuma precondição foi avaliada |
+| `waiting` | `await_operation` (uma operação pode estar em curso) ou `gates_pending` |
+| `reconciliation` | Evidência ou operação que um humano precisa assentar |
+| `terminal` | PR integrada ou fechada |
+
+- Uma transição cujo trabalho uma operação aberta **conhecida** já faz não é elegível (`operation_in_progress`); se só pode estar fazendo, é `operation_overlap_unknown`. `engaged` diz a operação e o motivo. Cobre só operações registradas e não é lock.
+- `impediments` repete `blocked` e diz o que remove cada um: `human`, `correction`, `report`, `wait`, `evidence`.
+- **Variantes** (`sawe_dev.variants`, `variants` do perfil): a classe do trabalho é o prefixo Conventional Commits do título, conferido com os arquivos. Quando a classe não pode ser verificada o ciclo completo é mantido (`classification_unresolved`). Título e caminhos podem provar impacto arquitetural, nunca sua ausência: omitir as etapas exige a linha `Architectural impact: none` na PR e nenhuma condição contradizendo.
+- **Checks exigidos**: lidos do GitHub a cada chamada, com a aplicação a que cada um está presa; `required_checks` do perfil só acrescenta. `required_checks.status` é `passed`, `not_required`, `failed`, `action_required`, `missing`, `pending` ou `unknown`; só os dois primeiros satisfazem o gate.
+- **Validação normativa**: ACP é opcional no núcleo, não neste adaptador. Sem `acp_validator`, ou se ele não roda, os relatórios aparecem com `verified: false`, não completam etapa, não sustentam fato e levam a `reconciliation`.
+- `--compact` é uma projeção determinística (`sawe_dev.projection`) da saída detalhada: a decisão, seus impedimentos e referências; `findings` lista os não assentados e `finding_counts` quantos há em cada estado.
+
+<a id="observacao-gerenciada"></a>
+## Observação gerenciada de operações
+
+O Coordinator despacha; o SAWE registra e acompanha. Nada aqui inicia, interrompe ou autoriza worker: Orca, runtime e GitHub são lidos, e só o journal local é escrito.
+
+```sh
+sawe operation register OWNER/REPO#N --profile NAME --dispatch ctx_… --purpose correction --finding KEY
+sawe operation track ctx_… --profile NAME
+sawe operation associate ctx_… --profile NAME --pr N
+sawe operation show ctx_…
+sawe --authorization FILE operation close ctx_… --profile NAME --reason "…"   # HUMAN ONLY
+```
+
+- `N` é a PR, ou a issue enquanto não há PR. A Work Unit da issue mantém a identidade quando a PR aparece. A associação guarda como se sabe e só evidência nova a fortalece: `declared`, `closes_issue`, `created_by_operation`. Uma Work Unit tem uma PR; a segunda é recusada.
+- `register` tira o snapshot inicial (HEAD e base) e guarda as permissões do perfil esperado com a data; um dispatch é uma operação, e registrar de novo devolve o primeiro registro (recusa se alvo, finalidade, achados, snapshot ou autorização diferem). Papel que escreve prende sua worktree. Se o registro falha, registre de novo: nunca repita o despacho.
+- `config.operations` do perfil diz o que cada finalidade significa (`roles`, `purposes`, efeitos `head_advanced`, `report_published`, `findings_answered`).
+- `track` mantém as respostas separadas: `compatibility`, `configuration`, `divergences`, `worker`, `delivery` (`confirmed`, `associated`, `consistent`), `snapshots` (`initial`, `delivered`, `current`), `objective` (`proven` exige toda a evidência vinda desta operação, com entrega confirmada) e `compliance` (`compliant` exige todas as verificações `satisfied`).
+- **Fim do worker e objetivo comprovado.** `worker_completed` quer dizer que o worker acabou: libera o escritor, não diz que algo foi entregue ou resolvido. Uma operação comprovada e aceita em todo lugar fica `committed` e continua assim quando o HEAD avança (é histórico, não prontidão). Um worker que reporta falha sem efeito observado fica `failed`. O resto continua `worker_completed` e segura as transições: `operation_outcome_unproven` ou `operation_not_accepted`. A entrega pode estar provada com a conformidade desconhecida: as duas nunca se fundem, e aceitar `unknown` (`operations.compliance` do perfil) deixa o trabalho seguir, mas o registro continua `unknown`.
+- `close` observa de novo. Recusa operação cujo worker não é sabidamente encerrado, que está provada e aceita, ou cuja PR não foi lida inteira. Exige autorização com `authority_id` e a capacidade `abandon_operation`, vinculada à tarefa; o journal guarda autorização, motivo e a última observação. Abandono não é sucesso nem reescreve o histórico.
+- **Prova de entrega** (`evidence`): identificador da publicação, respondido enquanto o GitHub a data, a um comando que o runtime registrou como `succeeded`, que `published` nesta PR e não perguntou mais nada ao GitHub (`exclusive`); conteúdo `unedited` desde então; e, para reviews, o commit do relatório (`snapshot`). É o que o runtime registrou, não uma assinatura: um agente que forja a saída dos próprios comandos não é detectado. A confirmação vale para uma publicação e o texto que ela tinha (`proofs`); edição ou republicação exige nova prova; enquanto a publicação não está, não foi lida ou não é admissível, a prova fica como histórico (`lapsed`).
+- O que cada runtime mostra: OpenCode (perfil carimbado pelo harness, permissões e regras de sessão, modelo e entregas); Pi (sem perfis nomeados nem configuração de permissões; modelo e entregas); Claude Code (perfil ausente das transcrições de workers iniciados pelo Orca, só o modo de permissão, entregas não lidas).
+- Limites conhecidos: ACP não tem campo que ligue um relatório à operação, então esse vínculo não é afirmado; `gh pr review` não imprime identificador, então um review publicado com ele fica no máximo `associated`; uma PR nomeada por variável, ou um script que publica, não é reconhecida; um commit só conta quando `git commit` ou `git push` o imprimiu (ou um `git commit` silencioso estava em curso à data e o mesmo comando o listou); a sessão é procurada no diretório do worker, então acompanhe antes de remover a worktree; transcrições são lidas em memória e o journal só guarda perfis, modelos, regras de sessão e a contagem de recusas por ferramenta; o arquivo de autorização é registro, não fronteira de segurança.
+- Operações que o próprio SAWE despacharia não registram ainda o objetivo esperado: **necessário antes de habilitar execução real**. As despachadas pelo Coordinator podem.
+
+Chaves opcionais de `config` do perfil: `acp_validator`/`acp_validator_python`, `report_links`, `finding_links`, `variants`, `required_checks`, `human_stages` (padrão `["merge"]`) e `transitions` (substitui as transições padrão; precondições explícitas são obrigatórias). Os perfis de referência estão em `integration/profiles/`.
+
+<a id="observacao-e-contexto-f10"></a>
+## Observação e contexto (F10)
+
+`sawe context TARGET --profile NAME [--compact] [--dispatch ctx_…]` responde, numa consulta, o que se sabe agora sobre uma Work Unit, de onde, a que revisão e o que não se sabe. É calculado a cada consulta, não é armazenado e não autoriza nada. O domínio o oferece por um método `context`; `sawe.context` dá a forma e a parte vinda do journal; `examples/documents` é o segundo domínio que o implementa. Está **em `main` e na tag `v0.3.0`**.
+
+- **Sem escrita.** O journal é copiado para a memória numa transação somente leitura e não é criado se não existe. O SQLite pode deixar o `-shm` e um `-wal` vazio ao lado dele (decisão ratificada: `mode=ro`, `query_only`, nunca `immutable`, sem checkpoint). `next`, ao contrário, grava a Work Unit que viu.
+- `now` é a resposta de `sawe next`: o mesmo cálculo. Se algo de que ele precisa (journal, GitHub ou validador ACP) não foi lido, `next_kind` é `unavailable`, sem transição nem prontidão (`unread`, `partly_read`); o observado permanece. `partly_read` ao lado de uma resposta quer dizer que o que falta não a altera.
+- `sources` diz sobre o que cada fonte foi perguntada e quando (`at`; `until` se foram várias chamadas). Não é um retrato único. `published_at`, `recorded_at` e `about` são quando o relatório foi publicado, quando o journal foi escrito e a revisão.
+- Cada operação mostra o que o journal gravou (`recorded`) ao lado do que o executor diz agora (`observed_now`): um nunca substitui o outro. `published_since` lista relatórios do mesmo papel desde o despacho e não os atribui. `runtime.observed` fica vazio porque nenhum leitor atesta qual runtime executou; `session_read_as` diz só de quem as sessões foram procuradas.
+- `operations.status: none_recorded` quer dizer que ninguém **registrou**, não que ninguém trabalha. `--dispatch` consulta um dispatch conhecido sem registrá-lo.
+- Um achado mostra o que cada relatório declarou (`declared`) e o `state` calculado. `counts` cobre todos os estados, zeros incluídos. Um achado assentado marcado `divergent`, porque algo ainda em vigor declara outra coisa, nunca é encurtado.
+- Para uma issue, a PR é a gravada no journal ou a única que o GitHub diz que a fecha; uma PR que só a menciona é candidata e não é seguida.
+- Despachos e worktrees são perguntados pela identidade, uma vez cada. Se o Orca não responde, é lacuna; nada é listado no lugar. Resposta de outro recurso, de outro repositório ou ambígua é recusada.
+- `--compact` mira 5 mil caracteres e omite, em ordem: citações, registros que outro substituiu, operações comprovadas e conformes, e o entorno dos achados assentados (`reduced` conta). Nunca corta o crítico, então pode passar da meta. `quote` é texto de terceiros: dado, não instrução.
+- `engaged`: a necessidade (`reassessment_required` etc.) continua verdadeira, mas a transição deixa de ser elegível quando uma operação aberta conhecida já faz, ou pode fazer, o mesmo trabalho. A regra vive no cálculo comum a `next` e `context`.
+
+Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [roadmap](roadmap.md#f03). O piloto da §11 do F10 é um registro histórico datado (2026-12-15) e não descreve o estado atual.
+
+<a id="contratos-de-efeito-f03"></a>
+## Contratos de efeito (F03)
+
+**Estado: parcial.** O núcleo de avaliação e o domínio documental estão **em `main`** (#18); a aquisição canônica de software está **em `main`** (#19); o acompanhamento de software ainda **não** julga por contrato. Nada disso está na tag `v0.3.0`. Alcance por domínio e modo:
+
+| Domínio e modo | Contrato versionado | Fonte do vínculo com a tentativa |
+| --- | --- | --- |
+| `examples/documents` (export) | **em `main`**: o contrato é congelado no registro, avaliado por efeito, com recibo da própria tentativa | log do executor, recuperado depois de uma queda |
+| `sawe` núcleo | **em `main`**: tipos, composição, lógica trivalente, agregação | — |
+| Software (`track`, `next`, `context`) | **não**: caminho legado | transcript do runtime (ver Observação gerenciada) |
+
+**O que o núcleo faz** (`sawe.contracts`, `contracts.clp`, `witnesses.clp`).
+
+- Um contrato é dado: `all_of` e `any_of` sobre efeitos registrados por um domínio, cada um com versão e parâmetros. É ligado (`bind`) a uma operação e guarda a definição inteira; nada que mude depois o redefine. O digest distingue um contrato de outro; não autoriza nem autentica evidência. Contrato vazio, efeito desconhecido ou versão indisponível é recusado (erro de configuração não é efeito falso).
+- Cada efeito é respondido por testemunhas, cada uma por si: o que uma não tem não é tirado de outra. Realização, atribuição (`confirmed`, `associated`, `consistent`, `none`), aplicabilidade e satisfação são dimensões independentes. Os valores são `true`, `false` e `null` (desconhecido). Só vira `false` onde o domínio olhou tudo o que havia a ver, ou há prova contrária; fonte parcial, indisponível ou não suportada nunca equivale a `false`. Com atribuição `confirmed` exigida, `associated`, `consistent` ou `none` sem prova contrária dá desconhecido.
+- O objetivo agrega a expressão: `proven` se verdadeira; antes do fim comprovado do worker, o não positivo continua `pending`; depois, `false` é `unmet` e desconhecido é `unproven`. A alegação do worker nunca prova a expressão, e `proven` não implica `committed`.
+
+**O que a #19 entregou para software** (`sawe_dev.published`, `sawe_orca.github`/`acp`/`evidence`): leitura paginada com identidade e cobertura, reviews submetidos e versionados, arestas de precedência admissíveis, as mesmas entradas para `next`, `context` e `track`. Uma publicação sem cobertura da lista, ou de versão ou dispatch não comprovados, não conclui.
+
+**O que ainda não existe em `main`.**
+
+- *Recibo do review técnico* ([#20](https://github.com/A11yDevs/sawe/pull/20), aberta): sem ele, a atribuição de um review a uma tentativa de software continua por transcript. **R21 é proposta**, sem decisão registrada. Trabalho: [#22](https://github.com/A11yDevs/sawe/issues/22).
+- *M17*: dois `track` intercalados podem deixar uma operação `committed` com a observação do primeiro, que ainda dizia `running`. O teste `test_M17_a_stale_reading_does_not_overwrite_what_settled_it`, em `tests/test_acquisition_matrix.py`, está `xfail(strict=True)`: a suíte falha quando a correção chegar, para a marca ser retirada. Trabalho: [#23](https://github.com/A11yDevs/sawe/issues/23).
+- *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
+
+**Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.
+
+<a id="politica-e-regras"></a>
+## Política e regras
+
+- **OPA/Rego** decide política e autorização. As políticas de referência estão em `tests/fixtures/domains/orca-pilot/policies`, `examples/domains/files-demo/policies` e `examples/documents/domains/documents-demo/policies`, com testes Rego. A política estreita do piloto deriva do workflow Acessilia v1.6.8 §§2, 4.2, 6, 7.1 e 7.3; o enforcement completo do workflow está fora de escopo. OPA não produz fatos de realização ou de atribuição.
+- **CLIPS** (`clipspy`) avalia os contratos de efeito: `contracts.clp` e `witnesses.clp` (núcleo) e `documents.clp` (exemplo documental). O ciclo de vida de software (achados, gates, variantes, transições) é Python em `sawe_dev`, não CLIPS. Regras de um módulo são código de um pacote, nomeadas no fonte, nunca por configuração ou dado lido: nenhum texto é interpretado como regra. Uma regra que não chega a concluir (fato errado, erro, limite) não conclui nada.
+- A elegibilidade lógica (fatos → transição) é separada da autoridade (política → autorização → execução): uma recomendação não é autorização, e a política pode restringir mas não promover um fato desconhecido.
+- Efeitos são verificados por evidência de domínio; nenhum fato de domínio é inferido por LLM e um recibo nunca é tomado por efeito.
+
+<a id="verificacao"></a>
+## Como verificar
+
+Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `opa check --strict` e `opa test` sobre as três pastas de políticas.
+
+| Assunto | Onde |
+| --- | --- |
+| Fronteiras, dependências, empacotamento | `tests/test_packaging.py`, `tests/test_composition.py` |
+| Contexto (F10 C01–C28) | `tests/test_context.py` |
+| Contratos e avaliação | `tests/test_contracts.py` |
+| Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |
+| Segundo domínio | `tests/test_documents.py` |
+| Operações, exclusividade, inventário | `tests/test_managed.py`, `tests/test_exclusivity.py`, `tests/test_inventory.py` |
+| Ciclo de vida, variantes, achados | `tests/test_lifecycle.py`, `tests/test_variants.py`, `tests/test_findings.py`, `tests/test_observation.py` |
+
+Toda PR que altera comportamento, interface, garantia ou limite documentado atualiza a seção correspondente desta página e, quando necessário, o README. As regras de manutenção estão em [README.md](README.md#manutencao).
