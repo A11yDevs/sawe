@@ -23,7 +23,7 @@ Sequência indicativa: o recibo (#22) está integrado (#20, #26); a proteção c
 
 **Em andamento.** Iniciativa [#21](https://github.com/A11yDevs/sawe/issues/21):
 - proteção concorrente, [#23](https://github.com/A11yDevs/sawe/issues/23), na PR [#27](https://github.com/A11yDevs/sawe/pull/27), em rascunho;
-- ampliação do julgamento declarativo em CLIPS, proposta como sub-issue: inventário e linha de base; depois realização, referência e aplicabilidade de `report_published`; só com paridade, um segundo efeito (candidato: `findings_answered`);
+- ampliação do julgamento declarativo em CLIPS, [#29](https://github.com/A11yDevs/sawe/issues/29): inventário e linha de base; depois realização, referência e aplicabilidade de `report_published`; só com paridade, um segundo efeito (candidato: `findings_answered`);
 - qualificação, [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 **Depende de decisão.** R21 é proposta, sem decisão registrada do Architect e do mantenedor; a pendência passa a ser acompanhada na #21. Merge, tag, instalação e ativação são decisões posteriores e independentes.
@@ -38,7 +38,7 @@ Sequência indicativa: o recibo (#22) está integrado (#20, #26); a proteção c
 <a id="qualificacao"></a>
 ## Qualificação para ativação
 
-**Propósito.** Demonstrar comportamento e compatibilidade do caminho integrado antes de uma decisão operacional. Inclui C01–C26, regressões de F10, F17 e Q01–Q06, P2/P3 da #26, M17 nos dois domínios, leitura de histórico, compatibilidade com contratos e digests já gravados (pré-CLIPS e da #26), recuperação de resposta incerta, rollback, a wheel com os módulos CLIPS e o custo da avaliação. Qualifica-se um SHA integrado que contenha a #23 e o recorte CLIPS escolhido; se o mantenedor qualificar antes da ampliação, o recorte menor é nomeado e a sub-issue CLIPS fica aberta. Versão, instalação e ativação ficam identificadas segundo o que realmente ocorrer. Trabalho em [#24](https://github.com/A11yDevs/sawe/issues/24).
+**Propósito.** Demonstrar comportamento e compatibilidade do caminho integrado antes de uma decisão operacional. Inclui C01–C26, regressões de F10, F17 e Q01–Q06, P2/P3 da #26, M17 nos dois domínios, leitura de histórico, compatibilidade com contratos e digests já gravados (pré-CLIPS e da #26), recuperação de resposta incerta, rollback, a wheel com os módulos CLIPS e o custo da avaliação. Qualifica-se um SHA integrado que contenha a #23 e o recorte CLIPS escolhido; se o mantenedor qualificar antes da ampliação, o recorte menor é nomeado e a #29 fica aberta. Versão, instalação e ativação ficam identificadas segundo o que realmente ocorrer. Trabalho em [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 <a id="pddl"></a>
 ## Planejamento simbólico (PDDL)
