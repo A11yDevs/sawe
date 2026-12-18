@@ -1,0 +1,34 @@
+# SAWE — Arquitetura
+
+| Página | Conteúdo |
+| --- | --- |
+| [current.md](current.md) | O que está implementado na base integrada: fronteiras, modelo, journal, operações e guardas, `next`, observação gerenciada, contexto (F10), contratos de efeito (F03), política e como verificar |
+| [roadmap.md](roadmap.md) | Direções, próximo marco de cada tema e links para o trabalho acionável |
+| [Issues](https://github.com/A11yDevs/sawe/issues) | Escopo, dependências, decisões pendentes e critérios de aceite do trabalho em andamento. Iniciativa ativa: [#21](https://github.com/A11yDevs/sawe/issues/21) |
+
+Quem chega pelo [README](../../README.md) do repositório encontra a instalação e o uso da CLI; esta pasta explica como o SAWE funciona e para onde vai.
+
+<a id="manutencao"></a>
+## Regra de manutenção
+
+- Toda PR de implementação que altera comportamento, interface, garantia ou limite documentado inclui o delta em [current.md](current.md) e, quando necessário, no README. A issue aponta para a PR e para a seção atualizada.
+- O roadmap muda quando o marco muda de estado. Decisão pendente continua identificada como **proposta** até ser ratificada.
+- `current.md` descreve o que está em `main` e o que os testes sustentam, com tag, checkout, modo e domínio onde isso muda a leitura. Uma PR aberta, um resultado de CI ou uma decisão, isoladamente, não é estado vigente.
+- Planos, matrizes de aceite, medições e procedimentos por versão ficam no Git: usar links por SHA ou tag, preservando IDs e proveniência. Não copiar para cá.
+- Trabalho acionável vai para issue ou sub-issue, não para estes arquivos.
+
+<a id="historico"></a>
+## Histórico
+
+Os quatro documentos que existiam aqui foram consolidados nas páginas acima. Os caminhos antigos continuam, como encaminhamentos curtos, e o texto íntegro permanece versionado no commit `e0cd222`.
+
+| Caminho legado | Vigente | Texto íntegro (`e0cd222`) | Origem |
+| --- | --- | --- | --- |
+| [f17-domain-independence.md](f17-domain-independence.md) | [Fronteiras e composição](current.md#fronteiras-e-composicao) | [F17](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f17-domain-independence.md) | [#14](https://github.com/A11yDevs/sawe/pull/14), tag [v0.2.0](https://github.com/A11yDevs/sawe/tree/v0.2.0) |
+| [v0.2.1-operational-qualification.md](v0.2.1-operational-qualification.md) | [Operação e guardas](current.md#operacao-e-guardas) | [Qualificação 0.2.1](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/v0.2.1-operational-qualification.md) | [#15](https://github.com/A11yDevs/sawe/pull/15), tag [v0.2.1](https://github.com/A11yDevs/sawe/tree/v0.2.1) |
+| [f10-operational-context.md](f10-operational-context.md) | [Observação e contexto](current.md#observacao-e-contexto-f10) | [F10](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f10-operational-context.md) | [#16](https://github.com/A11yDevs/sawe/pull/16), tag [v0.3.0](https://github.com/A11yDevs/sawe/tree/v0.3.0) |
+| [f03-expected-effect-contracts.md](f03-expected-effect-contracts.md) | [Contratos de efeito](current.md#contratos-de-efeito-f03) e [roadmap](roadmap.md#f03) | [F03](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f03-expected-effect-contracts.md) | [#18](https://github.com/A11yDevs/sawe/pull/18), [#19](https://github.com/A11yDevs/sawe/pull/19), [#20](https://github.com/A11yDevs/sawe/pull/20) (aberta); [#17](https://github.com/A11yDevs/sawe/pull/17) (aberta, referência de desenho) |
+
+Merges relevantes: [#13](https://github.com/A11yDevs/sawe/pull/13) `696c125`, [#14](https://github.com/A11yDevs/sawe/pull/14) `89c8f6d`, [#15](https://github.com/A11yDevs/sawe/pull/15) `ef20671`, [#16](https://github.com/A11yDevs/sawe/pull/16) `372f5da`, [#18](https://github.com/A11yDevs/sawe/pull/18) `5c67a07`, [#19](https://github.com/A11yDevs/sawe/pull/19) `e0cd222`. O README anterior à consolidação, com os procedimentos "Moving to 0.2.0/0.2.1" e o bootstrap de repositório, também está em [`e0cd222`](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/README.md).
+
+O perfil de referência do Acessília ([`integration/profiles/acessilia-observe.json`](../../integration/profiles/acessilia-observe.json)) classifica `docs/architecture/*` para a revisão arquitetural; manter esses caminhos é intencional.
