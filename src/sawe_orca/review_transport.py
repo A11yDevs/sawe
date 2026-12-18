@@ -58,6 +58,17 @@ def _kind(exc: BaseException) -> str:
     return name if _KIND.fullmatch(name) else "error"
 
 
+def usable_credential(credential: Callable[[], str]) -> str:
+    """The credential, if it has the form of one header value; otherwise a refusal that says nothing of it."""
+    try:
+        token = credential()
+    except Exception:  # whatever it says stays with it
+        token = None
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise TransportRefused("no usable credential")  # out of the handler: no context is kept
+    return token
+
+
 def _said(status: int) -> str:
     reason = _STATUS.get(status) or ("redirected: not followed" if 300 <= status < 400 else
                                      "unavailable" if 500 <= status < 600 else None)
@@ -108,12 +119,7 @@ class ReviewTransport:
             raise TransportRefused("a review is about one commit")
         if not isinstance(payload["body"], str) or not payload["body"]:
             raise TransportRefused("a review has a text")
-        try:
-            token = self._credential()
-        except Exception:  # whatever it says stays with it
-            token = None
-        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
-            raise TransportRefused("no usable credential")
+        token = usable_credential(self._credential)
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": VERSION,
                    "Content-Type": "application/json", "Authorization": f"Bearer {token}"}
         body = json.dumps({k: payload[k] for k in ("commit_id", "event", "body")}).encode()
