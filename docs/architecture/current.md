@@ -92,14 +92,14 @@ Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha sub
 **Extensão por domínio.** Um domínio fornece o que é seu sem editar o núcleo. Entrega um `Runtime` a `main(runtimes=[...])` e, para contratos, um catálogo de efeitos, a sua função `look` e os callbacks de `evaluate` (`contested`, `refuted`, `admits`, `traces`). Também entrega, se quiser, módulos CLIPS próprios (`Module`), carregados depois de `sawe.witnesses`. `examples/documents` faz isso sem importar `sawe_dev` nem `sawe_orca`.
 
 <a id="modularizacao-f03"></a>
-### Modularização da F03 (proposta, em implementação)
+### Modularização da F03 (em `main`, #33–#35, `1d7a14e`)
 
-**Organização de código, não semântica:** nada aqui muda resultados, manifestos ou digests. Ela vem em PRs incrementais: este documento, a extração funcional Python e a árvore `rules/`. O estado de cada PR fica no [roadmap](roadmap.md#f03).
+**Organização de código, não semântica:** nada aqui mudou resultados, manifestos ou digests. Veio em três PRs integrados: este documento ([#33](https://github.com/A11yDevs/sawe/pull/33), `3caa55a`), a extração funcional Python ([#34](https://github.com/A11yDevs/sawe/pull/34), `d8cc7cc`) e a árvore `rules/` ([#35](https://github.com/A11yDevs/sawe/pull/35), `1d7a14e`). O oráculo de resultados ficou idêntico antes e depois.
 
-**Extração funcional (PR 2).**
+**Extração funcional (#34).**
 - O código do núcleo está em `sawe.effect_verification.contracts` (vínculo, catálogo, forma, versões, digest, expressões) e `sawe.effect_verification.evaluate` (testemunhas, composição, avaliação, evidência anterior, `brief`). O de software está em `sawe_dev.effect_verification.reviews`.
 - `sawe.contracts` e `sawe_dev.effects` não definem nada: reexportam explicitamente os mesmos objetos, com o mesmo `__all__`. `sawe_dev.effects` reexporta também os nomes privados que os testes comparam entre os avaliadores. Quem substitui um nome de módulo num teste (`JUDGMENT`, `_shown`, `RULES`) faz isso no módulo onde ele é lido.
-- No PR 2 as regras ficaram nos caminhos de antes, apontadas a partir do pacote pai. O PR 3 as move para `rules/`.
+- Na #34 as regras ficaram nos caminhos de antes, apontadas a partir do pacote pai; a #35 as moveu para `rules/`.
 - `tests/test_effect_verification.py` confere a identidade das reexportações e que cada nome é definido num só lugar. Também exercita um terceiro domínio mínimo, de implantações, com catálogo, `look` e um módulo CLIPS próprios, sem nada novo no núcleo.
 
 ```mermaid
@@ -120,28 +120,28 @@ flowchart TD
 
 As setas apontam no sentido dos imports. Não há import inverso, e `examples/documents` não conhece `sawe_dev`.
 
-| Arquivo atual | Responsabilidade | Destino |
+| Arquivo antes da modularização | Responsabilidade | Onde está |
 | --- | --- | --- |
-| `src/sawe/contracts.py` | vínculo, catálogo, validação, versões, digest, expressões; testemunhas; composição e avaliação; `brief` | `sawe/effect_verification/contracts.py` (vínculo, catálogo, validação, versões, digest, expressões) e `evaluate.py` (testemunhas, composição, avaliação, evidência anterior, `brief`). `sawe.contracts` fica como reexportação explícita |
-| `src/sawe/rules.py` | o executor CLIPS único: ambiente por chamada, cópia privada, limites, digest | fica em `sawe.rules`, já usado pelo software e pelos documentos |
-| `src/sawe/contracts.clp`, `witnesses.clp` | regras genéricas de composição e o vocabulário das testemunhas | `src/sawe/effect_verification/rules/`, com os mesmos bytes, nomes e versões (PR 3) |
-| `src/sawe_dev/effects.py` | `technical_review`, catálogo de software, seleção por manifesto, `locate`, fatos de atribuição e realização, decodificação, refutação do review | `sawe_dev/effect_verification/reviews.py`; `sawe_dev.effects` fica como reexportação explícita |
-| `src/sawe_dev/attribution.clp`, `realization.clp` | atribuição e as três dimensões do review | `src/sawe_dev/effect_verification/rules/` (PR 3) |
-| `examples/documents/documents.clp` | regras do exemplo documental | `examples/documents/rules/` (PR 3) |
-| `src/sawe_dev/operations.py` (`effects()`) | `findings_answered`, `report_published` e `head_advanced` do caminho legado | fica; o contrato de `findings_answered` está adiado (abaixo) |
-| `src/sawe/managed.py`, `journal.py` | guarda de terminais (`admitted`), transações, revisão (M17) | ficam |
-| `src/sawe_orca/runtime.py`, `publishing.py`, `github.py`, `acp.py` | I/O, aquisição, cobertura, ACP, publicação, aplicação com M17 | ficam; o domínio recebe fatos normalizados |
+| `src/sawe/contracts.py` | vínculo, catálogo, validação, versões, digest, expressões; testemunhas; composição e avaliação; `brief` | `sawe/effect_verification/contracts.py` (vínculo, catálogo, validação, versões, digest, expressões) e `evaluate.py` (testemunhas, composição, avaliação, evidência anterior, `brief`); `sawe.contracts` é a reexportação explícita |
+| `src/sawe/rules.py` | o executor CLIPS único: ambiente por chamada, cópia privada, limites, digest | `sawe.rules`, usado pelo software e pelos documentos |
+| `src/sawe/contracts.clp`, `witnesses.clp` | regras genéricas de composição e o vocabulário das testemunhas | `src/sawe/effect_verification/rules/`, com os mesmos bytes, nomes e versões (#35) |
+| `src/sawe_dev/effects.py` | `technical_review`, catálogo de software, seleção por manifesto, `locate`, fatos de atribuição e realização, decodificação, refutação do review | `sawe_dev/effect_verification/reviews.py`; `sawe_dev.effects` é a reexportação explícita |
+| `src/sawe_dev/attribution.clp`, `realization.clp` | atribuição e as três dimensões do review | `src/sawe_dev/effect_verification/rules/` (#35) |
+| `examples/documents/documents.clp` | regras do exemplo documental | `examples/documents/rules/` (#35) |
+| `src/sawe_dev/operations.py` (`effects()`) | `findings_answered`, `report_published` e `head_advanced` do caminho legado | no mesmo lugar; o contrato de `findings_answered` está adiado (abaixo) |
+| `src/sawe/managed.py`, `journal.py` | guarda de terminais (`admitted`), transações, revisão (M17) | no mesmo lugar |
+| `src/sawe_orca/runtime.py`, `publishing.py`, `github.py`, `acp.py` | I/O, aquisição, cobertura, ACP, publicação, aplicação com M17 | no mesmo lugar; o domínio recebe fatos normalizados |
 
-**Por que `rules/` e não manter os `.clp` ao lado dos módulos.** Ao lado dos módulos, as regras funcionam e já são empacotadas por `*.clp`. Com a extração em subpacotes, isso deixaria os recursos do núcleo na raiz de `sawe` e a implementação em `sawe/effect_verification`. A pasta `rules/` põe cada regra no pacote que detém a sua semântica, sem mudar `defmodule`, nomes de manifesto, versões ou ordem de carga. A alternativa era adiar a mudança se o PR 3 não demonstrasse os mesmos digests e resultados.
+**Por que `rules/` e não manter os `.clp` ao lado dos módulos.** Ao lado dos módulos, as regras funcionam e já são empacotadas por `*.clp`. Com a extração em subpacotes, isso deixaria os recursos do núcleo na raiz de `sawe` e a implementação em `sawe/effect_verification`. A pasta `rules/` põe cada regra no pacote que detém a sua semântica, sem mudar `defmodule`, nomes de manifesto, versões ou ordem de carga. A alternativa era adiar a mudança; a #35 demonstrou os mesmos digests e resultados.
 
-**Árvore `rules/` (PR 3).**
+**Árvore `rules/` (#35).**
 - Cada `.clp` está na pasta `rules/` ao lado do módulo que o nomeia, com os mesmos bytes, `defmodule`, nomes de manifesto, versões e ordem de carga. Os digests das regras e os resultados não mudaram.
 - O módulo nomeia cada arquivo por um caminho fixo, `Path(__file__).parent / "rules" / "<nome>.clp"`.
 - `pyproject.toml` empacota `rules/*.clp` de cada pacote. `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
 - `examples/documents/rules/documents.clp` é a regra do exemplo documental, carregada pelo `documents_demo.py` ao lado.
 
 **Decisões deste recorte.**
-- `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)).
+- `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)). É a disposição proposta na [#29](https://github.com/A11yDevs/sawe/issues/29), que continua aberta à espera da decisão do mantenedor.
 - A modularização não muda versão de regra nem digest. Uma divergência inevitável vai ao Architect e ao mantenedor antes de qualquer versão ou migração.
 - R21 continua proposta.
 
@@ -346,7 +346,12 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 **O que ainda não existe em `main`.**
 
-- *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
+- *Qualificação completa e ativação* ([#24](https://github.com/A11yDevs/sawe/issues/24), aberta). A qualificação em fixtures está registrada na #24 para `main@1d7a14e` (critérios C01–C26, F10, F17, Q01–Q06, P2/P3, M17, wheel, custo e histórico), e a wheel 0.4.0 é verificada no SHA desta versão. Continuam abertos:
+  - **C10** parcial: o catálogo de software admite só `technical-review`;
+  - **C17** demonstrada com um limite de rollback: um pacote anterior mantém legíveis as operações terminais, mas não julga as abertas cujo manifesto de regras não conhece (`rules_not_supported`), e a `v0.3.0` não lê contratos;
+  - **C18** pendente de recurso: falta a leitura, autorizada, de uma cópia somente leitura da operação abandonada real (#1232); há só o ensaio em fixture;
+  - **C20** com o comportamento demonstrado e a meta de tamanho excedida no caso grande (20763 caracteres no compacto com 40 achados abertos, meta 5 mil; razões críticas e chamadas preservadas); o aceite **não está registrado** na #24. `compact()` não mudou.
+  A ativação, a instalação e o uso de `publish_review` em operação real são decisões do mantenedor. R21 continua proposta.
 - *Julgamento declarativo além de `report_published`*: a seleção de candidatas, a completude e a refutação continuam em Python, e nenhum segundo efeito tem regras. A ampliação segue na [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21).
 - *Contrato de `findings_answered`*: não existe. A caracterização do caminho em uso está abaixo, com a recomendação de não migrar agora.
 
