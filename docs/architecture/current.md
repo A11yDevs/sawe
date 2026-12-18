@@ -24,7 +24,7 @@ Instalação, ativação e uso em piloto são fatos distintos de integração. E
 | Aquisição canônica e admissibilidade das publicações de software | não | sim, [#19](https://github.com/A11yDevs/sawe/pull/19) | em `main`, fora da tag |
 | Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); o resto usa o transcript | **parcial** (F03) |
 | Recibo estruturado do review técnico | não | publicador injetável, sem transporte real, [#20](https://github.com/A11yDevs/sawe/pull/20) | sem ativação; R21 é proposta |
-| Proteção contra leitura obsoleta (M17) | não | não: teste `xfail(strict=True)` | planejado |
+| Proteção contra leitura obsoleta (M17) | não | os três `track` (legado, por contrato e documental) só gravam na revisão julgada, [#23](https://github.com/A11yDevs/sawe/issues/23) | em revisão; qualificação na [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | Planejamento simbólico (PDDL) | não | não | planejado |
 
 <a id="fronteiras-e-composicao"></a>
@@ -224,10 +224,17 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last` como histórico. `close` também recusa o abandono enquanto isso durar (`admitted`). O `track` seguinte, com as regras disponíveis, conclui com o mesmo recibo.
   - Realização, referência e aplicabilidade continuam em Python, e a localização do recibo continua compartilhada com `unresolved()`.
 - **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
+- *Reconciliação concorrente (M17, [#23](https://github.com/A11yDevs/sawe/issues/23)).* Os três caminhos de `track` seguem o mesmo protocolo de leitura e gravação: o legado de software, o review técnico por contrato e o export documental.
+  - Leem a operação e a sua revisão juntas (`Journal.current()`). A observação, os eventos e as transições são gravados só se a revisão ainda for a mesma (`record_observation(..., revision=...)`), também quando nada transita (`states=()`) ou a observação é igual à anterior.
+  - Uma operação assentada é devolvida como está, sem consultar o executor nem regravar a evidência.
+  - Em `StaleError`, o `track` julga uma vez mais a partir do registro atual. Um segundo conflito é devolvido como `StaleError`, e o registro mais novo fica intacto.
+  - A semântica de cada operação continua escolhida pela presença do contrato, não pela revisão.
+  - As escritas do próprio `track` também dependem da revisão lida: a associação issue–PR (`units.associate` → `refer(..., revision=...)`) e a recuperação do recibo documental (`record_receipt(..., revision=...)`). Aceitas, o julgamento recomeça uma vez do registro fresco. Se essa releitura encontra outra tentativa a recuperar, o preparo perde a validade: `StaleError` antes de julgar, e a única nova leitura do `track` recomeça do registro atual, recupera o recibo dessa tentativa pelo log dela e não executa nada.
+  - A referência `produced` do export vai no mesmo commit da observação (`record_observation(..., references=...)`): nenhuma das duas fica sem a outra.
+  - Testes: `test_M17_*` em `tests/test_acquisition_matrix.py`, agora sem `xfail`, e `tests/test_reconciliation.py`.
 
 **O que ainda não existe em `main`.**
 
-- *M17*: dois `track` intercalados podem deixar uma operação `committed` com a observação do primeiro, que ainda dizia `running`. O teste `test_M17_a_stale_reading_does_not_overwrite_what_settled_it`, em `tests/test_acquisition_matrix.py`, está `xfail(strict=True)`: a suíte falha quando a correção chegar, para a marca ser retirada. Trabalho: [#23](https://github.com/A11yDevs/sawe/issues/23).
 - *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
 
 **Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.

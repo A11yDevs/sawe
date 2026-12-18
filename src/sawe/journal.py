@@ -431,11 +431,14 @@ class Journal:
             ).fetchone()), True
 
     def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
-                           states: tuple[str, ...] = (), revision: int | None = None) -> dict[str, Any]:
+                           states: tuple[str, ...] = (), revision: int | None = None,
+                           references: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
         """Keep the latest observation and follow ``states`` in order, atomically.
 
         ``revision``: the one of the operation (``current``) that this was judged on. If anything was
-        recorded of it since, nothing is recorded (``StaleError``).
+        recorded of it since, nothing is recorded (``StaleError``). ``references``: what the observation found of
+        its unit, as ``refer`` takes it (``domain``, ``unit_id``, ``ref`` and the rest), kept by this operation in the
+        same transaction, or not at all.
         """
         encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
         with self.transaction() as connection:
@@ -445,6 +448,8 @@ class Journal:
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
             self._unchanged(connection, operation_id, revision)
+            for reference in references:
+                self._refer(connection, **{**reference, "operation_id": operation_id})
             if row["observation"] != encoded:
                 connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
                                    (encoded, time.time(), operation_id))
@@ -570,47 +575,62 @@ class Journal:
     def refer(self, domain: str, unit_id: str, ref: ResourceRef, *, basis: str | None = None,
               source: str | None = None, verified: bool | None = None, locator: str | None = None,
               over: Iterable[str | None] = (), single: bool = False, exclusive: bool = False,
-              operation_id: str | None = None, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:
+              operation_id: str | None = None, detail: Mapping[str, Any] | None = None,
+              revision: int | None = None) -> dict[str, Any]:
         """Associate a resource with a Work Unit, and keep how that is known.
 
         Recording it again proves nothing more: ``basis``, ``source`` and
         ``verified`` only replace a basis listed in ``over``. The domain decides the
         cardinality: ``single`` refuses another resource of the same kind for this
         unit, and ``exclusive`` one that another unit has. A unit whose subject is
-        the resource itself does not compete for it.
+        the resource itself does not compete for it. ``revision``: that of ``operation_id`` this was judged
+        on; if anything was recorded of it since, nothing is recorded (``StaleError``).
         """
+        if revision is not None and operation_id is None:
+            raise JournalError("a revision is of an operation")
         with self.transaction() as connection:
-            if self._unit(connection, domain, unit_id) is None:
-                raise JournalError(f"unknown work unit: {unit_id}")
-            last = connection.execute(
-                "select identifier from unit_references where domain=? and unit_id=? and namespace=? and kind=?"
-                " order by updated_at desc, rowid desc limit 1", (domain, unit_id, ref.namespace, ref.kind)).fetchone()
-            if single and last is not None and last["identifier"] != ref.identifier:
-                raise JournalError(f"conflicting association of {ref.kind} {ref.identifier} with {unit_id}:"
-                                   f" it has {last['identifier']}")
-            others = [u["unit_id"] for u in self._units_with(connection, domain, ref) if u["unit_id"] != unit_id]
-            if exclusive and others:
-                raise JournalError(f"conflicting association of {ref.kind} {ref.identifier} with {unit_id}: {others[0]}")
-            where = "domain=? and unit_id=? and namespace=? and kind=? and identifier=?"
-            key = (domain, unit_id, ref.namespace, ref.kind, ref.identifier)
-            row = connection.execute(f"select * from unit_references where {where}", key).fetchone()
-            now = time.time()
-            if row is None:
-                connection.execute(
-                    "insert into unit_references(domain, unit_id, namespace, kind, identifier, basis, source, verified,"
-                    " locator, recorded_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?)",
-                    (*key, basis, source, verified, locator, now, now))
-            elif row["basis"] in tuple(over) and row["basis"] != basis:
-                connection.execute(f"update unit_references set basis=?, source=?, verified=?, recorded_at=? where {where}",
-                                   (basis, source, verified, now, *key))
-            elif operation_id is not None:
-                operation_id = None  # nothing new is known
-            connection.execute(f"update unit_references set locator=coalesce(?, locator), updated_at=? where {where}",
-                               (locator, now, *key))
             if operation_id is not None:
-                self._event(connection, operation_id, "associated", {
-                    "work_unit": unit_id, "reference": ref.key, "basis": basis, "verified": verified, **(detail or {})})
-            return self._reference(connection.execute(f"select * from unit_references where {where}", key).fetchone())
+                self._unchanged(connection, operation_id, revision)
+            return self._refer(connection, domain, unit_id, ref, basis=basis, source=source, verified=verified,
+                               locator=locator, over=over, single=single, exclusive=exclusive,
+                               operation_id=operation_id, detail=detail)
+
+    def _refer(self, connection: sqlite3.Connection, domain: str, unit_id: str, ref: ResourceRef, *,
+               basis: str | None = None, source: str | None = None, verified: bool | None = None,
+               locator: str | None = None, over: Iterable[str | None] = (), single: bool = False,
+               exclusive: bool = False, operation_id: str | None = None,
+               detail: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        if self._unit(connection, domain, unit_id) is None:
+            raise JournalError(f"unknown work unit: {unit_id}")
+        last = connection.execute(
+            "select identifier from unit_references where domain=? and unit_id=? and namespace=? and kind=?"
+            " order by updated_at desc, rowid desc limit 1", (domain, unit_id, ref.namespace, ref.kind)).fetchone()
+        if single and last is not None and last["identifier"] != ref.identifier:
+            raise JournalError(f"conflicting association of {ref.kind} {ref.identifier} with {unit_id}:"
+                               f" it has {last['identifier']}")
+        others = [u["unit_id"] for u in self._units_with(connection, domain, ref) if u["unit_id"] != unit_id]
+        if exclusive and others:
+            raise JournalError(f"conflicting association of {ref.kind} {ref.identifier} with {unit_id}: {others[0]}")
+        where = "domain=? and unit_id=? and namespace=? and kind=? and identifier=?"
+        key = (domain, unit_id, ref.namespace, ref.kind, ref.identifier)
+        row = connection.execute(f"select * from unit_references where {where}", key).fetchone()
+        now = time.time()
+        if row is None:
+            connection.execute(
+                "insert into unit_references(domain, unit_id, namespace, kind, identifier, basis, source, verified,"
+                " locator, recorded_at, updated_at) values (?,?,?,?,?,?,?,?,?,?,?)",
+                (*key, basis, source, verified, locator, now, now))
+        elif row["basis"] in tuple(over) and row["basis"] != basis:
+            connection.execute(f"update unit_references set basis=?, source=?, verified=?, recorded_at=? where {where}",
+                               (basis, source, verified, now, *key))
+        elif operation_id is not None:
+            operation_id = None  # nothing new is known
+        connection.execute(f"update unit_references set locator=coalesce(?, locator), updated_at=? where {where}",
+                           (locator, now, *key))
+        if operation_id is not None:
+            self._event(connection, operation_id, "associated", {
+                "work_unit": unit_id, "reference": ref.key, "basis": basis, "verified": verified, **(detail or {})})
+        return self._reference(connection.execute(f"select * from unit_references where {where}", key).fetchone())
 
     @staticmethod
     def _reference(row: sqlite3.Row) -> dict[str, Any]:
@@ -686,8 +706,12 @@ class Journal:
             ).fetchone())
 
     def record_receipt(self, operation_id: str, attempt_id: str, receipt: Mapping[str, Any],
-                       *, dispatch_id: str) -> dict[str, Any]:
-        """Persist attempt, operation receipt and dispatch identity atomically."""
+                       *, dispatch_id: str, revision: int | None = None) -> dict[str, Any]:
+        """Persist attempt, operation receipt and dispatch identity atomically.
+
+        ``revision``: that of the operation the receipt was found on (``current``); if anything was recorded of it
+        since, nothing is recorded (``StaleError``).
+        """
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise JournalError("dispatch_id is required to record a receipt")
         if not isinstance(receipt, Mapping):
@@ -699,6 +723,7 @@ class Journal:
             ).fetchone()
             if operation is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            self._unchanged(connection, operation_id, revision)
             attempt = connection.execute(
                 "select * from attempts where attempt_id=?", (attempt_id,)
             ).fetchone()

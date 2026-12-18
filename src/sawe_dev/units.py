@@ -83,8 +83,12 @@ def observe(journal: Journal, repository: str, *, issue: int | None = None, pr: 
     return record(journal, item.id)  # type: ignore[return-value]
 
 
-def associate(journal: Journal, operation_id: str, identifier: str, pr: int, basis: str) -> dict[str, Any]:
-    """Give an issue's unit its PR. A stronger basis replaces a weaker one, never the opposite."""
+def associate(journal: Journal, operation_id: str, identifier: str, pr: int, basis: str,
+              revision: int | None = None) -> dict[str, Any]:
+    """Give an issue's unit its PR. A stronger basis replaces a weaker one, never the opposite.
+
+    ``revision``: that of the operation it was found by; if the operation changed since, nothing is recorded.
+    """
     if basis not in ASSOCIATIONS:
         raise ValueError(f"unknown basis of association: {basis}")
     stored = journal.unit(DOMAIN, identifier)
@@ -92,7 +96,7 @@ def associate(journal: Journal, operation_id: str, identifier: str, pr: int, bas
     journal.refer(DOMAIN, identifier, ResourceRef(stored["subject"].namespace if stored else _HOST, PULL_REQUEST, str(pr)),
                   basis=basis, source={"declared": "caller", "closes_issue": "github"}.get(basis, operation_id),
                   verified=VERIFIED[basis], over=weaker, single=True, exclusive=True,
-                  operation_id=operation_id, detail={"pr": pr})
+                  operation_id=operation_id, detail={"pr": pr}, revision=revision)
     return record(journal, identifier)  # type: ignore[return-value]
 
 

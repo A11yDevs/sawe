@@ -7,7 +7,7 @@ Estado em `main@e0cd222`, tag mais recente `v0.3.0`. Rótulos: **parcial** (part
 | Tema | Estado | Próximo marco verificável | Trabalho |
 | --- | --- | --- | --- |
 | [Contratos de efeito (F03)](#f03) | parcial | Atribuição de um review técnico à tentativa por recibo estruturado, integrada e descrita em `current.md#contratos-de-efeito-f03` | [#21](https://github.com/A11yDevs/sawe/issues/21) |
-| [Proteção concorrente e reconciliação comum](#m17) | planejado | M17 passa como teste regular, sem `xfail` | [#23](https://github.com/A11yDevs/sawe/issues/23) |
+| [Proteção concorrente e reconciliação comum](#m17) | parcial | M17 e o equivalente documental passam como testes regulares (em revisão); confirmação no commit integrado pela qualificação | [#23](https://github.com/A11yDevs/sawe/issues/23) |
 | [Qualificação para ativação](#qualificacao) | planejado | Relatório C01–C26 e regressões sobre o commit integrado, com recomendação e limites | [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | [Planejamento simbólico (PDDL)](#pddl) | planejado | Um recorte executável que justifique abrir issue | nenhuma ainda |
 | [Execução supervisionada e autorização](#execucao) | planejado | Autorização, inventário e fronteiras de runtime implementados e testados antes de qualquer execução autônoma | nenhuma ainda |
@@ -30,7 +30,9 @@ Sequência indicativa: o recibo (#22) e a proteção concorrente (#23) precedem 
 <a id="m17"></a>
 ## Proteção concorrente e reconciliação comum
 
-**Propósito.** Que uma leitura obsoleta nunca substitua a observação que assentou a operação, e que o mesmo caminho de gravação sirva ao acompanhamento de desenvolvimento e de documentos. Demonstrado primeiro por M17 (`xfail(strict=True)` em `tests/test_acquisition_matrix.py`). Depende do fluxo de recibo para a parte comum com o review. Trabalho em [#23](https://github.com/A11yDevs/sawe/issues/23).
+**Propósito.** Que uma leitura obsoleta nunca substitua a observação que assentou a operação, e que o mesmo caminho de gravação sirva ao acompanhamento de desenvolvimento e de documentos. Trabalho em [#23](https://github.com/A11yDevs/sawe/issues/23).
+
+**Em revisão.** Os três `track` gravam só na revisão julgada, com uma nova observação em conflito (ver [current.md](current.md#contratos-de-efeito-f03)). M17 passa sem `xfail`, e `tests/test_reconciliation.py` cobre o equivalente documental, as escritas preparatórias, a troca de tentativa e o conflito persistente. Histórico, compatibilidade e rollback no commit integrado ficam para a [#24](https://github.com/A11yDevs/sawe/issues/24).
 
 <a id="qualificacao"></a>
 ## Qualificação para ativação
