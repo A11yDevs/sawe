@@ -144,8 +144,10 @@ def test_each_list_has_its_own_coverage():
 
 
 def test_an_address_that_names_another_object_gives_no_number():
-    found, _ = graphql(([node(1, url='https://github.com/o/r/pull/1#pullrequestreview-2')], None, 1))
-    assert found.items[0].number is None and 'without its number' in found.missing['reviews']
+    """F20-13: a locator that names another review is integrity; the review is not lent, as the list is not whole."""
+    found, _ = graphql(([node(1, url='https://github.com/o/r/pull/1#pullrequestreview-2'), node(3)], None, 2))
+    for seen in (found, found.of('o/r', 1)):
+        assert [p.number for p in seen.items] == [3] and 'reviews' in seen.missing and seen.integrity
 
 
 def test_a_pr_that_moved_while_it_was_read_was_not_seen_whole():

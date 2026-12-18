@@ -125,8 +125,8 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
             integrity = f"an answer was of {page.about[0]}#{page.about[1]}, not about {about[0]}#{about[1]}"
             why, last = why or integrity, False
             break
-        if about is not None and page.about != about:
-            why, last = why or page.why or f"an answer was not about {about[0]}#{about[1]}", False
+        if about is not None and page.about != about:  # nothing of it is lent; what is wrong with it is told all the same
+            integrity, why, last = integrity or page.integrity, why or page.why or f"an answer was not about {about[0]}#{about[1]}", False
             break  # nor is what it says that comes next
         why, last = why or page.why, page.last
         if type(page.total) is int and page.total >= 0:
