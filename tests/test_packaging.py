@@ -117,7 +117,7 @@ def test_rules_only_conclude():
 
 def test_the_rules_of_the_kernel_have_no_words_of_a_domain():
     words = re.compile(r"\b(?:pull|pr|issue|merge|github|orca|acp|reviewer|developer|architect|finding|report|head|publication|document|export)s?\b", re.I)
-    for file in (SRC / "sawe").glob("*.clp"):
+    for file in (SRC / "sawe").rglob("*.clp"):
         assert not words.search(_code(file)), (file, words.search(_code(file)))
 
 
@@ -130,7 +130,7 @@ def test_the_kernel_has_no_words_of_a_domain():
     """Names and strings of the code; prose may give an example."""
     words = re.compile(r"(?:^|[^a-z])(pull|pr|issue|merge|worktree|github|orca|acp|reviewer|developer|architect|head_sha|"
                        r"document|export)(?:$|[^a-z])")
-    for file in (SRC / "sawe").glob("*.py"):
+    for file in (SRC / "sawe").rglob("*.py"):
         tree = ast.parse(file.read_text(encoding="utf-8"))
         prose = {id(n.body[0].value) for n in ast.walk(tree)
                  if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
