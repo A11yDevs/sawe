@@ -253,20 +253,26 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - `fixed` vem de `FIX_REPORTED` e `disputed` de `DISPUTED`, só com `delivery.state` `PUBLISHED` e relatório sustentado;
   - cada item precisa apontar para um único achado canônico (`canonical`), o que depende de `responds_to`, `supersedes` ou `considers` com força. Um item que não aponta para nenhum vira a lacuna `correction_finding_not_linked`, e um id reciclado vira `ambiguous_finding`;
   - `unproven` marca uma correção, ou uma que ela continua, que nomeia o que não está publicado ou não se sustenta.
-- *Atribuição.* Os candidatos (`deliveries`) são os relatórios verificados do tipo esperado publicados desde o início da tentativa. A prova vem do transcript da sessão (`managed.evidence`, `session.mentions`). `witness` a mantém só enquanto a mesma publicação, com o mesmo texto, existir, não estiver editada e for admissível. **Não há recibo:** o Developer publica por conta própria.
+- *Atribuição* (`runtime._produced`), em três níveis. **Não há recibo:** o Developer publica por conta própria.
+  - *Candidato (`consistent`):* um relatório verificado do tipo esperado, publicado desde o início da tentativa (`deliveries`).
+  - *Associado:* a sessão do worker o menciona (`session.mentions`) ou mostra parte do que o publicou (`managed.evidence` com algum critério desconhecido ou contrário). Uma menção nunca passa de associação.
+  - *Confirmado:* `managed.evidence` mostra, no transcript, que o worker publicou aquela cópia, com todos os critérios verdadeiros, e `witness` reencontra na leitura atual a mesma publicação (tipo, número, node e versão), sem edição e admissível. Uma prova cuja publicação foi editada, substituída ou deixou de ser lida fica como histórico (`lapsed`), deixa dúvida e não confirma mais nada.
 - *Julgamento* (`operations.effects`, cerca de 5 decisões sobre fatos já normalizados), em ordem:
   1. `True` se a união das respostas dos relatórios comprovados cobre todos os achados pedidos;
   2. senão `None` se a união dos candidatos os cobre, se a leitura tem dúvida (`doubtful`) ou se uma correção candidata é `unproven`;
   3. senão `False`.
 
   A prova vale apesar de dúvida em outra evidência.
-- *Resposta não é resolução.* `FIX_REPORTED` e `DISPUTED` respondem: a operação chega a `committed`, e o achado fica `awaiting_reassessment` até uma reavaliação que considere a correção (`findings._classify`). Uma reavaliação que não a considera não reavalia a correção.
+- *Resposta, resolução e término são coisas diferentes.*
+  - A **resposta** é o efeito desta operação: `FIX_REPORTED` ou `DISPUTED` comprovados para cada achado pedido.
+  - A **resolução** é do achado, e só uma reavaliação na mesma revisão que considera a correção a decide (`findings._classify`). Até lá, o achado fica `awaiting_reassessment`, e uma reavaliação que não considera a correção não a reavalia.
+  - O **término** `committed` exige o objetivo comprovado, isto é, todos os efeitos pedidos (`report_published` e `findings_answered`), e as guardas de worker encerrado, entrega e compatibilidade (`managed.assess`). Não depende da resolução do achado.
 - *Divergências observadas em relação a um contrato pretendido* (registradas como estão, sem mudança de comportamento):
   - `doubtful` vale para a PR inteira, não para os achados pedidos;
   - a lacuna `correction_finding_not_linked` não deixa o efeito desconhecido;
   - nenhuma revisão da correção é comparada com o HEAD entregue ou com o atual.
-- *Custo* (fixtures, Python 3.12.13): o julgamento leva de 0,003 a 0,08 ms entre 1 e 500 achados. A leitura e a normalização levam de 1,2 a 68 ms. Uma execução CLIPS custa cerca de 5 ms fixos (#31), de 60 a 1600 vezes o julgamento.
-- *Recomendação: manter em Python e adiar o contrato.* A lógica restante é uma verificação de cobertura sobre fatos já normalizados, e a ponte custaria mais que a decisão. Falta também uma fonte segura de atribuição: um recibo do publicador para a correção, como o da #20 para o review. Uma migração só deve ser reavaliada com essa fonte, com a decisão sobre as três divergências acima (Architect e mantenedor) e com oráculos de paridade como os desta caracterização.
+- *Custo* (fixtures, Python 3.12.13): o julgamento leva de 0,003 a 0,08 ms entre 1 e 500 achados. A leitura e a normalização levam de 1,2 a 68 ms. Como contexto, e não como medição deste efeito: uma execução das regras de `report_published` na #31 custou cerca de 5 ms com uma candidata, em outras fixtures. O custo de traduzir `findings_answered` para regras não foi medido.
+- *Recomendação: manter em Python e adiar o contrato.* A lógica restante é uma verificação de cobertura sobre fatos já normalizados, que leva microssegundos, e uma execução por regras tem custo próprio de outra ordem (como na #31). Falta também uma fonte segura de atribuição: um recibo do publicador para a correção, como o da #20 para o review. Uma migração só deve ser reavaliada com essa fonte, com a decisão sobre as três divergências acima (Architect e mantenedor) e com oráculos de paridade como os desta caracterização.
 
 **Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.
 

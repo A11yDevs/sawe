@@ -169,13 +169,17 @@ def test_an_answer_to_an_id_nobody_stated_is_no_answer_and_the_gap_does_not_make
     assert objective(desk.track(dispatch))['effects']['findings_answered'] is False
 
 
-def test_a_continuation_by_supersession_answers_with_what_it_continues(desk):
+@pytest.mark.parametrize('continues', [True, False], ids=['supersedes_the_first', 'no_relation'])
+def test_a_continuation_by_supersession_answers_with_what_it_continues(desk, continues):
+    """Only ``supersedes`` ties the new report to the first one, which answers the review: without it, nothing does."""
     architect, keys = reviewed(desk, 'RV-01', 'RV-02')
     dispatch = correcting(desk, *keys.values())
     first = desk.pull.report('correction-report', [proposal('RV-01')], [responds_to(architect)])
-    desk.deliver(dispatch, H2, 'correction-report', [proposal('RV-01'), proposal('RV-02')], [supersedes(first), responds_to(architect)])
+    desk.deliver(dispatch, H2, 'correction-report', [proposal('RV-01'), proposal('RV-02')], [supersedes(first)] if continues else [])
     desk.host.finish(dispatch)
-    assert objective(desk.track(dispatch))['effects']['findings_answered'] is True
+    result = desk.track(dispatch)
+    assert result['observation']['delivery']['status'] == 'confirmed'  # the report of this attempt is published and attributed alike
+    assert objective(result)['effects']['findings_answered'] is continues
 
 
 def test_a_doubt_of_the_pr_leaves_a_partial_answer_unknown_whatever_it_is_about(desk):
