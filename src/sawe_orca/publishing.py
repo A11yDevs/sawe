@@ -7,6 +7,7 @@ once: if its answer is lost, what there is on GitHub is read, and nobody calls a
 """
 from __future__ import annotations
 
+import builtins
 import re
 import time
 from typing import Any, Callable, Mapping
@@ -205,8 +206,23 @@ class Publishing:
         try:
             answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body)
         except Exception as exc:  # it may have been published: what is recorded is that nobody knows
-            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=type(exc).__name__))
+            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
         return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+
+
+# What a transport may say of a failure, and nothing else: a status in fixed words, a fixed reason, a known kind.
+_DIAGNOSTIC = re.compile(r"HTTP [1-5][0-9]{2}(?: \((?:[a-z]+(?: [a-z]+)?|redirected: not followed)\))?|no usable credential|no status")
+_KINDS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException)) | {
+    "URLError", "SSLError", "SSLCertVerificationError", "SSLEOFError", "RemoteDisconnected", "IncompleteRead", "BadStatusLine",
+    "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
+
+
+def _doubt(exc: BaseException) -> str:
+    """Its kind, and what it says only if it is of the words a transport says: never the text of an error."""
+    said = getattr(exc, "diagnostic", None)
+    if isinstance(said, str) and (_DIAGNOSTIC.fullmatch(said) or said in _KINDS) and said != type(exc).__name__:
+        return f"{type(exc).__name__}: {said}"
+    return type(exc).__name__
 
 
 def _told(call: Mapping[str, Any]) -> dict[str, Any]:

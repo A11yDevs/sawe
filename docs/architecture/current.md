@@ -323,7 +323,12 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 - *Piloto da R21 (proposto, em fixtures; nada ativado).*
   - `sawe_orca.review_transport.ReviewTransport` é o `post` do `ReviewPublisher`. Ele envia uma única requisição REST, `POST repos/{repo}/pulls/{pr}/reviews`, só no repositório para o qual foi feito, só com `event=COMMENT`, um `commit_id` e um texto.
   - Qualquer outro pedido é recusado antes de enviar. O transporte não segue redirecionamento e não repete. Uma resposta que não diz o que foi feito é falha, e o publicador registra a dúvida.
+  - Só fala com `https://api.github.com`: outra origem é recusada na construção, antes de pedir a credencial ou enviar. Outra instalação do GitHub é decisão à parte.
+  - Um status que não é sucesso (inclusive 3xx, que não é seguido) vira `TransportFailed` com o código e um motivo fixo, por exemplo `HTTP 403 (permission refused)`. O corpo, os cabeçalhos e o destino da resposta não são copiados.
   - A credencial é pedida a quem compõe o host, a cada requisição. Ela nunca é gravada, registrada em log ou dita num erro, e não é a do worker.
+  - Uma falha do provedor da credencial vira `TransportRefused("no usable credential")`, sem envio. Uma falha do envio vira `TransportFailed` com o tipo da falha. Nenhuma das duas leva a mensagem, a causa ou o contexto da exceção original.
+  - A dúvida gravada pelo publicador é o tipo da exceção, acrescido do diagnóstico só quando ele está no vocabulário do transporte: um status com motivo fixo, um motivo fixo ou um tipo conhecido. Outros publicadores continuam gravando só o tipo.
+  - Se a credencial falhar depois da reserva, a chamada fica em dúvida, sem POST. Para um piloto real, a credencial deve ser verificada antes de iniciar a operação.
   - `review_transport.publisher(repo, credential)` monta o publicador com escopo. `publisher_in_scope` entra nos fatos da política, e um repositório alheio é recusado antes de qualquer reserva.
   - A política do perfil piloto de fixture (`tests/fixtures/domains/orca-pilot`) recusa `publish_review` por padrão. Exige cada fato positivo, inclusive o escopo, e `already_called == false`. Fato ausente, nulo ou falso recusa.
   - A autorização humana continua vinculada por `check_binding`/`valid_at`: texto, execução, alvo, revisões, perfil e autoridade.
