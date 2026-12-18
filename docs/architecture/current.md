@@ -22,7 +22,7 @@ Instalação, ativação e uso em piloto são fatos distintos de integração. E
 | Avaliação de contratos de efeito versionados (núcleo e export documental) | não | sim, [#18](https://github.com/A11yDevs/sawe/pull/18) | em `main`, fora da tag |
 | Aquisição canônica e admissibilidade das publicações de software | não | sim, [#19](https://github.com/A11yDevs/sawe/pull/19) | em `main`, fora da tag |
 | Atribuição do review por regras CLIPS (`sawe_dev.attribution` 1) | não | contratos de `technical_review` gravados com ela, [#26](https://github.com/A11yDevs/sawe/pull/26); os gravados antes seguem a tabela em Python | em `main`, fora da tag |
-| Realização, referência e aplicabilidade do review por regras CLIPS (`sawe_dev.realization` 1) | não | contratos novos de `technical_review`, na mesma execução da atribuição, [#31](https://github.com/A11yDevs/sawe/pull/31) ([#29](https://github.com/A11yDevs/sawe/issues/29)); os gravados antes seguem a tabela em Python | com a #31, fora da tag |
+| Realização, referência e aplicabilidade do review por regras CLIPS (`sawe_dev.realization` 1) | não | contratos novos de `technical_review`, na mesma execução da atribuição, [#31](https://github.com/A11yDevs/sawe/pull/31) ([#29](https://github.com/A11yDevs/sawe/issues/29)); os gravados antes seguem a tabela em Python | em `main` (`ebbdbe2`), fora da tag |
 | Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); as demais finalidades usam o caminho legado (transcript) | **parcial** (F03) |
 | Recibo estruturado do review técnico | não | publicador injetável, sem transporte real, [#20](https://github.com/A11yDevs/sawe/pull/20) | sem ativação; R21 é proposta |
 | Proteção contra leitura obsoleta (M17) | não | os três `track` (legado, por contrato e documental) só gravam na revisão julgada, [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`, [#23](https://github.com/A11yDevs/sawe/issues/23)) | em `main`, fora da tag; qualificação na [#24](https://github.com/A11yDevs/sawe/issues/24) |
@@ -244,7 +244,29 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 **O que ainda não existe em `main`.**
 
 - *Qualificação e ativação*: C01–C26 e as regressões ainda não foram registradas contra um commit integrado completo. Trabalho: [#24](https://github.com/A11yDevs/sawe/issues/24). A decisão de ativação é do mantenedor.
-- *Julgamento declarativo além de `report_published`*: a seleção de candidatas, a completude e a refutação continuam em Python, e nenhum segundo efeito tem regras. A ampliação segue na [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21); `findings_answered` só depois de demonstrada a paridade da #31.
+- *Julgamento declarativo além de `report_published`*: a seleção de candidatas, a completude e a refutação continuam em Python, e nenhum segundo efeito tem regras. A ampliação segue na [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21).
+- *Contrato de `findings_answered`*: não existe. A caracterização do caminho em uso está abaixo, com a recomendação de não migrar agora.
+
+**`findings_answered` como está (caracterização da #29; testes em `tests/test_findings_answered_baseline.py`).** É um efeito do caminho legado, pedido pela finalidade `correction`, sem contrato versionado.
+- *Intenção.* `register` congela as chaves canônicas dos achados (`repositório:prN:relatório de origem:id local`), que precisam estar entre os achados do alvo. Uma lista vazia é recusada. O snapshot inicial e o início da tentativa (`started_at`) também ficam congelados.
+- *Fontes.* `acp.normalize` transforma um relatório de correção do Developer em `Correction`:
+  - `fixed` vem de `FIX_REPORTED` e `disputed` de `DISPUTED`, só com `delivery.state` `PUBLISHED` e relatório sustentado;
+  - cada item precisa apontar para um único achado canônico (`canonical`), o que depende de `responds_to`, `supersedes` ou `considers` com força. Um item que não aponta para nenhum vira a lacuna `correction_finding_not_linked`, e um id reciclado vira `ambiguous_finding`;
+  - `unproven` marca uma correção, ou uma que ela continua, que nomeia o que não está publicado ou não se sustenta.
+- *Atribuição.* Os candidatos (`deliveries`) são os relatórios verificados do tipo esperado publicados desde o início da tentativa. A prova vem do transcript da sessão (`managed.evidence`, `session.mentions`). `witness` a mantém só enquanto a mesma publicação, com o mesmo texto, existir, não estiver editada e for admissível. **Não há recibo:** o Developer publica por conta própria.
+- *Julgamento* (`operations.effects`, cerca de 5 decisões sobre fatos já normalizados), em ordem:
+  1. `True` se a união das respostas dos relatórios comprovados cobre todos os achados pedidos;
+  2. senão `None` se a união dos candidatos os cobre, se a leitura tem dúvida (`doubtful`) ou se uma correção candidata é `unproven`;
+  3. senão `False`.
+
+  A prova vale apesar de dúvida em outra evidência.
+- *Resposta não é resolução.* `FIX_REPORTED` e `DISPUTED` respondem: a operação chega a `committed`, e o achado fica `awaiting_reassessment` até uma reavaliação que considere a correção (`findings._classify`). Uma reavaliação que não a considera não reavalia a correção.
+- *Divergências observadas em relação a um contrato pretendido* (registradas como estão, sem mudança de comportamento):
+  - `doubtful` vale para a PR inteira, não para os achados pedidos;
+  - a lacuna `correction_finding_not_linked` não deixa o efeito desconhecido;
+  - nenhuma revisão da correção é comparada com o HEAD entregue ou com o atual.
+- *Custo* (fixtures, Python 3.12.13): o julgamento leva de 0,003 a 0,08 ms entre 1 e 500 achados. A leitura e a normalização levam de 1,2 a 68 ms. Uma execução CLIPS custa cerca de 5 ms fixos (#31), de 60 a 1600 vezes o julgamento.
+- *Recomendação: manter em Python e adiar o contrato.* A lógica restante é uma verificação de cobertura sobre fatos já normalizados, e a ponte custaria mais que a decisão. Falta também uma fonte segura de atribuição: um recibo do publicador para a correção, como o da #20 para o review. Uma migração só deve ser reavaliada com essa fonte, com a decisão sobre as três divergências acima (Architect e mantenedor) e com oráculos de paridade como os desta caracterização.
 
 **Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.
 
