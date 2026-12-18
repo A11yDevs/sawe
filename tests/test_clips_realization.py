@@ -8,7 +8,6 @@ simulated.
 import itertools
 import json
 import random
-from pathlib import Path
 
 import pytest
 
@@ -17,6 +16,7 @@ from sawe.contracts import CURRENT, HISTORICAL, UNDETERMINED
 from sawe.contracts import RULES as KERNEL
 from sawe.rules import Conclusions, Module, RuleError, Rules
 from sawe_dev import effects
+from sawe_dev.effect_verification import reviews  # where the module-level names are looked up
 from test_clips_attribution import BINDING, LEAF, PILOT, call, rebound, review
 from test_report_published_baseline import CASES, H3, LATE, SELECTION, look
 from test_review_receipt import COMMITTED, frozen, press, told, written  # noqa: F401 (press is a fixture)
@@ -162,7 +162,7 @@ def test_a_new_contract_runs_the_three_dimensions_in_the_run_of_its_attribution(
     runs = []
     conclude = effects.JUDGMENT.conclude
     monkeypatch.setattr(effects.JUDGMENT, 'conclude', lambda facts, wanted, **kw: runs.append(sorted({n for n, _ in facts})) or conclude(facts, wanted, **kw))
-    monkeypatch.setattr(effects, '_shown', lambda *a: pytest.fail('a new contract is not judged by the table'))
+    monkeypatch.setattr(reviews, '_shown', lambda *a: pytest.fail('a new contract is not judged by the table'))
     dispatch = press.starts()
     assert press.contract(dispatch)['rules'] == {**PILOT, 'sawe_dev.realization': 1}
     press.publishes(dispatch, written())
@@ -306,8 +306,8 @@ PROBES = {
 def probed(monkeypatch, tmp_path, rule):
     """``sawe_dev.realization`` with one more rule, in a copy of its own: as a module that concludes what it should not."""
     copy = tmp_path / 'realization.clp'
-    copy.write_text(Path(effects.__file__).with_name('realization.clp').read_text() + rule)
-    monkeypatch.setattr(effects, 'JUDGMENT', Rules(*effects.ATTRIBUTION.modules, Module('sawe_dev.realization', 1, copy)))
+    copy.write_text(effects.JUDGMENT.modules[-1].file.read_text() + rule)
+    monkeypatch.setattr(reviews, 'JUDGMENT', Rules(*effects.ATTRIBUTION.modules, Module('sawe_dev.realization', 1, copy)))
 
 
 def numeric(monkeypatch, template, slot, value):

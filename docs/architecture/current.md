@@ -96,6 +96,12 @@ Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha sub
 
 **Organização de código, não semântica:** nada aqui muda resultados, manifestos ou digests. Ela vem em PRs incrementais: este documento, a extração funcional Python e a árvore `rules/`. O estado de cada PR fica no [roadmap](roadmap.md#f03).
 
+**Extração funcional (PR 2).**
+- O código do núcleo está em `sawe.effect_verification.contracts` (vínculo, catálogo, forma, versões, digest, expressões) e `sawe.effect_verification.evaluate` (testemunhas, composição, avaliação, evidência anterior, `brief`). O de software está em `sawe_dev.effect_verification.reviews`.
+- `sawe.contracts` e `sawe_dev.effects` não definem nada: reexportam explicitamente os mesmos objetos, com o mesmo `__all__`. `sawe_dev.effects` reexporta também os nomes privados que os testes comparam entre os avaliadores. Quem substitui um nome de módulo num teste (`JUDGMENT`, `_shown`, `RULES`) faz isso no módulo onde ele é lido.
+- As regras continuam nos mesmos caminhos, apontados a partir do pacote pai (`Path(__file__).parents[1]`). Mudam no PR 3.
+- `tests/test_effect_verification.py` confere a identidade das reexportações e que cada nome é definido num só lugar. Também exercita um terceiro domínio mínimo, de implantações, com catálogo, `look` e um módulo CLIPS próprios, sem nada novo no núcleo.
+
 ```mermaid
 flowchart TD
     Orca["sawe_orca"]
@@ -371,7 +377,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | --- | --- |
 | Fronteiras, dependências, empacotamento | `tests/test_packaging.py`, `tests/test_composition.py` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
-| Contratos e avaliação | `tests/test_contracts.py` |
+| Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |
 | Segundo domínio | `tests/test_documents.py` |
 | Operações, exclusividade, inventário | `tests/test_managed.py`, `tests/test_exclusivity.py`, `tests/test_inventory.py` |

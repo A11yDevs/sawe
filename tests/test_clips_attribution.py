@@ -16,6 +16,7 @@ from sawe.contracts import RULES as KERNEL
 from sawe.contracts import digest
 from sawe.rules import Conclusions, RuleError
 from sawe_dev import effects
+from sawe_dev.effect_verification import reviews  # where the module-level names are looked up
 from test_review_receipt import COMMITTED, frozen, leaf, press, told, written
 
 LEAF = 'report_published@0'
@@ -269,7 +270,7 @@ def unavailable(monkeypatch):
     """The module of the domain cannot be loaded: only its path is another one, that is nowhere."""
     from pathlib import Path
     from sawe.rules import Module, Rules
-    monkeypatch.setattr(effects, 'JUDGMENT', Rules(*effects.ATTRIBUTION.modules, Module('sawe_dev.realization', 1, Path('/nonexistent/realization.clp'))))
+    monkeypatch.setattr(reviews, 'JUDGMENT', Rules(*effects.ATTRIBUTION.modules, Module('sawe_dev.realization', 1, Path('/nonexistent/realization.clp'))))
 
 
 @pytest.mark.parametrize('proven_before', [False, True])
