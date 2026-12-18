@@ -220,8 +220,8 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - O avaliador vem do campo `rules` do contrato gravado (`effects.made_with`), e a checagem preliminar e a avaliação recebem o mesmo conjunto:
     - um contrato novo leva `sawe.witnesses` 1 e `sawe_dev.attribution` 1, e a execução fica em `derivation.runs`;
     - um contrato gravado antes, só com as regras do núcleo, continua julgado pela tabela anterior em Python (`_receipt`), com o mesmo digest;
-    - outro conjunto de regras é `rules_not_supported`.
-  - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last`.
+    - outro conjunto de regras, ou uma versão que não seja um inteiro positivo (`true`, `1.0`, `"1"`), é `rules_not_supported` mesmo com o digest válido, porque `sawe.contracts.unsupported` valida o mapa antes de compará-lo com o instalado.
+  - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last` como histórico. `close` também recusa o abandono enquanto isso durar (`admitted`). O `track` seguinte, com as regras disponíveis, conclui com o mesmo recibo.
   - Realização, referência e aplicabilidade continuam em Python, e a localização do recibo continua compartilhada com `unresolved()`.
 - **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
 

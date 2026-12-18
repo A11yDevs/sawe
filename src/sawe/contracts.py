@@ -179,6 +179,9 @@ def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None
         made_with = {**BASELINE, **(baseline or {})}
     else:
         return "rules_not_supported"
+    # Each one by its name and a version in the form a version has: ``True`` or ``1.0`` are equal to 1, and are none.
+    if not isinstance(made_with, Mapping) or not all(isinstance(name, str) and _version(version) for name, version in made_with.items()):
+        return "rules_not_supported"
     if made_with != {**RULES.versions, **(rules or {})}:
         return "rules_not_supported"
     return admits(contract) if admits else None

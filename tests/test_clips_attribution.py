@@ -251,3 +251,80 @@ def test_the_selector_is_given_by_the_contract_and_nothing_else():
     assert (effects.made_with(new), effects.made_with(old)) == (effects.RULES, {})
     assert (effects._evaluator(new), effects._evaluator(old)) == (effects._attributed, effects._before)
     assert effects.made_with({}) == effects.made_with({'rules': 'x'}) == effects.RULES  # then ``unsupported`` says why
+
+
+# The review of the pilot (P2, P3) -----------------------------------------------------------------
+
+def unavailable(monkeypatch):
+    """The module of the domain cannot be loaded: only its path is another one, that is nowhere."""
+    from pathlib import Path
+    from sawe.contracts import WITNESSES
+    from sawe.rules import Module, Rules
+    monkeypatch.setattr(effects, 'ATTRIBUTION', Rules(WITNESSES, Module('sawe_dev.attribution', 1, Path('/nonexistent/attribution.clp'))))
+
+
+@pytest.mark.parametrize('proven_before', [False, True])
+def test_P2_close_refuses_while_the_evaluation_is_not_available_and_track_recovers(press, monkeypatch, proven_before):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    if proven_before:
+        assert press.track(dispatch)['observation']['evaluation']['satisfaction'] is True
+    unavailable(monkeypatch)
+    result = press.ends(dispatch)
+    evaluation = result['observation']['evaluation']
+    assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', 'rules_failed', None)
+    assert result['observation']['worker']['status'] == 'ended' and not result['observation'].get('unread')
+    assert not [c for c in result['observation'].get('calls', []) if c.get('unresolved')]  # the call is located: only rules failed
+    refused = press.close(dispatch, code=1, bound=('pr', PR))
+    assert 'evaluation is not available' in refused['message'] and 'rules_failed' in refused['message']
+    operation = press.operation(dispatch)
+    kept = json.loads(operation['observation'])['evaluation']
+    assert operation['state'] == 'worker_completed' and kept['unsupported'] == 'rules_failed' and kept['satisfaction'] is None
+    assert (kept.get('last', {}).get('satisfaction') is True) is proven_before  # history, not proof of now
+    monkeypatch.undo()
+    assert told(press.track(dispatch)) == COMMITTED
+    assert len(press.posted) == 1 and len(press.journal.calls(operation['operation_id'])) == 1  # the same receipt, no new POST
+
+
+@pytest.mark.parametrize('module, value', [
+    ('sawe_dev.attribution', True), ('sawe_dev.attribution', 1.0), ('sawe_dev.attribution', '1'),
+    ('sawe.witnesses', True), ('sawe.contracts', 1.0), ('sawe.contracts', '1')])
+def test_P3_a_version_of_rules_in_no_form_of_a_version_is_not_supported(press, monkeypatch, module, value):
+    dispatch = press.starts()
+    frozen(press, dispatch, lambda e: rebound(e['contract'], {**e['contract']['rules'], module: value}))
+    contract = press.contract(dispatch)
+    assert contract['rules'][module] == value and contract['digest'] == digest({k: v for k, v in contract.items() if k != 'digest'})
+    assert effects.unsupported(contract) == 'rules_not_supported'  # what the runtime and the publisher ask first
+    monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', lambda *a, **k: pytest.fail('no rule runs for it'))
+    refused = press.publishes(dispatch, written())
+    assert refused['status'] == 'denied' and len(press.posted) == 0
+    result = press.ends(dispatch, 'failed')
+    assert (result['state'], result['observation']['evaluation']['unsupported']) == ('worker_completed', 'rules_not_supported')
+
+
+def test_P3_a_version_in_no_form_is_refused_by_the_kernel_itself():
+    from sawe.contracts import unsupported
+    new = effects.contract('technical_review', work_unit='w', target=f'{REPO}#{PR}', profile='p', repository=REPO, pr=PR,
+                           snapshot={'head': H1, 'base': BASE}, operation='external:ctx_1', execution='orca:ctx_1')
+    assert unsupported(new, effects.CATALOG, effects.RULES) is None
+    for value in (True, 1.0, '1', 0, -1, None, [1]):
+        bad = json.loads(json.dumps(new))
+        rebound(bad, {**bad['rules'], 'sawe_dev.attribution': value})
+        assert unsupported(bad, effects.CATALOG, effects.RULES) == 'rules_not_supported', value
+    for rules in ([], 'x', {1: 1}):
+        bad = json.loads(json.dumps(new))
+        rebound(bad, rules)
+        assert unsupported(bad, effects.CATALOG, effects.RULES) == 'rules_not_supported', rules
+
+
+@pytest.mark.parametrize('evaluation, expected', [
+    ({'unsupported': 'rules_failed', 'detail': 'RuleError: x'}, ('worker_completed', 'its evaluation is not available (rules_failed): RuleError: x')),
+    ({'unsupported': 'rules_failed'}, ('worker_completed', 'its evaluation is not available (rules_failed)')),
+    ({'unsupported': 'contract_altered'}, ('abandoned', None)),  # one nobody can judge is given up as before, if nothing is pending
+    ({'unsupported': None}, ('abandoned', None))])
+def test_P2_only_rules_that_reached_no_answer_hold_the_abandon(evaluation, expected):
+    from sawe.managed import admitted
+    from test_review_receipt import judged
+    evaluation = {'satisfaction': None, 'requirements': [], 'impeded_by': [], **evaluation}  # as ``evaluate`` gives one it could not judge
+    assert admitted('abandon', 'worker_completed', {**judged(satisfied=None), 'evaluation': evaluation}) == expected
+    assert admitted('observe', 'submitted', {**judged(satisfied=None), 'evaluation': evaluation})[0] == 'worker_completed'
