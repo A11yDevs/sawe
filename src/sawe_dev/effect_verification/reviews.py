@@ -29,9 +29,9 @@ CATALOG = {"report_published": {1: {"report": ("technical-review",)}}}
 CONTRACTS = {"technical_review": {"id": "dev.technical-review", "version": 1, "requires": {"all_of": [
     {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "technical-review"}}]}}}
 # How surely the one call of an operation made a review: the table of ``_receipt``, as rules of this domain.
-ATTRIBUTION = Rules(WITNESSES, Module("sawe_dev.attribution", 1, Path(__file__).parents[1] / "attribution.clp"))
+ATTRIBUTION = Rules(WITNESSES, Module("sawe_dev.attribution", 1, Path(__file__).parent / "rules" / "attribution.clp"))
 # What each review shows of the three other dimensions, the table of ``_shown``, in the same run as its attribution.
-JUDGMENT = Rules(*ATTRIBUTION.modules, Module("sawe_dev.realization", 1, Path(__file__).parents[1] / "realization.clp"))
+JUDGMENT = Rules(*ATTRIBUTION.modules, Module("sawe_dev.realization", 1, Path(__file__).parent / "rules" / "realization.clp"))
 # What a contract is bound with now, beside the rules of the kernel. Those bound before had less, or none of their own.
 RULES: Mapping[str, int] = JUDGMENT.versions
 _SHA = re.compile(r"[0-9a-f]{40}")

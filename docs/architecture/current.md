@@ -66,7 +66,7 @@ Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha sub
 | --- | --- | --- | --- | --- | --- |
 | F01 | Motor de workflow | parcial; ID a confirmar | `sawe.transitions` (transições declaradas sobre fatos), `sawe.engine`, `sawe.managed.next_state` | `workflow_engine`, só se surgir um limite operacional verificável; não é o pacote `sawe` inteiro | código |
 | F02 | Catálogo de capacidades | parcial; ID a confirmar | `sawe.domain` (definição do domínio, capacidades declaradas), `sawe.composition` (registro explícito por adaptador e nome) | `capabilities` | código |
-| F03 | Verificação e reconciliação de efeitos | parcial | `sawe.contracts`, `sawe.rules` e as regras `contracts.clp`/`witnesses.clp`; `sawe_dev.effects` com `attribution.clp`/`realization.clp`; `sawe_dev.operations.effects` (caminho legado); `sawe_orca.publishing` e `runtime` (I/O) | `effect_verification`, no núcleo e no domínio de software ([abaixo](#modularizacao-f03)) | [F03](#contratos-de-efeito-f03) |
+| F03 | Verificação e reconciliação de efeitos | parcial | `sawe.effect_verification` (com `sawe.contracts` reexportando), `sawe.rules` e as regras `contracts.clp`/`witnesses.clp`; `sawe_dev.effect_verification` (com `sawe_dev.effects` reexportando) e `attribution.clp`/`realization.clp`; `sawe_dev.operations.effects` (caminho legado); `sawe_orca.publishing` e `runtime` (I/O) | `effect_verification`, no núcleo e no domínio de software ([abaixo](#modularizacao-f03)) | [F03](#contratos-de-efeito-f03) |
 | F04 | Eventos do workflow | parcial; ID a confirmar | eventos e transições gravados por `sawe.journal` (`record_observation`, histórico de operações) | `workflow_events` | código |
 | F05 | Coordenação de unidades de trabalho | parcial; ID a confirmar | `sawe.coordination` (reservar, conferir de novo, tentar, registrar), `sawe.work_unit`, exclusividade no journal | `work_coordination` | código |
 | F06 | Planejamento simbólico | proposta | nenhum módulo; `sawe.opa` só prevê trocar o validador por PDDL | `planning` | [roadmap](roadmap.md#planejamento-simbólico-pddl) |
@@ -99,7 +99,7 @@ Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha sub
 **Extração funcional (PR 2).**
 - O código do núcleo está em `sawe.effect_verification.contracts` (vínculo, catálogo, forma, versões, digest, expressões) e `sawe.effect_verification.evaluate` (testemunhas, composição, avaliação, evidência anterior, `brief`). O de software está em `sawe_dev.effect_verification.reviews`.
 - `sawe.contracts` e `sawe_dev.effects` não definem nada: reexportam explicitamente os mesmos objetos, com o mesmo `__all__`. `sawe_dev.effects` reexporta também os nomes privados que os testes comparam entre os avaliadores. Quem substitui um nome de módulo num teste (`JUDGMENT`, `_shown`, `RULES`) faz isso no módulo onde ele é lido.
-- As regras continuam nos mesmos caminhos, apontados a partir do pacote pai (`Path(__file__).parents[1]`). Mudam no PR 3.
+- No PR 2 as regras ficaram nos caminhos de antes, apontadas a partir do pacote pai. O PR 3 as move para `rules/`.
 - `tests/test_effect_verification.py` confere a identidade das reexportações e que cada nome é definido num só lugar. Também exercita um terceiro domínio mínimo, de implantações, com catálogo, `look` e um módulo CLIPS próprios, sem nada novo no núcleo.
 
 ```mermaid
@@ -124,15 +124,21 @@ As setas apontam no sentido dos imports. Não há import inverso, e `examples/do
 | --- | --- | --- |
 | `src/sawe/contracts.py` | vínculo, catálogo, validação, versões, digest, expressões; testemunhas; composição e avaliação; `brief` | `sawe/effect_verification/contracts.py` (vínculo, catálogo, validação, versões, digest, expressões) e `evaluate.py` (testemunhas, composição, avaliação, evidência anterior, `brief`). `sawe.contracts` fica como reexportação explícita |
 | `src/sawe/rules.py` | o executor CLIPS único: ambiente por chamada, cópia privada, limites, digest | fica em `sawe.rules`, já usado pelo software e pelos documentos |
-| `src/sawe/contracts.clp`, `witnesses.clp` | regras genéricas de composição e o vocabulário das testemunhas | `src/sawe/effect_verification/rules/`, com os mesmos bytes, nomes e versões |
+| `src/sawe/contracts.clp`, `witnesses.clp` | regras genéricas de composição e o vocabulário das testemunhas | `src/sawe/effect_verification/rules/`, com os mesmos bytes, nomes e versões (PR 3) |
 | `src/sawe_dev/effects.py` | `technical_review`, catálogo de software, seleção por manifesto, `locate`, fatos de atribuição e realização, decodificação, refutação do review | `sawe_dev/effect_verification/reviews.py`; `sawe_dev.effects` fica como reexportação explícita |
-| `src/sawe_dev/attribution.clp`, `realization.clp` | atribuição e as três dimensões do review | `src/sawe_dev/effect_verification/rules/` |
-| `examples/documents/documents.clp` | regras do exemplo documental | `examples/documents/rules/` |
+| `src/sawe_dev/attribution.clp`, `realization.clp` | atribuição e as três dimensões do review | `src/sawe_dev/effect_verification/rules/` (PR 3) |
+| `examples/documents/documents.clp` | regras do exemplo documental | `examples/documents/rules/` (PR 3) |
 | `src/sawe_dev/operations.py` (`effects()`) | `findings_answered`, `report_published` e `head_advanced` do caminho legado | fica; o contrato de `findings_answered` está adiado (abaixo) |
 | `src/sawe/managed.py`, `journal.py` | guarda de terminais (`admitted`), transações, revisão (M17) | ficam |
 | `src/sawe_orca/runtime.py`, `publishing.py`, `github.py`, `acp.py` | I/O, aquisição, cobertura, ACP, publicação, aplicação com M17 | ficam; o domínio recebe fatos normalizados |
 
-**Por que `rules/` e não manter os `.clp` ao lado dos módulos.** Ao lado dos módulos, as regras funcionam e já são empacotadas por `*.clp`. Com a extração em subpacotes, isso deixaria os recursos do núcleo na raiz de `sawe` e a implementação em `sawe/effect_verification`. A pasta `rules/` põe cada regra no pacote que detém a sua semântica, sem mudar `defmodule`, nomes de manifesto, versões ou ordem de carga. A alternativa é adiar a mudança se o PR 3 não demonstrar os mesmos digests e resultados.
+**Por que `rules/` e não manter os `.clp` ao lado dos módulos.** Ao lado dos módulos, as regras funcionam e já são empacotadas por `*.clp`. Com a extração em subpacotes, isso deixaria os recursos do núcleo na raiz de `sawe` e a implementação em `sawe/effect_verification`. A pasta `rules/` põe cada regra no pacote que detém a sua semântica, sem mudar `defmodule`, nomes de manifesto, versões ou ordem de carga. A alternativa era adiar a mudança se o PR 3 não demonstrasse os mesmos digests e resultados.
+
+**Árvore `rules/` (PR 3).**
+- Cada `.clp` está na pasta `rules/` ao lado do módulo que o nomeia, com os mesmos bytes, `defmodule`, nomes de manifesto, versões e ordem de carga. Os digests das regras e os resultados não mudaram.
+- O módulo nomeia cada arquivo por um caminho fixo, `Path(__file__).parent / "rules" / "<nome>.clp"`.
+- `pyproject.toml` empacota `rules/*.clp` de cada pacote. `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
+- `examples/documents/rules/documents.clp` é a regra do exemplo documental, carregada pelo `documents_demo.py` ao lado.
 
 **Decisões deste recorte.**
 - `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)).
@@ -272,7 +278,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 | Software, review técnico (`operations.contracts: ["technical_review"]`) | **em `main`**, opt-in ([#20](https://github.com/A11yDevs/sawe/pull/20), [#26](https://github.com/A11yDevs/sawe/pull/26)): contrato `dev.technical-review` 1 congelado no registro | recibo do publicador e releitura do review |
 | Software, demais finalidades (`track`, `next`, `context`) | **não**: caminho legado | transcript do runtime (ver Observação gerenciada) |
 
-**O que o núcleo faz** (`sawe.contracts`, `contracts.clp`, `witnesses.clp`).
+**O que o núcleo faz** (`sawe.effect_verification`, reexportado por `sawe.contracts`; `effect_verification/rules/contracts.clp` e `witnesses.clp`).
 
 - Um contrato é dado: `all_of` e `any_of` sobre efeitos registrados por um domínio, cada um com versão e parâmetros. É ligado (`bind`) a uma operação e guarda a definição inteira; nada que mude depois o redefine. O digest distingue um contrato de outro; não autoriza nem autentica evidência. Contrato vazio, efeito desconhecido ou versão indisponível é recusado (erro de configuração não é efeito falso).
 - Cada efeito é respondido por testemunhas, cada uma por si: o que uma não tem não é tirado de outra. Realização, atribuição (`confirmed`, `associated`, `consistent`, `none`), aplicabilidade e satisfação são dimensões independentes. Os valores são `true`, `false` e `null` (desconhecido). Só vira `false` onde o domínio olhou tudo o que havia a ver, ou há prova contrária; fonte parcial, indisponível ou não suportada nunca equivale a `false`. Com atribuição `confirmed` exigida, `associated`, `consistent` ou `none` sem prova contrária dá desconhecido.
@@ -280,7 +286,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 **O que a #19 entregou para software** (`sawe_dev.published`, `sawe_orca.github`/`acp`/`evidence`): leitura paginada com identidade e cobertura, reviews submetidos e versionados, arestas de precedência admissíveis, as mesmas entradas para `next`, `context` e `track`. Uma publicação admissível já lida pode sustentar um fato mesmo quando a lista está incompleta. As conclusões que dependem da parte não lida, como a de que não havia parecer anterior, ficam indeterminadas (M01 e M02 em `tests/test_acquisition_matrix.py`). Para atribuir a entrega a uma tentativa, aplicam-se as exigências de identidade e versão da publicação e de vínculo com a execução.
 
-**O que as #20 e #26 entregaram para o review técnico** (`sawe_orca.publishing`, `sawe_dev.effects`, `sawe_dev/attribution.clp`, `sawe.managed.admitted`; trabalho em [#22](https://github.com/A11yDevs/sawe/issues/22)). Está **em `main`**, fora da tag e inativo por padrão.
+**O que as #20 e #26 entregaram para o review técnico** (`sawe_orca.publishing`, `sawe_dev.effect_verification.reviews`, reexportado por `sawe_dev.effects`, `sawe_dev/effect_verification/rules/attribution.clp`, `sawe.managed.admitted`; trabalho em [#22](https://github.com/A11yDevs/sawe/issues/22)). Está **em `main`**, fora da tag e inativo por padrão.
 
 - *Opt-in.* O perfil lista em `operations.contracts` as finalidades julgadas por contrato. Só `technical_review` tem contrato, e nenhum perfil o pede por padrão. O alvo precisa ser um PR com HEAD e base conhecidos. `report_published` é provado pelo recibo do publicador e pela releitura do review, nunca pela sessão do agente. `observation.evaluation` diz a que se chegou, e `calls` o que foi pedido ao GitHub.
 - *Publicador.* Não faz parte do comando `sawe`: um host o passa a `OrcaRuntime(publisher=…)`, e o domínio declara `publish_review` com uma política que o permita. Ele publica um review como comentário, sobre o HEAD congelado, só com o worker em execução e com autorização para aquele texto exato. A chamada é reservada no journal antes de ser feita e é feita uma vez. Se a resposta se perde, a chamada fica `unresolved`, ninguém chama de novo, e o efeito fica sem prova. Uma resposta que contradiz a chamada, ou traz um campo material nulo ou malformado, fica como `conflict` e não confirma nada.
@@ -298,7 +304,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
   A gravação só acontece na revisão julgada (`StaleError`). Uma releitura válida conclui com o mesmo recibo, sem novo POST.
 - *Localização do recibo.* O review de uma chamada é localizado por alvo, número, node, estado de submissão reconhecido (`SUBMITTED_REVIEW_STATES`, o mesmo da admissibilidade ACP) e janela da execução. Uma data sem estado reconhecido deixa a chamada pendente.
-- *Atribuição por regras* (`sawe_dev/attribution.clp`, módulo `sawe_dev.attribution` 1). É a força com que o recibo da chamada liga um review à tentativa: `consistent`, `associated` ou `confirmed`, com os motivos.
+- *Atribuição por regras* (`sawe_dev/effect_verification/rules/attribution.clp`, módulo `sawe_dev.attribution` 1). É a força com que o recibo da chamada liga um review à tentativa: `consistent`, `associated` ou `confirmed`, com os motivos.
   - A decisão fica no módulo. `effects.py` só converte em fatos o review, o recibo, a intenção, o vínculo e o resultado de `locate()`, e monta a testemunha. Todos os candidatos de uma avaliação vão numa só execução, e cada um tem uma única força.
   - O avaliador vem do campo `rules` do contrato gravado (`effects.made_with`), e a checagem preliminar e a avaliação recebem o mesmo conjunto:
     - um contrato gravado com a #26 (`sawe.witnesses` 1 e `sawe_dev.attribution` 1) continua com essa atribuição e com realização, referência e aplicabilidade em Python (`_shown`), e a execução fica em `derivation.runs`;
@@ -307,7 +313,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
     - outro conjunto de regras, ou uma versão que não seja um inteiro positivo (`true`, `1.0`, `"1"`), é `rules_not_supported` mesmo com o digest válido, porque `sawe.contracts.unsupported` valida o mapa antes de compará-lo com o instalado.
   - Se as regras não chegam a uma resposta, a avaliação fica `rules_failed`: sem nova prova nem terminal, e com a anterior preservada em `last` como histórico. `close` também recusa o abandono enquanto isso durar (`admitted`). O `track` seguinte, com as regras disponíveis, conclui com o mesmo recibo.
   - A localização do recibo continua compartilhada com `unresolved()`.
-- *Realização, referência e aplicabilidade por regras* (`sawe_dev/realization.clp`, módulo `sawe_dev.realization` 1, [#31](https://github.com/A11yDevs/sawe/pull/31), [#29](https://github.com/A11yDevs/sawe/issues/29)). Nos contratos novos, carrega no mesmo `Rules` da atribuição (`effects.JUDGMENT`), numa só execução por efeito com candidatas, e nenhuma quando não há candidatas.
+- *Realização, referência e aplicabilidade por regras* (`sawe_dev/effect_verification/rules/realization.clp`, módulo `sawe_dev.realization` 1, [#31](https://github.com/A11yDevs/sawe/pull/31), [#29](https://github.com/A11yDevs/sawe/issues/29)). Nos contratos novos, carrega no mesmo `Rules` da atribuição (`effects.JUDGMENT`), numa só execução por efeito com candidatas, e nenhuma quando não há candidatas.
   - `effects.py` traduz, para cada candidata, o que foi lido: data depois do início da tentativa ou desconhecida (`since()`), validação normativa, edição, motivo de inadmissibilidade e as revisões que o relatório afirma. Também traduz as revisões do PR agora. Desconhecido vai como `nil`, e um valor fora de forma é `RuleError`.
   - As regras concluem, por candidata: a realização (`TRUE`, ou `nil` com cada motivo que vale ao mesmo tempo); a referência (`FALSE` com divergência conhecida, mesmo que a outra revisão falte; `TRUE` com as duas conhecidas e iguais; senão `nil`, com `differs`); a aplicabilidade (`current`, `historical` ou `unknown`). Usam os templates e as funções trivalentes de `sawe.witnesses`.
   - Zero ou mais de uma resposta numa dimensão, ou um valor fora do domínio, é `RuleError`, e a avaliação fica `rules_failed`, com as mesmas guardas da #26.
@@ -364,7 +370,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 ## Política e regras
 
 - **OPA/Rego** decide política e autorização. As políticas de referência estão em `tests/fixtures/domains/orca-pilot/policies`, `examples/domains/files-demo/policies` e `examples/documents/domains/documents-demo/policies`, com testes Rego. A política estreita do piloto deriva do workflow Acessilia v1.6.8 §§2, 4.2, 6, 7.1 e 7.3; o enforcement completo do workflow está fora de escopo. OPA não produz fatos de realização ou de atribuição.
-- **CLIPS** (`clipspy`) avalia os contratos de efeito: `contracts.clp` e `witnesses.clp` (núcleo) e `documents.clp` (exemplo documental). O ciclo de vida de software (achados, gates, variantes, transições) é Python em `sawe_dev`, não CLIPS. Regras de um módulo são código de um pacote, nomeadas no fonte, nunca por configuração ou dado lido: nenhum texto é interpretado como regra. Uma regra que não chega a concluir (fato errado, erro, limite) não conclui nada.
+- **CLIPS** (`clipspy`) avalia os contratos de efeito: `contracts.clp` e `witnesses.clp` (núcleo, `sawe/effect_verification/rules/`), `attribution.clp` e `realization.clp` (software, `sawe_dev/effect_verification/rules/`) e `documents.clp` (exemplo documental, `examples/documents/rules/`). O ciclo de vida de software (achados, gates, variantes, transições) é Python em `sawe_dev`, não CLIPS. Regras de um módulo são código de um pacote, nomeadas no fonte, nunca por configuração ou dado lido: nenhum texto é interpretado como regra. Uma regra que não chega a concluir (fato errado, erro, limite) não conclui nada.
 - A elegibilidade lógica (fatos → transição) é separada da autoridade (política → autorização → execução): uma recomendação não é autorização, e a política pode restringir mas não promover um fato desconhecido.
 - Efeitos são verificados por evidência de domínio; nenhum fato de domínio é inferido por LLM e um recibo nunca é tomado por efeito.
 

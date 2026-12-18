@@ -94,15 +94,24 @@ def _code(file: Path) -> str:
 def test_every_file_of_rules_is_named_in_the_source_next_to_it():
     """None is loaded from a place that is configured or read, and none is left out of the package.
 
-    A file of rules is named, by a fixed path from the module, next to it or from a subpackage of the package it is in.
+    The rules of a module are in the folder ``rules`` next to it, and it names each one by a fixed path.
     """
+    assert RULES
     for file in RULES:
-        named = (f'Path(__file__).with_name("{file.name}")', f'Path(__file__).parents[1] / "{file.name}"')
-        sources = [*file.parent.glob("*.py"), *file.parent.glob("*/*.py")]
-        assert any(n in p.read_text() for p in sources for n in named), file
+        assert file.parent.name == "rules", file
+        named = f'Path(__file__).parent / "rules" / "{file.name}"'
+        assert any(named in p.read_text() for p in file.parent.parent.glob("*.py")), file
     for file in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")]:
         for call in re.findall(r"\bModule\((.*)", file.read_text()):
-            assert re.match(r'"[\w.]+", \d+, Path\(__file__\)(?:\.with_name\("\w+\.clp"\)|\.parents\[1\] / "\w+\.clp")\)', call), (file, call)
+            assert re.match(r'"[\w.]+", \d+, Path\(__file__\)\.parent / "rules" / "\w+\.clp"\)', call), (file, call)
+
+
+def test_the_rules_go_in_the_package():
+    """``rules/*.clp`` is package data of every package that has them, and nothing else is."""
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+    assert data == {"*": ["rules/*.clp"]}
+    for file in SRC.rglob("*.clp"):
+        assert (file.parent.parent / "__init__.py").is_file(), file
 
 
 def test_rules_only_conclude():

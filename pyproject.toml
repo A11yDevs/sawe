@@ -22,7 +22,7 @@ sawe = "sawe_orca.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"*" = ["*.clp"]
+"*" = ["rules/*.clp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

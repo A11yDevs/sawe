@@ -29,9 +29,9 @@ CURRENT, HISTORICAL, NOT_APPLICABLE, UNDETERMINED = "current", "historical", "no
 _BOUND = ("domain", "work_unit", "target", "snapshot")
 
 # How witnesses are judged and put together. Another meaning of these rules is another version of them.
-RULES = Rules(Module("sawe.contracts", 1, Path(__file__).parents[1] / "contracts.clp"))
+RULES = Rules(Module("sawe.contracts", 1, Path(__file__).parent / "rules" / "contracts.clp"))
 # The words for what each witness shows, for the domain to load before its own rules.
-WITNESSES = Module("sawe.witnesses", 1, Path(__file__).parents[1] / "witnesses.clp")
+WITNESSES = Module("sawe.witnesses", 1, Path(__file__).parent / "rules" / "witnesses.clp")
 # What a contract that does not say its rules was made with. It is history: it does not follow the line above.
 BASELINE = {"sawe.contracts": 1}
 _CONCLUSIONS = ("satisfied", "best", "counts", "rated", "realized", "applies", "disputed", "stands", "absent", "reason", "sees-less",

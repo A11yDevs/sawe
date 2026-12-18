@@ -48,7 +48,7 @@ CONTRACTS = {"export_document": {"id": "documents.export", "version": 1, "requir
     {"effect": "written", "version": 1, "with": {"artifact": "export"}},
     {"effect": "faithful", "version": 1, "with": {"artifact": "export"}}]}}}
 # What each of them asks of the artifact that is there.
-RULES = Rules(WITNESSES, Module("documents.effects", 2, Path(__file__).with_name("documents.clp")))
+RULES = Rules(WITNESSES, Module("documents.effects", 2, Path(__file__).parent / "rules" / "documents.clp"))
 # What the contracts that do not say their rules were made with. It is history: there, what was found at the path of the
 # artifact when the execution ended counted as made by it. Nothing tells it apart now, so those are not judged any more.
 BASELINE = {"sawe.witnesses": 1, "documents.effects": 1}
