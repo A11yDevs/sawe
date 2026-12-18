@@ -1,8 +1,9 @@
 """F03, first pilot of the adoption plan: the attribution of a technical review, decided by ``sawe_dev.attribution``.
 
-The table of ``_receipt`` is kept for the contracts bound before the module, and the module decides for the new ones.
-Both are given the same inputs here, and the public path is the one of ``test_review_receipt``: the publisher and both
-services are simulated.
+The table of ``_receipt`` is kept for the contracts bound before the module, and the module decides for those bound with
+it. New contracts are bound with it and with ``sawe_dev.realization`` (#29), in one run: ``effects.JUDGMENT``. Both are
+given the same inputs here, and the public path is the one of ``test_review_receipt``: the publisher and both services
+are simulated.
 """
 import itertools
 import json
@@ -20,6 +21,7 @@ from test_review_receipt import COMMITTED, frozen, leaf, press, told, written
 LEAF = 'report_published@0'
 BINDING = {'repository': REPO, 'pr': PR, 'snapshot': {'head': H1, 'base': BASE}, 'execution': 'orca:ctx_1', 'target': f'{REPO}#{PR}'}
 OLD = {'sawe.contracts': 1}
+PILOT = {**KERNEL.versions, 'sawe.witnesses': 1, 'sawe_dev.attribution': 1}  # the contracts bound with #26
 
 
 def call(**change):
@@ -162,16 +164,17 @@ def rebound(contract, rules):
 
 def test_a_new_contract_is_bound_with_the_module_and_track_runs_it(press, monkeypatch):
     runs = []
-    conclude = effects.ATTRIBUTION.conclude
-    monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', lambda facts, wanted, **kw: runs.append(1) or conclude(facts, wanted, **kw))
+    conclude = effects.JUDGMENT.conclude
+    monkeypatch.setattr(effects.JUDGMENT, 'conclude', lambda facts, wanted, **kw: runs.append(1) or conclude(facts, wanted, **kw))
+    monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', lambda *a, **k: pytest.fail('a new contract is judged by the rules of now'))
     dispatch = press.starts()
-    assert press.contract(dispatch)['rules'] == {**KERNEL.versions, 'sawe.witnesses': 1, 'sawe_dev.attribution': 1}
+    assert press.contract(dispatch)['rules'] == {**PILOT, 'sawe_dev.realization': 1}
     press.publishes(dispatch, written())
     assert runs == []  # registering and publishing judge nothing
     result = press.ends(dispatch)
     assert told(result) == COMMITTED and runs == [1]  # one run for the whole contract, each time it is judged
     used = [run['rules'] for run in result['observation']['evaluation']['derivation']['runs']]
-    assert {'sawe.witnesses': 1, 'sawe_dev.attribution': 1} in used and KERNEL.versions in used
+    assert {'sawe.witnesses': 1, 'sawe_dev.attribution': 1, 'sawe_dev.realization': 1} in used and KERNEL.versions in used
     assert len(press.posted) == 1
 
 
@@ -180,6 +183,7 @@ def test_a_contract_bound_before_keeps_its_judge_and_comes_to_the_same(press, mo
     frozen(press, dispatch, lambda e: rebound(e['contract'], dict(OLD)))
     assert effects.unsupported(press.contract(dispatch)) is None
     monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', lambda *a, **k: pytest.fail('an old contract is judged by its own table'))
+    monkeypatch.setattr(effects.JUDGMENT, 'conclude', lambda *a, **k: pytest.fail('an old contract is judged by its own table'))
     press.publishes(dispatch, written())
     result = press.ends(dispatch)
     assert told(result) == COMMITTED and len(press.posted) == 1
@@ -190,6 +194,8 @@ def test_a_contract_bound_before_keeps_its_judge_and_comes_to_the_same(press, mo
     ({**KERNEL.versions, 'sawe.witnesses': 1, 'sawe_dev.attribution': 2}, 'rules_not_supported'),
     ({**KERNEL.versions, 'sawe.witnesses': 2, 'sawe_dev.attribution': 1}, 'rules_not_supported'),
     ({**KERNEL.versions, 'sawe_dev.attribution': 1}, 'rules_not_supported'),
+    ({**PILOT, 'sawe_dev.realization': 2}, 'rules_not_supported'),
+    ({**KERNEL.versions, 'sawe.witnesses': 1, 'sawe_dev.realization': 1}, 'rules_not_supported'),
     ({'sawe.contracts': 2}, 'rules_not_supported'),
     ({'sawe.contracts': 1, 'sawe_dev.attribution': [1]}, 'rules_not_supported'),
     (None, 'contract_altered')])
@@ -212,7 +218,7 @@ def test_rules_that_conclude_nothing_settle_nothing_and_keep_the_history(press, 
     press.publishes(dispatch, written())
     proven = press.track(dispatch)['observation']['evaluation']
     assert proven['satisfaction'] is True
-    conclude = effects.ATTRIBUTION.conclude
+    conclude = effects.JUDGMENT.conclude
 
     def broken(facts, wanted, **kw):
         if failure in ('error', 'limit'):
@@ -227,7 +233,7 @@ def test_rules_that_conclude_nothing_settle_nothing_and_keep_the_history(press, 
             candidates = [{**c, 'strength': 'sure'} for c in candidates]
         return Conclusions({**found.found, 'candidate': candidates}, found.trace)
 
-    monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', broken)
+    monkeypatch.setattr(effects.JUDGMENT, 'conclude', broken)
     result = press.ends(dispatch)
     evaluation = result['observation']['evaluation']
     assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', 'rules_failed', None)
@@ -249,7 +255,11 @@ def test_the_selector_is_given_by_the_contract_and_nothing_else():
     old = json.loads(json.dumps(new))
     rebound(old, dict(OLD))
     assert (effects.made_with(new), effects.made_with(old)) == (effects.RULES, {})
-    assert (effects._evaluator(new), effects._evaluator(old)) == (effects._attributed, effects._before)
+    pilot = json.loads(json.dumps(new))
+    rebound(pilot, dict(PILOT))
+    assert effects.made_with(pilot) == effects.ATTRIBUTION.versions
+    assert effects._evaluator(new) is effects._judged
+    assert [effects._evaluator(c) for c in (old, pilot)] == [judge for _, judge in effects._EVALUATORS[:2]]
     assert effects.made_with({}) == effects.made_with({'rules': 'x'}) == effects.RULES  # then ``unsupported`` says why
 
 
@@ -258,9 +268,8 @@ def test_the_selector_is_given_by_the_contract_and_nothing_else():
 def unavailable(monkeypatch):
     """The module of the domain cannot be loaded: only its path is another one, that is nowhere."""
     from pathlib import Path
-    from sawe.contracts import WITNESSES
     from sawe.rules import Module, Rules
-    monkeypatch.setattr(effects, 'ATTRIBUTION', Rules(WITNESSES, Module('sawe_dev.attribution', 1, Path('/nonexistent/attribution.clp'))))
+    monkeypatch.setattr(effects, 'JUDGMENT', Rules(*effects.ATTRIBUTION.modules, Module('sawe_dev.realization', 1, Path('/nonexistent/realization.clp'))))
 
 
 @pytest.mark.parametrize('proven_before', [False, True])
@@ -287,7 +296,7 @@ def test_P2_close_refuses_while_the_evaluation_is_not_available_and_track_recove
 
 
 @pytest.mark.parametrize('module, value', [
-    ('sawe_dev.attribution', True), ('sawe_dev.attribution', 1.0), ('sawe_dev.attribution', '1'),
+    ('sawe_dev.attribution', True), ('sawe_dev.attribution', 1.0), ('sawe_dev.attribution', '1'), ('sawe_dev.realization', True),
     ('sawe.witnesses', True), ('sawe.contracts', 1.0), ('sawe.contracts', '1')])
 def test_P3_a_version_of_rules_in_no_form_of_a_version_is_not_supported(press, monkeypatch, module, value):
     dispatch = press.starts()
@@ -295,7 +304,7 @@ def test_P3_a_version_of_rules_in_no_form_of_a_version_is_not_supported(press, m
     contract = press.contract(dispatch)
     assert contract['rules'][module] == value and contract['digest'] == digest({k: v for k, v in contract.items() if k != 'digest'})
     assert effects.unsupported(contract) == 'rules_not_supported'  # what the runtime and the publisher ask first
-    monkeypatch.setattr(effects.ATTRIBUTION, 'conclude', lambda *a, **k: pytest.fail('no rule runs for it'))
+    monkeypatch.setattr(effects.JUDGMENT, 'conclude', lambda *a, **k: pytest.fail('no rule runs for it'))
     refused = press.publishes(dispatch, written())
     assert refused['status'] == 'denied' and len(press.posted) == 0
     result = press.ends(dispatch, 'failed')
