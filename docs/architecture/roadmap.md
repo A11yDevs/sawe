@@ -2,7 +2,7 @@
 
 Direções de alto nível. Cada tema diz o propósito, o próximo marco verificável e onde o trabalho acionável está. O que já está implementado fica em [current.md](current.md). Escopo detalhado, dependências, critérios de aceite e decisões pendentes ficam nas issues; datas e listas de tarefas não entram aqui.
 
-Estado em `main@e27ba9f`, tag mais recente `v0.3.0`. Rótulos: **parcial** (parte entregue), **proposta** (depende de decisão), **planejado** (sem recorte executável).
+Estado em `main` com `0.4.0` declarada (observacional, sem tag), tag mais recente `v0.3.0`. Rótulos: **parcial** (parte entregue), **proposta** (depende de decisão), **planejado** (sem recorte executável).
 
 | Tema | Estado | Próximo marco verificável | Trabalho |
 | --- | --- | --- | --- |

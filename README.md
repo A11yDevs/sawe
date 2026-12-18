@@ -11,7 +11,7 @@ Where to go next:
 
 ## Versions
 
-The latest tag is `v0.3.0`. `main` also declares `0.3.0` but contains later changes (F03: the effect-contract evaluator and canonical acquisition of PR publications, [#18](https://github.com/A11yDevs/sawe/pull/18) and [#19](https://github.com/A11yDevs/sawe/pull/19)) that are in no tag. Where a feature differs, the docs say whether it is in the tag or only in `main`. Which version is installed or activated where you work is not something this repository can tell.
+The latest tag is `v0.3.0`. `main` declares `0.4.0`, an observational version whose tag `v0.4.0` is a decision of the maintainer and is not published yet. Over `v0.3.0` it adds F03: versioned effect contracts (kernel, documents export, and the opt-in `technical_review` contract of software, with attribution and judgment in CLIPS rules shipped in the package), canonical acquisition of PR publications, the concurrent-write guard of `track` (M17), and the `effect_verification` modules. Publishing a review is implemented and tested in fixtures only: no composition publishes by default, and no real operation has used it. Where a feature differs, the docs say whether it is in the tag or only in `main`. Which version is installed or activated where you work is not something this repository can tell.
 
 ## Quick start (macOS/Linux, Python 3.11 to 3.14)
 
@@ -122,7 +122,7 @@ Only with the maintainer's authorization, with new dispatches suspended and ever
 - 0.2.0 (new journal format): [section 8.4 of F17](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/docs/architecture/f17-domain-independence.md#L213-L222), and the original [README instructions](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/README.md#L98-L100).
 - 0.2.1 (journal unchanged; profiles, Coordinator rules and skill): [README instructions](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/README.md#L102-L110).
 
-There is no procedure yet for moving to a release after `v0.3.0`.
+- 0.4.0 (journal format unchanged; effect contracts): with new dispatches suspended, list the open operations and the rules manifest of each; install 0.4.0 beside the previous package and reconcile with it. Going back to an older package keeps ended operations readable, but leaves an open operation whose contract names rules it does not know unjudged (`rules_not_supported`), and `v0.3.0` does not read contracts at all: reconcile those with 0.4.0 before going back. Restoring an older copy of the journal is a decision of its own.
 
 ## Orca pilot (operator-supervised, not a security boundary)
 
