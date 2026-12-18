@@ -19,6 +19,10 @@ class GitHubError(RuntimeError):
         self.output = output
 
 
+class GitHubMismatch(GitHubError):
+    """GitHub answered, and not about what was asked or not in the form it has: no reading, and not that it is unavailable."""
+
+
 Runner = Callable[[list[str]], Any]
 
 _PAGES = 100  # of one hundred: more than that is not read
@@ -56,7 +60,7 @@ def identified(pull: Any, repository: str, number: int) -> dict[str, Any]:
     # ``gh pr view`` names the repository of a PR nowhere but in its address.
     said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
     if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
-        raise GitHubError(f"invalid PR from GitHub: the answer is not about {repository}#{number}")
+        raise GitHubMismatch(f"invalid PR from GitHub: the answer is not about {repository}#{number}")
     return pull
 
 
@@ -90,9 +94,9 @@ class GitHub:
         try:
             data = json.loads(raw) if isinstance(raw, str) else raw
         except json.JSONDecodeError as exc:
-            raise GitHubError(f"invalid JSON from gh: {exc}") from None
+            raise GitHubMismatch(f"invalid JSON from gh: {exc}") from None
         if data is None:
-            raise GitHubError("empty GitHub response")
+            raise GitHubMismatch("empty GitHub response")
         return data
 
     def issue(self, repository: str, number: int) -> dict[str, Any]:

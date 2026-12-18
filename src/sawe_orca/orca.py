@@ -111,6 +111,11 @@ def observed(found: Any, dispatch: str) -> dict[str, Any]:
         name: {key: text(_part(found, name).get(key)) for key in ("requested", "launched")} for name in ("runtime", "model")}}
 
 
+def same_execution(worker: Mapping[str, Any], execution: Mapping[str, Any]) -> bool:
+    """Whether what Orca told of a dispatch is of the execution that was registered: its liveness and claim are of no other."""
+    return all(worker.get(key) == execution.get(key) for key in ("dispatch", "run", "task"))
+
+
 class Orca:
     PAGES, SECONDS = 200, 120  # more than this is not read: the inventory is then incomplete
 

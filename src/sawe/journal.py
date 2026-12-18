@@ -431,11 +431,11 @@ class Journal:
             ).fetchone()), True
 
     def record_observation(self, operation_id: str, observation: Mapping[str, Any], *,
-                           states: tuple[str, ...] = (), calls: int | None = None) -> dict[str, Any]:
+                           states: tuple[str, ...] = (), revision: int | None = None) -> dict[str, Any]:
         """Keep the latest observation and follow ``states`` in order, atomically.
 
-        ``calls``: the revision of the calls of the operation (``revision``) that the states were judged on.
-        If it is not the one there is now, nothing is recorded (``StaleError``).
+        ``revision``: the one of the operation (``current``) that this was judged on. If anything was
+        recorded of it since, nothing is recorded (``StaleError``).
         """
         encoded = json.dumps(observation, sort_keys=True, ensure_ascii=False)
         with self.transaction() as connection:
@@ -444,8 +444,7 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
-            if states:
-                self._unchanged(connection, operation_id, calls)
+            self._unchanged(connection, operation_id, revision)
             if row["observation"] != encoded:
                 connection.execute("update operations set observation=?, updated_at=? where operation_id=?",
                                    (encoded, time.time(), operation_id))
@@ -503,15 +502,20 @@ class Journal:
                         {"call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": doubt})})
             return next(c for c in self._calls(connection, operation_id) if c["call_id"] == call_id)
 
+    def current(self, operation_id: str) -> tuple[dict[str, Any] | None, int]:
+        """An operation and its revision, read together: anything recorded of it, its state, its observation or its calls, changes it."""
+        with self.transaction() as connection:
+            row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            return (None if row is None else _row(row)), self._revision(connection, operation_id)
+
     @staticmethod
-    def revision(calls: Iterable[Mapping[str, Any]]) -> int:
-        """Which state of the calls of an operation these are: each event of them changes it."""
-        return sum(1 + (c["answer"] is not None) + len(c["doubts"]) for c in calls)
+    def _revision(connection: sqlite3.Connection, operation_id: str) -> int:
+        return connection.execute("select coalesce(max(id), 0) from events where operation_id=?", (operation_id,)).fetchone()[0]
 
     @classmethod
-    def _unchanged(cls, connection: sqlite3.Connection, operation_id: str, calls: int | None) -> None:
-        if calls is not None and (now := cls.revision(cls._calls(connection, operation_id))) != calls:
-            raise StaleError(f"the calls of {operation_id} changed while it was judged ({calls} -> {now}): observe it again")
+    def _unchanged(cls, connection: sqlite3.Connection, operation_id: str, revision: int | None) -> None:
+        if revision is not None and (now := cls._revision(connection, operation_id)) != revision:
+            raise StaleError(f"{operation_id} changed while it was judged ({revision} -> {now}): observe it again")
 
     def calls(self, operation_id: str) -> list[dict[str, Any]]:
         """The calls of an operation, oldest first. One without an answer may have had its effect."""
@@ -634,7 +638,7 @@ class Journal:
             return self._units_with(connection, domain, ref)
 
     def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any],
-                calls: int | None = None) -> dict[str, Any]:
+                revision: int | None = None) -> dict[str, Any]:
         """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
         if not reason.strip():
             raise JournalError("a reason is required")
@@ -642,7 +646,7 @@ class Journal:
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
             if row is None or row["state"] != "worker_completed":
                 raise JournalError(f"operation {operation_id} is {row['state'] if row else 'unknown'}: not abandoned")
-            self._unchanged(connection, operation_id, calls)
+            self._unchanged(connection, operation_id, revision)
             connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
                                (reason[:500], time.time(), operation_id))
             self._event(connection, operation_id, "abandoned", {

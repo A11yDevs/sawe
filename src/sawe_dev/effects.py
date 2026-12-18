@@ -15,8 +15,8 @@ from sawe.contracts import evaluate as judge
 from sawe.snapshot import matches
 
 from . import DOMAIN
-from .operations import since
-from .published import REVIEW, SCOPES
+from .operations import moment, since
+from .published import PENDING, REVIEW, SCOPES
 
 # {effect: {version: {parameter: values it admits}}}. 1: one review of the PR has the report, about the snapshot of the contract.
 CATALOG = {"report_published": {1: {"report": ("technical-review",)}}}
@@ -61,19 +61,48 @@ def requirement(found: Any) -> dict[str, Any] | None:
         return None
 
 
-def _receipt(call: Mapping[str, Any] | None, leaf: Mapping[str, Any], binding: Mapping[str, Any], artifact: Mapping[str, Any],
-             report: str) -> tuple[str, list[str]]:
+def locate(call: Mapping[str, Any] | None, binding: Mapping[str, Any], observed: Sequence[Mapping[str, Any]],
+           started: float) -> tuple[Mapping[str, Any] | None, str | None]:
+    """The one review that the answer of a call names, among those ``observed``; or why it is not known which one it is.
+
+    Where it is, and nothing of what it says: a review found may say something else and still be the one that was made.
+    """
+    answer = (call or {}).get("answer")
+    if not answer:
+        return None, "call_unresolved"  # it may have published anything
+    said = answer.get("publication") or {}
+    if (said.get("repository"), said.get("pr"), said.get("kind")) != (binding["repository"], binding["pr"], REVIEW):
+        return None, "receipt_of_another_target"
+    same = [o for o in observed if o["number"] == said.get("number")]
+    if not same:
+        return None, "receipt_not_observed"
+    if len(same) > 1 or same[0].get("ambiguous"):
+        return None, "receipt_ambiguous"
+    found, at = same[0], moment(same[0].get("at"))
+    if None not in (said.get("node"), found.get("node")) and said["node"] != found["node"]:
+        return None, "receipt_of_another_node"
+    if found.get("state") == PENDING:
+        return None, "receipt_not_submitted"
+    if at is None:
+        return None, "receipt_submission_unknown"
+    if at < int(started):
+        return None, "receipt_before_the_execution"
+    return found, None
+
+
+def _receipt(call: Mapping[str, Any] | None, binding: Mapping[str, Any], artifact: Mapping[str, Any], report: str,
+             located: tuple[Mapping[str, Any] | None, str | None]) -> tuple[str, list[str]]:
     """(how surely the one call of this operation made a publication, what does not agree)."""
     answer = (call or {}).get("answer")
     said = (answer or {}).get("publication") or {}
-    if not answer or (said.get("kind"), said.get("number")) != (artifact["kind"], artifact["number"]) or artifact["number"] is None:
+    if not answer or artifact["number"] is None or (said.get("kind"), said.get("number")) != (artifact["kind"], artifact["number"]):
         return "consistent", []  # nothing but its type and its date
-    intent = call["intent"]
+    intent, (found, where) = call["intent"], located
     problems = [why for why, wrong in (
+        (where, where is not None),
+        ("another_node", found is not None and None not in (found.get("node"), artifact["node"]) and found["node"] != artifact["node"]),
         ("another_publisher", answer.get("publisher") != intent.get("publisher")),
-        ("another_target", any((some.get("repository"), some.get("pr")) != (binding["repository"], binding["pr"]) for some in (said, intent))),
         ("another_snapshot", {k: intent.get(k) for k in ("head", "base")} != binding["snapshot"]),
-        ("another_node", None not in (said.get("node"), artifact["node"]) and said["node"] != artifact["node"]),
         ("another_commit", any(commit not in (None, intent.get("head")) for commit in (answer.get("commit"), artifact.get("commit")))),
         ("another_text", intent.get("version") != artifact["version"]),
         ("another_report", intent.get("report") != report),
@@ -81,17 +110,23 @@ def _receipt(call: Mapping[str, Any] | None, leaf: Mapping[str, Any], binding: M
     return ("associated" if problems else "confirmed"), problems
 
 
+def reference(artifact: Mapping[str, Any]) -> str:
+    """How a witness names a review: one of its versions, so that what one showed is never told of another."""
+    return f"{REVIEW}:{artifact['number'] or artifact['node']}@{(artifact.get('version') or 'unknown')[:16]}"
+
+
 def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: Sequence[Mapping[str, Any]],
                  accepted: Iterable[Mapping[str, Any]], rejected: Iterable[Mapping[str, Any]], unread: Mapping[str, str],
-                 gaps: Iterable[tuple[str, str | None]], now: Mapping[str, Any],
+                 gaps: Iterable[tuple[str, str | None]], now: Mapping[str, Any], observed: Sequence[Mapping[str, Any]],
                  started: float) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The reviews that may be the one asked for, as ``evaluate`` looks at them: (witnesses, nothing else could be there, why not).
 
-    ``accepted`` and ``rejected`` are the reports as everybody reads them, ``unread`` and ``gaps`` what could
-    not be, and ``now`` the revisions of the PR. ``calls`` are the ones this operation made.
+    ``accepted`` and ``rejected`` are the reports as everybody reads them, ``observed`` every review that was read,
+    whatever it says, ``unread`` and ``gaps`` what could not be, and ``now`` the revisions of the PR. ``calls`` are
+    the ones this operation made.
     """
     call = next((c for c in calls if (c["execution"], c["effect"]) == (binding["execution"], leaf["id"])), None)
-    found, doubtful, seen = [], [], set()
+    located, found, doubtful = locate(call, binding, observed, started), [], []
     current = {True: CURRENT, False: HISTORICAL, None: UNDETERMINED}[matches(binding["snapshot"], now)]
     for report in accepted:
         if report["report_type"] != leaf["with"]["report"]:
@@ -102,13 +137,12 @@ def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: 
             published = since(artifact, started)
             if artifact.get("kind") != REVIEW or published is False:
                 continue  # of another channel or of another attempt: it is not what was asked for
-            ref = f"{artifact['kind']}:{artifact['number'] or artifact['node']}"
-            seen.add(artifact["number"])
+            ref = reference(artifact)
             why = [w for w, wrong in (
                 ("date_not_known", published is None), ("not_normatively_verified", report.get("unverified")),
                 ("edited", artifact.get("edited") is True), ("edition_not_known", artifact.get("edited") is None),
                 (artifact.get("inadmissible"), artifact.get("inadmissible"))) if wrong]
-            strength, problems = _receipt(call, leaf, binding, artifact, report["report_id"])
+            strength, problems = _receipt(call, binding, artifact, report["report_id"], located)
             found.append(witness(
                 ref, realization=None if why else True, reference=matches(binding["snapshot"], about), attribution=strength,
                 applicability=current, why=[*why, *problems], basis=() if why else [ref],
@@ -122,33 +156,37 @@ def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: 
     doubtful += [reason for reason, _ in gaps if reason == "conflicting_versions"]
     if any(since(r["artifact"], started) is not False and r["artifact"].get("kind") == REVIEW for r in rejected):
         doubtful.append("report_not_accepted")
-    for one in calls:
-        if not one["answer"]:  # it may have published, whatever it was answered
-            doubtful.append("call_unresolved")
-        elif (one["answer"].get("publication") or {}).get("number") not in seen:
-            doubtful.append("receipt_not_observed")
+    doubtful += [why for one in calls if (why := locate(one, binding, observed, started)[1])]
     return found, not doubtful, min(doubtful, default=None)
 
 
-def unresolved(calls: Sequence[Mapping[str, Any]], seen: Iterable[int]) -> list[str]:
-    """The calls that may have published something that nobody has found: ``seen`` are the numbers of the reviews read.
-
-    One without an answer may have published anything; one with an answer, the review it names, until it is found.
-    """
-    seen = set(seen)
-    return [c["call_id"] for c in calls if not c["answer"] or (c["answer"].get("publication") or {}).get("number") not in seen]
+def unresolved(calls: Sequence[Mapping[str, Any]], binding: Mapping[str, Any], observed: Sequence[Mapping[str, Any]],
+               started: float) -> dict[str, str]:
+    """{call: why}: the calls that may have published something nobody has identified, as ``locate`` tells."""
+    return {c["call_id"]: why for c in calls if (why := locate(c, binding, observed, started)[1])}
 
 
 def evaluated(found: Any, look: Mapping[str, Any], before: Mapping[str, Any] | None) -> dict[str, Any]:
     """What a contract comes to with what was read (``look``, as ``publications`` takes it), after what was known ``before``."""
-    complete = SCOPES[REVIEW] not in look["unread"]
+    complete, observed = SCOPES[REVIEW] not in look["unread"], look["observed"]
 
     def refuted(leaf: Mapping[str, Any], told: Mapping[str, Any], record: Mapping[str, Any], seen: Mapping[str, Any] | None):
-        """What was proven by a publication that now says something else, or is not there, is in doubt until it is seen again as it was."""
-        if seen is None:
-            why = ["not_found"] if complete else []  # not having looked says nothing against it
-        else:
+        """What was proven by a publication that now says something else, or is not there, is in doubt until it is seen again as it was.
+
+        It is the same review if it has its number and, when both have one, its node; what it says now is seen even
+        if it is no report any more, and even if not all could be read.
+        """
+        if seen is not None:
             why = seen["why"] if seen["realization"] is None or seen["attribution"] != told.get("attribution") else []
+        else:
+            same = [o for o in observed if o["number"] == record.get("number")
+                    and (None in (o.get("node"), record.get("node")) or o["node"] == record["node"])]
+            why = [w for o in same for w, wrong in (
+                ("conflicting_versions", o.get("conflicting")), ("publication_ambiguous", o.get("ambiguous") or len(same) > 1),
+                ("another_text", o.get("version") not in (None, record.get("version"))), ("edited", o.get("edited") is True),
+                ("not_accepted", o.get("version") == record.get("version"))) if wrong]
+            if not same and complete:
+                why = ["not_found"]  # not having looked says nothing against it
         return [against(reason, [told["ref"]], conclusive=False) for reason in sorted(set(why))]
 
     return judge(found, CATALOG, lambda leaf: publications(leaf, found["binding"], **look), before, refuted=refuted, rules=RULES)

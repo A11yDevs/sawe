@@ -23,12 +23,16 @@ from . import acp
 from .evidence import collect_reports
 from .github import GitHubError
 from .orca import OrcaError
-from .orca import ended as is_over
+from .orca import ended as is_over, same_execution
 
 ADAPTER, CAPABILITY = "github", "publish_review"
 # Where GitHub says the review is: its PR in the API, and the review itself on the page of the PR.
 _API = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/pulls/(\d+)")
 _PAGE = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)#pullrequestreview-(\d+)")
+# What is kept of an answer has the form it should; anything else would be whatever it said.
+_SHA, _NODE = re.compile(r"[0-9a-f]{40}"), re.compile(r"[A-Za-z0-9_=-]{1,100}")
+_MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+_STATES = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED", "PENDING")
 
 
 class PublisherError(RuntimeError):
@@ -51,28 +55,55 @@ class ReviewPublisher:
         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
         told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body})
         number = told.get("id") if isinstance(told, Mapping) else None
-        if type(number) is not int or number <= 0:
+        if type(number) is not int or not 0 < number < 2 ** 63:  # as every reading of a publication has it
             raise PublisherError("the answer does not say which review it made")
-        # What it leaves out is not known; what it says has to be what was asked for, and to agree with itself.
-        said = {name: told[name] for name in ("node_id", "commit_id", "state", "body", "pull_request_url", "html_url")
-                if name in told and (told[name] is not None or name == "body")}
-        api = _API.fullmatch(said["pull_request_url"]) if isinstance(said.get("pull_request_url"), str) else None
-        page = _PAGE.fullmatch(said["html_url"]) if isinstance(said.get("html_url"), str) else None
-        conflict = [name for name, wrong in (
-            ("node", "node_id" in said and not (isinstance(said["node_id"], str) and said["node_id"])),
-            ("commit", "commit_id" in said and said["commit_id"] != commit),
-            ("state", "state" in said and said["state"] != "COMMENTED"),
-            ("text", "body" in said and said["body"] != body),
-            ("target", any(found is None and name in said or found is not None and (found[1].casefold(), int(found[2])) != (
-                repository.casefold(), pr) for name, found in (("pull_request_url", api), ("html_url", page)))),
-            ("identity", page is not None and int(page[3]) != number)) if wrong]
-        submitted = told.get("submitted_at")
-        return {"publisher": self.name, "commit": commit if "commit_id" in said else None,
-                "state": said.get("state") if "state" not in conflict else None,
-                "publication": {"repository": repository, "pr": pr, "kind": REVIEW, "number": number,
-                                "node": said.get("node_id") if "node" not in conflict else None},
-                **({"conflict": conflict} if conflict else {}),
-                "diagnostics": {"submitted_at": submitted if isinstance(submitted, str) else None}}
+        return _receipt(told, number, repository, pr, commit, body) | {"publisher": self.name}
+
+
+def _receipt(told: Mapping[str, Any], number: int, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
+    """What an answer says, apart from what was asked: a field it leaves out is not known, and one it gives has to be right.
+
+    ``conflict`` names what is given and is not, or contradicts the call or the answer itself. Only values in
+    the form they have are kept; the text never is.
+    """
+    def given(*path: str) -> tuple[bool, Any]:
+        found: Any = told
+        for depth, name in enumerate(path):
+            if not isinstance(found, Mapping):  # what holds it is there, and is not what holds anything
+                return depth > 0, None
+            if name not in found:
+                return False, None
+            found = found[name]
+        return True, found
+
+    conflict: set[str] = set()
+    sha, node, state = given("commit_id"), given("node_id"), given("state")
+    if given("body")[0] and given("body")[1] != body:
+        conflict.add("text")
+    if sha[0] and sha[1] != commit:
+        conflict.add("commit")
+    if node[0] and not (isinstance(node[1], str) and _NODE.fullmatch(node[1])):
+        conflict.add("node")
+    if state[0] and state[1] != "COMMENTED":
+        conflict.add("state")
+    for path, form in ((("pull_request_url",), _API), (("_links", "pull_request", "href"), _API),
+                       (("html_url",), _PAGE), (("_links", "html", "href"), _PAGE)):
+        there, value = given(*path)
+        found = form.fullmatch(value) if there and isinstance(value, str) else None
+        if there and found is None:
+            conflict.add("locator")
+        elif found is not None and (found[1].casefold(), int(found[2])) != (repository.casefold(), pr):
+            conflict.add("target")
+        elif found is not None and form is _PAGE and int(found[3]) != number:
+            conflict.add("identity")
+    submitted = given("submitted_at")[1]
+    at = submitted if isinstance(submitted, str) and _MOMENT.fullmatch(submitted) else None
+    return {"commit": sha[1] if isinstance(sha[1], str) and _SHA.fullmatch(sha[1]) else None,
+            "state": state[1] if state[1] in _STATES else None,
+            "publication": {"repository": repository, "pr": pr, "kind": REVIEW, "number": number,
+                            "node": node[1] if "node" not in conflict and node[0] else None},
+            **({"conflict": sorted(conflict)} if conflict else {}),
+            "diagnostics": {"submitted_at": at, **({"submitted_at_invalid": True} if given("submitted_at")[0] and at is None else {})}}
 
 
 def material(operation: Mapping[str, Any], expectation: Mapping[str, Any], body: str) -> dict[str, Any]:
@@ -120,7 +151,7 @@ class Publishing:
         running = own = current = admissible = False
         try:
             worker = self.runtime.worker(operation["dispatch_id"])
-            own = all(worker[k] == expectation["execution"][k] for k in ("run", "task"))
+            own = same_execution(worker, expectation["execution"])
             running = is_over(worker["liveness"]) is False
         except OrcaError as exc:
             notes.append(str(exc))
