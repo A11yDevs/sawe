@@ -57,6 +57,82 @@ Um novo domínio não pode exigir alteração em `sawe`; `examples/documents` é
 
 A CLI padrão não contém o segundo domínio; ele só existe no host de exemplo. `sawe demo` usa um domínio mínimo em memória, sem journal, Orca ou OPA.
 
+<a id="capacidades"></a>
+## Capacidades (F01–F17)
+
+Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha subpacote quando tem uma fronteira coesa. Só F03, F10 e F17 têm documento próprio ([F03](f03-expected-effect-contracts.md), [F10](f10-operational-context.md), [F17](f17-domain-independence.md)). Para as demais, o nome é o vocabulário candidato do despacho do Architect (18/12/2026), e o mapeamento canônico do ID fica **a confirmar**. O estado vem do código de `main`: `integrada`, `parcial`, `proposta` ou `a confirmar`.
+
+| ID | Capacidade | Estado | Onde está hoje | Nome de código candidato | Fonte |
+| --- | --- | --- | --- | --- | --- |
+| F01 | Motor de workflow | parcial; ID a confirmar | `sawe.transitions` (transições declaradas sobre fatos), `sawe.engine`, `sawe.managed.next_state` | `workflow_engine`, só se surgir um limite operacional verificável; não é o pacote `sawe` inteiro | código |
+| F02 | Catálogo de capacidades | parcial; ID a confirmar | `sawe.domain` (definição do domínio, capacidades declaradas), `sawe.composition` (registro explícito por adaptador e nome) | `capabilities` | código |
+| F03 | Verificação e reconciliação de efeitos | parcial | `sawe.contracts`, `sawe.rules` e as regras `contracts.clp`/`witnesses.clp`; `sawe_dev.effects` com `attribution.clp`/`realization.clp`; `sawe_dev.operations.effects` (caminho legado); `sawe_orca.publishing` e `runtime` (I/O) | `effect_verification`, no núcleo e no domínio de software ([abaixo](#modularizacao-f03)) | [F03](#contratos-de-efeito-f03) |
+| F04 | Eventos do workflow | parcial; ID a confirmar | eventos e transições gravados por `sawe.journal` (`record_observation`, histórico de operações) | `workflow_events` | código |
+| F05 | Coordenação de unidades de trabalho | parcial; ID a confirmar | `sawe.coordination` (reservar, conferir de novo, tentar, registrar), `sawe.work_unit`, exclusividade no journal | `work_coordination` | código |
+| F06 | Planejamento simbólico | proposta | nenhum módulo; `sawe.opa` só prevê trocar o validador por PDDL | `planning` | [roadmap](roadmap.md#planejamento-simbólico-pddl) |
+| F07 | Execução e replanejamento | parcial; ID a confirmar | `sawe dispatch` (`sawe.cli`, `Context.perform`) e o acompanhamento de operações externas; não há replanejamento | `execution_loop` | código, [roadmap](roadmap.md#execução-supervisionada-e-autorização) |
+| F08 | Transferência de contexto entre agentes | a confirmar | nada próprio; a mais próxima é a reconstrução de contexto da F10 | `handoff` | — |
+| F09 | Métricas e observabilidade | proposta; ID a confirmar | nenhum módulo; só os traços `derivation.runs` dos contratos | `telemetry` | — |
+| F10 | Reconstrução de contexto operacional | integrada | `sawe.context`, `sawe_dev.context`, `sawe_dev.projection` | `context` (já é o nome) | [F10](#observacao-e-contexto-f10) |
+| F11 | Governança de releases | a confirmar | nada no código; tags e qualificação seguem o processo da [#24](https://github.com/A11yDevs/sawe/issues/24) | `release_governance` | — |
+| F12 | Adoção e registro de trabalho | parcial; ID a confirmar | `operation register` e a adoção única e exclusiva em `sawe.journal` | `work_adoption` | código |
+| F13 | Autorização de operações | parcial; ID a confirmar | `sawe.authorization`, `sawe.opa` e as políticas Rego | `authorization` (já é o nome) | código, [política](#política-e-regras) |
+| F14 | Atestação de execução e atribuição | parcial; ID a confirmar | `sawe_orca.transcript`, `opencode`, `pi`; `sawe_orca.managed.evidence`; o recibo do publicador (`sawe_orca.publishing`) | `runtime_attestation` | código |
+| F15 | Supersessão de trabalho | parcial; ID a confirmar | `supersedes` e `considers` entre relatórios (`sawe_orca.acp`, `sawe_dev.findings`); `operation close --reason superseded` | `supersession` | código |
+| F16 | Vínculo entre issue e PR | parcial; ID a confirmar | `sawe_dev.units` (`associate`), `issue_association` em `runtime` | `issue_pr_linking` | código |
+| F17 | Independência de domínio | integrada | princípio transversal: direção das dependências, `sawe.composition`, `examples/documents` | nenhum; não pede pasta | [F17](#fronteiras-e-composição) |
+
+**Sobreposições.**
+- *F14 e F03:* a F14 diz de onde vem a evidência de uma execução (transcript, sessão, recibo do publicador). A F03 usa essa evidência para julgar se um efeito aconteceu e é desta tentativa. Por exemplo, `managed.evidence` (F14) alimenta `_produced` e `effects()` (F03 legado), e o recibo de `publishing` (F14) alimenta `sawe_dev.effects.locate` (F03 por contrato).
+- *F15 e F03:* `supersedes` ordena relatórios (F15) e também sustenta a continuação de uma correção (`findings_answered`).
+- *F12, F05 e F16:* `register` adota uma operação (F12), a exclusividade a coordena (F05), e a associação liga a issue ao PR (F16).
+- *F13 e F03:* OPA autoriza (F13). Nunca prova efeito (F03).
+- *F01 e F07:* as transições decidem a elegibilidade (F01), e `dispatch` executa (F07).
+
+**Extensão por domínio.** Um domínio fornece o que é seu sem editar o núcleo. Entrega um `Runtime` a `main(runtimes=[...])` e, para contratos, um catálogo de efeitos, a sua função `look` e os callbacks de `evaluate` (`contested`, `refuted`, `admits`, `traces`). Também entrega, se quiser, módulos CLIPS próprios (`Module`), carregados depois de `sawe.witnesses`. `examples/documents` faz isso sem importar `sawe_dev` nem `sawe_orca`.
+
+<a id="modularizacao-f03"></a>
+### Modularização da F03 (proposta, em implementação)
+
+**Organização de código, não semântica:** nada aqui muda resultados, manifestos ou digests. Ela vem em PRs incrementais: este documento, a extração funcional Python e a árvore `rules/`. O estado de cada PR fica no [roadmap](roadmap.md#f03).
+
+```mermaid
+flowchart TD
+    Orca["sawe_orca"]
+    Software["sawe_dev.effect_verification"]
+    Documentos["examples/documents"]
+    Nucleo["sawe.effect_verification"]
+    Motor["sawe.rules"]
+    Orca --> Software
+    Orca --> Nucleo
+    Software --> Nucleo
+    Documentos --> Nucleo
+    Nucleo --> Motor
+    Software --> Motor
+    Documentos --> Motor
+```
+
+As setas apontam no sentido dos imports. Não há import inverso, e `examples/documents` não conhece `sawe_dev`.
+
+| Arquivo atual | Responsabilidade | Destino |
+| --- | --- | --- |
+| `src/sawe/contracts.py` | vínculo, catálogo, validação, versões, digest, expressões; testemunhas; composição e avaliação; `brief` | `sawe/effect_verification/contracts.py` (vínculo, catálogo, validação, versões, digest, expressões) e `evaluate.py` (testemunhas, composição, avaliação, evidência anterior, `brief`). `sawe.contracts` fica como reexportação explícita |
+| `src/sawe/rules.py` | o executor CLIPS único: ambiente por chamada, cópia privada, limites, digest | fica em `sawe.rules`, já usado pelo software e pelos documentos |
+| `src/sawe/contracts.clp`, `witnesses.clp` | regras genéricas de composição e o vocabulário das testemunhas | `src/sawe/effect_verification/rules/`, com os mesmos bytes, nomes e versões |
+| `src/sawe_dev/effects.py` | `technical_review`, catálogo de software, seleção por manifesto, `locate`, fatos de atribuição e realização, decodificação, refutação do review | `sawe_dev/effect_verification/reviews.py`; `sawe_dev.effects` fica como reexportação explícita |
+| `src/sawe_dev/attribution.clp`, `realization.clp` | atribuição e as três dimensões do review | `src/sawe_dev/effect_verification/rules/` |
+| `examples/documents/documents.clp` | regras do exemplo documental | `examples/documents/rules/` |
+| `src/sawe_dev/operations.py` (`effects()`) | `findings_answered`, `report_published` e `head_advanced` do caminho legado | fica; o contrato de `findings_answered` está adiado (abaixo) |
+| `src/sawe/managed.py`, `journal.py` | guarda de terminais (`admitted`), transações, revisão (M17) | ficam |
+| `src/sawe_orca/runtime.py`, `publishing.py`, `github.py`, `acp.py` | I/O, aquisição, cobertura, ACP, publicação, aplicação com M17 | ficam; o domínio recebe fatos normalizados |
+
+**Por que `rules/` e não manter os `.clp` ao lado dos módulos.** Ao lado dos módulos, as regras funcionam e já são empacotadas por `*.clp`. Com a extração em subpacotes, isso deixaria os recursos do núcleo na raiz de `sawe` e a implementação em `sawe/effect_verification`. A pasta `rules/` põe cada regra no pacote que detém a sua semântica, sem mudar `defmodule`, nomes de manifesto, versões ou ordem de carga. A alternativa é adiar a mudança se o PR 3 não demonstrar os mesmos digests e resultados.
+
+**Decisões deste recorte.**
+- `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)).
+- A modularização não muda versão de regra nem digest. Uma divergência inevitável vai ao Architect e ao mantenedor antes de qualquer versão ou migração.
+- R21 continua proposta.
+
 <a id="modelo-e-journal"></a>
 ## Modelo e journal
 
@@ -247,6 +323,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 - *Julgamento declarativo além de `report_published`*: a seleção de candidatas, a completude e a refutação continuam em Python, e nenhum segundo efeito tem regras. A ampliação segue na [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21).
 - *Contrato de `findings_answered`*: não existe. A caracterização do caminho em uso está abaixo, com a recomendação de não migrar agora.
 
+<a id="findings-answered"></a>
 **`findings_answered` como está (caracterização da #29; testes em `tests/test_findings_answered_baseline.py`).** É um efeito do caminho legado, pedido pela finalidade `correction`, sem contrato versionado.
 - *Intenção.* `register` congela as chaves canônicas dos achados (`repositório:prN:relatório de origem:id local`), que precisam estar entre os achados do alvo. Uma lista vazia é recusada. O snapshot inicial e o início da tentativa (`started_at`) também ficam congelados.
 - *Fontes.* `acp.normalize` transforma um relatório de correção do Developer em `Correction`:
@@ -267,10 +344,11 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - A **resposta** é o efeito desta operação: `FIX_REPORTED` ou `DISPUTED` comprovados para cada achado pedido.
   - A **resolução** é do achado, e só uma reavaliação na mesma revisão que considera a correção a decide (`findings._classify`). Até lá, o achado fica `awaiting_reassessment`, e uma reavaliação que não considera a correção não a reavalia.
   - O **término** `committed` exige o objetivo comprovado, isto é, todos os efeitos pedidos (`report_published` e `findings_answered`), e as guardas de worker encerrado, entrega e compatibilidade (`managed.assess`). Não depende da resolução do achado.
-- *Divergências observadas em relação a um contrato pretendido* (registradas como estão, sem mudança de comportamento):
-  - `doubtful` vale para a PR inteira, não para os achados pedidos;
-  - a lacuna `correction_finding_not_linked` não deixa o efeito desconhecido;
-  - nenhuma revisão da correção é comparada com o HEAD entregue ou com o atual.
+- *Divergências observadas em relação a um contrato pretendido* (registradas como estão, sem mudança de comportamento; cada mudança tem aceite e oráculo próprios):
+  - **D1:** `doubtful` vale para a PR inteira, não para os achados pedidos. O fluxo atual conserva essa dúvida ampla.
+  - **D2:** a lacuna `correction_finding_not_linked` não deixa o efeito desconhecido. *Proposta:* `None` só quando a lacuna é de uma correção candidata **desta tentativa** e pode atingir um achado pedido. Uma lacuna de relatório alheio, ou um id inequivocamente diferente, não força indeterminação. A prova completa mantém a precedência, e um negativo conclusivo continua `False`. Isso mudaria o objetivo de `unmet` para `unproven` nesses casos e pede decisão do Architect e do mantenedor.
+  - **D3:** nenhuma revisão da correção é comparada com o HEAD entregue ou com o atual. Uma proposta teria de separar a revisão da entrega da aplicabilidade ao HEAD/base atual, como na #31.
+  - **D4:** a atribuição vem do transcript. Um contrato precisaria de evidência confiável de vínculo com a tentativa, como um recibo do publicador.
 - *Custo* (fixtures, Python 3.12.13): o julgamento leva de 0,003 a 0,08 ms entre 1 e 500 achados. A leitura e a normalização levam de 1,2 a 68 ms. Como contexto, e não como medição deste efeito: uma execução das regras de `report_published` na #31 custou cerca de 5 ms com uma candidata, em outras fixtures. O custo de traduzir `findings_answered` para regras não foi medido.
 - *Recomendação: manter em Python e adiar o contrato.* A lógica restante é uma verificação de cobertura sobre fatos já normalizados, que leva microssegundos, e uma execução por regras tem custo próprio de outra ordem (como na #31). Falta também uma fonte segura de atribuição: um recibo do publicador para a correção, como o da #20 para o review. Uma migração só deve ser reavaliada com essa fonte, com a decisão sobre as três divergências acima (Architect e mantenedor) e com oráculos de paridade como os desta caracterização.
 
