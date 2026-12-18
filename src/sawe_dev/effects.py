@@ -180,7 +180,8 @@ def _attributed(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requ
         return {}
     concluded = ATTRIBUTION.conclude(_facts(call, binding, requirement, candidates, located), ("candidate", "disagrees"))
     traces.append(concluded.trace)
-    return {key: _strength(concluded, requirement, key) for key, _, _ in candidates}
+    mine = _mine(concluded, requirement, ("candidate", "disagrees"))
+    return {key: _strength(mine, key) for key, _, _ in candidates}
 
 
 def _facts(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requirement: str, candidates: Sequence[Candidate],
@@ -203,13 +204,51 @@ def _facts(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requireme
     return facts
 
 
-def _strength(concluded: Any, requirement: str, key: str) -> tuple[str, list[str]]:
+def _strength(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], key: str) -> tuple[str, list[str]]:
     """(the one strength concluded of a review, what of it does not agree), or ``RuleError``."""
-    mine = lambda template: [f for f in concluded[template] if (f["requirement"], f["ref"]) == (requirement, key)]  # noqa: E731
-    strengths = {f["strength"] for f in mine("candidate")}
-    if len(strengths) != 1 or not strengths <= set(STRENGTHS):
-        raise RuleError(f"attribution of {key}: {len(strengths)} answers")
-    return strengths.pop(), sorted(f["why"] for f in mine("disagrees"))
+    return _one(mine, "candidate", "strength", key, STRENGTHS), _all(mine, "disagrees", "why", key, _text)
+
+
+# What the rules of this domain may conclude, slot by slot. Each value is checked by its exact type before it is
+# compared, ordered or put in a set: for Python 1 == True, and a text and a number have no order.
+def _text(value: Any) -> bool:
+    return type(value) is str and bool(value)
+
+
+def _mine(concluded: Any, requirement: str, templates: Sequence[str]) -> dict[tuple[str, str], list[Mapping[str, Any]]]:
+    """{(template, review): its facts}, of one requirement, read once; a fact of no review is no answer."""
+    mine: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for template in templates:
+        for f in concluded[template]:
+            if f["requirement"] == requirement:
+                if type(f["ref"]) is not str:
+                    raise RuleError(f"{template}.ref: {type(f['ref']).__name__} is no review")
+                mine.setdefault((template, f["ref"]), []).append(f)
+    return mine
+
+
+def _checked(facts: Iterable[Mapping[str, Any]], template: str, slot: str, admits: Callable[[Any], bool]) -> list[Any]:
+    said = [f[slot] for f in facts]
+    for value in said:
+        if not admits(value):
+            raise RuleError(f"{template}.{slot}: {value!r} is not a value it has")
+    return said
+
+
+def _one(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], template: str, slot: str, key: str, admitted: Iterable[Any]) -> Any:
+    """The one value concluded of a review, among the ``admitted``, compared by type and value; else ``RuleError``."""
+    allowed = {(type(v), v) for v in admitted}
+    said = {(type(v), v) for v in _checked(mine.get((template, key), ()), template, slot, lambda v: (type(v), v) in allowed)}
+    if len(said) != 1:
+        raise RuleError(f"{template}.{slot} of {key}: {len(said)} answers")
+    return said.pop()[1]
+
+
+def _all(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], template: str, slot: str, key: str,
+         admits: Callable[[Any], bool], *, unsaid: bool = False) -> list[Any]:
+    """Every value concluded of a review, each one checked, in order; ``unsaid``: nil is one, and is left out."""
+    said = _checked(mine.get((template, key), ()), template, slot, lambda v: (unsaid and v is None) or admits(v))
+    return sorted({v for v in said if v is not None})
 
 
 Shown = Mapping[str, Any]  # {realization, reference, applicability, why, differs}: what one review shows, beside its attribution
@@ -261,29 +300,26 @@ def _judged(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requirem
                                     "verified": not report.get("unverified"), "edited": _flag(artifact.get("edited")),
                                     "inadmissible": _value(artifact.get("inadmissible") or None),
                                     **{k: _value(v or None) for k, v in _about(report).items()}}))
-    concluded = JUDGMENT.conclude(facts, ("candidate", "disagrees", "realization", "condition", "about", "differs", "applies"))
+    concluded = JUDGMENT.conclude(facts, _CONCLUDED)
     traces.append(concluded.trace)
+    mine = _mine(concluded, requirement, _CONCLUDED)
+    return {key: _decoded(mine, key) for key, _, _ in candidates}
 
-    mine: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
-    for template in ("candidate", "disagrees", "realization", "condition", "about", "differs", "applies"):
-        for f in concluded[template]:
-            if f["requirement"] == requirement:
-                mine.setdefault((template, f["ref"]), []).append(f)
 
-    def one(template: str, slot: str, key: str, admitted: Iterable[Any]) -> Any:
-        said = {f[slot] for f in mine.get((template, key), ())}
-        if len(said) != 1 or not said <= set(admitted):
-            raise RuleError(f"{template} of {key}: {len(said)} answers")
-        return said.pop()
+_CONCLUDED = ("candidate", "disagrees", "realization", "condition", "about", "differs", "applies")
 
-    told = {}
-    for key, _, _ in candidates:
-        told[key] = (one("candidate", "strength", key, STRENGTHS), sorted(f["why"] for f in mine.get(("disagrees", key), ())),
-                     {"realization": one("realization", "value", key, (True, None)), "reference": one("about", "value", key, (True, False, None)),
-                      "applicability": one("applies", "to", key, (CURRENT, HISTORICAL, UNDETERMINED)),
-                      "why": sorted(f["why"] for f in mine.get(("condition", key), ()) if f["why"] is not None),
-                      "differs": sorted(f["what"] for f in mine.get(("differs", key), ()))})
-    return told
+
+def _decoded(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], key: str) -> tuple[str, list[str], Shown]:
+    """What ``JUDGMENT`` concluded of one review (``_mine``), as a witness takes it; anything else of it is ``RuleError``.
+
+    Pure: it reads the conclusions and nothing else, and checks each value it takes before it compares or orders it.
+    """
+    return (*_strength(mine, key), {
+        "realization": _one(mine, "realization", "value", key, (True, None)),
+        "reference": _one(mine, "about", "value", key, (True, False, None)),
+        "applicability": _one(mine, "applies", "to", key, (CURRENT, HISTORICAL, UNDETERMINED)),
+        "why": _all(mine, "condition", "why", key, _text, unsaid=True),
+        "differs": _all(mine, "differs", "what", key, lambda v: type(v) is str and v in ("head", "base"))})
 
 
 Judge = Callable[..., Mapping[str, tuple[str, list[str], Shown]]]
