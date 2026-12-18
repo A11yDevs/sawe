@@ -771,18 +771,31 @@ def test_M17_a_settled_operation_is_not_observed_again(hall):
     assert hall.track(dispatch)['observation'] == settled['observation']
 
 
-@pytest.mark.xfail(strict=True, reason='sawe F03, PR 04: a stale observation still overwrites a terminal one, as before this series')
 def test_M17_a_stale_reading_does_not_overwrite_what_settled_it(hall):
     """Another ``track`` settles the operation between what this one read and what it writes."""
     dispatch = confirmed_review(hall)
     journal = Journal(hall.path / 'state/journal.db')
     runtime = OrcaRuntime(**hall.transports(), validator=hall.validate, runtimes={})
-    write = journal.record_observation
+    write, settled, written = journal.record_observation, [], []
 
     def meanwhile(*args, **known):
-        assert ends(hall, dispatch)['state'] == 'committed'
+        if not settled:
+            assert ends(hall, dispatch)['state'] == 'committed'
+            settled.append(kept(journal, args[0]))
+        written.append(known.get('states'))
         return write(*args, **known)
     journal.record_observation = meanwhile
-    runtime.track(journal, hall_profile(hall), journal.by_dispatch(dispatch, 'orca'))
+    result = runtime.track(journal, hall_profile(hall), journal.by_dispatch(dispatch, 'orca'))
     found = hall.run('operation', 'show', dispatch)
     assert found['state'] == 'committed' and found['observation']['worker']['status'] == 'ended'
+    # What it read said ``running``, and it wrote nothing of it: not the observation, not one event.
+    assert written == [()] and kept(journal, settled[0]['operation_id']) == settled[0]
+    assert result['state'] == 'committed' and result['observation'] == found['observation'] == json.loads(settled[0]['observation'])
+
+
+def kept(journal, operation_id):
+    """What the journal keeps of an operation: its row and each of its events."""
+    record, revision = journal.current(operation_id)
+    with journal.transaction() as connection:
+        events = [tuple(r) for r in connection.execute('select id, kind, detail from events where operation_id=? order by id', (operation_id,))]
+    return {**record, 'revision': revision, 'events': events}

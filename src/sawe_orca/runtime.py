@@ -543,17 +543,20 @@ class OrcaRuntime:
     def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         """Observe a followed operation: its worker, what it delivered and whether that is its objective.
 
-        If a call of it changed while it was judged, it is observed once more; then it is left to whoever asks again.
+        It is judged on what is recorded of it now, and recorded only if that is still it. If it changed while it was
+        judged, it is observed once more; then it is left to whoever asks again (``StaleError``).
         """
         try:
             return self._track(journal, profile, operation)
         except StaleError:
             return self._track(journal, profile, operation)
 
-    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
-        expectation, revision = self.followed(profile, operation), None
-        if "contract" in expectation:  # judged on what is recorded now, and recorded only if that is still it
-            operation, revision = journal.current(operation["operation_id"])
+    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
+               prepared: bool = False) -> Mapping[str, Any]:
+        expectation = self.followed(profile, operation)
+        # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
+        contracted = "contract" in expectation
+        operation, revision = journal.current(operation["operation_id"])
         before = json.loads(operation["observation"] or "{}")
         repository = operation["target"].partition("#")[0]
         if operation["state"] not in OPEN_STATES:
@@ -565,17 +568,17 @@ class OrcaRuntime:
             claimed = worker["state"]
         except OrcaMismatch as exc:
             notes.append(str(exc))
-            if revision is not None:  # of another dispatch, or in no form: no end it told before is of now either
+            if contracted:  # of another dispatch, or in no form: no end it told before is of now either
                 identity, ended, claimed = "another_execution", None, None
             else:
                 ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         except OrcaError as exc:
             notes.append(str(exc))
-            identity = "unavailable" if revision is not None else None
+            identity = "unavailable" if contracted else None
             # It ended, as far as it was last seen. If it was seen otherwise since, it may have resumed: only a new end tells.
             ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         else:
-            if revision is not None and not same_execution(worker, execution):
+            if contracted and not same_execution(worker, execution):
                 # Orca told of another run or task under this dispatch: nothing of it is of this execution.
                 notes.append(f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')},"
                              f" not of {execution['run']} and {execution['task']}")
@@ -601,15 +604,22 @@ class OrcaRuntime:
 
         unit = units.record(journal, expectation["work_unit"]) or {}
         pr = expectation["pr"] or unit.get("pr")
-        if session is not None and expectation["pr"] is None and unit.get("pr_basis") != "created_by_operation":
+        if (session is not None and expectation["pr"] is None and unit.get("pr_basis") != "created_by_operation"
+                and not prepared):
             created = self._created(repository, session, notes)
             if created is not None:
                 try:
                     unit = units.associate(journal, operation["operation_id"], expectation["work_unit"], created,
-                                           "created_by_operation")
+                                           "created_by_operation", revision=revision)
                     pr = created
+                except StaleError:
+                    raise
                 except JournalError as exc:
                     notes.append(str(exc))
+                else:
+                    if journal.current(operation["operation_id"])[1] != revision:
+                        # What it recorded changed what it was judged on: it is judged again, on what there is now.
+                        return self._track(journal, profile, operation, prepared=True)
         if pr is None:
             notes.append("the Work Unit has no PR yet")
         # An operation with a contract is judged by it alone, even if it cannot be: no other semantics stands in for it.
@@ -637,7 +647,7 @@ class OrcaRuntime:
         accepted = not any(unaccepted(rules, compliance["checks"], name) for name in ("*", *rules))
         # By a contract, what is recorded passes the decision ``close`` passes too; an answer of something else settles
         # nothing, and does not say that the worker did not end.
-        state = (admitted("observe", operation["state"], observation, accepted=accepted)[0] if revision is not None else
+        state = (admitted("observe", operation["state"], observation, accepted=accepted)[0] if contracted else
                  next_state(operation["state"], assessment, accepted=accepted))
         path = ("worker_completed", state) if ended else ()
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path, revision=revision))
