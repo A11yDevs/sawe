@@ -75,6 +75,7 @@ class Page:
     why: str | None = None  # what is missing from this one
     snapshot: tuple[str, str] | None = None  # HEAD and base of the PR in the same answer
     about: tuple[str, int] | None = None  # the repository and the PR that the answer itself says it is about
+    integrity: str | None = None  # what of it contradicts what was asked, or is in no form an answer has: not an outage
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class Coverage:
     read: int
     total: int | None = None
     why: str | None = None
+    integrity: str | None = None  # an answer of something else, or in no form: what else was read still counts
 
     @property
     def complete(self) -> bool:
@@ -91,7 +93,7 @@ class Coverage:
 
     def describe(self) -> dict[str, Any]:
         return {"complete": self.complete, "read": self.read, **({"total": self.total} if self.total is not None else {}),
-                **({"why": self.why} if self.why else {})}
+                **({"why": self.why} if self.why else {}), **({"integrity": self.integrity} if self.integrity else {})}
 
 
 @dataclass(frozen=True)
@@ -113,8 +115,15 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
     known: neither is chosen, and it stays as one whose text nobody knows.
     """
     found: dict[str, Publication] = {}
-    why, last, totals, snapshots = None, False, [], set()
+    why, last, totals, snapshots, integrity = None, False, [], set(), None
     for page in pages:
+        if page.integrity and not page.items:  # an answer that is none says of no PR that it is about it
+            integrity, why, last = page.integrity, why or page.integrity, False
+            break
+        if about is not None and page.about is not None and page.about != about:
+            integrity = f"an answer was of {page.about[0]}#{page.about[1]}, not about {about[0]}#{about[1]}"
+            why, last = why or integrity, False
+            break
         if about is not None and page.about != about:
             why, last = why or page.why or f"an answer was not about {about[0]}#{about[1]}", False
             break  # nor is what it says that comes next
@@ -144,6 +153,9 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
                         for name in ("number", "url", "at", "edited", "author", "state", "commit")}
                 found[item.key] = replace(known, **same, body=item.body if item.body == known.body else None, conflicting=True)
                 why = why or f"one of them was told in two ways: {item.url or item.key}"
+        if page.integrity:  # what came with it was read before, as far as it says; nothing after it is followed
+            integrity, why, last = page.integrity, why or page.integrity, False
+            break
     numbers = [item.number for item in found.values() if item.number is not None]
     if shared := {n for n in numbers if numbers.count(n) > 1}:
         why = why or "two of them came with the same number"
@@ -158,7 +170,7 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
     if why is None and len(snapshots) > 1:
         why = "the PR changed while it was read"
     ordered = sorted(found.values(), key=lambda item: (item.number is None, item.number or 0, item.key))  # not by how it arrived
-    return Listed(tuple(ordered), Coverage(SCOPES[kind], len(found), total, why), frozenset(snapshots), about)
+    return Listed(tuple(ordered), Coverage(SCOPES[kind], len(found), total, why, integrity), frozenset(snapshots), about)
 
 
 def _verified(kind: str, told: Sequence[Listed], about: tuple[str, int]) -> Listed:
@@ -169,7 +181,7 @@ def _verified(kind: str, told: Sequence[Listed], about: tuple[str, int]) -> List
         why = why or listed.coverage.why or ("it was told more than once" if len(told) > 1 else None)
         if listed.coverage.read != len(listed.items):
             why = why or f"{len(listed.items)} came of {listed.coverage.read} that were read"
-        pages += [Page(listed.items, True, listed.coverage.total, why, revisions, listed.about)
+        pages += [Page(listed.items, True, listed.coverage.total, why, revisions, listed.about, listed.coverage.integrity)
                   for revisions in listed.snapshots or (None,)]
     return gather(kind, pages, about)
 
@@ -196,6 +208,11 @@ class Published:
     def missing(self) -> dict[str, str]:
         """{list: why it may not be whole}."""
         return {listed.coverage.scope: listed.coverage.why for listed in self.lists if not listed.coverage.complete}
+
+    @property
+    def integrity(self) -> str | None:
+        """What an answer of one of the lists contradicted of what was asked; None if none did."""
+        return next((listed.coverage.integrity for listed in self.lists if listed.coverage.integrity), None)
 
     @property
     def gaps(self) -> list[tuple[str, str | None]]:

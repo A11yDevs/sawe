@@ -71,8 +71,8 @@ def _receipt(told: Mapping[str, Any], number: int, repository: str, pr: int, com
         for depth, name in enumerate(path):
             if not isinstance(found, Mapping):  # what holds it is there, and is not what holds anything
                 return depth > 0, None
-            if name not in found:
-                return False, None
+            if name not in found:  # a locator whose object is there, without its value, is not left out
+                return depth >= 2, None
             found = found[name]
         return True, found
 
@@ -130,7 +130,7 @@ class Publishing:
             raise ValueError("publishing needs a recorded operation and the body of its report")
         expectation = self.runtime.followed(self.profile, operation)
         leaf = requirement(expectation.get("contract"))
-        if leaf is None or operation["target"] != action.target:
+        if leaf is None or operation["target"] != action.target or self.runtime.unsupported(expectation.get("contract")):
             raise ValueError(f"{operation['operation_id']} has no contract to publish a report on {action.target}")
         return operation, expectation, leaf, body
 

@@ -133,6 +133,9 @@ class GitHub:
             try:
                 answer = self._json(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
                                      *(["-f", f"after={cursor}"] if cursor else []), "-f", f"query={_QUERIES[kind]}"])
+            except GitHubMismatch as exc:  # it answered, and what it answered is no answer
+                yield Page((), False, None, str(exc), integrity=str(exc))
+                return
             except GitHubError as exc:  # gh ends with an error if there is any in the answer, which may have the rest
                 failed = str(exc)
                 try:
@@ -144,8 +147,10 @@ class GitHub:
                 about = _about(answer["data"]["repository"].get("nameWithOwner"), pull.get("number"), repository)
                 page = pull[channel]
                 items, info, total = page.get("nodes"), page.get("pageInfo"), page.get("totalCount")
-            except (AttributeError, KeyError, TypeError):
-                yield Page((), False, None, failed or "GitHub did not tell of them")
+            except (AttributeError, KeyError, TypeError):  # failed, it may say nothing; answered without errors, it has to
+                outage = failed or isinstance(answer, Mapping) and answer.get("errors")
+                why = failed or "GitHub did not tell of them" + ("" if outage else ": its answer is of no PR")
+                yield Page((), False, None, why, integrity=None if outage else why)
                 return
             why = failed or ("GitHub answered with errors" if answer.get("errors") else None)
             more, after = (info.get("hasNextPage"), info.get("endCursor")) if isinstance(info, Mapping) else (None, None)

@@ -84,9 +84,12 @@ class Press(Hall):
 
     def authorization(self, dispatch, body, **change):
         operation = self.operation(dispatch)
+        try:
+            material = publishing.material(operation, json.loads(operation['expectation']), body)
+        except (KeyError, TypeError):  # a contract that binds nothing: whatever it would be for
+            material = {}
         return {'approved': True, 'authority_id': 'me', 'expires_at': '2999-01-01T00:00:00Z', 'profile': 'p', 'target': TARGET,
-                'capabilities': [publishing.CAPABILITY], 'parameters_digest': parameters_digest(
-                    publishing.material(operation, json.loads(operation['expectation']), body)), **change}
+                'capabilities': [publishing.CAPABILITY], 'parameters_digest': parameters_digest(material), **change}
 
     def publishes(self, dispatch, body, *, decision=None, live=True, publisher=None, **change):
         """One request to publish, as a process of its own would make it."""
@@ -1011,6 +1014,7 @@ def test_F20_01_a_record_on_other_calls_than_the_judged_ones_is_refused(press):
     ({'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{{m}}'}, 'identity'),
     ({'node_id': ''}, 'node'), ({'commit_id': ''}, 'commit'), ({'state': 5}, 'state')])
 def test_F20_02_an_answer_that_contradicts_itself_or_the_call_confirms_nothing(press, answer, conflict):
+    """F20-08: of a review whose answer does not agree on where it is, it is not known which one was made."""
     dispatch, number = press.starts(), press.pull._number + 1
     press.answer = {k: v.format(n=number, m=number + 1) if isinstance(v, str) else v for k, v in answer.items()}
     press.publishes(dispatch, written())
@@ -1018,7 +1022,11 @@ def test_F20_02_an_answer_that_contradicts_itself_or_the_call_confirms_nothing(p
     assert conflict in call['answer']['conflict'] and 'not an ACP body' not in json.dumps(call)
     result = press.ends(dispatch)
     assert told(result) == ('worker_completed', 'unproven', None, 'associated') and 'receipt_in_conflict' in leaf(result)['reasons']
-    assert len(press.posted) == 1 and press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'  # it was found
+    if conflict in ('text', 'commit', 'state'):  # it was found, and says something else
+        assert len(press.posted) == 1 and press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
+    else:
+        assert 'receipt_identity_in_conflict' in press.close(dispatch, code=1, bound=('pr', PR))['message']
+        assert len(press.posted) == 1 and press.operation(dispatch)['state'] == 'worker_completed'
 
 
 @pytest.mark.parametrize('left_out', [(), ('node_id',), ('commit_id', 'state', 'body', 'html_url', 'pull_request_url', 'submitted_at')])
@@ -1392,4 +1400,190 @@ def test_M20_F20_05_what_another_node_says_is_not_said_of_the_proven_review(pres
     review = press.pull.reviews[-1]
     review.update(fullDatabaseId=review['id'].partition('_')[2], id='PRR_other', body='Ordinary.')
     whys = {a['why'] for a in leaf(press.ends(dispatch))['against']}
-    assert 'not_found' in whys and 'another_text' not in whys
+    assert 'identity_contradicted' in whys and 'another_text' not in whys  # F20-10
+
+
+# Revalidation of bf4578d: each test names its finding --------------------------------------------------
+
+@pytest.mark.parametrize('answer, committed', [
+    ({'_links': {}}, True),  # a locator left out is only not known
+    ({'_links': {'html': {'href': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{{n}}'}}}, True),
+    ({'_links': {'html': {}}}, False), ({'_links': {'pull_request': {}}}, False),  # there, and without its value
+    ({'_links': {'html': {'href': None}}}, False), ({'_links': {'pull_request': {'href': ''}}}, False),
+    ({'_links': {'html': {}}, 'html_url': f'https://github.com/{REPO}/pull/{PR}#pullrequestreview-{{n}}'}, False),
+    ({'node_id': 'PRR_other'}, False)])
+def test_F20_08_every_locator_that_is_there_has_to_say_where(press, answer, committed):
+    dispatch, number = press.starts(), press.pull._number + 1
+    press.answer = json.loads(json.dumps(answer).replace('{n}', str(number)))
+    press.publishes(dispatch, written())
+    result = press.ends(dispatch)
+    assert len(press.posted) == 1
+    if committed:
+        assert told(result) == COMMITTED
+        return
+    assert told(result)[:3] == ('worker_completed', 'unproven', None)
+    why = result['observation']['calls'][0]['unresolved']
+    assert why in ('receipt_identity_in_conflict', 'receipt_of_another_node')
+    assert why in press.close(dispatch, code=1, bound=('pr', PR))['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+
+
+def another_pr(press, monkeypatch, after=0, how='pr'):
+    """The list of reviews says, from page ``after`` on, that it is of another PR, or is no answer, or of no PR."""
+    if press.simulated:
+        from dataclasses import replace
+        from test_acquisition import SimulatedGitHub
+        real = SimulatedGitHub.publications
+
+        def told(self, repository, number):
+            found = real(self, repository, number)
+            return replace(found, lists=tuple(replace(x, about=(REPO, PR + 1)) if x.coverage.scope == 'reviews' else x
+                                              for x in found.lists))
+        monkeypatch.setattr(SimulatedGitHub, 'publications', told)
+        return
+    read = press.pull.published
+
+    def told(asked, size=100):
+        answer = json.loads(read(asked, size))
+        if ' reviews(' in asked['query'] and int(asked.get('after', 'page:0').partition(':')[2]) >= after * size:
+            if how == 'json':
+                return '{'
+            if how == 'empty':
+                answer['data']['repository']['pullRequest'] = None
+            else:
+                answer['data']['repository']['pullRequest']['number'] = PR + 1
+        return json.dumps(answer)
+    press.pull.published = told
+
+
+@pytest.mark.parametrize('simulated, how', [(False, 'pr'), (False, 'json'), (False, 'empty'), (True, 'pr')])
+@pytest.mark.parametrize('proven', [True, False])
+def test_F20_09_a_list_of_reviews_of_another_pr_settles_nothing(press, monkeypatch, simulated, how, proven):
+    press.simulated = simulated
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    if proven:
+        assert leaf(press.track(dispatch))['satisfaction'] is True
+    with monkeypatch.context() as wrong:
+        another_pr(press, wrong, how=how)
+        result = press.ends(dispatch, 'succeeded' if proven else 'failed')
+        assert result['state'] == 'worker_completed' and result['observation']['worker']['status'] == 'ended'
+        said = {'pr': 'not about', 'json': 'invalid JSON', 'empty': 'of no PR'}[how]
+        assert 'reviews' in result['observation']['unread'] and any(said in n for n in result['observation']['notes'])
+    if not simulated:
+        press.recover()
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1  # it was there all along
+
+
+def test_F20_09_a_list_that_failed_with_errors_is_an_outage(press):
+    """GitHub saying that it failed is not an answer of something else: a proof stays, as it did."""
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    assert leaf(press.track(dispatch))['satisfaction'] is True
+    read = press.pull.published
+    press.pull.published = lambda asked, size=100: (json.dumps({'errors': [{'message': 'x'}]}) if ' reviews(' in asked['query']
+                                                     else read(asked, size))
+    assert told(press.ends(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+def test_F20_09_a_later_page_of_another_pr_keeps_what_came_before_and_settles_nothing(press, monkeypatch):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    for _ in range(150):
+        press.pull.post('Ordinary.', 'review')
+    assert leaf(press.track(dispatch))['satisfaction'] is True
+    another_pr(press, monkeypatch, after=1)
+    result = press.ends(dispatch)
+    assert result['state'] == 'worker_completed' and leaf(result)['satisfaction'] is True  # the proof is read on the first page
+    press.recover()
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+@pytest.mark.parametrize('change', ['dispatch', 'run'])
+def test_F20_09_a_record_of_orca_of_another_dispatch_or_in_no_form_is_no_end(press, change):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    press.lose('reviews')
+    assert press.ends(dispatch)['observation']['worker']['status'] == 'ended'
+    press.recover()
+    record = press.host.workers[dispatch]
+    was = dict(record['dispatch'])
+    if change == 'dispatch':
+        record['dispatch']['id'] = 'ctx_another'
+    else:  # a record without its run
+        del record['dispatch']['runId']
+    result = press.track(dispatch)
+    assert (result['state'], result['observation']['worker']['status']) == ('worker_completed', 'unknown')
+    assert result['observation']['worker']['identity'] == 'another_execution'
+    record['dispatch'] = was
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_F20_10_the_node_of_the_proven_review_is_it_without_its_number(press, complete):
+    dispatch, body = press.starts(), written()
+    press.publishes(dispatch, body)
+    first = leaf(press.track(dispatch))['evidence'][0]
+    review = press.pull.reviews[0]
+    review.update(fullDatabaseId=None, body=written(limitations=['Different revision.']), includesCreatedEdit=True)
+    if not complete:
+        for _ in range(100):
+            press.pull.post('Ordinary.', 'review')
+        press.lose('reviews', after=1)
+    result = press.ends(dispatch)
+    assert result['state'] == 'worker_completed' and leaf(result)['satisfaction'] is None
+    assert {'another_text', 'edited'} <= {a['why'] for a in leaf(result)['against']}
+    records = result['observation']['evaluation']['evidence']
+    assert records[first]['version'] == version_of(body) and first in leaf(result)['evidence']
+
+
+def test_F20_10_a_review_that_has_the_number_of_the_proven_one_and_another_node_is_no_word_of_it(press):
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    assert leaf(press.track(dispatch))['satisfaction'] is True
+    review = press.pull.reviews[0]
+    review.update(fullDatabaseId=review['id'].partition('_')[2], id='PRR_other', body='Ordinary.', includesCreatedEdit=True)
+    against = {a['why'] for a in leaf(press.ends(dispatch))['against']}
+    assert 'identity_contradicted' in against and not {'another_text', 'edited'} & against
+
+
+def frozen(press, dispatch, change):
+    """The contract recorded for the operation, changed in the journal as no registration would."""
+    operation = press.operation(dispatch)
+    expectation = json.loads(operation['expectation'])
+    change(expectation)
+    with press.journal.transaction() as connection:
+        connection.execute('update operations set expectation=? where operation_id=?', (json.dumps(expectation), operation['operation_id']))
+
+
+def redigested(contract, **binding):
+    contract['binding'] = {**contract['binding'], **binding}
+    contract['digest'] = digest(contract)
+
+
+@pytest.mark.parametrize('called', [False, True])
+@pytest.mark.parametrize('change, why', [
+    (lambda e: e.update(contract=None), 'contract_form_not_supported'),
+    (lambda e: e.update(contract='dev.technical-review@1'), 'contract_form_not_supported'),
+    (lambda e: e['contract'].pop('binding'), 'contract_altered'),
+    (lambda e: (e['contract'].pop('binding'), e['contract'].update(digest=digest(e['contract']))), 'contract_not_bound'),
+    (lambda e: redigested(e['contract'], pr=str(PR)), 'binding_not_supported'),
+    (lambda e: redigested(e['contract'], snapshot={'head': H1}), 'binding_not_supported'),
+    (lambda e: redigested(e['contract'], repository=None), 'binding_not_supported')])
+def test_F20_11_a_contract_that_cannot_be_judged_settles_nothing_and_publishes_nothing(press, change, why, called):
+    dispatch, body = press.starts(), written()
+    if called:
+        press.publishes(dispatch, body)
+    frozen(press, dispatch, change)
+    result = press.ends(dispatch, 'failed')
+    evaluation = result['observation']['evaluation']
+    assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', why, None)
+    assert result['observation']['worker']['status'] == 'ended'
+    assert [c['unresolved'] for c in result['observation'].get('calls', [])] == ([why] if called else [])
+    shown = press.run('operation', 'show', dispatch)
+    assert shown['state'] == 'worker_completed' and json.loads(json.dumps(shown)).__contains__('observation')
+    assert shown['observation']['evaluation']['unsupported'] == why
+    refused = press.publishes(dispatch, body)
+    assert refused['status'] == 'denied' and len(press.posted) == int(called)
+    assert len(press.journal.calls(press.operation(dispatch)['operation_id'])) == int(called)
+    if called:
+        assert why in press.close(dispatch, code=1, bound=('pr', PR))['message']

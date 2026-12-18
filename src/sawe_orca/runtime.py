@@ -22,7 +22,6 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
 from sawe.authorization import check_binding, valid_at
-from sawe.contracts import unsupported
 from sawe.coordination import held
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
@@ -50,7 +49,7 @@ from .evidence import collect_reports
 from .github import GitHub, GitHubError, GitHubMismatch, head_repository
 from .github import identified as of_pull
 from .opencode import OpenCode
-from .orca import Orca, OrcaError, OrcaUnreachable, directory
+from .orca import Orca, OrcaError, OrcaMismatch, OrcaUnreachable, directory
 from .orca import ended as is_over
 from .orca import observed, same_execution, summarized
 from .pi import Pi
@@ -564,6 +563,12 @@ class OrcaRuntime:
             worker = self.worker(operation["dispatch_id"])
             ended = is_over(worker["liveness"])
             claimed = worker["state"]
+        except OrcaMismatch as exc:
+            notes.append(str(exc))
+            if revision is not None:  # of another dispatch, or in no form: no end it told before is of now either
+                identity, ended, claimed = "another_execution", None, None
+            else:
+                ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         except OrcaError as exc:
             notes.append(str(exc))
             identity = "unavailable" if revision is not None else None
@@ -671,12 +676,12 @@ class OrcaRuntime:
 
     @staticmethod
     def unsupported(contract: Any) -> str | None:
-        return unsupported(contract, contracted_effects.CATALOG, contracted_effects.RULES)
+        return contracted_effects.unsupported(contract)
 
     def _by_contract(self, journal: Journal, profile: ProjectProfile, repository: str, operation: Mapping[str, Any],
                 expectation: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
         """The same as ``_produced``, by the contract of the operation: its calls and the PR, read by itself. No session is asked."""
-        calls = journal.calls(operation["operation_id"])
+        calls, read = journal.calls(operation["operation_id"]), None
         try:
             read = self.read(profile, expectation["pr"], repository)
         except GitHubError as exc:  # what is known of the calls stays, and nothing is concluded of what was not read
@@ -690,13 +695,16 @@ class OrcaRuntime:
                     "observed": [{"number": p.number, "node": p.node, "version": p.version, "state": p.state, "at": p.at,
                                   "edited": p.edited, "conflicting": p.conflicting, "ambiguous": p.ambiguous}
                                  for p in read.published.items if p.kind == REVIEW]}
-        current = look["now"]
-        pending = contracted_effects.unresolved(calls, expectation["contract"]["binding"], look["observed"], expectation["started_at"])
+        current, problem = look["now"], self.unsupported(expectation["contract"])
+        integrity = integrity or (None if read is None else read.published.integrity)
+        # What a contract that cannot be judged binds is not known: every call it has may have published anything.
+        pending = ({c["call_id"]: problem for c in calls} if problem else
+                   contracted_effects.unresolved(calls, expectation["contract"]["binding"], look["observed"], expectation["started_at"]))
         evaluation = contracted_effects.evaluated(expectation["contract"], {
             **look, "calls": calls, "started": expectation["started_at"]}, before.get("evaluation"))
         strengths, delivered = contracted_effects.delivered(evaluation)
         return {**strengths, "effects": {}, "evidence": {}, "proofs": [], "lapsed": [], "unread": look["unread"],
-                **({"integrity": integrity} if integrity else {}),
+                **({"integrity": integrity} if integrity else {}), **({"unsupported": problem} if problem else {}),
                 "evaluation": evaluation, "calls": [{**{k: c[k] for k in ("call_id", "effect", "answer", "doubts")},
                                                      **({"unresolved": pending[c["call_id"]]} if c["call_id"] in pending else {})}
                                                     for c in calls],

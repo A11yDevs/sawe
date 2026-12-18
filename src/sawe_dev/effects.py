@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from sawe.contracts import CURRENT, HISTORICAL, UNDETERMINED, ContractError, against, bind, requirements, witness
 from sawe.contracts import evaluate as judge
+from sawe.contracts import unsupported as check
 from sawe.snapshot import matches
 
 from . import DOMAIN
@@ -26,6 +27,8 @@ CONTRACTS = {"technical_review": {"id": "dev.technical-review", "version": 1, "r
 # It has no rules of its own: what is concluded here is told to those of the kernel.
 RULES: Mapping[str, int] = {}
 _SHA = re.compile(r"[0-9a-f]{40}")
+# What an answer may contradict of where its review is, as the publisher names it: with any, which one it made is not known.
+IDENTITY = frozenset({"target", "identity", "locator", "node"})
 
 
 def contracted(config: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
@@ -52,6 +55,21 @@ def contract(purpose: str, *, work_unit: str, target: str, profile: str, reposit
         "snapshot": pair, "operation": operation, "execution": execution}, rules=RULES)
 
 
+def admitted(contract: Mapping[str, Any]) -> str | None:
+    """Why the binding of a contract is none that is judged here, as ``contract`` makes it; None if it is."""
+    bound = contract.get("binding")
+    known = isinstance(bound, Mapping) and isinstance(bound.get("snapshot"), Mapping) and type(bound.get("pr")) is int
+    if not known or not all(isinstance(bound.get(k), str) and bound[k] for k in ("repository", "target", "operation", "execution")) \
+            or not all(isinstance(bound["snapshot"].get(k), str) and _SHA.fullmatch(bound["snapshot"][k]) for k in ("head", "base")):
+        return "binding_not_supported"
+    return None
+
+
+def unsupported(found: Any) -> str | None:
+    """Why a contract recorded for an operation cannot be judged here; None if it can. Nothing of it is used before."""
+    return check(found, CATALOG, RULES, admits=admitted)
+
+
 def requirement(found: Any) -> dict[str, Any] | None:
     """The one publication that a contract asks for; None if this is no contract that can be judged here."""
     try:
@@ -70,6 +88,8 @@ def locate(call: Mapping[str, Any] | None, binding: Mapping[str, Any], observed:
     answer = (call or {}).get("answer")
     if not answer:
         return None, "call_unresolved"  # it may have published anything
+    if IDENTITY & set(answer.get("conflict") or ()):
+        return None, "receipt_identity_in_conflict"  # the answer itself does not agree on where it published
     said = answer.get("publication") or {}
     if (said.get("repository"), said.get("pr"), said.get("kind")) != (binding["repository"], binding["pr"], REVIEW):
         return None, "receipt_of_another_target"
@@ -173,23 +193,29 @@ def evaluated(found: Any, look: Mapping[str, Any], before: Mapping[str, Any] | N
     def refuted(leaf: Mapping[str, Any], told: Mapping[str, Any], record: Mapping[str, Any], seen: Mapping[str, Any] | None):
         """What was proven by a publication that now says something else, or is not there, is in doubt until it is seen again as it was.
 
-        It is the same review if it has its number and, when both have one, its node; what it says now is seen even
-        if it is no report any more, and even if not all could be read.
+        It is the same review if it has its number or its node, and nothing it has contradicts the other; what it
+        says now is seen even if it is no report any more, and even if not all could be read. One that has the
+        number and not the node, or the other way round, is no one of whom anything is said but that.
         """
+        def relation(o: Mapping[str, Any]) -> str | None:
+            agree = [o.get(k) == record.get(k) for k in ("number", "node") if None not in (o.get(k), record.get(k))]
+            return None if not any(agree) else "same" if all(agree) else "contradicted"
+
         if seen is not None:
             why = seen["why"] if seen["realization"] is None or seen["attribution"] != told.get("attribution") else []
         else:
-            same = [o for o in observed if o["number"] == record.get("number")
-                    and (None in (o.get("node"), record.get("node")) or o["node"] == record["node"])]
-            why = [w for o in same for w, wrong in (
+            same = [o for o in observed if relation(o) == "same"]
+            why = ["identity_contradicted"] if any(relation(o) == "contradicted" for o in observed) else []
+            why += [w for o in same for w, wrong in (
                 ("conflicting_versions", o.get("conflicting")), ("publication_ambiguous", o.get("ambiguous") or len(same) > 1),
                 ("another_text", o.get("version") not in (None, record.get("version"))), ("edited", o.get("edited") is True),
                 ("not_accepted", o.get("version") == record.get("version"))) if wrong]
-            if not same and complete:
+            if not why and complete:
                 why = ["not_found"]  # not having looked says nothing against it
         return [against(reason, [told["ref"]], conclusive=False) for reason in sorted(set(why))]
 
-    return judge(found, CATALOG, lambda leaf: publications(leaf, found["binding"], **look), before, refuted=refuted, rules=RULES)
+    return judge(found, CATALOG, lambda leaf: publications(leaf, found["binding"], **look), before, refuted=refuted, rules=RULES,
+                 admits=admitted)
 
 
 def delivered(evaluation: Mapping[str, Any]) -> tuple[dict[str, list[str]], dict[str, Any] | None]:

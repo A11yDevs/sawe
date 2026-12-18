@@ -31,6 +31,10 @@ class OrcaError(RuntimeError):
         self.code = code
 
 
+class OrcaMismatch(OrcaError):
+    """Orca answered of another dispatch, or in no form a record of one has: nothing of it is of the one asked."""
+
+
 class OrcaUnreachable(OrcaError):
     """Orca did not run, or did not answer in time: another question would not either."""
 
@@ -83,9 +87,9 @@ def _part(found: Any, name: str) -> Mapping[str, Any]:
 def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, Any]:
     """What Orca says of a dispatch, whoever asked it, if it says that it is of this one: the end of another is not its end."""
     if not isinstance(found, Mapping):
-        raise OrcaError(f"invalid worker record for {dispatch}")
+        raise OrcaMismatch(f"invalid worker record for {dispatch}")
     if found.get(key) != dispatch:
-        raise OrcaError(f"Orca answered with another dispatch than {dispatch}")
+        raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
     return dict(found)
 
 
@@ -96,7 +100,7 @@ def summarized(found: Any, dispatch: str) -> dict[str, Any] | None:
     found = identified(found, dispatch, "dispatchId")
     for key in ("state", "liveness"):
         if not isinstance(found.get(key), str) or not found[key]:
-            raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing")
     return found
 
 
@@ -105,7 +109,7 @@ def observed(found: Any, dispatch: str) -> dict[str, Any]:
     found = identified(found, dispatch)
     for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
         if not isinstance(found.get(key), str) or not found[key]:
-            raise OrcaError(f"invalid worker record for {dispatch}: {key} missing")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing")
     text = lambda value: value if isinstance(value, str) and value else None  # noqa: E731
     return {**found, "host": text(found.get("host")), **{
         name: {key: text(_part(found, name).get(key)) for key in ("requested", "launched")} for name in ("runtime", "model")}}
@@ -232,9 +236,9 @@ class Orca:
         options = worker.get("startOptions") if isinstance(worker, dict) else None
         projection = _part(result, "projection")
         if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
-            raise OrcaError(f"invalid worker record for {dispatch}")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}")
         if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
-            raise OrcaError(f"Orca answered with another dispatch than {dispatch}")  # its end would not be of this one
+            raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")  # its end would not be of this one
         asked, launched = (_part(_part(options, "launch"), name) for name in ("requested", "effective"))
         return observed({
                  "dispatch": dispatch, "run": record.get("runId"), "task": record.get("taskId"),

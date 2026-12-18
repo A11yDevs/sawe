@@ -146,11 +146,13 @@ def _taken(rules: Mapping[str, int] | None) -> list[str]:
 
 
 def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None = None,
-                baseline: Mapping[str, int] | None = None) -> str | None:
+                baseline: Mapping[str, int] | None = None, *,
+                admits: Callable[[Mapping[str, Any]], str | None] | None = None) -> str | None:
     """Why this contract cannot be judged by what is installed; None if it can.
 
     ``rules``: those the domain has now. ``baseline``: those it had when contracts did not say
     them, which only the domain knows; without it, such a contract is of no domain with rules.
+    ``admits``: why the domain cannot judge a binding that is whole here; it is asked last.
     """
     if not isinstance(contract, Mapping) or contract.get("schema") != SCHEMA:
         return "contract_form_not_supported"
@@ -160,6 +162,9 @@ def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None
         altered = True
     if altered:
         return "contract_altered"
+    binding = contract.get("binding")
+    if not isinstance(binding, Mapping) or any(not binding.get(name) for name in _BOUND):
+        return "contract_not_bound"
     try:
         known = _expression(_plain(contract["requires"]), catalog, ())
     except (ContractError, KeyError, TypeError, AttributeError):
@@ -174,7 +179,9 @@ def unsupported(contract: Any, catalog: Catalog, rules: Mapping[str, int] | None
         made_with = {**BASELINE, **(baseline or {})}
     else:
         return "rules_not_supported"
-    return None if made_with == {**RULES.versions, **(rules or {})} else "rules_not_supported"
+    if made_with != {**RULES.versions, **(rules or {})}:
+        return "rules_not_supported"
+    return admits(contract) if admits else None
 
 
 def _plain(node: Mapping[str, Any]) -> dict[str, Any]:
@@ -346,7 +353,8 @@ def evaluate(contract: Mapping[str, Any], catalog: Catalog,
              contested: Contested = lambda record: (),
              refuted: Refuted = lambda leaf, told, record, now: (),
              rules: Mapping[str, int] | None = None, baseline: Mapping[str, int] | None = None,
-             traces: Callable[[], Iterable[Mapping[str, Any]]] = tuple) -> dict[str, Any]:
+             traces: Callable[[], Iterable[Mapping[str, Any]]] = tuple,
+             admits: Callable[[Mapping[str, Any]], str | None] | None = None) -> dict[str, Any]:
     """What is known of each effect of a bound contract, and of all it requires.
 
     ``look`` answers one requirement: (witnesses, whether nothing else could be there,
@@ -354,12 +362,12 @@ def evaluate(contract: Mapping[str, Any], catalog: Catalog,
     which other operations have proof of a piece of evidence that was recorded before, given
     with its ``ref``; ``refuted``, what is ``against`` a witness that was told before, given
     the witness of now, if there is one. ``rules`` and ``baseline`` are those of ``unsupported``, and
-    ``traces`` what the domain ran of them. If any rule fails, nothing is concluded of any effect.
+    ``traces`` what the domain ran of them, and ``admits`` as ``unsupported`` has it. If any rule fails, nothing is concluded of any effect.
     """
     contract = contract if isinstance(contract, Mapping) else {}
     last = (before or {}).get("last") or before or {}
     same = last if last.get("digest") == contract.get("digest") and not last.get("unsupported") else {}
-    problem, detail = unsupported(contract, catalog, rules, baseline), None
+    problem, detail = unsupported(contract, catalog, rules, baseline, admits=admits), None
     if problem is None:
         try:
             return _evaluated(contract, look, same, contested, refuted, traces)
