@@ -55,12 +55,34 @@ def _about(repository: Any, number: Any, asked: str) -> tuple[str, int] | None:
     return (asked if repository.casefold() == asked.casefold() else repository), number
 
 
+def _revision(value: Any) -> bool:
+    """Whether a revision came in the form one has, or did not come: not told is not known, another form is no answer."""
+    return value is None or isinstance(value, str) and bool(value)
+
+
+def _malformed(items: Any, info: Any, more: Any, after: Any, total: Any, at: tuple[Any, Any], outage: bool) -> str | None:
+    """What of a page of a verified PR is in no form a page has. What did not come is only not known.
+
+    An answer with errors may leave out where the next page starts; one that says it has none to tell has to say it.
+    """
+    wrong = [name for name, bad in (
+        ("nodes", items is not None and not isinstance(items, list)),
+        ("pageInfo", info is not None and not isinstance(info, Mapping)),
+        ("hasNextPage", more is not None and type(more) is not bool),
+        ("endCursor", after is not None and not isinstance(after, str) or more is True and not after and not outage),
+        ("totalCount", total is not None and (type(total) is not int or total < 0)),
+        ("headRefOid", not _revision(at[0])), ("baseRefOid", not _revision(at[1]))) if bad]
+    return f"a page of GitHub has {', '.join(wrong)} in no form a page has" if wrong else None
+
+
 def identified(pull: Any, repository: str, number: int) -> dict[str, Any]:
-    """The state of a PR, if it says itself that it is of this one: the revisions may be those of another."""
+    """The state of a PR, if it says itself that it is of this one, at revisions in the form they have."""
     # ``gh pr view`` names the repository of a PR nowhere but in its address.
     said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
     if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
         raise GitHubMismatch(f"invalid PR from GitHub: the answer is not about {repository}#{number}")
+    if wrong := [key for key in ("headRefOid", "baseRefOid") if not _revision(pull.get(key))]:
+        raise GitHubMismatch(f"invalid PR from GitHub: {', '.join(wrong)} in no form a revision has")
     return pull
 
 
@@ -142,26 +164,35 @@ class GitHub:
                     answer = json.loads(exc.output)
                 except ValueError:
                     answer = None
+            outage = bool(failed or isinstance(answer, Mapping) and answer.get("errors"))
             try:
-                pull = answer["data"]["repository"]["pullRequest"]
-                about = _about(answer["data"]["repository"].get("nameWithOwner"), pull.get("number"), repository)
+                named, pull = answer["data"]["repository"].get("nameWithOwner"), answer["data"]["repository"]["pullRequest"]
+                told = pull.get("number")
                 page = pull[channel]
                 items, info, total = page.get("nodes"), page.get("pageInfo"), page.get("totalCount")
             except (AttributeError, KeyError, TypeError):  # failed, it may say nothing; answered without errors, it has to
-                outage = failed or isinstance(answer, Mapping) and answer.get("errors")
                 why = failed or "GitHub did not tell of them" + ("" if outage else ": its answer is of no PR")
                 yield Page((), False, None, why, integrity=None if outage else why)
                 return
-            why = failed or ("GitHub answered with errors" if answer.get("errors") else None)
+            about = _about(named, told, repository)
+            # Of which PR it is, in no form a name or a number has, or not said by an answer without errors: nothing of it is lent.
+            if not isinstance(named, (str, type(None))) or not isinstance(told, (int, type(None))) or type(told) is bool or (
+                    about is None and not outage):
+                why = f"an answer of the {channel} of {repository}#{number} does not say in its form which PR it is of"
+                yield Page((), False, None, failed or why, integrity=why)
+                return
+            why = failed or ("GitHub answered with errors" if outage else None)
             more, after = (info.get("hasNextPage"), info.get("endCursor")) if isinstance(info, Mapping) else (None, None)
-            if type(total) is not int or type(more) is not bool:
-                why, total = why or "GitHub did not tell how many there are", total if type(total) is int else None
+            at = (pull.get("headRefOid"), pull.get("baseRefOid"))
+            malformed = _malformed(items, info, more, after, total, at, outage)
+            if type(total) is not int or total < 0 or type(more) is not bool:
+                why, total = why or "GitHub did not tell how many there are", total if type(total) is int and total >= 0 else None
             if not isinstance(items, list):
                 items, why = [], why or "a page of them was not told"
-            at = (pull.get("headRefOid"), pull.get("baseRefOid"))
-            yield Page([_publication(kind, item) for item in items], more is False, total, why,
-                       at if all(isinstance(revision, str) and revision for revision in at) else None, about)
-            if more is not True or not isinstance(after, str) or not after or after in passed or len(passed) >= _PAGES:
+            # What it is of was verified: what came of it in its form still counts, beside what did not.
+            yield Page([_publication(kind, item) for item in items], more is False and not malformed, total, why or malformed,
+                       at if all(isinstance(revision, str) and revision for revision in at) else None, about, malformed)
+            if malformed or more is not True or not isinstance(after, str) or not after or after in passed or len(passed) >= _PAGES:
                 return  # the last one, or no way to go on
             passed.add(after)
             cursor = after

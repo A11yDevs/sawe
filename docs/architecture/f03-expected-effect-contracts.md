@@ -315,6 +315,21 @@ A sequência comum com `export_document`, como insumo ao PR 04, onde entram a ex
 
 O review de uma chamada é localizado por identidade em `effects.locate`: alvo, número, node quando os dois lados o têm, submissão e janela da execução. A prova de ausência e o `close` usam essa mesma localização, e uma chamada sem review localizado impede `failed` e o abandono comum. Uma testemunha nomeia uma versão do review, então uma edição aparece ao lado da versão provada. Um recibo que contradiz onde está o review (alvo, id, node ou um localizador presente sem valor) deixa a chamada pendente (`receipt_identity_in_conflict`). Um conflito só de conteúdo não tem esse efeito. A refutação olha cada review lido pela identidade, número ou node, mesmo quando ele já não traz relatório ou a lista ficou incompleta. Número e node que discordam viram `identity_contradicted`. Uma resposta do GitHub sobre outro PR, ou fora da forma esperada, no estado do PR ou em qualquer página da lista (`GitHubMismatch`, `Coverage.integrity`), não decide estado terminal. Já a indisponibilidade só deixa a leitura parcial. Um relato do Orca sobre outro dispatch, run ou task, ou fora da forma (`OrcaMismatch`), deixa a liveness desconhecida, mesmo com término visto antes. Um contrato gravado que não pode ser julgado (`unsupported`, com a vinculação validada pelo kernel e pelo domínio) não conclui nada, deixa pendentes as chamadas que já tiver e é recusado pelo publicador. No caminho com contrato, `track` e `close` gravam só se a revisão da operação (último evento: estado, observação e chamadas) for a da decisão; caso contrário, recebem `StaleError`, e `track` observa de novo uma vez. A guarda nos caminhos legados continua sendo o M17 do PR 04.
 
+Cada adaptador classifica a resposta na entrada, e a aplicação recebe só a classificação. As quatro são:
+- fato;
+- leitura parcial: campo não informado, `errors` do GraphQL, falha de página posterior;
+- indisponibilidade ou falha explícita: `GitHubError`, `OrcaError`, `ok:false`;
+- integridade: `GitHubMismatch`, `OrcaMismatch`, `Page.integrity`.
+
+Integridade é identidade, coleção, paginação ou revisões em outra forma, `hasNextPage` sem cursor numa resposta sem erros, total negativo, JSON ilegível ou envelope de sucesso fora de forma. Uma página de PR verificado conserva os nós tipados ao lado do diagnóstico. Uma página sem identidade verificável não empresta nada.
+
+No caminho com contrato, `track` e `close` passam pela mesma decisão, `sawe.managed.admitted`, antes de gravar:
+- `committed` e `failed` exigem que nenhuma integridade tenha sido violada no ciclo;
+- `failed` exige também que nenhuma chamada esteja pendente;
+- o abandono exige worker encerrado, leitura completa, nenhuma chamada pendente e nenhuma integridade violada.
+
+Os requisitos de prova continuam no domínio, e a revisão continua sendo a precondição do journal.
+
 Diferem no que o executor deixa para trás: o export grava o próprio recibo junto ao efeito e o recupera depois de uma queda. O GitHub não guarda o identificador da chamada, por isso uma resposta perdida não volta a ser confirmada. A extração precisa preservar essa diferença.
 
 Operações experimentais abertas da #17 com critérios de evidência diferentes ficam em reconciliação ou recebem indicação explícita de incompatibilidade. Registros terminais continuam históricos. No domínio documental, o log anterior ao recibo não prova escrita, e um contrato de `documents.effects` 1 ainda aberto recebe `rules_not_supported`. A v0.3.0 conserva sua semântica legada. O mantenedor decide quando a cobertura operacional do produtor de recibos permite ativar perfis.

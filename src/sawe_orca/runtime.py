@@ -27,8 +27,8 @@ from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, assess, compatibility, comply,
-                          next_state, unaccepted)
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, admitted, assess, compatibility,
+                          comply, next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
@@ -632,11 +632,14 @@ class OrcaRuntime:
             "snapshots": produced["snapshots"], "compatibility": compatibility, "configuration": configuration,
             "session": seen, "notes": notes, "divergences": divergences,
             **({"calls": produced["calls"]} if produced.get("calls") else {}),
+            **({"integrity": produced["integrity"]} if produced.get("integrity") else {}),
             **({"unread": produced["unread"]} if produced["unread"] else {})}
-        state = next_state(operation["state"], assessment, accepted=not any(
-            unaccepted(rules, compliance["checks"], name) for name in ("*", *rules)))
-        # What GitHub answered of something else settles nothing; it does not say that the worker did not end.
-        path = (("worker_completed",) if produced.get("integrity") else ("worker_completed", state)) if ended else ()
+        accepted = not any(unaccepted(rules, compliance["checks"], name) for name in ("*", *rules))
+        # By a contract, what is recorded passes the decision ``close`` passes too; an answer of something else settles
+        # nothing, and does not say that the worker did not end.
+        state = (admitted("observe", operation["state"], observation, accepted=accepted)[0] if revision is not None else
+                 next_state(operation["state"], assessment, accepted=accepted))
+        path = ("worker_completed", state) if ended else ()
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path, revision=revision))
 
     @staticmethod
@@ -798,17 +801,14 @@ class OrcaRuntime:
         if operation["state"] not in OPEN_STATES:
             raise JournalError(f"operation {operation['operation_id']} is already {operation['state']}")
         result = self.track(journal, profile, operation)
-        worker = result["observation"]["worker"]["status"]
-        if result["state"] != "worker_completed" or worker != "ended":
-            raise JournalError(f"operation not abandoned: it is {result['state']} and its worker is {worker}")
+        why = admitted("abandon", result["state"], result["observation"])[1]
+        if result["state"] != "worker_completed" or result["observation"]["worker"]["status"] != "ended":
+            raise JournalError(f"operation not abandoned: {why}")
         now, revision = journal.current(operation["operation_id"])
         if (now["state"], json.loads(now["observation"] or "null")) != (result["state"], result["observation"]):
             raise StaleError(f"operation not abandoned: {operation['operation_id']} was observed again meanwhile")
-        if unread := result["observation"].get("unread"):  # what would settle it may be there
-            raise JournalError(f"operation not abandoned: not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}")
-        calls = result["observation"].get("calls") or []
-        if pending := [f"{c['call_id']} ({c['unresolved']})" for c in calls if c.get("unresolved")]:  # whoever finds it settles it
-            raise JournalError(f"operation not abandoned: a call may have published what nobody identified yet: {', '.join(pending)}")
+        if why:  # the same decision, on what is recorded now
+            raise JournalError(f"operation not abandoned: {why}")
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
                                     at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')

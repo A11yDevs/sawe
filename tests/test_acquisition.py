@@ -120,7 +120,7 @@ def node(number, **change):
     ([([node(1)], 'x', 2), ([node(2)], None, 2)], [1, 2], None),
     ([([node(1)], 'x', 2), GitHubError('HTTP 502')], [1], 'HTTP 502'),
     ([([node(1)], 'x', 2), ([node(2)], 'x', 2)], [1, 2], 'the end was not reached'),  # the same cursor again
-    ([([node(1)], '', 2)], [1], 'the end was not reached'),
+    ([([node(1)], '', 2)], [1], 'endCursor in no form'),  # more is said to come, and not where: integrity (257ed8f)
     ([([node(1), None], None, 2)], [1], 'could not be read'),
     ([([node(1), node(2, body=None)], None, 2)], [1], 'could not be read'),
     ([([node(1)], None, '1')], [1], 'how many there are'),

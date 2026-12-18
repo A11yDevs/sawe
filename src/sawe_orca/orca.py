@@ -144,12 +144,14 @@ class Orca:
         raw = self.runner([self.executable, *args])
         try:
             data = json.loads(raw) if isinstance(raw, str) else raw
-        except json.JSONDecodeError as exc:
-            raise OrcaError(f"invalid JSON from orca: {exc}") from None
-        if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
-            error = data.get("error") if isinstance(data, dict) else None
+        except json.JSONDecodeError as exc:  # it answered, and what it answered is no answer: not that it is unavailable
+            raise OrcaMismatch(f"invalid JSON from orca: {exc}") from None
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
             raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code)
+        if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
+            raise OrcaMismatch("Orca answered in no form a confirmation or an error has")
         return data["result"]
 
     def status(self) -> dict[str, Any]:

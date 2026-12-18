@@ -130,3 +130,37 @@ def next_state(state: str, assessment: Mapping[str, Any], accepted: bool) -> str
     if nothing and assessment["delivery"]["status"] == "none" and gave_up:
         return "failed"  # it says so, and nothing observed contradicts it
     return "worker_completed"
+
+
+
+def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepted: bool = True) -> tuple[str, str | None]:
+    """The state an operation may be moved to now, and why not the one asked for: one decision for whoever records it.
+
+    ``observation`` is an assessment with what its sources left out: ``integrity`` (an answer of
+    something else, or in no form one has), ``unread`` ({list: why}) and ``calls``, each with
+    ``unresolved`` if it may have done what nobody identified. Which facts an effect needs is not
+    decided here; whether the record is still the one judged is the journal's.
+    """
+    integrity = observation.get("integrity")
+    pending = [f"{c['call_id']} ({c['unresolved']})" for c in observation.get("calls") or () if c.get("unresolved")]
+    if action == "observe":
+        if state not in OPEN_STATES:  # settled: what was proven then is not judged again
+            return state, None
+        wanted = next_state(state, observation, accepted)
+        if wanted in ("committed", "failed") and integrity:  # what answered of something else settles nothing
+            return "worker_completed", integrity
+        if wanted == "failed" and pending:  # what may have been done is not shown to be absent
+            return "worker_completed", f"a call may have published what nobody identified yet: {', '.join(pending)}"
+        return wanted, None
+    if action != "abandon":
+        raise ValueError(f"unknown action: {action}")
+    worker = observation["worker"]["status"]
+    if state != "worker_completed" or worker != "ended":
+        return state, f"it is {state} and its worker is {worker}"
+    if unread := observation.get("unread"):  # what would settle it may be there
+        return state, f"not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}"
+    if pending:  # whoever finds it settles it
+        return state, f"a call may have published what nobody identified yet: {', '.join(pending)}"
+    if integrity:
+        return state, f"an answer was of something else, or in no form: {integrity}"
+    return "abandoned", None

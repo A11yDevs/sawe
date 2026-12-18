@@ -1587,3 +1587,171 @@ def test_F20_11_a_contract_that_cannot_be_judged_settles_nothing_and_publishes_n
     assert len(press.journal.calls(press.operation(dispatch)['operation_id'])) == int(called)
     if called:
         assert why in press.close(dispatch, code=1, bound=('pr', PR))['message']
+
+
+# The integrity batch of 257ed8f: one meaning for each answer at the adapter, and one decision before a terminal --------
+
+def answered(change, *, page='first', errors=False, reviews=0):
+    """What the adapter makes of the reviews of a PR whose answer for ``page`` is changed by ``change``."""
+    pull = PullRequest(H1, BASE)
+    for _ in range(reviews):
+        pull.post('Ordinary review.', 'review')
+    original = pull.published
+
+    def published(asked, size=100):
+        data = json.loads(original(asked, size))
+        if ' reviews(' in asked['query'] and ('later' if asked.get('after') else 'first') == page:
+            change(data['data']['repository'], data['data']['repository']['pullRequest'],
+                   data['data']['repository']['pullRequest']['reviews'])
+            if errors:
+                data['errors'] = [{'message': 'partial'}]
+        return json.dumps(data)
+
+    pull.published = published
+    return GitHub(runner=pull.gh).publications(REPO, PR).of(REPO, PR)
+
+
+def AS_TOLD(repo, pull, reviews):
+    return None
+
+
+@pytest.mark.parametrize('page, reviews', [('first', 0), ('later', 105)])
+@pytest.mark.parametrize('change, integrity', [
+    (lambda repo, pull, reviews: pull.update(number=str(PR)), True),
+    (lambda repo, pull, reviews: pull.update(number=True), True),
+    (lambda repo, pull, reviews: repo.update(nameWithOwner=7), True),
+    (lambda repo, pull, reviews: pull.pop('number'), True),  # an answer without errors has to say of which PR it is
+    (lambda repo, pull, reviews: reviews.update(nodes='x'), True),
+    (lambda repo, pull, reviews: reviews['pageInfo'].update(hasNextPage='yes'), True),
+    (lambda repo, pull, reviews: reviews['pageInfo'].update(hasNextPage=True, endCursor=''), True),
+    (lambda repo, pull, reviews: reviews['pageInfo'].update(endCursor=3), True),
+    (lambda repo, pull, reviews: reviews.update(totalCount=1.5), True),
+    (lambda repo, pull, reviews: pull.update(baseRefOid=''), True),
+    (lambda repo, pull, reviews: reviews.pop('totalCount'), False),  # not told is not known, and no answer of another form
+    (lambda repo, pull, reviews: reviews.pop('nodes'), False),
+    (lambda repo, pull, reviews: pull.update(headRefOid=None), False),
+    (AS_TOLD, False)])
+def test_G1_G2_a_page_in_no_form_is_integrity_and_one_that_leaves_out_is_partial(change, integrity, page, reviews):
+    published = answered(change, page=page, reviews=reviews)
+    assert bool(published.integrity) is integrity, published.describe()
+    assert ('reviews' in published.missing) is (change is not AS_TOLD), published.describe()
+    if integrity and page == 'later':  # what the first page told, of the same PR, still counts
+        assert next(x for x in published.lists if x.coverage.scope == 'reviews').coverage.read >= 100
+
+
+@pytest.mark.parametrize('change', [
+    lambda repo, pull, reviews: pull.pop('number'),
+    lambda repo, pull, reviews: reviews['pageInfo'].update(hasNextPage=True, endCursor=None)])
+def test_G3_an_answer_with_errors_that_leaves_out_stays_partial(change):
+    published = answered(change, errors=True)
+    assert published.integrity is None and 'reviews' in published.missing
+
+
+@pytest.mark.parametrize('head, base, wrong', [
+    (H1, BASE, False), (None, BASE, False), (H1, None, False),  # not told stays not known
+    ([H1], BASE, True), (H1, {'value': BASE}, True), ('', BASE, True), (H1, 1, True)])
+def test_G4_revisions_of_a_pr_are_checked_before_they_are_compared(head, base, wrong):
+    from sawe_orca.github import GitHubMismatch, identified
+    pull = {'number': PR, 'url': f'https://github.com/{REPO}/pull/{PR}', 'headRefOid': head, 'baseRefOid': base}
+    if wrong:
+        with pytest.raises(GitHubMismatch, match='in no form a revision has'):
+            identified(pull, REPO, PR)
+    else:
+        assert identified(pull, REPO, PR) is pull
+
+
+@pytest.mark.parametrize('raw, kind', [
+    ('{', 'mismatch'), (json.dumps([]), 'mismatch'), (json.dumps({'ok': True, 'result': []}), 'mismatch'),
+    (json.dumps({'result': {}}), 'mismatch'), (json.dumps({'ok': 'true', 'result': {}}), 'mismatch'),
+    (json.dumps({'ok': False}), 'error'), (json.dumps({'ok': False, 'error': {'code': 'busy'}}), 'error'),
+    (json.dumps({'ok': True, 'result': {'app': {'running': True}}}), 'answer')])
+def test_O1_an_envelope_in_no_form_is_integrity_and_an_explicit_error_is_not(raw, kind):
+    from sawe_orca.orca import Orca, OrcaMismatch
+    orca = Orca(runner=lambda args: raw)
+    if kind == 'answer':
+        assert orca.status()['app']['running'] is True
+        return
+    with pytest.raises(OrcaError) as raised:
+        orca.status()
+    assert isinstance(raised.value, OrcaMismatch) is (kind == 'mismatch')
+    assert raised.value.code == ('busy' if 'busy' in raw else None)
+
+
+def judged(*, ended=True, claimed='succeeded', satisfied=True, absent=False, **left):
+    from sawe.managed import assess
+    evaluation = {'requirements': [{'id': LEAF, 'satisfaction': satisfied, 'absent': absent}],
+                  'impeded_by': [] if satisfied else [LEAF], 'satisfaction': satisfied}
+    return {**assess(ended=ended, claimed=claimed, evaluation=evaluation, confirmed=['r'] if satisfied else [],
+                     associated=(), consistent=()), **left}
+
+
+PENDING_CALL = {'calls': [{'call_id': 'c1', 'unresolved': 'no_receipt_identity'}]}
+
+
+@pytest.mark.parametrize('action, state, observation, accepted, expected', [
+    ('observe', 'submitted', judged(), True, ('committed', None)),
+    ('observe', 'submitted', judged(), False, ('worker_completed', None)),
+    ('observe', 'submitted', judged(integrity='of PR #2'), True, ('worker_completed', 'of PR #2')),
+    ('observe', 'submitted', judged(ended=None), True, ('submitted', None)),
+    ('observe', 'submitted', judged(ended=None, integrity='x'), True, ('submitted', None)),
+    ('observe', 'submitted', judged(satisfied=False, absent=True, claimed='failed'), True, ('failed', None)),
+    ('observe', 'submitted', judged(satisfied=False, absent=True, claimed='failed', integrity='x'), True, ('worker_completed', 'x')),
+    ('observe', 'submitted', judged(satisfied=False, absent=True, claimed='failed', **PENDING_CALL), True,
+     ('worker_completed', 'a call may have published what nobody identified yet: c1 (no_receipt_identity)')),
+    ('observe', 'submitted', judged(satisfied=None, claimed='failed'), True, ('worker_completed', None)),
+    ('observe', 'committed', judged(integrity='x'), True, ('committed', None)),  # what was settled is history
+    ('abandon', 'worker_completed', judged(satisfied=None), True, ('abandoned', None)),
+    ('abandon', 'worker_completed', judged(satisfied=None, unread={'reviews': 'HTTP 502'}), True,
+     ('worker_completed', 'not all was read: reviews: HTTP 502')),
+    ('abandon', 'worker_completed', judged(satisfied=None, **PENDING_CALL), True,
+     ('worker_completed', 'a call may have published what nobody identified yet: c1 (no_receipt_identity)')),
+    ('abandon', 'worker_completed', judged(satisfied=None, integrity='x'), True,
+     ('worker_completed', 'an answer was of something else, or in no form: x')),
+    ('abandon', 'worker_completed', judged(ended=None, satisfied=None), True,
+     ('worker_completed', 'it is worker_completed and its worker is unknown')),
+    ('abandon', 'submitted', judged(satisfied=None), True, ('submitted', 'it is submitted and its worker is ended')),
+    ('abandon', 'committed', judged(), True, ('committed', 'it is committed and its worker is ended'))])
+def test_P1_one_decision_before_any_terminal(action, state, observation, accepted, expected):
+    from sawe.managed import admitted
+    assert admitted(action, state, observation, accepted=accepted) == expected
+
+
+def test_P1_an_unknown_decision_is_refused():
+    from sawe.managed import admitted
+    with pytest.raises(ValueError, match='unknown action'):
+        admitted('commit', 'submitted', judged())
+
+
+@pytest.mark.parametrize('broken', ['reviews', 'pr_state', 'worker'])
+def test_P1_close_refuses_on_the_same_decision_and_recovery_proves_with_one_post(press, broken):
+    """An answer in no form, while the worker is seen to have ended: nothing is abandoned, and what is read again commits."""
+    dispatch = press.starts()
+    press.publishes(dispatch, written())
+    if broken == 'worker':  # its end was seen; an envelope in no form does not say it again
+        press.lose('reviews')
+        press.ends(dispatch)
+        press.recover()
+        original, press.orca = press.orca, lambda args: '{'
+    elif broken == 'reviews':
+        original = press.pull.published
+        press.pull.published = lambda asked, size=100: json.dumps(
+            {'data': {'repository': {'nameWithOwner': {}, 'pullRequest': json.loads(original(asked, size))['data']['repository']['pullRequest']}}})
+    else:
+        original = press.pull.gh
+        press.pull.gh = lambda args: (json.dumps({**json.loads(original(args)), 'headRefOid': [H1]})
+                                      if args[1:3] == ['pr', 'view'] and 'baseRefOid' in args[-1] else original(args))
+    if broken != 'worker':
+        press.host.finish(dispatch)
+    result = press.track(dispatch)
+    assert result['state'] == 'worker_completed'
+    assert (result['observation'].get('integrity') is not None) is (broken != 'worker')
+    refused = press.close(dispatch, code=1, bound=('pr', PR))
+    assert 'operation not abandoned' in refused['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    if broken == 'worker':
+        press.orca = original
+    elif broken == 'reviews':
+        press.pull.published = original
+    else:
+        press.pull.gh = original
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1  # settled: history, and no second POST
