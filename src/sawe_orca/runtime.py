@@ -213,14 +213,16 @@ class OrcaRuntime:
                  worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None,
                  runtimes: Mapping[str, Any] | None = None,
                  capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None,
-                 publisher: Any = None):
+                 publisher: Any = None, allow_dispatch: bool = True):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Agent runtimes whose own records say what a dispatch did, by Orca agent id.
         self.runtimes = {"opencode": OpenCode(), "pi": Pi()} if runtimes is None else dict(runtimes)
         # What can be executed, by adapter and name. Nothing else is, whatever a domain declares.
-        self.capabilities = {(EXECUTOR, "dispatch_developer"): self._dispatcher, **(capabilities or {})}
+        # ``allow_dispatch=False``: a host that composes this runtime for something else, such as publishing, only.
+        self.capabilities = {**({(EXECUTOR, "dispatch_developer"): self._dispatcher} if allow_dispatch else {}),
+                             **(capabilities or {})}
         if publisher is not None:  # without one nothing is ever written to GitHub
             self.capabilities[publishing.ADAPTER, publishing.CAPABILITY] = (
                 lambda name, profile, authorization, parameters, journal:

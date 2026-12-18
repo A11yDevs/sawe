@@ -2,15 +2,15 @@
 
 Descreve o que está implementado na base integrada e o que os testes sustentam. Direções e trabalho pendente estão em [roadmap.md](roadmap.md). Decisões, baselines e matrizes de aceite de cada época estão nas referências históricas listadas em [README.md](README.md#historico).
 
-Rótulos usados: **em `main`** (código e testes integrados), **na tag** (presente em `v0.3.0`), **parcial**, **proposta** (decisão não ratificada) e **planejado**. Uma PR aberta, um resultado de CI ou uma decisão arquitetural, isoladamente, não tornam algo vigente.
+Rótulos usados: **em `main`** (código e testes integrados), **na tag** (presente em `v0.3.0`; o que está em `main` até `a816046` está também em `v0.4.0`), **parcial**, **proposta** (decisão não ratificada) e **planejado**. Uma PR aberta, um resultado de CI ou uma decisão arquitetural, isoladamente, não tornam algo vigente.
 
 <a id="versao-e-maturidade"></a>
 ## Versão e maturidade
 
 | Referência | Identificação | Observação |
 | --- | --- | --- |
-| Última tag verificada | `v0.3.0`, objeto `372f5da` (merge da [#16](https://github.com/A11yDevs/sawe/pull/16), F10) | Também existem `v0.2.0` ([#14](https://github.com/A11yDevs/sawe/pull/14), F17) e `v0.2.1` ([#15](https://github.com/A11yDevs/sawe/pull/15)). |
-| `main` | `pyproject.toml` declara `0.4.0` (observacional); a tag `v0.4.0` depende do mantenedor e não existe ainda | Contém, do F03 e posteriores à tag: [#18](https://github.com/A11yDevs/sawe/pull/18) (`5c67a07`), [#19](https://github.com/A11yDevs/sawe/pull/19) (`e0cd222`), [#20](https://github.com/A11yDevs/sawe/pull/20) (`0beddc7`), [#26](https://github.com/A11yDevs/sawe/pull/26) (`e42bec4`), [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`), [#31](https://github.com/A11yDevs/sawe/pull/31) (`ebbdbe2`), [#32](https://github.com/A11yDevs/sawe/pull/32) (`6a435f2`), a modularização [#33](https://github.com/A11yDevs/sawe/pull/33)–[#35](https://github.com/A11yDevs/sawe/pull/35) (`1d7a14e`) e o piloto em fixtures [#36](https://github.com/A11yDevs/sawe/pull/36) (`d32d3e2`). A publicação de review não é composta por padrão e não foi usada em operação real; a qualificação do conjunto integrado é a [#24](https://github.com/A11yDevs/sawe/issues/24). A [#25](https://github.com/A11yDevs/sawe/pull/25) (`39e4525`) consolidou esta documentação. |
+| Última tag verificada | `v0.4.0`, tag anotada `8cc43f7` sobre `a816046` (merge da [#37](https://github.com/A11yDevs/sawe/pull/37)), observacional | Também existem `v0.3.0` (`372f5da`, [#16](https://github.com/A11yDevs/sawe/pull/16), F10), `v0.2.0` ([#14](https://github.com/A11yDevs/sawe/pull/14), F17) e `v0.2.1` ([#15](https://github.com/A11yDevs/sawe/pull/15)). A tag não autoriza instalação, ativação nem publicação real. |
+| `main` | `pyproject.toml` declara `0.4.0`; depois da tag, o host do piloto da R21 em fixtures (`sawe_orca.review_pilot`) | Contém, do F03 e posteriores a `v0.3.0`: [#18](https://github.com/A11yDevs/sawe/pull/18) (`5c67a07`), [#19](https://github.com/A11yDevs/sawe/pull/19) (`e0cd222`), [#20](https://github.com/A11yDevs/sawe/pull/20) (`0beddc7`), [#26](https://github.com/A11yDevs/sawe/pull/26) (`e42bec4`), [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`), [#31](https://github.com/A11yDevs/sawe/pull/31) (`ebbdbe2`), [#32](https://github.com/A11yDevs/sawe/pull/32) (`6a435f2`), a modularização [#33](https://github.com/A11yDevs/sawe/pull/33)–[#35](https://github.com/A11yDevs/sawe/pull/35) (`1d7a14e`) e o piloto em fixtures [#36](https://github.com/A11yDevs/sawe/pull/36) (`d32d3e2`), todos em `v0.4.0`. A publicação de review não é composta por padrão e não foi usada em operação real; a qualificação do conjunto integrado é a [#24](https://github.com/A11yDevs/sawe/issues/24). A [#25](https://github.com/A11yDevs/sawe/pull/25) (`39e4525`) consolidou esta documentação. |
 | [#17](https://github.com/A11yDevs/sawe/pull/17) | fechada sem merge (2026-12-18), último HEAD `2f5e5b3` | Implementação anterior do F03 (0.4.0 candidata). Referência histórica secundária do desenho; o código vigente é o das #18–#20 e #26. |
 
 Instalação, ativação e uso em piloto são fatos distintos de integração. Este repositório registra o código; qual versão está instalada, ativada ou em uso é decisão do mantenedor e não é deduzida daqui.
@@ -24,7 +24,7 @@ Instalação, ativação e uso em piloto são fatos distintos de integração. E
 | Atribuição do review por regras CLIPS (`sawe_dev.attribution` 1) | não | contratos de `technical_review` gravados com ela, [#26](https://github.com/A11yDevs/sawe/pull/26); os gravados antes seguem a tabela em Python | em `main`, fora da tag |
 | Realização, referência e aplicabilidade do review por regras CLIPS (`sawe_dev.realization` 1) | não | contratos novos de `technical_review`, na mesma execução da atribuição, [#31](https://github.com/A11yDevs/sawe/pull/31) ([#29](https://github.com/A11yDevs/sawe/issues/29)); os gravados antes seguem a tabela em Python | em `main` (`ebbdbe2`), fora da tag |
 | Contrato de efeito no acompanhamento de software (`track`) | não | opt-in, só `technical_review`, [#20](https://github.com/A11yDevs/sawe/pull/20); as demais finalidades usam o caminho legado (transcript) | **parcial** (F03) |
-| Recibo estruturado do review técnico | não | publicador injetável, [#20](https://github.com/A11yDevs/sawe/pull/20); transporte REST só de comentário e política de piloto, testados em fixtures, [#36](https://github.com/A11yDevs/sawe/pull/36) | sem composição padrão nem ativação; R21 é proposta |
+| Recibo estruturado do review técnico | não | publicador injetável, [#20](https://github.com/A11yDevs/sawe/pull/20); transporte REST só de comentário e política de piloto, testados em fixtures, [#36](https://github.com/A11yDevs/sawe/pull/36); host do piloto pela CLI real, em fixtures (`review_pilot`) | sem composição padrão nem ativação; princípio da R21 ratificado, piloto real não provisionado |
 | Proteção contra leitura obsoleta (M17) | não | os três `track` (legado, por contrato e documental) só gravam na revisão julgada, [#27](https://github.com/A11yDevs/sawe/pull/27) (`e27ba9f`, [#23](https://github.com/A11yDevs/sawe/issues/23)) | em `main`, fora da tag; qualificação na [#24](https://github.com/A11yDevs/sawe/issues/24) |
 | Planejamento simbólico (PDDL) | não | não | planejado |
 
@@ -141,9 +141,9 @@ As setas apontam no sentido dos imports. Não há import inverso, e `examples/do
 - `examples/documents/rules/documents.clp` é a regra do exemplo documental, carregada pelo `documents_demo.py` ao lado.
 
 **Decisões deste recorte.**
-- `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)). É a disposição proposta na [#29](https://github.com/A11yDevs/sawe/issues/29), que continua aberta à espera da decisão do mantenedor.
+- `findings_answered` continua no caminho legado em Python. O contrato fica adiado (ver [a caracterização](#findings-answered)). Disposição confirmada pelo mantenedor; a [#29](https://github.com/A11yDevs/sawe/issues/29) foi fechada em 18/12/2026.
 - A modularização não muda versão de regra nem digest. Uma divergência inevitável vai ao Architect e ao mantenedor antes de qualquer versão ou migração.
-- R21 continua proposta.
+- O princípio da R21 foi ratificado (ver abaixo).
 
 <a id="modelo-e-journal"></a>
 ## Modelo e journal
@@ -319,8 +319,8 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Zero ou mais de uma resposta numa dimensão, ou um valor fora do domínio, é `RuleError`, e a avaliação fica `rules_failed`, com as mesmas guardas da #26.
   - Ficam em Python: a seleção de candidatas (tipo do relatório, canal e janela), a completude para ausência, `locate()`, `unresolved()` e a refutação de prova anterior (`refuted`).
   - Oráculos: os 19 casos da #30 rodam pelo módulo novo (`tests/test_clips_realization.py`), e a tabela em Python fica como controle.
-- **R21 é proposta**, sem decisão registrada. A composição padrão não publica.
-- *Piloto da R21 (proposto, em fixtures; nada ativado).*
+- **Princípio da R21 ratificado** pelo Architect e pelo mantenedor em 18/12/2026 ([#21](https://github.com/A11yDevs/sawe/issues/21#issuecomment-7855655083)), restrito a `technical_review`: o review conta como publicado pela operação quando o recibo da chamada reservada (no máximo 1 POST, sem repetição sob resposta incerta) o vincula à operação, tentativa, repositório/PR, HEAD/base, digest do texto e identidade da publicação, e uma releitura independente encontra a mesma publicação, admissível e sem edição. Resposta perdida fica `call_unresolved`, sem recuperação por coincidência. O piloto real não está provisionado: faltam App e credencial, operador, repositório e perfil, política real, primeiro review, C18 real e a decisão de instalação e ativação. A composição padrão não publica.
+- *Piloto da R21 (em fixtures; nada ativado).*
   - `sawe_orca.review_transport.ReviewTransport` é o `post` do `ReviewPublisher`. Ele envia uma única requisição REST, `POST repos/{repo}/pulls/{pr}/reviews`, só no repositório para o qual foi feito, só com `event=COMMENT`, um `commit_id` e um texto.
   - Qualquer outro pedido é recusado antes de enviar. O transporte não segue redirecionamento e não repete. Uma resposta que não diz o que foi feito é falha, e o publicador registra a dúvida.
   - Só fala com `https://api.github.com`: outra origem é recusada na construção, antes de pedir a credencial ou enviar. Outra instalação do GitHub é decisão à parte.
@@ -335,6 +335,9 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Até um POST por chamada, zero quando recusada. Uma resposta perdida fica `call_unresolved`, sem reenvio, e um review semelhante não a confirma.
   - A composição padrão (`sawe_orca.cli`) continua observacional. Não há App, credencial nem perfil real.
   - Os testes estão em `tests/test_review_pilot.py` e nos testes Rego da fixture.
+  - **Host do piloto** (`sawe_orca.review_pilot`, nunca importado por `sawe_orca.cli`). `pilot_main` aceita só `TARGET --operation ID --body-file PATH [--live]`, com parser allowlist sem abreviações; recusa `--` e qualquer outra opção, inclusive as que o host fixa. Fixa configuração, journal (`--state-dir`), autorização, perfil e repositório, e valida a credencial antes de começar (`usable_credential`, o mesmo contrato do transporte, sem expor nada do provedor). Chama o `sawe.cli.main` real com `ReviewPilotExtension` (`review publish`, que lê o texto e resolve a operação por `operation_id` ou `dispatch_id` antes de `Context.perform`) e `pilot_runtime`, um `OrcaRuntime(allow_dispatch=False)` que só publica.
+  - Testes em `tests/test_review_pilot_host.py`, pela CLI real, com OPA real e sem rede: observação sem reserva; publicação com 1 POST e `committed` no `track`; argumentos injetados, arquivos forjados no diretório do worker, texto inválido ou adulterado, credencial inutilizável e recusas da política, todos com 0 POST e 0 reserva; repetição com `ALREADY_CALLED`.
+  - Que o worker não escreva onde o host guarda configuração, journal e autorização depende das permissões do sistema, não deste módulo.
 - *Reconciliação concorrente (M17, [#23](https://github.com/A11yDevs/sawe/issues/23); **em `main`** pela [#27](https://github.com/A11yDevs/sawe/pull/27), `e27ba9f`).* Os três caminhos de `track` seguem o mesmo protocolo de leitura e gravação: o legado de software, o review técnico por contrato e o export documental.
   - Leem a operação e a sua revisão juntas (`Journal.current()`). A observação, os eventos e as transições são gravados só se a revisão ainda for a mesma (`record_observation(..., revision=...)`), também quando nada transita (`states=()`) ou a observação é igual à anterior.
   - Uma operação assentada é devolvida como está, sem consultar o executor nem regravar a evidência.
@@ -350,8 +353,8 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - **C10** parcial: o catálogo de software admite só `technical-review`;
   - **C17** demonstrada com um limite de rollback: um pacote anterior mantém legíveis as operações terminais, mas não julga as abertas cujo manifesto de regras não conhece (`rules_not_supported`), e a `v0.3.0` não lê contratos;
   - **C18** pendente de recurso: falta a leitura, autorizada, de uma cópia somente leitura da operação abandonada real (#1232); há só o ensaio em fixture;
-  - **C20** com o comportamento demonstrado e a meta de tamanho excedida no caso grande (20763 caracteres no compacto com 40 achados abertos, meta 5 mil; razões críticas e chamadas preservadas); o aceite **não está registrado** na #24. `compact()` não mudou.
-  A ativação, a instalação e o uso de `publish_review` em operação real são decisões do mantenedor. R21 continua proposta.
+  - **C20** aceito pelo mantenedor quanto ao comportamento (18/12/2026), com a limitação medida: 20763 caracteres no compacto com 40 achados abertos, acima da meta de 5 mil; razões críticas e chamadas preservadas. `compact()` não mudou.
+  A ativação, a instalação e o uso de `publish_review` em operação real são decisões do mantenedor. O princípio da R21 está ratificado; o piloto real não.
 - *Julgamento declarativo além de `report_published`*: a seleção de candidatas, a completude e a refutação continuam em Python, e nenhum segundo efeito tem regras. A ampliação segue na [#29](https://github.com/A11yDevs/sawe/issues/29), sub-issue da [#21](https://github.com/A11yDevs/sawe/issues/21).
 - *Contrato de `findings_answered`*: não existe. A caracterização do caminho em uso está abaixo, com a recomendação de não migrar agora.
 
