@@ -30,8 +30,10 @@ CONTRACTS = {"technical_review": {"id": "dev.technical-review", "version": 1, "r
     {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "technical-review"}}]}}}
 # How surely the one call of an operation made a review: the table of ``_receipt``, as rules of this domain.
 ATTRIBUTION = Rules(WITNESSES, Module("sawe_dev.attribution", 1, Path(__file__).with_name("attribution.clp")))
-# What a contract is bound with now, beside the rules of the kernel. Those bound before had none of their own.
-RULES: Mapping[str, int] = ATTRIBUTION.versions
+# What each review shows of the three other dimensions, the table of ``_shown``, in the same run as its attribution.
+JUDGMENT = Rules(*ATTRIBUTION.modules, Module("sawe_dev.realization", 1, Path(__file__).with_name("realization.clp")))
+# What a contract is bound with now, beside the rules of the kernel. Those bound before had less, or none of their own.
+RULES: Mapping[str, int] = JUDGMENT.versions
 _SHA = re.compile(r"[0-9a-f]{40}")
 # What an answer may contradict of where its review is, as the publisher names it: with any, which one it made is not known.
 IDENTITY = frozenset({"target", "identity", "locator", "node"})
@@ -176,6 +178,15 @@ def _attributed(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requ
     """
     if not candidates:
         return {}
+    concluded = ATTRIBUTION.conclude(_facts(call, binding, requirement, candidates, located), ("candidate", "disagrees"))
+    traces.append(concluded.trace)
+    mine = _mine(concluded, requirement, ("candidate", "disagrees"))
+    return {key: _strength(mine, key) for key, _, _ in candidates}
+
+
+def _facts(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requirement: str, candidates: Sequence[Candidate],
+           located: tuple[Mapping[str, Any] | None, str | None]) -> list[tuple[str, Mapping[str, Any]]]:
+    """What ``sawe_dev.attribution`` is told: the call, as it was reserved and answered, where it is, and each review."""
     answer = (call or {}).get("answer")
     intent, said = (call or {}).get("intent") or {}, (answer or {}).get("publication") or {}
     found, where = located
@@ -190,22 +201,145 @@ def _attributed(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requ
     facts += [("review", {"requirement": requirement, "ref": key, "report": _value(report),
                           **{k: _value(artifact.get(k)) for k in ("kind", "number", "node", "commit", "version")}})
               for key, artifact, report in candidates]
-    concluded = ATTRIBUTION.conclude(facts, ("candidate", "disagrees"))
+    return facts
+
+
+def _strength(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], key: str) -> tuple[str, list[str]]:
+    """(the one strength concluded of a review, what of it does not agree), or ``RuleError``."""
+    return _one(mine, "candidate", "strength", key, STRENGTHS), _all(mine, "disagrees", "why", key, _text)
+
+
+# What the rules of this domain may conclude, slot by slot. Each value is checked by its exact type before it is
+# compared, ordered or put in a set: for Python 1 == True, and a text and a number have no order.
+def _text(value: Any) -> bool:
+    return type(value) is str and bool(value)
+
+
+def _mine(concluded: Any, requirement: str, templates: Sequence[str]) -> dict[tuple[str, str], list[Mapping[str, Any]]]:
+    """{(template, review): its facts}, of one requirement, read once; a fact of no review is no answer."""
+    mine: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for template in templates:
+        for f in concluded[template]:
+            if f["requirement"] == requirement:
+                if type(f["ref"]) is not str:
+                    raise RuleError(f"{template}.ref: {type(f['ref']).__name__} is no review")
+                mine.setdefault((template, f["ref"]), []).append(f)
+    return mine
+
+
+def _checked(facts: Iterable[Mapping[str, Any]], template: str, slot: str, admits: Callable[[Any], bool]) -> list[Any]:
+    said = [f[slot] for f in facts]
+    for value in said:
+        if not admits(value):
+            raise RuleError(f"{template}.{slot}: {value!r} is not a value it has")
+    return said
+
+
+def _one(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], template: str, slot: str, key: str, admitted: Iterable[Any]) -> Any:
+    """The one value concluded of a review, among the ``admitted``, compared by type and value; else ``RuleError``."""
+    allowed = {(type(v), v) for v in admitted}
+    said = {(type(v), v) for v in _checked(mine.get((template, key), ()), template, slot, lambda v: (type(v), v) in allowed)}
+    if len(said) != 1:
+        raise RuleError(f"{template}.{slot} of {key}: {len(said)} answers")
+    return said.pop()[1]
+
+
+def _all(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], template: str, slot: str, key: str,
+         admits: Callable[[Any], bool], *, unsaid: bool = False) -> list[Any]:
+    """Every value concluded of a review, each one checked, in order; ``unsaid``: nil is one, and is left out."""
+    said = _checked(mine.get((template, key), ()), template, slot, lambda v: (unsaid and v is None) or admits(v))
+    return sorted({v for v in said if v is not None})
+
+
+Shown = Mapping[str, Any]  # {realization, reference, applicability, why, differs}: what one review shows, beside its attribution
+Read = tuple[Candidate, Mapping[str, Any], bool | None]  # (candidate, the report it is of, published since the attempt started)
+
+
+def _shown(binding: Mapping[str, Any], now: Mapping[str, Any], read: Sequence[Read]) -> dict[str, Shown]:
+    """The three dimensions of the contracts bound before ``JUDGMENT``: one review after another, as this table has them."""
+    current = {True: CURRENT, False: HISTORICAL, None: UNDETERMINED}[matches(binding["snapshot"], now)]
+    shown = {}
+    for (key, artifact, _), report, published in read:
+        about = _about(report)
+        why = [w for w, wrong in (
+            ("date_not_known", published is None), ("not_normatively_verified", report.get("unverified")),
+            ("edited", artifact.get("edited") is True), ("edition_not_known", artifact.get("edited") is None),
+            (artifact.get("inadmissible"), artifact.get("inadmissible"))) if wrong]
+        shown[key] = {"realization": None if why else True, "reference": matches(binding["snapshot"], about), "applicability": current,
+                      "why": why, "differs": [k for k, v in about.items() if v and v != binding["snapshot"][k]]}
+    return shown
+
+
+def _about(report: Mapping[str, Any]) -> dict[str, Any]:
+    content = report["content"]
+    return {"head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")}
+
+
+def _flag(value: Any) -> bool | None:
+    """A yes, a no or not known, as a fact has it; anything else is no input of these rules."""
+    if value is None or type(value) is bool:
+        return value
+    raise RuleError(f"{type(value).__name__} is not a yes or a no of a review")
+
+
+def _judged(call: Mapping[str, Any] | None, binding: Mapping[str, Any], requirement: str, read: Sequence[Read],
+            located: tuple[Mapping[str, Any] | None, str | None], traces: list[Mapping[str, Any]],
+            now: Mapping[str, Any]) -> dict[str, tuple[str, list[str], Shown]]:
+    """Attribution and the three dimensions by ``JUDGMENT``, all the reviews of one requirement in one run.
+
+    What was read of each review is told as it is, unknown as unknown, and the rules decide. A dimension of a review with
+    no answer, or with more than one, is no answer (``RuleError``), and nothing of the evaluation is concluded.
+    """
+    if not read:
+        return {}
+    candidates = [candidate for candidate, _, _ in read]
+    facts = _facts(call, binding, requirement, candidates, located)
+    facts.append(("revisions", {"requirement": requirement, **{k: _value(now.get(k) or None) for k in ("head", "base")}}))
+    for (key, artifact, _), report, published in read:
+        facts.append(("published", {"requirement": requirement, "ref": key, "since": _flag(published),
+                                    "verified": not report.get("unverified"), "edited": _flag(artifact.get("edited")),
+                                    "inadmissible": _value(artifact.get("inadmissible") or None),
+                                    **{k: _value(v or None) for k, v in _about(report).items()}}))
+    concluded = JUDGMENT.conclude(facts, _CONCLUDED)
     traces.append(concluded.trace)
-    told: dict[str, tuple[str, list[str]]] = {}
-    for key, _, _ in candidates:
-        strengths = {f["strength"] for f in concluded["candidate"] if (f["requirement"], f["ref"]) == (requirement, key)}
-        if len(strengths) != 1 or not strengths <= set(STRENGTHS):
-            raise RuleError(f"attribution of {key}: {len(strengths)} answers")
-        told[key] = (strengths.pop(), sorted(f["why"] for f in concluded["disagrees"] if (f["requirement"], f["ref"]) == (requirement, key)))
-    return told
+    mine = _mine(concluded, requirement, _CONCLUDED)
+    return {key: _decoded(mine, key) for key, _, _ in candidates}
 
 
-# {rules of this domain a contract was bound with: what judges its receipts}. Only the last one is given to new contracts.
-_EVALUATORS: tuple[tuple[Mapping[str, int], Callable[..., Attributed]], ...] = (({}, _before), (RULES, _attributed))
+_CONCLUDED = ("candidate", "disagrees", "realization", "condition", "about", "differs", "applies")
 
 
-def _evaluator(found: Any) -> Callable[..., Attributed]:
+def _decoded(mine: Mapping[tuple[str, str], list[Mapping[str, Any]]], key: str) -> tuple[str, list[str], Shown]:
+    """What ``JUDGMENT`` concluded of one review (``_mine``), as a witness takes it; anything else of it is ``RuleError``.
+
+    Pure: it reads the conclusions and nothing else, and checks each value it takes before it compares or orders it.
+    """
+    return (*_strength(mine, key), {
+        "realization": _one(mine, "realization", "value", key, (True, None)),
+        "reference": _one(mine, "about", "value", key, (True, False, None)),
+        "applicability": _one(mine, "applies", "to", key, (CURRENT, HISTORICAL, UNDETERMINED)),
+        "why": _all(mine, "condition", "why", key, _text, unsaid=True),
+        "differs": _all(mine, "differs", "what", key, lambda v: type(v) is str and v in ("head", "base"))})
+
+
+Judge = Callable[..., Mapping[str, tuple[str, list[str], Shown]]]
+
+
+def _apart(attribute: Callable[..., Attributed]) -> Judge:
+    """The judge of the contracts bound before ``JUDGMENT``: ``attribute``, then the table of ``_shown``."""
+    def judge(call, binding, requirement, read, located, traces, now):
+        attributed = attribute(call, binding, requirement, [c for c, _, _ in read], located, traces)
+        shown = _shown(binding, now, read)
+        return {key: (*attributed[key], shown[key]) for (key, _, _), _, _ in read}
+    return judge
+
+
+# {rules of this domain a contract was bound with: what judges what it shows}. Only the last one is given to new contracts.
+_EVALUATORS: tuple[tuple[Mapping[str, int], Judge], ...] = (
+    ({}, _apart(_before)), (ATTRIBUTION.versions, _apart(_attributed)), (JUDGMENT.versions, _judged))
+
+
+def _evaluator(found: Any) -> Judge:
     rules = made_with(found)
     return next(judge for made, judge in _EVALUATORS if made == rules)
 
@@ -218,19 +352,18 @@ def reference(artifact: Mapping[str, Any]) -> str:
 def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: Sequence[Mapping[str, Any]],
                  accepted: Iterable[Mapping[str, Any]], rejected: Iterable[Mapping[str, Any]], unread: Mapping[str, str],
                  gaps: Iterable[tuple[str, str | None]], now: Mapping[str, Any], observed: Sequence[Mapping[str, Any]],
-                 started: float, attribute: Callable[..., Attributed] = _before,
+                 started: float, attribute: Callable[..., Attributed] = _before, judge: Judge | None = None,
                  traces: list[Mapping[str, Any]] | None = None) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The reviews that may be the one asked for, as ``evaluate`` looks at them: (witnesses, nothing else could be there, why not).
 
     ``accepted`` and ``rejected`` are the reports as everybody reads them, ``observed`` every review that was read,
     whatever it says, ``unread`` and ``gaps`` what could not be, and ``now`` the revisions of the PR. ``calls`` are
-    the ones this operation made. ``attribute`` is the judge of the receipt that the contract was bound with, and
-    ``traces`` gets what its rules ran, if any did.
+    the ones this operation made. ``judge`` is what the contract was bound with to judge each review; without it,
+    ``attribute`` judges the receipt and the table of ``_shown`` the rest. ``traces`` gets what its rules ran, if any did.
     """
     call = next((c for c in calls if (c["execution"], c["effect"]) == (binding["execution"], leaf["id"])), None)
     located, found, doubtful = locate(call, binding, observed, started), [], []
-    current = {True: CURRENT, False: HISTORICAL, None: UNDETERMINED}[matches(binding["snapshot"], now)]
-    candidates: list[tuple[Candidate, Mapping[str, Any], Mapping[str, Any], bool | None]] = []
+    read: list[Read] = []
     for report in accepted:
         if report["report_type"] != leaf["with"]["report"]:
             continue
@@ -240,25 +373,19 @@ def publications(leaf: Mapping[str, Any], binding: Mapping[str, Any], *, calls: 
                 continue  # of another channel or of another attempt: it is not what was asked for
             # Each one by its own evidence. The key is what it is, not where it came: the same review of the same report is one.
             key = json.dumps([report["report_id"], *(artifact.get(k) for k in ("kind", "number", "node", "commit", "version"))], default=str)
-            candidates.append(((key, artifact, report["report_id"]), report, artifact, published))
-    attributed = attribute(call, binding, leaf["id"], [c for c, _, _, _ in candidates], located, [] if traces is None else traces)
-    for (key, _, _), report, artifact, published in candidates:
-        content = report["content"]
-        about = {"head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")}
+            read.append(((key, artifact, report["report_id"]), report, published))
+    judged = (judge or _apart(attribute))(call, binding, leaf["id"], read, located, [] if traces is None else traces, now)
+    for (key, artifact, _), report, _ in read:
+        strength, problems, shown = judged[key]
         ref = reference(artifact)
-        why = [w for w, wrong in (
-            ("date_not_known", published is None), ("not_normatively_verified", report.get("unverified")),
-            ("edited", artifact.get("edited") is True), ("edition_not_known", artifact.get("edited") is None),
-            (artifact.get("inadmissible"), artifact.get("inadmissible"))) if wrong]
-        strength, problems = attributed[key]
         found.append(witness(
-            ref, realization=None if why else True, reference=matches(binding["snapshot"], about), attribution=strength,
-            applicability=current, why=[*why, *problems], basis=() if why else [ref],
-            differs=[k for k, v in about.items() if v and v != binding["snapshot"][k]],
+            ref, realization=shown["realization"], reference=shown["reference"], attribution=strength,
+            applicability=shown["applicability"], why=[*shown["why"], *problems], basis=() if shown["why"] else [ref],
+            differs=shown["differs"],
             evidence={"kind": "review", "origin": "github", "modality": "observed", "target": binding["target"],
                       "number": artifact["number"], "node": artifact["node"], "url": artifact.get("url"),
                       "version": artifact["version"], "commit": artifact.get("commit"), "submitted_at": artifact.get("snapshot"),
-                      "report": report["report_id"], "snapshot": about, "call": call["call_id"] if strength != "consistent" else None}))
+                      "report": report["report_id"], "snapshot": _about(report), "call": call["call_id"] if strength != "consistent" else None}))
     if SCOPES[REVIEW] in unread:
         doubtful.append("reviews_not_read")
     doubtful += [reason for reason, _ in gaps if reason == "conflicting_versions"]
@@ -302,8 +429,8 @@ def evaluated(found: Any, look: Mapping[str, Any], before: Mapping[str, Any] | N
                 why = ["not_found"]  # not having looked says nothing against it
         return [against(reason, [told["ref"]], conclusive=False) for reason in sorted(set(why))]
 
-    attribute, traces = _evaluator(found), []
-    return judge(found, CATALOG, lambda leaf: publications(leaf, found["binding"], **look, attribute=attribute, traces=traces), before,
+    shows, traces = _evaluator(found), []
+    return judge(found, CATALOG, lambda leaf: publications(leaf, found["binding"], **look, judge=shows, traces=traces), before,
                  refuted=refuted, rules=made_with(found), admits=admitted, traces=lambda: traces)
 
 

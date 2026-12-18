@@ -61,11 +61,15 @@ def test_baseline_of_realization_reference_and_applicability(name, inputs, expec
     assert seen['attribution'] == 'confirmed'  # attribution is not what this table is about
 
 
-@pytest.mark.parametrize('name, inputs, kept', [
+# (case, inputs, how many are candidates)
+SELECTION = [
     ('another_channel', {'artifact': {'kind': 'comment'}}, 0),
     ('before_the_attempt', {'artifact': {'snapshot': '2000-01-01T00:00:00Z'}, 'started': 1e9}, 0),
     ('another_report_type', {'report': {'report_type': 'implementation-report'}}, 0),
-    ('rejected_review_of_this_attempt', {'rejected': [{'artifact': {'kind': 'review', 'snapshot': LATE}}]}, 1)])
+    ('rejected_review_of_this_attempt', {'rejected': [{'artifact': {'kind': 'review', 'snapshot': LATE}}]}, 1)]
+
+
+@pytest.mark.parametrize('name, inputs, kept', SELECTION, ids=[c[0] for c in SELECTION])
 def test_baseline_of_what_is_a_candidate(name, inputs, kept):
     found, complete, why_not = judged(**inputs)
     assert len(found) == kept
