@@ -229,7 +229,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
   - Uma operação assentada é devolvida como está, sem consultar o executor nem regravar a evidência.
   - Em `StaleError`, o `track` julga uma vez mais a partir do registro atual. Um segundo conflito é devolvido como `StaleError`, e o registro mais novo fica intacto.
   - A semântica de cada operação continua escolhida pela presença do contrato, não pela revisão.
-  - As escritas do próprio `track` também dependem da revisão lida: a associação issue–PR (`units.associate` → `refer(..., revision=...)`) e a recuperação do recibo documental (`record_receipt(..., revision=...)`). Aceitas, o julgamento recomeça uma vez do registro fresco.
+  - As escritas do próprio `track` também dependem da revisão lida: a associação issue–PR (`units.associate` → `refer(..., revision=...)`) e a recuperação do recibo documental (`record_receipt(..., revision=...)`). Aceitas, o julgamento recomeça uma vez do registro fresco. Se essa releitura encontra outra tentativa a recuperar, o preparo perde a validade: `StaleError` antes de julgar, e a única nova leitura do `track` recomeça do registro atual, recupera o recibo dessa tentativa pelo log dela e não executa nada.
   - A referência `produced` do export vai no mesmo commit da observação (`record_observation(..., references=...)`): nenhuma das duas fica sem a outra.
   - Testes: `test_M17_*` em `tests/test_acquisition_matrix.py`, agora sem `xfail`, e `tests/test_reconciliation.py`.
 

@@ -463,7 +463,8 @@ class DocumentsHost:
     def _shown(record: Mapping[str, Any]) -> dict[str, Any]:
         return {"operation_id": record["operation_id"], "state": record["state"], "observation": json.loads(record["observation"] or "null")}
 
-    def _track(self, journal: Journal, profile, operation_id: str, prepared: bool = False) -> dict[str, Any]:
+    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None) -> dict[str, Any]:
+        """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
         record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
         if record["state"] not in ACTIVE:
             return self._shown(record)
@@ -471,11 +472,15 @@ class DocumentsHost:
         last = (journal.attempts(record["operation_id"]) or [{"attempt_id": "", "state": None}])[-1]
         logged, log, _ = _artifact(folder / "executions", last["attempt_id"])
         ended = True if log.get("outcome") else None
-        if ended and record["state"] == "intended" and last["state"] == "started" and not prepared:
+        if ended and record["state"] == "intended" and last["state"] == "started":
+            if prepared is not None:
+                # Another attempt was cut off since the one it recovered: what it prepared is not of now. It is
+                # judged again from the start, by the one reading ``track`` allows, or told.
+                raise StaleError(f"{operation_id} has another attempt to recover ({prepared} -> {last['attempt_id']})")
             # It was cut off before the receipt: that of this attempt, if nothing changed since; then judged on it.
             journal.record_receipt(record["operation_id"], last["attempt_id"], log, dispatch_id=log["execution"],
                                    revision=at)
-            return self._track(journal, profile, operation_id, prepared=True)
+            return self._track(journal, profile, operation_id, prepared=last["attempt_id"])
         artifact, effect = PRODUCES[record["capability"]]
         seen = _seen(folder)
         there, content, revision = seen[1][artifact]

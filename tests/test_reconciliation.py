@@ -315,3 +315,85 @@ def test_by_contract_a_conflict_that_persists_is_told_and_publishes_nothing_more
         runtime.track(journal, hall_profile(press), journal.by_dispatch(dispatch, 'orca'))
     assert len(times) == 2 and journal.get(operation_id)['state'] == 'submitted'
     assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1 and len(journal.calls(operation_id)) == 1
+
+
+@needs_opa
+def test_a_receipt_recovered_for_one_attempt_does_not_hold_back_that_of_the_next(library, monkeypatch):
+    """A recovers the receipt of the first attempt; meanwhile it fails, a second one runs and is cut off before its own."""
+    operation, artifact, log = exported(library)
+    first = log.stem
+    log.write_text(json.dumps({'execution': first, 'outcome': 'failed'}))  # it ended, and made nothing
+    artifact.unlink()
+    with library.journal.transaction() as db:
+        db.execute("UPDATE operations SET state = 'intended', receipt = NULL, dispatch_id = NULL WHERE operation_id = ?", (operation,))
+        db.execute("UPDATE attempts SET state = 'started' WHERE operation_id = ?", (operation,))
+    journal = library.journal
+    record_receipt, run, seen, ran = journal.record_receipt, demo.DocumentsHost._run, {}, []
+    observed = journal.record_observation
+
+    def meanwhile(*args, **known):
+        recorded = record_receipt(*args, **known)
+        if not seen:
+            seen['first'] = args[1]
+            assert again(library, operation)['state'] == 'failed'  # another reader settles the first attempt
+            other = Journal(journal.path)
+            other.reopen(operation, 'again')  # an explicit repetition, cut off before its receipt
+            seen['second'] = other.begin_attempt(operation)
+            run(library.host, 'export_document', library.document, seen['second'])
+            seen['before'] = kept(journal, operation)
+        return recorded
+
+    def watched(*args, **known):
+        seen.setdefault('observed', []).append((journal.get(operation)['state'], args[1]['objective']['status']))
+        return observed(*args, **known)
+    monkeypatch.setattr(journal, 'record_receipt', meanwhile)
+    monkeypatch.setattr(journal, 'record_observation', watched)
+    monkeypatch.setattr(demo.DocumentsHost, '_run', lambda *a, **k: ran.append(a) or pytest.fail('track runs nothing'))
+    result = library.host.track(journal, library.profile, journal.get(operation))
+    attempts = journal.attempts(operation)
+    assert seen['first'] == first and [a['attempt_id'] for a in attempts] == [first, seen['second']]
+    # The second attempt is recovered from its own log and judged on its own export.
+    assert outcome(result) == ('committed', 'proven') and result['observation']['worker']['status'] == 'ended'
+    assert json.loads(journal.get(operation)['receipt'])['execution'] == seen['second'] and attempts[-1]['state'] != 'started'
+    evidence, = result['observation']['evaluation']['evidence'].values()
+    assert evidence['sha256'] == demo._revision(artifact) and json.loads(artifact.read_text())['producer'] == seen['second']
+    after = kept(journal, operation)['events'][len(seen['before']['events']):]
+    assert [e[1] for e in after] == ['submitted', 'associated', 'observed', 'worker_completed', 'committed']
+    assert json.loads(after[0][2])['attempt_id'] == seen['second']  # one recovery for each attempt
+    assert seen['observed'] == [('submitted', 'proven')]  # one observation, and none judged while it was intended
+    produced = [r for r in references(journal, demo.DOMAIN, 'report') if r['basis'] == 'produced' and r['ref'].kind == 'export']
+    assert [(r['ref'].identifier, r['source']) for r in produced] == [(demo._revision(artifact), operation)] and not ran
+
+
+@needs_opa
+def test_attempts_that_keep_changing_under_the_recovery_are_told(library, monkeypatch):
+    """The same, and again while it reads once more: it gives up its preparation each time, and records no observation."""
+    operation, artifact, log = exported(library)
+    log.write_text(json.dumps({'execution': log.stem, 'outcome': 'failed'}))
+    artifact.unlink()
+    with library.journal.transaction() as db:
+        db.execute("UPDATE operations SET state = 'intended', receipt = NULL, dispatch_id = NULL WHERE operation_id = ?", (operation,))
+        db.execute("UPDATE attempts SET state = 'started' WHERE operation_id = ?", (operation,))
+    journal = library.journal
+    record_receipt, run, started = journal.record_receipt, demo.DocumentsHost._run, []
+
+    def meanwhile(*args, **known):
+        recorded = record_receipt(*args, **known)
+        if len(started) < 2:
+            assert again(library, operation)['state'] == 'failed'
+            other = Journal(journal.path)
+            other.reopen(operation, 'again')
+            started.append(other.begin_attempt(operation))
+            Path(library.document / 'executions' / f'{started[-1]}.json').write_text(json.dumps({'execution': started[-1], 'outcome': 'failed'}))
+        return recorded
+    monkeypatch.setattr(journal, 'record_receipt', meanwhile)
+    monkeypatch.setattr(journal, 'record_observation', lambda *a, **k: pytest.fail('nothing judged on a preparation of before'))
+    with pytest.raises(StaleError, match='another attempt to recover'):
+        library.host.track(journal, library.profile, journal.get(operation))
+    attempts = journal.attempts(operation)
+    record = journal.get(operation)
+    assert [a['attempt_id'] for a in attempts][1:] == started and attempts[-1]['state'] == 'started'
+    assert record['state'] == 'intended' and json.loads(record['receipt'])['execution'] != started[-1]  # left to whoever asks again
+    monkeypatch.undo()
+    assert again(library, operation)['state'] == 'failed'  # recovered from its own log, which says it failed
+    assert json.loads(journal.get(operation)['receipt'])['execution'] == started[-1]
