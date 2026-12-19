@@ -4,7 +4,7 @@
 | --- | --- |
 | [current.md](current.md) | O que está implementado na base integrada: fronteiras, modelo, journal, operações e guardas, `next`, observação gerenciada, contexto (F10), contratos de efeito (F03), política e como verificar |
 | [roadmap.md](roadmap.md) | Direções, próximo marco de cada tema e links para o trabalho acionável |
-| [Issues](https://github.com/A11yDevs/sawe/issues) | Escopo, dependências, decisões pendentes e critérios de aceite do trabalho em andamento. A [#21](https://github.com/A11yDevs/sawe/issues/21), a [#42](https://github.com/A11yDevs/sawe/issues/42), a [#47](https://github.com/A11yDevs/sawe/issues/47) e a [#49](https://github.com/A11yDevs/sawe/issues/49) (Trilha D: despacho supervisionado com contrato de efeito esperado e host dedicado) foram fechadas como concluídas; não há iniciativa ativa |
+| [Issues](https://github.com/A11yDevs/sawe/issues) | Escopo, dependências, decisões pendentes e critérios de aceite do trabalho em andamento. A [#21](https://github.com/A11yDevs/sawe/issues/21), a [#42](https://github.com/A11yDevs/sawe/issues/42), a [#47](https://github.com/A11yDevs/sawe/issues/47) e a [#49](https://github.com/A11yDevs/sawe/issues/49) (Trilha D: despacho supervisionado com contrato de efeito esperado e host dedicado) foram fechadas como concluídas; a iniciativa ativa é a [#53](https://github.com/A11yDevs/sawe/issues/53) (piloto operacional R21 de `architectural_review` e `reassessment` em `A11yDevs/acessilia-toolbox`, aberta) |
 
 Quem chega pelo [README](../../README.md) do repositório encontra a instalação e o uso da CLI; esta pasta explica como o SAWE funciona e para onde vai.
 
