@@ -6,7 +6,7 @@ Where to go next:
 
 - [How it works today](docs/architecture/current.md) — boundaries, journal, operations and guards, `sawe next`, `sawe context`, effect contracts.
 - [Roadmap](docs/architecture/roadmap.md) — direction and the next verifiable milestone of each theme.
-- [Open work](https://github.com/A11yDevs/sawe/issues) — scope, dependencies and acceptance criteria. Active initiative: [#21](https://github.com/A11yDevs/sawe/issues/21).
+- [Open work](https://github.com/A11yDevs/sawe/issues) — scope, dependencies and acceptance criteria. Active initiative: [#42](https://github.com/A11yDevs/sawe/issues/42), widening the effect contracts and R21 to `architectural_review` and `reassessment`; [#21](https://github.com/A11yDevs/sawe/issues/21) was closed as completed.
 - [Architecture index and maintenance rule](docs/architecture/README.md).
 
 ## Versions
