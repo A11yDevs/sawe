@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from sawe.journal import SLOT_STATES
 from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
