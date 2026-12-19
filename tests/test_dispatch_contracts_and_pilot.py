@@ -452,8 +452,10 @@ def test_T6_a_dispatch_without_a_purpose_keeps_its_key_and_expectation(tmp_path)
 
 
 def test_T6_the_documents_example_is_untouched():
-    assert not __import__('subprocess').run(['git', 'diff', '--quiet', 'origin/main', '--', 'examples/documents'],
-                                            cwd=ROOT).returncode
+    """A dispatch of software is no part of another domain: its rules are those of v0.5.0, and it names none of this."""
+    assert digests()[2] == '52b72b0a436c'
+    source = ''.join(p.read_text() for p in (ROOT / 'examples/documents').rglob('*') if p.suffix in ('.py', '.json', '.rego', '.clp'))
+    assert not any(name in source for name in ('dispatch_reviewer', 'dispatch_pilot', 'PurposedDispatch', 'is_followed'))
 
 
 # T7: the same work, the same key -------------------------------------------------------------------------------
