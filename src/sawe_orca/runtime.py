@@ -1201,7 +1201,7 @@ class OrcaRuntime:
         try:
             summary = self.orca.inventory().summary()
             checks.append({"check": "orca-workers", "ok": summary["complete"], "count": summary["total"],
-                           **{k: summary[k] for k in ("pages", "unverifiable", "detail") if k in summary}})
+                           **{k: summary[k] for k in ("pages", "unverifiable", "non_occupying", "detail") if k in summary}})
         except OrcaError as exc:
             checks.append({"check": "orca-workers", "ok": False, "detail": str(exc)})
         return checks

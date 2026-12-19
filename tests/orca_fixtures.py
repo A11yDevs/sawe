@@ -1,5 +1,7 @@
 """What Orca answers, as observed in Orca 1.4.310."""
 
+import json
+
 
 def worktree(name='abc', *, host='local', path=None, identity=True, id=None):
     path = path or f'/w/{name}'
@@ -20,8 +22,44 @@ def worker(dispatch, state='succeeded', liveness='exited', task='t'):
     return {'dispatchId': dispatch, 'taskId': task, 'state': state, 'liveness': liveness}
 
 
+ABSENT = object()  # a key that Orca does not send at all
+
+
+def full(dispatch, state='succeeded', verdict='unverifiable', *, reason=None, resource=ABSENT, terminal=None,
+         handle=None, detail=None, task='t'):
+    """A worker whose ``worker-list --full`` entry carries what Orca 1.4 sends of its resource and terminal (Q03, #60).
+
+    ``terminal`` and ``handle`` are ``terminalState`` and ``agentTerminalHandle``: null unless given, and left out
+    with ``ABSENT``.
+    """
+    liveness = {'verdict': verdict, **({'reason': reason} if reason else {}), **({'detail': detail} if detail else {})}
+    entry = {'dispatchId': dispatch, 'taskId': task, 'workerState': state,
+             'projection': {'liveness': liveness, **({} if resource is ABSENT else {'resource': resource})},
+             **{k: v for k, v in (('terminalState', terminal), ('agentTerminalHandle', handle)) if v is not ABSENT}}
+    return {**worker(dispatch, state, verdict, task), 'full': entry}
+
+
+def transferred(dispatch, **change):
+    """Handed on to its successor, which Orca lists on its own (Q03-R1)."""
+    return full(dispatch, **{'reason': 'handed_on', 'resource': {'state': 'transferred'}, **change})
+
+
+def not_materialized(dispatch, state='failed', **change):
+    """Ended before anything of it was made (Q03-R2)."""
+    return full(dispatch, state, **{'reason': 'missing_status',
+                                    'resource': {'state': 'absent', 'reason': 'not_materialized'}, **change})
+
+
+def retained(dispatch, resource='owned', reason='host_unavailable', handle='structworker_x'):
+    """One whose terminal is retained, as the 199 that Orca keeps: it holds its slot (Q03-R4)."""
+    return full(dispatch, reason=reason, resource={'state': resource, 'releaseState': 'retained'}, terminal='retained',
+                handle=handle, detail='No durable record backs structured session 00000000-0000-0000-0000-000000000000.')
+
+
 def row(worker):
     """One entry of ``worker-list --full``, which names things differently from the concise view."""
+    if 'full' in worker:
+        return json.loads(json.dumps(worker['full']))
     return {'dispatchId': worker.get('dispatchId'), 'taskId': worker.get('taskId'),
             'workerState': worker.get('state'), 'projection': {'liveness': {'verdict': worker.get('liveness')}}}
 
