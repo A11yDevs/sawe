@@ -1,6 +1,7 @@
 """Trail D, phase 2 (#49): a dispatch that records what it has to achieve, and the dedicated host that makes it.
 
-T1 to T12 are the cases of its acceptance checklist. Orca and GitHub are simulated: no worker is launched and nothing
+T1 to T12 are the cases of its acceptance checklist; the architect of #55 (``dispatch_architect``, for
+``architectural_review`` and ``reassessment``) has its own, ``test_55_T1`` to ``test_55_T6``, at the end; T7 is in guard_test.rego, T8 the CI. Orca and GitHub are simulated: no worker is launched and nothing
 reaches GitHub. Every dispatch goes through ``dispatch_pilot.pilot_main``, the real ``sawe.cli.main`` and the policy of
 the fixture pilot profile; the publication of the review, through ``review_pilot.pilot_main`` the same way.
 """
@@ -30,7 +31,7 @@ from sawe_orca.orca import Inventory, Orca
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import hall_profile
 from test_documents import needs_opa
-from test_managed import ISSUE, MODEL, TARGET, TREE
+from test_managed import ISSUE, MODEL, OPERATIONS, TARGET, TREE
 from test_review_pilot import TOKEN, Wire
 from test_review_receipt import COMMITTED, Press, told, written
 
@@ -71,6 +72,7 @@ class Yard(Press):
         self.started, self.extra, self.scope = [], [], 'all'
         self.reshape = lambda receipt: receipt
         self.moved = None  # what the worktree becomes once it was shown, if anything
+        self.serves = 'reviewer'  # the agent profile the started worker is served with
 
     def orca(self, args):
         call = args[1:3]
@@ -83,7 +85,7 @@ class Yard(Press):
             self.asked.append(tuple(args[1:]))
             self.started.append(args)
             given = lambda name: args[args.index(name) + 1]  # noqa: E731
-            dispatch = self.host.dispatch(100 + len(self.started), 'reviewer', model=given('--model'), asked=given('--model'))
+            dispatch = self.host.dispatch(100 + len(self.started), self.serves, model=given('--model'), asked=given('--model'))
             record = self.host.workers[dispatch]
             record['dispatch']['taskId'] = given('--task')
             told = {'dispatchId': dispatch, 'taskId': given('--task'), 'runId': record['dispatch']['runId'],
@@ -375,6 +377,8 @@ def test_T4_a_reviewer_whose_contract_is_not_supported_is_denied(yard, monkeypat
 
 @needs_opa
 def test_T4_a_purpose_of_another_capability_is_refused(yard):
+    roles = {**OPERATIONS['roles'], 'architect': {**OPERATIONS['roles']['architect'], 'capability': 'dispatch_other'}}
+    yard.with_config(operations={**OPERATIONS, 'roles': roles, 'contracts': ['technical_review']})
     yard.authorize()
     code, out = yard.dispatch(*argv('architectural_review'))
     assert code == 1 and 'not dispatched here' in out['message'] and yard.started == []
@@ -416,10 +420,12 @@ def test_T5_without_live_it_only_observes(yard):
 
 def test_T5_the_pilot_runtime_dispatches_with_a_purpose_and_never_publishes():
     runtime = pilot_runtime(REPO)
-    assert set(runtime.capabilities) == {('orca', 'dispatch_developer'), ('orca', 'dispatch_reviewer')}
+    assert set(runtime.capabilities) == {('orca', 'dispatch_developer'), ('orca', 'dispatch_reviewer'),
+                                         ('orca', 'dispatch_architect')}
     assert set(pilot_runtime(REPO, capabilities=['dispatch_reviewer']).capabilities) == {('orca', 'dispatch_reviewer')}
+    assert set(pilot_runtime(REPO, capabilities=['dispatch_architect']).capabilities) == {('orca', 'dispatch_architect')}
     assert (publishing.ADAPTER, publishing.CAPABILITY) not in runtime.capabilities
-    for wrong in ([], ['publish_review'], ['dispatch_architect']):
+    for wrong in ([], ['publish_review'], ['dispatch_other'], ['dispatch_architect', 'publish_review']):
         with pytest.raises(ValueError):
             pilot_runtime(REPO, capabilities=wrong)
     with pytest.raises(ValueError):
@@ -436,7 +442,8 @@ def test_T6_the_default_composition_and_command_line_are_unchanged(capsys):
         default_cli.main(['worker', 'dispatch', TARGET, '--profile', 'p'])
     assert exited.value.code == 2 and 'invalid choice' in capsys.readouterr().err
     source = Path(default_cli.__file__).read_text()
-    assert not any(name in source for name in ('dispatch_reviewer', 'publish_review', 'dispatch_pilot', 'review_pilot'))
+    assert not any(name in source for name in ('dispatch_reviewer', 'dispatch_architect', 'publish_review', 'dispatch_pilot',
+                                               'review_pilot'))
 
 
 def test_T6_a_dispatch_without_a_purpose_keeps_its_key_and_expectation(tmp_path):
@@ -455,15 +462,16 @@ def test_T6_the_documents_example_is_untouched():
     """A dispatch of software is no part of another domain: its rules are those of v0.5.0, and it names none of this."""
     assert digests()[2] == '52b72b0a436c'
     source = ''.join(p.read_text() for p in (ROOT / 'examples/documents').rglob('*') if p.suffix in ('.py', '.json', '.rego', '.clp'))
-    assert not any(name in source for name in ('dispatch_reviewer', 'dispatch_pilot', 'PurposedDispatch', 'is_followed'))
+    assert not any(name in source for name in ('dispatch_reviewer', 'dispatch_architect', 'dispatch_pilot', 'PurposedDispatch',
+                                               'is_followed'))
 
 
 # T7: the same work, the same key -------------------------------------------------------------------------------
 
-def purposed(profile, **change):
+def purposed(profile, name='dispatch_reviewer', **change):
     parameters = {'purpose': 'technical_review', 'task_id': TASK, 'worktree': SELECTOR, 'agent': AGENT, 'model': MODEL,
                   'findings': [], 'head': H1, 'base': BASE, **change}
-    return PurposedDispatch('dispatch_reviewer', profile, {}, parameters, None, runtime=OrcaRuntime(), repository=REPO,
+    return PurposedDispatch(name, profile, {}, parameters, None, runtime=OrcaRuntime(), repository=REPO,
                             worker_limit=1)
 
 
@@ -700,3 +708,300 @@ def test_an_expectation_that_cannot_be_recorded_keeps_the_receipt_and_is_uncerta
     assert record['state'] == 'uncertain' and record['dispatch_id'] == 'ctx_1'
     assert json.loads(record['receipt']) == receipt and json.loads(record['expectation']) == {'purpose': 'technical_review'}
     assert 'expectation not bound' in record['detail']
+
+
+# #55: an architect, for the architectural review and the reassessment of a PR (DA1 to DA5) --------------------------
+
+ARCHITECT = {'architectural_review': ('dev.architectural-review', 'architectural-review'),
+             'reassessment': ('dev.reassessment', 'architectural-reassessment')}
+REVIEWS = ['technical_review', 'architectural_review', 'reassessment']
+
+
+def architect(yard, contracts=REVIEWS):
+    """A project that asks for the contract of each review, and whose workers are served as architects."""
+    yard.with_config(operations={**OPERATIONS, 'contracts': list(contracts)})
+    yard.serves = 'architect'
+    return yard
+
+
+def architect_key(purpose, head=H1, base=BASE):
+    return coordination.operation_key('dispatch_architect', TARGET, {'purpose': purpose, 'head': head, 'base': base,
+                                                                     'findings': []})
+
+
+def dispatched(yard, purpose):
+    yard.authorize('dispatch_architect', asked=material(purpose))
+    code, out = yard.dispatch(*argv(purpose))
+    assert code == 0 and out['status'] == 'submitted', out
+    return out['receipt']['dispatchId']
+
+
+@pytest.fixture
+def office(tmp_path, capsys):
+    return architect(Yard(tmp_path, capsys))
+
+
+# T1, T2 of #55: each purpose binds its own contract with the receipt, without a new schema
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T1_T2_an_architect_binds_the_contract_of_its_purpose_with_its_receipt(office, purpose):
+    dispatch = dispatched(office, purpose)
+    record, expected = office.record(dispatch), office.expected(dispatch)
+    assert (record['state'], record['capability'], record['resource'], record['dispatch_id']) == (
+        'submitted', 'dispatch_architect', None, dispatch)
+    assert record['operation_key'] == architect_key(purpose) and is_followed(record)
+    assert (expected['purpose'], expected['writes'], expected['role'], expected['reports']) == (
+        purpose, False, 'architect', [ARCHITECT[purpose][1]])
+    assert expected['snapshot'] == {'head': H1, 'base': BASE, 'source': 'observed'} and expected['authority']['bound_to'] == 'pr'
+    contract = expected['contract']
+    assert (contract['id'], contract['version']) == (ARCHITECT[purpose][0], 1) and not reviews.unsupported(contract)
+    binding = contract['binding']
+    assert binding['execution'] == f'orca:{dispatch}' and binding['operation'] == record['operation_key']
+    assert (binding['pr'], binding['snapshot']) == (PR, {'head': H1, 'base': BASE})
+    with sqlite3.connect(office.path / 'state/journal.db') as db:
+        assert db.execute('pragma user_version').fetchone()[0] == 1
+    assert [e['kind'] for e in office.journal.events(record['operation_id'])] == ['intended', 'attempt', 'submitted']
+    assert len(office.started) == 1
+
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T1_T2_looking_writes_nothing(office, purpose):
+    office.journal
+    office.authorize('dispatch_architect', asked=material(purpose))
+    before = journal_state(office)
+    assert office.dispatch(*argv(purpose, live=False)) == (0, {'status': 'observed', 'allowed': True})
+    assert journal_state(office) == before and office.started == []
+
+
+@needs_opa
+def test_55_T1_the_worktree_is_verified_again_right_before_the_start(office):
+    office.authorize('dispatch_architect', asked=material('architectural_review'))
+    office.moved = {'hostId': 'elsewhere', 'identity': None}
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 1 and 'no longer the worktree' in out['message'] and office.started == []
+    assert office.journal.by_key(architect_key('architectural_review'))['state'] == 'not_committed'
+
+
+@needs_opa
+def test_55_T1_two_architects_hold_no_worktree_and_do_not_exclude_each_other(office):
+    first = dispatched(office, 'architectural_review')
+    second = dispatched(office, 'reassessment')
+    assert first != second and office.record(first)['resource'] is None and office.record(second)['resource'] is None
+
+
+# T3 of #55: dispatched, published, proven, for each contract
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T3_dispatched_by_the_pilot_published_by_the_other_and_tracked_until_proven(office, purpose):
+    assert digests() == (CLP, '392c6d67dfd4', '52b72b0a436c')
+    dispatch = dispatched(office, purpose)
+    code, out = office.publish(dispatch, written(ARCHITECT[purpose][1]))
+    assert code == 0 and out['receipt']['outcome'] == 'answered' and len(office.posted) == 1, out
+    assert told(office.ends(dispatch)) == COMMITTED
+    assert len(office.started) == 1 and digests() == (CLP, '392c6d67dfd4', '52b72b0a436c')
+
+
+@needs_opa
+def test_55_T3_the_report_of_another_purpose_proves_nothing(office):
+    dispatch = dispatched(office, 'reassessment')
+    office.publish(dispatch, written('architectural-review'))
+    assert told(office.ends(dispatch))[0] != 'committed'
+
+
+# T4 of #55: what is not this dispatch is refused
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T4_an_architect_is_not_dispatched_on_an_issue(office, purpose):
+    office.authorize('dispatch_architect', ISSUE_TARGET, material(purpose, kind='issue', number=ISSUE))
+    code, out = office.dispatch(*argv(purpose, ISSUE_TARGET, head=None))
+    assert code == 2 and {'UNAUTHORIZED_TARGET', 'PR_NOT_OPEN', 'CONTRACT_UNSUPPORTED'} <= set(out['reasons'])
+    assert office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T4_a_pr_without_its_revisions_is_denied_cleanly(office, purpose):
+    office.journal
+    office.authorize('dispatch_architect', asked=material(purpose))
+    before = journal_state(office)
+    for live in (False, True):
+        code, out = office.dispatch(*argv(purpose, head=None, live=live))
+        assert (code, out['status']) == (2, 'denied'), out
+        assert {'UNAUTHORIZED_TARGET', 'DUPLICATE_OR_UNCERTAIN', 'DUPLICATE_OPERATION'} <= set(out['reasons'])
+    assert office.started == [] and journal_state(office) == before
+
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T4_an_architect_names_no_finding(office, purpose):
+    key = known_finding(office)
+    office.authorize('dispatch_architect', asked=material(purpose))
+    code, out = office.dispatch(*argv(purpose, findings=[key]))
+    assert code == 1 and 'needs the findings' in out['message'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('change', [{'model': 'other/model'}, {'purpose': 'reassessment'}, {'head': H2}])
+def test_55_T4_a_digest_of_other_parameters_is_denied(office, change):
+    office.authorize('dispatch_architect', asked={**material('architectural_review'), **change})
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 2 and 'UNAUTHORIZED_TARGET' in out['reasons'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('capability', ['dispatch_reviewer', 'dispatch_developer', 'publish_review'])
+def test_55_T4_an_authorization_of_another_capability_is_denied(office, capability):
+    office.authorize(capability, asked=material('architectural_review'))
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 2 and 'UNAUTHORIZED_TARGET' in out['reasons'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('moved', ['head', 'base'])
+def test_55_T4_revisions_that_moved_are_not_the_ones_authorized(office, moved):
+    office.authorize('dispatch_architect', asked=material('reassessment'))
+    setattr(office.pull, moved, H3)
+    code, out = office.dispatch(*argv('reassessment'))
+    assert code == 2 and 'SNAPSHOT_NOT_CURRENT' in out['reasons'] and office.started == []
+
+
+@needs_opa
+def test_55_T4_revisions_that_move_after_the_policy_are_seen_before_the_start(office, monkeypatch):
+    office.authorize('dispatch_architect', asked=material('architectural_review'))
+    checked = PurposedDispatch._recheck
+
+    def moving(self, *args):
+        office.pull.head = H2
+        return checked(self, *args)
+    monkeypatch.setattr(PurposedDispatch, '_recheck', moving)
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 1 and 'no longer at the revisions' in out['message'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T4_a_project_that_does_not_ask_for_its_contract_is_denied(office, purpose):
+    architect(office, contracts=['technical_review'])
+    office.authorize('dispatch_architect', asked=material(purpose))
+    code, out = office.dispatch(*argv(purpose))
+    assert code == 2 and out['reasons'] == ['CONTRACT_UNSUPPORTED'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('how', ['no architect role', 'no purpose', 'a role that writes', 'another capability'])
+def test_55_T4_a_profile_without_an_architect_for_the_purpose_is_refused(office, how):
+    roles, purposes = dict(OPERATIONS['roles']), dict(OPERATIONS['purposes'])
+    if how == 'no architect role':
+        del roles['architect']
+    elif how == 'no purpose':
+        del purposes['architectural_review']
+    elif how == 'a role that writes':
+        roles['architect'] = {**roles['architect'], 'writes': True}
+    else:
+        purposes['architectural_review'] = {**purposes['architectural_review'], 'role': 'reviewer'}
+    office.with_config(operations={**OPERATIONS, 'roles': roles, 'purposes': purposes, 'contracts': REVIEWS})
+    office.authorize('dispatch_architect', asked=material('architectural_review'))
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 1 and out['status'] == 'error' and office.started == [], out
+
+
+@pytest.mark.parametrize('attestation', ATTESTATIONS)
+def test_55_T4_a_profile_that_attests_is_refused(office, attestation):
+    office.with_config(**{attestation: True})
+    office.authorize('dispatch_architect', asked=material('reassessment'))
+    code, out = office.dispatch(*argv('reassessment'))
+    assert code == 1 and 'belong to the authorization file' in out['message'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('change, reason', [
+    ({ATTESTATIONS[0]: DROP}, 'LAUNCH_BUDGET_UNVERIFIED'), ({ATTESTATIONS[1]: False}, 'MODEL_OR_ACCOUNT_UNVERIFIED'),
+    ({ATTESTATIONS[2]: 'yes'}, 'DEPENDENCIES_OR_WORKTREE_UNVERIFIED'), ({'expires_at': '2000-01-01T00:00:00Z'}, 'UNAUTHORIZED_TARGET'),
+    ({'approved': False}, 'UNAUTHORIZED_TARGET'), ({'authority_id': DROP}, 'UNAUTHORIZED_TARGET')])
+def test_55_T4_an_authorization_that_does_not_attest_is_denied(office, change, reason):
+    office.authorize('dispatch_architect', asked=material('architectural_review'), **change)
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 2 and reason in out['reasons'] and office.started == []
+
+
+@needs_opa
+def test_55_T4_a_second_dispatch_of_the_same_work_is_refused(office):
+    dispatched(office, 'architectural_review')
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 2 and {'DUPLICATE_OR_UNCERTAIN', 'DUPLICATE_OPERATION'} <= set(out['reasons'])
+    assert len(office.started) == 1
+
+
+@needs_opa
+def test_55_T4_workers_that_cannot_be_verified_count(office):
+    office.with_config(worker_limit=2)
+    office.extra = [worker(f'ctx_old{i}', 'succeeded', 'unverifiable') for i in range(2)]
+    office.authorize('dispatch_architect', asked=material('architectural_review'))
+    code, out = office.dispatch(*argv('architectural_review'))
+    assert code == 2 and 'CAPACITY_UNAVAILABLE' in out['reasons'] and office.started == []
+
+
+@needs_opa
+@pytest.mark.parametrize('purpose', ARCHITECT)
+def test_55_T4_an_architect_purpose_is_not_dispatched_as_a_reviewer(office, purpose):
+    office.authorize('dispatch_reviewer', asked=material(purpose))
+    runtime = pilot_runtime(REPO, capabilities=['dispatch_reviewer'], **office.transports(), validator=office.validate,
+                            runtimes={})
+    code, out = office.dispatch(*argv(purpose), runtime=runtime)
+    assert code != 0 and office.started == [], out
+    with pytest.raises(ValueError, match='dispatch_reviewer is not dispatched for purpose'):
+        PurposedDispatch('dispatch_reviewer', hall_profile(office), {}, {
+            'purpose': purpose, 'task_id': TASK, 'worktree': SELECTOR, 'agent': AGENT, 'model': MODEL, 'head': H1,
+            'base': BASE}, None, runtime=OrcaRuntime(), repository=REPO, worker_limit=1)
+    with pytest.raises(ValueError, match='is not dispatched for purpose'):
+        PurposedDispatch('dispatch_architect', hall_profile(office), {}, {
+            'purpose': 'technical_review', 'task_id': TASK, 'worktree': SELECTOR, 'agent': AGENT, 'model': MODEL,
+            'head': H1, 'base': BASE}, None, runtime=OrcaRuntime(), repository=REPO, worker_limit=1)
+
+
+# T5 of #55: the default composition, the command line and the other domain do not know it
+
+def test_55_T5_the_default_composition_does_not_dispatch_an_architect():
+    assert list(OrcaRuntime().capabilities.keys()) == [('orca', 'dispatch_developer')]
+    assert OrcaDomain.SUPPORTED == {'dispatch_developer'}
+    assert 'dispatch_architect' not in Path(default_cli.__file__).read_text()
+    source = ''.join(p.read_text() for p in (ROOT / 'examples/documents').rglob('*') if p.suffix in ('.py', '.json', '.rego', '.clp'))
+    assert 'dispatch_architect' not in source and digests()[2] == '52b72b0a436c'
+
+
+def test_55_T5_the_architect_is_decided_on_the_facts_of_a_reviewer():
+    assert adapter.PURPOSES['dispatch_architect'] == {'architectural_review', 'reassessment'}
+    assert adapter.FACTS['dispatch_architect'] == adapter.FACTS['dispatch_reviewer']
+    assert len(adapter.FACTS['dispatch_architect']) == 11 and 'issue_open' not in adapter.FACTS['dispatch_architect']
+
+
+# T6 of #55: the same work, the same key; another purpose or another HEAD is other work
+
+def test_55_T6_who_executes_it_is_no_other_work_and_another_purpose_or_head_is(office):
+    profile = hall_profile(office)
+    for purpose in ARCHITECT:
+        key = purposed(profile, 'dispatch_architect', purpose=purpose)._key('pr', TARGET)
+        assert key == architect_key(purpose)
+        for change in ({'model': 'other/model'}, {'agent': 'pi'}, {'task_id': 'task_0000000000bb'},
+                       {'worktree': 'identity:other'}, {'attempt_id': 'at_2'}, {'effort': 'high'}):
+            assert purposed(profile, 'dispatch_architect', purpose=purpose, **change)._key('pr', TARGET) == key, change
+        assert purposed(profile, 'dispatch_architect', purpose=purpose, head=H2)._key('pr', TARGET) != key
+        assert purposed(profile, 'dispatch_architect', purpose=purpose, base=H3)._key('pr', TARGET) != key
+    assert architect_key('architectural_review') != architect_key('reassessment')
+    assert architect_key('architectural_review') != PurposedKey.of(office)
+
+
+@needs_opa
+def test_55_T6_the_same_purpose_at_a_new_head_is_new_work(office):
+    first = dispatched(office, 'architectural_review')
+    office.pull.head = H2
+    office.authorize('dispatch_architect', asked=material('architectural_review', head=H2))
+    code, out = office.dispatch(*argv('architectural_review', head=H2))
+    assert code == 0, out
+    second = out['receipt']['dispatchId']
+    assert office.record(first)['operation_key'] != office.record(second)['operation_key']
+    assert office.record(second)['operation_key'] == architect_key('architectural_review', head=H2)
