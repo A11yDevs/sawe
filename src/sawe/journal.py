@@ -706,17 +706,20 @@ class Journal:
             ).fetchone())
 
     def record_receipt(self, operation_id: str, attempt_id: str, receipt: Mapping[str, Any],
-                       *, dispatch_id: str, revision: int | None = None) -> dict[str, Any]:
+                       *, dispatch_id: str, revision: int | None = None,
+                       expectation: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Persist attempt, operation receipt and dispatch identity atomically.
 
         ``revision``: that of the operation the receipt was found on (``current``); if anything was recorded of it
-        since, nothing is recorded (``StaleError``).
+        since, nothing is recorded (``StaleError``). ``expectation``, if given, replaces the one recorded at the
+        reservation in the same transaction: what the operation should achieve, now bound to its execution.
         """
         if not isinstance(dispatch_id, str) or not dispatch_id:
             raise JournalError("dispatch_id is required to record a receipt")
         if not isinstance(receipt, Mapping):
             raise JournalError("receipt must be an object")
         encoded = json.dumps(receipt, ensure_ascii=False)
+        bound = None if expectation is None else json.dumps(dict(expectation), ensure_ascii=False)
         with self.transaction() as connection:
             operation = connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
@@ -739,9 +742,9 @@ class Journal:
                 (encoded, now, attempt_id),
             )
             connection.execute(
-                "update operations set state='submitted', receipt=?, dispatch_id=?, detail=?, updated_at=?"
-                " where operation_id=?",
-                (encoded, dispatch_id, "receipt_received", now, operation_id),
+                "update operations set state='submitted', receipt=?, dispatch_id=?, detail=?, updated_at=?,"
+                " expectation=coalesce(?, expectation) where operation_id=?",
+                (encoded, dispatch_id, "receipt_received", now, bound, operation_id),
             )
             self._event(connection, operation_id, "submitted",
                         {"attempt_id": attempt_id, "dispatch_id": dispatch_id})

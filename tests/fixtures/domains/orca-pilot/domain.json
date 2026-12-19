@@ -11,6 +11,9 @@
     "dispatch_developer": {
       "adapter": "orca"
     },
+    "dispatch_reviewer": {
+      "adapter": "orca"
+    },
     "publish_review": {
       "adapter": "github"
     }

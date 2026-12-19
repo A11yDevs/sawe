@@ -1,0 +1,154 @@
+"""The host of the supervised dispatch: a developer or a reviewer, each with the purpose it is for (TD1, TD2).
+
+Nothing imports this module by default: ``sawe_orca.cli`` stays observational, and ``OrcaRuntime()`` dispatches only
+the developer it always did, without a purpose. A host of the operator calls ``pilot_main`` with its own configuration,
+journal, authorization, profile and repository, none of which can come from the command line. Every dispatch goes the
+public way: ``sawe.cli.main``, ``Context.perform``, the policy of the profile and ``PurposedDispatch``, which records
+what the operation has to achieve with its receipt. It never publishes a review: ``publish_review`` is not composed here.
+
+That the worker cannot write where the host keeps its files is up to the system it runs on, not to this module.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import re
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from sawe import cli
+from sawe_dev import DOMAIN
+from sawe_dev.operations import purpose as purpose_of
+
+from . import publishing
+from .adapter import EXECUTOR, PURPOSES
+from .runtime import OrcaRuntime
+
+_REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#[1-9][0-9]{0,18}")
+_SHA = re.compile(r"[0-9a-f]{40}")
+CAPABILITIES = ("dispatch_developer", "dispatch_reviewer")
+
+
+def _revisions(head: str | None, base: str | None) -> dict[str, str]:
+    if (head is None) != (base is None):
+        raise ValueError("--head and --base go together")
+    if head is not None and not (_SHA.fullmatch(head) and _SHA.fullmatch(base or "")):
+        raise ValueError("--head and --base must be full commit SHAs")
+    return {"head": head, "base": base} if head is not None else {}
+
+
+class DispatchPilotExtension:
+    """``worker dispatch``: evaluates, and with ``--live`` makes, one dispatch with its purpose."""
+
+    namespace = "worker"  # "dispatch" is a command of every composition
+    help = "pilot dispatch with an expected effect (composed explicitly by a trusted host)"
+    domain = DOMAIN
+
+    def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
+        dispatch = commands.add_parser("dispatch", parents=parents, help="dispatch a developer or a reviewer for a purpose")
+        dispatch.add_argument("target", help="OWNER/REPO#NUMBER: an issue, or a PR")
+        dispatch.add_argument("--profile", required=True)
+        dispatch.add_argument("--purpose", required=True)
+        dispatch.add_argument("--task", required=True, help="existing task id")
+        dispatch.add_argument("--worktree", required=True, help="exact worktree selector (id: or identity:)")
+        dispatch.add_argument("--agent", required=True)
+        dispatch.add_argument("--model", required=True)
+        dispatch.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
+        dispatch.add_argument("--head", help="HEAD of the PR it is authorized at")
+        dispatch.add_argument("--base", help="base of the PR it is authorized at")
+        dispatch.add_argument("--live", action="store_true", help="dispatch; default is observe")
+        dispatch.set_defaults(handler=self._dispatch)
+
+    @staticmethod
+    def _dispatch(ctx: cli.Context) -> Mapping[str, Any]:
+        args = ctx.args
+        spec = purpose_of(ctx.profile.config, args.purpose)
+        if spec["capability"] not in PURPOSES:
+            raise ValueError(f"purpose {args.purpose} is of {spec['capability']}, which is not dispatched here")
+        parameters = {"purpose": args.purpose, "task_id": args.task, "worktree": args.worktree, "agent": args.agent,
+                      "model": args.model, "findings": sorted(set(args.finding)), **_revisions(args.head, args.base)}
+        return ctx.perform(spec["capability"], args.target, parameters, live=args.live)
+
+
+def pilot_runtime(repository: str, *, capabilities: Sequence[str] = CAPABILITIES, orca: Any = None, github: Any = None,
+                  validator: Any = None, runtimes: Mapping[str, Any] | None = None, worker_limit: int = 8) -> OrcaRuntime:
+    """A runtime that dispatches, with a purpose and on ``repository`` only, what ``capabilities`` names: nothing else."""
+    if not isinstance(repository, str) or not _REPOSITORY.fullmatch(repository):
+        raise ValueError(f"not a repository: {repository!r}")
+    asked = tuple(capabilities)
+    if not asked or not set(asked) <= set(CAPABILITIES):
+        raise ValueError(f"capabilities must be some of {', '.join(CAPABILITIES)}")
+    runtime = OrcaRuntime(orca=orca, github=github, validator=validator, runtimes=runtimes, worker_limit=worker_limit,
+                          allow_dispatch=False)
+    for name in asked:
+        runtime.capabilities[EXECUTOR, name] = functools.partial(runtime.purposed, repository=repository)
+    if (publishing.ADAPTER, publishing.CAPABILITY) in runtime.capabilities or set(runtime.capabilities) != {
+            (EXECUTOR, name) for name in asked}:
+        raise RuntimeError("the dispatch pilot runtime must dispatch with a purpose and do nothing else")
+    return runtime
+
+
+class _Refused(Exception):
+    pass
+
+
+class _Allowed(argparse.ArgumentParser):
+    """The one invocation a host accepts; anything else is refused, never printed and exited from."""
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise _Refused(message)
+
+
+def _asked(argv: Sequence[str], repository: str) -> argparse.Namespace:
+    if "--" in argv:
+        raise _Refused("-- is not accepted")
+    parser = _Allowed(prog="worker dispatch", add_help=False, allow_abbrev=False)
+    parser.add_argument("target")
+    for name in ("--purpose", "--task", "--worktree", "--agent", "--model"):
+        parser.add_argument(name, required=True)
+    parser.add_argument("--finding", action="append", default=[])
+    parser.add_argument("--head")
+    parser.add_argument("--base")
+    parser.add_argument("--live", action="store_true")
+    args = parser.parse_args(list(argv))
+    found = _TARGET.fullmatch(args.target)
+    if found is None or found[1].casefold() != repository.casefold():
+        raise _Refused(f"not an issue or a PR of {repository}: {args.target!r}")
+    for name in ("purpose", "task", "worktree", "agent", "model", *(["head", "base"] if args.head or args.base else [])):
+        value = getattr(args, name)
+        if not value or value.startswith("-"):
+            raise _Refused(f"not a value for --{name}")
+    if any(not f or f.startswith("-") for f in args.finding):
+        raise _Refused("not a finding key")
+    try:
+        _revisions(args.head, args.base)
+    except ValueError as exc:
+        raise _Refused(str(exc)) from None
+    return args
+
+
+def _refused(kind: str, message: str) -> int:
+    print(json.dumps({"status": "error", "type": kind, "message": message, "note": "Nothing was evaluated or started."}))
+    return 1
+
+
+def pilot_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, authorization: Path, profile: str,
+               repository: str, capabilities: Sequence[str] = CAPABILITIES, runtime: OrcaRuntime | None = None,
+               worker_limit: int = 8) -> int:
+    """``target --purpose P --task T --worktree W --agent A --model M [--finding K]... [--head H --base B] [--live]``,
+    with everything else fixed by the host."""
+    try:
+        args = _asked(argv, repository)
+    except _Refused as exc:
+        return _refused("Refused", str(exc))
+    composed = runtime if runtime is not None else pilot_runtime(repository, capabilities=capabilities,
+                                                                 worker_limit=worker_limit)
+    return cli.main(["--config-dir", str(config_dir), "--state-dir", str(state_dir), "--authorization", str(authorization),
+                     "worker", "dispatch", args.target, "--profile", profile, "--purpose", args.purpose,
+                     "--task", args.task, "--worktree", args.worktree, "--agent", args.agent, "--model", args.model,
+                     *(x for f in args.finding for x in ("--finding", f)),
+                     *(["--head", args.head, "--base", args.base] if args.head else []),
+                     *(["--live"] if args.live else [])],
+                    runtimes=[composed], extensions=[DispatchPilotExtension()])
