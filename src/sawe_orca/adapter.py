@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from urllib.parse import quote
 
 from sawe import coordination
-from sawe.authorization import AuthorizationError, check_binding, valid_at
+from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.work_unit import ResourceRef
@@ -193,12 +193,19 @@ PURPOSES = {"dispatch_developer": frozenset({"implementation", "correction"}),
             "dispatch_architect": frozenset({"architectural_review", "reassessment"})}
 # What an authorization of one is given for, and what it may not set by itself.
 PURPOSED_MATERIAL = ("repository", "issue", "pr", "purpose", "task_id", "worktree", "agent", "model", "head", "base",
-                     "findings")
+                     "findings", "supersedes")
 PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # The facts each one is decided on. A developer's are the ones it always had: the policy of a dispatch is the same.
 # A reviewer and an architect are dispatched on the same facts: each of a PR at frozen revisions, with its contract.
+# They may also be authorized by one grant scoped to the PR at its revisions (V08-R1, #68): ``authorized_scoped``, a
+# fact of its own, which a developer never has.
 _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
-                 "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested")
+                 "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
+                 "authorized_scoped")
+# Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
+SCOPED = ("dispatch_reviewer", "dispatch_architect")
+_SUPERSEDABLE = ("failed", "not_committed", "abandoned")
+_OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
                                 "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
          "dispatch_reviewer": _REVIEW_FACTS,
@@ -284,6 +291,10 @@ class PurposedDispatch:
         self.runtime, self.orca, self.github, self.worker_limit = runtime, runtime.orca, runtime.github, worker_limit
         self.spec, self.repository, self.given, self.findings = spec, configured, given, sorted(set(findings))
         self.frozen = {"head": head, "base": base} if head else None
+        supersedes = given.get("supersedes")
+        if supersedes is not None and not (isinstance(supersedes, str) and _OPERATION.fullmatch(supersedes)):
+            raise ValueError("invalid supersedes")
+        self.supersedes = supersedes
 
     def capability(self) -> Capability:
         return Capability(self.observe, self.execute)
@@ -308,27 +319,104 @@ class PurposedDispatch:
             return self.frozen is not None
         return self.spec["purpose"] == "implementation" and self.frozen is None
 
+    def _base_asked(self, kind: str) -> dict[str, Any]:
+        return {"purpose": self.spec["purpose"], **({**self.frozen, "findings": self.findings} if kind == "pr" else {})}
+
     def _key(self, kind: str, target: str) -> str:
-        """The same work has the same key (TD4): who executes it, and with what, is no other work; another HEAD is."""
-        asked = {"purpose": self.spec["purpose"], **({**self.frozen, "findings": self.findings} if kind == "pr" else {})}
+        """The same work has the same key (TD4): who executes it, and with what, is no other work; another HEAD is.
+
+        A dispatch that explicitly supersedes another (V08-R2) is a new attempt of that work, with a key of its own.
+        """
+        asked = {**self._base_asked(kind), **({"supersedes": self.supersedes} if self.supersedes is not None else {})}
         return coordination.operation_key(self.name, target, asked)
 
     def _material(self, kind: str, number: int) -> dict[str, Any]:
         return {"repository": self.repository, kind: number, "purpose": self.spec["purpose"],
                 **{k: self.given[k] for k in ("task_id", "worktree", "agent", "model")},
                 **(self.frozen if kind == "pr" else {}),
-                **({"findings": self.findings} if self.spec["purpose"] == "correction" else {})}
+                **({"findings": self.findings} if self.spec["purpose"] == "correction" else {}),
+                **({"supersedes": self.supersedes} if self.supersedes is not None else {})}
 
-    def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
+    def _valid(self) -> tuple[bool, str | None]:
+        if not valid_at(self.authorization, time.time()):
+            return False, "authorization not approved, expired, or without a date and timezone"
+        if not _text(self.authorization.get("authority_id")):
+            return False, "authorization without an authority_id"
+        return True, None
+
+    def _authorized_exact(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
         try:
             check_binding(self.authorization, profile=self.profile.name, target=target, capability=self.name,
                           material=self._material(kind, number), operational=PURPOSED_OPERATIONAL)
         except AuthorizationError as exc:
             return False, str(exc)
-        if not valid_at(self.authorization, time.time()):
-            return False, "authorization not approved, expired, or without a date and timezone"
-        if not _text(self.authorization.get("authority_id")):
-            return False, "authorization without an authority_id"
+        return self._valid()
+
+    def _authorized_scoped(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
+        """One grant for a PR at its revisions (V08-R1): a reviewer or an architect, with the agents and models it names."""
+        if self.name not in SCOPED or kind != "pr" or self.frozen is None:
+            return False, "a scoped authorization is only of a reviewer or an architect on a PR at its revisions"
+        try:
+            check_scoped_binding(self.authorization, profile=self.profile.name, target=target, capability=self.name,
+                                 scope={"repository": self.repository, "pr": number, "head": self.frozen["head"],
+                                        "base": self.frozen["base"]},
+                                 operational=PURPOSED_OPERATIONAL)
+        except AuthorizationError as exc:
+            return False, str(exc)
+        valid, why = self._valid()
+        if not valid:
+            return False, why
+        for field, given in (("allowed_agents", self.given["agent"]), ("allowed_models", self.given["model"])):
+            allowed = self.authorization.get(field)
+            if not (isinstance(allowed, list) and allowed and all(_text(a) for a in allowed)):
+                return False, f"a scoped authorization names its {field}"
+            if given not in allowed:
+                return False, f"{given} is not in {field}"
+        return True, None
+
+    def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None, str | None]:
+        """(authorized, why not, how): an exact grant, or for a reviewer or an architect one scoped to the PR."""
+        exact, why = self._authorized_exact(kind, number, target)
+        if exact:
+            return True, None, "exact"
+        if self.name in SCOPED:
+            scoped, why_scoped = self._authorized_scoped(kind, number, target)
+            if scoped:
+                return True, None, "scoped"
+            return False, f"{why}; scoped: {why_scoped}", None
+        return False, why, None
+
+    def _same_base_work(self, row: Mapping[str, Any], kind: str, number: int, target: str) -> bool:
+        """The same work as this dispatch, whatever superseded what: capability, target, profile, purpose, revisions."""
+        if (row.get("capability"), row.get("target"), row.get("profile")) != (self.name, target, self.profile.name):
+            return False
+        try:
+            exp = json.loads(row.get("expectation") or "{}")
+        except ValueError:
+            return False
+        if not isinstance(exp, Mapping) or exp.get("purpose") != self.spec["purpose"]:
+            return False
+        if kind == "pr":
+            snapshot = exp.get("snapshot") if isinstance(exp.get("snapshot"), Mapping) else {}
+            return (exp.get("pr") == number and snapshot.get("head") == self.frozen["head"]
+                    and snapshot.get("base") == self.frozen["base"]
+                    and sorted(set(exp.get("findings") or ())) == self.findings)
+        return exp.get("pr") is None and exp.get("issue") == number
+
+    def _supersedes_state(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
+        """Whether this dispatch may supersede the one it names: the same work, which failed, was not committed or
+        was given up, and no other attempt of that work may still act or already did."""
+        prev = self.journal.get(self.supersedes)
+        if prev is None or not self._same_base_work(prev, kind, number, target):
+            return False, f"{self.supersedes} is not an operation of the same work"
+        if prev["state"] not in _SUPERSEDABLE:
+            return False, f"{self.supersedes} is {prev['state']}: only one that failed, was not committed or was abandoned is superseded"
+        own = self._key(kind, target)  # this very dispatch, once reserved, is no other attempt
+        others = [r for r in [*self.journal.pending(), *self.journal.settled([target])]
+                  if r.get("operation_key") != own and self._same_base_work(r, kind, number, target)
+                  and r["state"] not in _SUPERSEDABLE]
+        if others:
+            return False, f"another attempt of the same work is {others[0]['state']}: {others[0]['operation_id']}"
         return True, None
 
     def _findings(self, number: int, read: Any) -> set[str]:
@@ -364,7 +452,9 @@ class PurposedDispatch:
         except GitHubError:
             return facts
         at_frozen = kind == "issue" or current == self.frozen
-        facts["authorized"] = admissible and self._authorized(kind, number, action.target)[0]
+        facts["authorized"] = admissible and self._authorized_exact(kind, number, action.target)[0]
+        if self.name in SCOPED:
+            facts["authorized_scoped"] = admissible and self._authorized_scoped(kind, number, action.target)[0]
         if self.name == "dispatch_developer":
             facts["issue_open"] = open_ and at_frozen
         else:
@@ -376,9 +466,13 @@ class PurposedDispatch:
             except ValueError:
                 facts["contract_supported"] = False
         if kind == "issue" or self.frozen is not None:  # a PR without its revisions has no key: it is no dispatch
-            existing = self.journal.by_key(self._key(kind, action.target))
-            facts["unused"] = existing is None
-            facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
+            if self.supersedes is None:
+                existing = self.journal.by_key(self._key(kind, action.target))
+                facts["unused"] = existing is None
+                facts["no_duplicate"] = existing is None or existing["state"] in _SUPERSEDABLE
+            elif self._supersedes_state(kind, number, action.target)[0]:
+                existing = self.journal.by_key(self._key(kind, action.target))
+                facts["unused"] = facts["no_duplicate"] = existing is None
         facts["budget_attested"] = self.authorization.get("single_launch_within_global_limit") is True
         facts["profile_attested"] = self.authorization.get("model_and_account_verified") is True
         facts["prerequisites_attested"] = self.authorization.get("dependencies_and_exclusive_worktree_verified") is True
@@ -399,9 +493,13 @@ class PurposedDispatch:
             problems.append(f"unsupported capability: {action.name}")
         if self._number(action.target) != number:
             problems.append(f"target mismatch: {action.target}")
-        authorized, why = self._authorized(kind, number, action.target)
+        authorized, why, _ = self._authorized(kind, number, action.target)
         if not authorized:
             problems.append(f"not authorized: {why}")
+        if self.supersedes is not None:
+            superseding, why = self._supersedes_state(kind, number, action.target)
+            if not superseding:
+                problems.append(f"not superseding: {why}")
         try:
             now_kind, open_, current, _ = self._seen(number)
             if now_kind != kind or not open_:
@@ -436,6 +534,11 @@ class PurposedDispatch:
             raise JournalError(f"github unavailable: {exc}") from None
         if not self._admissible(kind):
             raise JournalError(f"{self.spec['purpose']} is not dispatched on this {kind}")
+        if self.supersedes is not None:
+            superseding, why = self._supersedes_state(kind, number, action.target)
+            if not superseding:
+                raise JournalError(f"not superseding: {why}")
+        mode = self._authorized(kind, number, action.target)[2]
         try:
             inventory = self.orca.inventory()
         except OrcaError as exc:
@@ -473,7 +576,10 @@ class PurposedDispatch:
                           "model": {"requested": given["model"], "launched": None}},
             "configuration": {"at": reserved, "running": False, "permissions": {}},
             "authority": {"status": "covered", "id": self.authorization.get("authority_id"),
-                          "expires_at": self.authorization.get("expires_at"), "bound_to": kind}}
+                          "expires_at": self.authorization.get("expires_at"), "bound_to": kind,
+                          **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
+        if self.supersedes is not None:
+            preliminary["supersedes"] = self.supersedes
 
         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""

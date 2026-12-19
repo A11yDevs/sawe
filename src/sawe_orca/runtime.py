@@ -52,6 +52,7 @@ from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaMismatch, OrcaUnreachable, directory
 from .orca import ended as is_over
 from .orca import observed, same_execution, summarized
+from .claude import ClaudeCode
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -144,6 +145,16 @@ def _same_repository(reference: Mapping[str, Any], repository: str) -> bool:
     return f'{(other.get("owner") or {}).get("login")}/{other.get("name")}' == repository
 
 
+def _integration_branches(config: Mapping[str, Any]) -> frozenset[str]:
+    """The branches the profile integrates into before the default one (V08-R3): none unless it names them."""
+    value = config.get("integration_branches")
+    if value is None:
+        return frozenset()
+    if not isinstance(value, list) or not all(isinstance(b, str) and b for b in value):
+        raise ValueError("integration_branches must be a list of branch names")
+    return frozenset(value)
+
+
 # PRs read to trace findings a delivery attributes to another one.
 _MENTIONS_READ = 5
 
@@ -218,7 +229,8 @@ class OrcaRuntime:
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Agent runtimes whose own records say what a dispatch did, by Orca agent id.
-        self.runtimes = {"opencode": OpenCode(), "pi": Pi()} if runtimes is None else dict(runtimes)
+        self.runtimes = ({"opencode": OpenCode(), "pi": Pi(), "claude": ClaudeCode()} if runtimes is None
+                         else dict(runtimes))
         # What can be executed, by adapter and name. Nothing else is, whatever a domain declares.
         # ``allow_dispatch=False``: a host that composes this runtime for something else, such as publishing, only.
         self.capabilities = {**({(EXECUTOR, "dispatch_developer"): self._dispatcher} if allow_dispatch else {}),
@@ -546,8 +558,12 @@ class OrcaRuntime:
         pull = self._pull(repository, pr)
         closes = any(ref.get("number") == expectation["issue"] and _same_repository(ref, repository)
                      for ref in pull.get("closingIssuesReferences") or ())
+        # GitHub links a PR to the issues it closes only on its default branch: into an integration branch the
+        # profile names, what its body says is what there is (V08-R3), and it is kept under its own name.
+        body = (not closes and pull.get("baseRefName") in _integration_branches(profile.config)
+                and expectation["issue"] in units.closing_issues_from_body(pull.get("body"), repository))
         return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
-                               "closes_issue" if closes else "declared")
+                               "closes_issue" if closes else "closes_issue_body" if body else "declared")
 
     def _created(self, repository: str, session: Session, notes: list[str]) -> int | None:
         """The PR this dispatch created: GitHub dates it while the command that names it ran."""
@@ -873,15 +889,21 @@ class OrcaRuntime:
         closing = [ref.get("number") for ref in (pull.get("closingIssuesReferences") or [])
                    if isinstance(ref, dict) and _same_repository(ref, repository)]
         linked = issue if issue in closing else None
+        # Into an integration branch of the profile, the body says what GitHub does not link (V08-R3).
+        body_closing = (units.closing_issues_from_body(pull.get("body"), repository)
+                        if pull.get("baseRefName") in _integration_branches(profile.config) else [])
+        if linked is None and issue in body_closing:
+            linked = issue
         unit = units.of_pull(journal, repository, pr)
         if unit is not None:  # it started from that issue: the PR does not rename it
             linked = unit["issue"]
-        observed = "closes_issue" if linked in closing else None
+        observed = "closes_issue" if linked in closing else "closes_issue_body" if linked in body_closing else None
         basis = max(filter(None, (observed, unit["pr_basis"] if unit is not None else None)),
                     key=units.ASSOCIATIONS.index, default=None)
         identifier = (unit["unit_id"] if unit is not None else
                       units.unit_id(repository, issue=linked) if linked else units.unit_id(repository, pr=pr))
-        return {"unit": identifier, "issue": linked, "configured": issue, "observed": observed, "basis": basis}
+        return {"unit": identifier, "issue": linked, "configured": issue, "observed": observed, "basis": basis,
+                "body_closing": body_closing}
 
     def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: Reading,
                link: Mapping[str, Any]) -> tuple[dict[str, Any], Normalized, dict[str, str]]:
@@ -891,7 +913,7 @@ class OrcaRuntime:
         # Operations target an issue; every issue this PR closes belongs to it.
         numbers = {pr} | ({linked} if linked else set()) | {ref["number"] for ref in (pull.get("closingIssuesReferences") or [])
                           if isinstance(ref, dict) and type(ref.get("number")) is int
-                          and _same_repository(ref, repository)}
+                          and _same_repository(ref, repository)} | set(link.get("body_closing") or ())
         targets = {f"{repository}#{number}" for number in numbers}
         pending = journal.pending()
         related = [r for r in pending if r.get("target") in targets]
@@ -931,7 +953,7 @@ class OrcaRuntime:
                 consolidated_before=reviewer_concludes or bool(conclusions),
                 reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         closing = {f"{repository}#{n}" for n in numbers - ({pr} | ({linked} if linked else set()))} | (
-            {f"{repository}#{linked}"} if basis in ("closes_issue", "created_by_operation") else set())
+            {f"{repository}#{linked}"} if units.VERIFIED.get(basis) else set())
         result = reconstruct(
             repository=repository, pr=pr, pull=pull, reports=accepted,
             invalid_envelopes=len(rejected),

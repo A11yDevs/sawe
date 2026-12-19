@@ -140,3 +140,50 @@ test_architect_reasons_are_its_own if {
   not "UNAUTHORIZED_PUBLICATION" in d.reasons
   count(d.reasons) == 11
 }
+
+# V08-R1 of #68: one grant scoped to the PR at its revisions authorizes a reviewer, an architect and publishing, as
+# ``authorized_scoped``, a fact of its own; a developer is only ever authorized by an exact grant.
+scoped(case) := object.union(case, {"facts": object.union(case.facts, {"authorized": false, "authorized_scoped": true})})
+
+test_scoped_allows_reviewer_architect_and_publish if {
+  allow with input as scoped(reviewer)
+  allow with input as scoped(architect)
+  allow with input as scoped(publication)
+}
+test_scoped_never_allows_developer if {
+  d := decision with input as scoped(valid)
+  d == {"allow": false, "reasons": ["UNAUTHORIZED_TARGET"]}
+}
+test_scoped_each_other_fact_false_refused if {
+  every case in [reviewer, architect] {
+    every key, _ in object.remove(case.facts, ["authorized"]) {
+      bad := object.union(scoped(case), {"facts": object.union(scoped(case).facts, {key: false})})
+      not allow with input as bad
+    }
+  }
+  every key, value in object.remove(publication.facts, ["authorized"]) {
+    bad := object.union(scoped(publication), {"facts": object.union(scoped(publication).facts, {key: value == false})})
+    not allow with input as bad
+  }
+}
+test_scoped_and_exact_both_absent_refused if {
+  every value in [false, null] {
+    every case in [reviewer, architect] {
+      d := decision with input as object.union(case, {"facts": object.union(case.facts, {"authorized": value, "authorized_scoped": value})})
+      d == {"allow": false, "reasons": ["UNAUTHORIZED_TARGET"]}
+    }
+    p := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"authorized": value, "authorized_scoped": value})})
+    p == {"allow": false, "reasons": ["UNAUTHORIZED_PUBLICATION"]}
+  }
+  every case in [reviewer, architect] {
+    d := decision with input as {"action": case.action, "facts": object.remove(case.facts, ["authorized"])}
+    d == {"allow": false, "reasons": ["UNAUTHORIZED_TARGET"]}
+  }
+  p := decision with input as {"action": publication.action, "facts": object.remove(publication.facts, ["authorized"])}
+  p == {"allow": false, "reasons": ["UNAUTHORIZED_PUBLICATION"]}
+}
+test_scoped_true_only_when_exactly_true if {
+  every value in ["true", 1, {}] {
+    not allow with input as object.union(reviewer, {"facts": object.union(reviewer.facts, {"authorized": false, "authorized_scoped": value})})
+  }
+}

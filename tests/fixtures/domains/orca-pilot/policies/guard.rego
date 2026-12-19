@@ -26,7 +26,11 @@ dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available
 dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
 
 # A reviewer is dispatched on an open PR at the revisions it was authorized for, with the contract its purpose asks for.
-reviewer_dispatch contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
+# Authorized by an exact grant or, V08-R1 of #68, by one scoped to the PR at its revisions (``authorized_scoped``).
+reviewer_dispatch contains "UNAUTHORIZED_TARGET" if {
+  not input.facts.authorized == true
+  not input.facts.authorized_scoped == true
+}
 reviewer_dispatch contains "PR_NOT_OPEN" if { not input.facts.pr_open == true }
 reviewer_dispatch contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
 reviewer_dispatch contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
@@ -39,7 +43,10 @@ reviewer_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_
 reviewer_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
 
 # An architect, for the architectural review or the reassessment of a PR, on the same facts as a reviewer: its own rule.
-architect_dispatch contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
+architect_dispatch contains "UNAUTHORIZED_TARGET" if {
+  not input.facts.authorized == true
+  not input.facts.authorized_scoped == true
+}
 architect_dispatch contains "PR_NOT_OPEN" if { not input.facts.pr_open == true }
 architect_dispatch contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
 architect_dispatch contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
@@ -51,8 +58,12 @@ architect_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_availab
 architect_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
 architect_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
 
-# The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at).
-publish contains "UNAUTHORIZED_PUBLICATION" if { not input.facts.authorized == true }
+# The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at),
+# or one scoped to the PR at its revisions (check_scoped_binding, valid_at; V08-R1 of #68).
+publish contains "UNAUTHORIZED_PUBLICATION" if {
+  not input.facts.authorized == true
+  not input.facts.authorized_scoped == true
+}
 publish contains "OPERATION_NOT_OPEN" if { not input.facts.operation_open == true }
 publish contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
 publish contains "EXECUTION_UNVERIFIED" if { not input.facts.execution_verified == true }
