@@ -11,7 +11,10 @@ test_each_required_fact if {
     not allow with input as bad
   }
 }
-test_unsupported if { not allow with input as object.union(valid, {"action": {"name": "dispatch_architect"}}) }
+test_unsupported if { not allow with input as object.union(valid, {"action": {"name": "dispatch_other"}}) }
+test_developer_facts_do_not_open_architect if {
+  not allow with input as object.union(valid, {"action": {"name": "dispatch_architect"}})
+}
 
 publication := {"action": {"name": "publish_review", "target": "demo/repo#1"}, "facts": {"authorized": true, "operation_open": true, "contract_supported": true, "execution_verified": true, "execution_running": true, "snapshot_current": true, "report_admissible": true, "publisher_in_scope": true, "already_called": false}}
 
@@ -80,4 +83,46 @@ test_reviewer_facts_do_not_open_publish if {
 }
 test_publish_facts_do_not_open_reviewer if {
   not allow with input as {"action": {"name": "dispatch_reviewer"}, "facts": publication.facts}
+}
+
+architect := {"action": {"name": "dispatch_architect", "target": "demo/repo#1"}, "facts": reviewer.facts}
+
+test_architect_allow if { allow with input as architect }
+test_architect_refused_by_default if { not allow with input as {"action": {"name": "dispatch_architect"}, "facts": {}} }
+test_architect_each_fact_false if {
+  every key, _ in architect.facts {
+    bad := object.union(architect, {"facts": object.union(architect.facts, {key: false})})
+    not allow with input as bad
+  }
+}
+test_architect_each_fact_missing if {
+  every key, _ in architect.facts {
+    bad := {"action": architect.action, "facts": object.remove(architect.facts, [key])}
+    not allow with input as bad
+  }
+}
+test_architect_each_fact_null if {
+  every key, _ in architect.facts {
+    bad := object.union(architect, {"facts": object.union(architect.facts, {key: null})})
+    not allow with input as bad
+  }
+}
+test_architect_reasons if {
+  d := decision with input as object.union(architect, {"facts": object.union(architect.facts, {"snapshot_current": false, "pr_open": false, "contract_supported": false})})
+  d == {"allow": false, "reasons": ["CONTRACT_UNSUPPORTED", "PR_NOT_OPEN", "SNAPSHOT_NOT_CURRENT"]}
+}
+test_architect_facts_do_not_open_developer if {
+  not allow with input as {"action": {"name": "dispatch_developer"}, "facts": architect.facts}
+}
+test_architect_facts_do_not_open_publish if {
+  not allow with input as {"action": {"name": "publish_review"}, "facts": architect.facts}
+}
+test_publish_facts_do_not_open_architect if {
+  not allow with input as {"action": {"name": "dispatch_architect"}, "facts": publication.facts}
+}
+test_architect_reasons_are_its_own if {
+  d := decision with input as {"action": architect.action, "facts": {}}
+  not "ISSUE_NOT_OPEN" in d.reasons
+  not "UNAUTHORIZED_PUBLICATION" in d.reasons
+  count(d.reasons) == 11
 }

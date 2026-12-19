@@ -189,17 +189,20 @@ class OrcaDomain:
 
 # A dispatch that says what it is for (TD1): the purposes each capability may be dispatched for.
 PURPOSES = {"dispatch_developer": frozenset({"implementation", "correction"}),
-            "dispatch_reviewer": frozenset({"technical_review"})}
+            "dispatch_reviewer": frozenset({"technical_review"}),
+            "dispatch_architect": frozenset({"architectural_review", "reassessment"})}
 # What an authorization of one is given for, and what it may not set by itself.
 PURPOSED_MATERIAL = ("repository", "issue", "pr", "purpose", "task_id", "worktree", "agent", "model", "head", "base",
                      "findings")
 PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # The facts each one is decided on. A developer's are the ones it always had: the policy of a dispatch is the same.
+# A reviewer and an architect are dispatched on the same facts: each of a PR at frozen revisions, with its contract.
+_REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
+                 "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
                                 "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
-         "dispatch_reviewer": ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available",
-                               "unused", "capacity_available", "no_duplicate", "budget_attested", "profile_attested",
-                               "prerequisites_attested")}
+         "dispatch_reviewer": _REVIEW_FACTS,
+         "dispatch_architect": _REVIEW_FACTS}
 _SHA = re.compile(r"[0-9a-f]{40}")
 _ON = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,18})")
 
@@ -230,7 +233,10 @@ def launched(receipt: Mapping[str, Any]) -> tuple[str | None, str | None, str | 
 
 
 class PurposedDispatch:
-    """One dispatch of a developer or a reviewer with the purpose it is for, on one repository.
+    """One dispatch of a developer, a reviewer or an architect with the purpose it is for, on one repository.
+
+    A reviewer and an architect write nothing: they hold no worktree, and are dispatched only on an open PR at the
+    revisions they were authorized for, with the contract of their purpose.
 
     What it has to achieve is recorded when it is reserved, and bound to its execution with its receipt, in the same
     transaction: it is followed as one registered from outside is. Looking at it writes nothing; only ``execute``
@@ -251,7 +257,7 @@ class PurposedDispatch:
         if spec["capability"] != name:
             raise ValueError(f"purpose {purpose} is of {spec['capability']}, not of {name}")
         if spec["writes"] != (name == "dispatch_developer"):
-            raise ValueError(f"purpose {purpose}: a developer writes and a reviewer does not")
+            raise ValueError(f"purpose {purpose}: a developer writes, and a reviewer or an architect does not")
         configured = profile.config.get("repository")
         if not isinstance(configured, str) or configured.casefold() != str(repository).casefold():
             raise ValueError(f"profile {profile.name} is not of {repository}")

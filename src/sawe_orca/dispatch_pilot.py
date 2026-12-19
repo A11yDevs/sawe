@@ -1,4 +1,7 @@
-"""The host of the supervised dispatch: a developer or a reviewer, each with the purpose it is for (TD1, TD2).
+"""The host of the supervised dispatch: a developer, a reviewer or an architect, each with the purpose it is for.
+
+TD1 and TD2 of #49 for a developer and a reviewer; DA1 to DA5 of #55 for an architect (``architectural_review`` and
+``reassessment``), dispatched as a reviewer is.
 
 Nothing imports this module by default: ``sawe_orca.cli`` stays observational, and ``OrcaRuntime()`` dispatches only
 the developer it always did, without a purpose. A host of the operator calls ``pilot_main`` with its own configuration,
@@ -28,7 +31,7 @@ from .runtime import OrcaRuntime
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#[1-9][0-9]{0,18}")
 _SHA = re.compile(r"[0-9a-f]{40}")
-CAPABILITIES = ("dispatch_developer", "dispatch_reviewer")
+CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
 
 
 def _revisions(head: str | None, base: str | None) -> dict[str, str]:
@@ -47,7 +50,7 @@ class DispatchPilotExtension:
     domain = DOMAIN
 
     def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
-        dispatch = commands.add_parser("dispatch", parents=parents, help="dispatch a developer or a reviewer for a purpose")
+        dispatch = commands.add_parser("dispatch", parents=parents, help="dispatch a developer, a reviewer or an architect for a purpose")
         dispatch.add_argument("target", help="OWNER/REPO#NUMBER: an issue, or a PR")
         dispatch.add_argument("--profile", required=True)
         dispatch.add_argument("--purpose", required=True)
