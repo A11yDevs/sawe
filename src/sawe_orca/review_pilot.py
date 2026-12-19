@@ -1,4 +1,4 @@
-"""The host of the R21 pilot: publishing one technical review, composed on purpose by a trusted host.
+"""The host of the R21 pilot: publishing one review, composed on purpose by a trusted host.
 
 Nothing imports this module by default: ``sawe_orca.cli`` stays observational and has no ``review`` command. A host
 of the operator calls ``pilot_main`` with its own configuration, journal, authorization, profile, repository and
@@ -46,7 +46,7 @@ class ReviewPilotExtension:
     domain = DOMAIN
 
     def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
-        publish = commands.add_parser("publish", parents=parents, help="publish the technical review of an operation")
+        publish = commands.add_parser("publish", parents=parents, help="publish the review of an operation")
         publish.add_argument("target", help="OWNER/REPO#PR")
         publish.add_argument("--profile", required=True)
         publish.add_argument("--operation", required=True, help="operation id or dispatch id")

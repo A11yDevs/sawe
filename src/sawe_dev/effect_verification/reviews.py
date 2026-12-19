@@ -24,10 +24,17 @@ from ..operations import moment, since
 from ..published import PENDING, REVIEW, SCOPES, SUBMITTED_REVIEW_STATES
 
 # {effect: {version: {parameter: values it admits}}}. 1: one review of the PR has the report, about the snapshot of the contract.
-CATALOG = {"report_published": {1: {"report": ("technical-review",)}}}
+# Each report is its own: one never stands for another (D5 of #42), and a package that knows fewer refuses the others.
+CATALOG = {"report_published": {1: {"report": ("technical-review", "architectural-review", "architectural-reassessment")}}}
 # The purposes that may have a contract, with what they have to ask for already to have this one.
-CONTRACTS = {"technical_review": {"id": "dev.technical-review", "version": 1, "requires": {"all_of": [
-    {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "technical-review"}}]}}}
+CONTRACTS = {
+    "technical_review": {"id": "dev.technical-review", "version": 1, "requires": {"all_of": [
+        {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "technical-review"}}]}},
+    "architectural_review": {"id": "dev.architectural-review", "version": 1, "requires": {"all_of": [
+        {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "architectural-review"}}]}},
+    "reassessment": {"id": "dev.reassessment", "version": 1, "requires": {"all_of": [
+        {"effect": "report_published", "version": 1, "attribution": "confirmed", "with": {"report": "architectural-reassessment"}}]}},
+}
 # How surely the one call of an operation made a review: the table of ``_receipt``, as rules of this domain.
 ATTRIBUTION = Rules(WITNESSES, Module("sawe_dev.attribution", 1, Path(__file__).parent / "rules" / "attribution.clp"))
 # What each review shows of the three other dimensions, the table of ``_shown``, in the same run as its attribution.
