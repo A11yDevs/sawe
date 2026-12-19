@@ -20,7 +20,7 @@ from sawe_dev.published import version_of
 from sawe_orca import publishing
 from sawe_orca.publishing import PublisherError, ReviewPublisher
 from sawe_orca.github import GitHub, GitHubError
-from sawe_orca.orca import OrcaError
+from sawe_orca.orca import OrcaError, OrcaMismatch
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import Hall, calm, hall_profile, shift
 from test_documents import needs_opa
@@ -31,10 +31,11 @@ CONTRACTED = {**OPERATIONS, 'contracts': ['technical_review']}
 
 
 class Allows:
-    """The policy when it is not what is tested: it wants every fact, as the one of ``POLICY``."""
+    """The policy when it is not what is tested: it wants every fact, as the one of ``POLICY``, which knows nothing of
+    ``execution_publishable`` and wants the execution running."""
 
     def evaluate(self, action, facts):
-        lacking = sorted(k for k, v in facts.items() if not v and k != 'already_called')
+        lacking = sorted(k for k, v in facts.items() if not v and k not in ('already_called', 'execution_publishable'))
         return Decision(not lacking, tuple(lacking))
 
 
@@ -508,6 +509,96 @@ def test_only_an_execution_known_to_be_running_publishes(press, liveness):
     dispatch, body = press.starts(), written()
     press.host.finish(dispatch, 'ready', liveness)
     assert press.publishes(dispatch, body)['reasons'] == ['execution_running']
+    assert not press.posted
+
+
+class Records:
+    """A policy that allows, and keeps the facts it was asked on."""
+
+    def __init__(self):
+        self.facts = None
+
+    def evaluate(self, action, facts):
+        self.facts = dict(facts)
+        return Decision(True, ())
+
+
+def asked_on(press, dispatch, body):
+    records = Records()
+    assert press.publishes(dispatch, body, decision=records, live=False)['status'] == 'observed'
+    return records.facts
+
+
+# P072-R1: a worker that ended well may have its report published -------------------------------
+
+def test_V1_a_worker_that_exited_and_succeeded_is_publishable_though_not_running(press):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, 'succeeded', 'exited')  # its resource released while a human authorized
+    facts = asked_on(press, dispatch, body)
+    assert facts['execution_running'] is False and facts['execution_publishable'] is True
+    assert press.publishes(dispatch, body, decision=Says(True))['status'] == 'submitted' and len(press.posted) == 1
+    assert told(press.ends(dispatch)) == COMMITTED and len(press.posted) == 1
+
+
+@pytest.mark.parametrize('liveness', ['live', 'running'])
+def test_V2_a_worker_that_runs_is_running_and_publishable(press, liveness):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, 'working', liveness)
+    facts = asked_on(press, dispatch, body)
+    assert facts['execution_running'] is True and facts['execution_publishable'] is True
+
+
+@pytest.mark.parametrize('state, liveness', [
+    *((state, 'exited') for state in ('ready', 'failed', 'cancelled', 'stopped', 'unknown', '', None, 7)),
+    ('succeeded', 'unverifiable'), ('succeeded', None), ('succeeded', 'gone')])
+def test_V3_any_other_end_is_not_publishable_and_nothing_is_posted(press, state, liveness):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, state, liveness)
+    facts = asked_on(press, dispatch, body)
+    assert facts['execution_running'] is False and facts['execution_publishable'] is False
+    with pytest.raises(JournalError, match='execution_publishable'):
+        press.publishes(dispatch, body, decision=Says(True))
+    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
+
+
+@pytest.mark.parametrize('broken', [OrcaError('down'), OrcaMismatch('another dispatch')])
+def test_V3_an_orca_that_does_not_tell_is_not_publishable(press, broken):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, 'succeeded', 'exited')
+    press.broken['orca'] = broken
+    facts = asked_on(press, dispatch, body)
+    assert facts['execution_running'] is False and facts['execution_publishable'] is False
+    with pytest.raises(JournalError, match='execution_publishable'):
+        press.publishes(dispatch, body, decision=Says(True))
+    assert not press.posted
+
+
+@needs_opa
+def test_V4_a_policy_that_wants_it_running_still_refuses_one_that_ended_well(press):
+    policy = press.path / 'publish.rego'
+    policy.write_text(POLICY)
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, 'succeeded', 'exited')
+    assert press.publishes(dispatch, body, decision=OPA(policy, 'data.t.decision')) == {
+        'status': 'denied', 'reasons': ['EXECUTION_RUNNING']}
+    assert press.publishes(dispatch, body) == {'status': 'denied', 'reasons': ['execution_running']}
+    assert not press.posted
+
+
+def test_V5_one_that_ended_well_is_still_of_its_execution_and_its_open_operation(press):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, 'succeeded', 'exited')
+    press.host.workers[dispatch]['dispatch']['runId'] = 'run_2'
+    facts = asked_on(press, dispatch, body)
+    assert facts['execution_publishable'] is True and facts['execution_verified'] is False
+    with pytest.raises(JournalError, match='execution_verified'):
+        press.publishes(dispatch, body, decision=Says(True))
+    other, body = press.starts(2), written()
+    press.ends(other)  # worker_completed: no longer open
+    facts = asked_on(press, other, body)
+    assert facts['execution_publishable'] is True and facts['operation_open'] is False
+    with pytest.raises(JournalError, match='operation_open'):
+        press.publishes(other, body, decision=Says(True))
     assert not press.posted
 
 

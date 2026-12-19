@@ -7,7 +7,7 @@ from sawe.journal import Journal, JournalError
 from sawe.opa import OPA
 from sawe_orca.adapter import OrcaDomain, load_config, operation_key, reconcile_operations
 from sawe_orca.github import GitHub
-from sawe_orca.orca import Orca
+from sawe_orca.orca import Orca, OrcaError
 from orca_fixtures import listing, shown, workers_answer
 
 
@@ -146,3 +146,86 @@ def test_concurrent_cooperating_calls(tmp_path, cfg):
         results = list(pool.map(lambda _: attempt(), range(2)))
     assert sorted(results) == ['denied', 'submitted']
     assert len(calls) == 1
+
+
+# P072-R2 and R3: how Orca is run, and what its failures say -----------------------------------
+
+class Ran:
+    """``subprocess.run`` as ``Orca._run`` calls it: what it was given, and an answer."""
+
+    def __init__(self, returncode=0, stdout='{"ok": true, "result": {}}', stderr=''):
+        self.answer, self.calls = subprocess.CompletedProcess([], returncode, stdout, stderr), []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.answer
+
+
+BOUND = {'ORCA_AGENT_SESSION_ID': 'sess_1', 'ORCA_AGENT_SESSION_SPAWN_TOKEN': 'spawn_1', 'KEPT': 'yes'}
+
+
+def test_V6_the_list_of_workers_is_read_without_the_binding_to_a_run(monkeypatch):
+    for key, value in BOUND.items():
+        monkeypatch.setenv(key, value)
+    ran = Ran()
+    monkeypatch.setattr(subprocess, 'run', ran)
+    Orca()._run(['orca', 'orchestration', 'worker-list', '--json'])
+    (_, kwargs), = ran.calls
+    env = kwargs['env']
+    assert 'ORCA_AGENT_SESSION_ID' not in env and 'ORCA_AGENT_SESSION_SPAWN_TOKEN' not in env
+    assert env['KEPT'] == 'yes' and env == {k: v for k, v in os.environ.items() if k not in BOUND or k == 'KEPT'}
+
+
+@pytest.mark.parametrize('args', [['orchestration', 'worker-start', '--task', 't'], ['orchestration', 'worker-show', '--dispatch', 'd'],
+                                  ['worktree', 'show', '--worktree', 'id:x']])
+def test_V6_every_other_command_keeps_its_environment(monkeypatch, args):
+    for key, value in BOUND.items():
+        monkeypatch.setenv(key, value)
+    ran = Ran()
+    monkeypatch.setattr(subprocess, 'run', ran)
+    Orca()._run(['orca', *args])
+    (_, kwargs), = ran.calls
+    assert kwargs['env'] is None and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
+
+
+def test_V6_a_list_of_one_run_is_still_refused():
+    orca = Orca(runner=lambda args: workers_answer(args, [], scope='bound'))
+    with pytest.raises(OrcaError, match='one Run, not all'):
+        orca.inventory()
+
+
+FAILED = '{"ok": false, "error": {"code": "no_active_sender_terminal", "message": "No sender terminal"}}'
+
+
+def test_V7_the_code_and_message_it_answered_are_said(monkeypatch):
+    monkeypatch.setattr(subprocess, 'run', Ran(1, FAILED, ''))
+    with pytest.raises(OrcaError) as failed:
+        Orca()._run(['orca', 'orchestration', 'worker-start', '--task', 't'])
+    assert failed.value.code == 'no_active_sender_terminal'
+    assert 'no_active_sender_terminal' in str(failed.value) and 'No sender terminal' in str(failed.value)
+
+
+def test_V7_what_it_wrote_to_stderr_comes_first(monkeypatch):
+    monkeypatch.setattr(subprocess, 'run', Ran(1, FAILED, 'it broke'))
+    with pytest.raises(OrcaError) as failed:
+        Orca()._run(['orca', 'orchestration', 'worker-start'])
+    assert failed.value.code == 'no_active_sender_terminal' and str(failed.value).endswith(': it broke')
+    assert 'No sender terminal' not in str(failed.value)
+
+
+@pytest.mark.parametrize('stdout', ['not json SECRET_STDOUT', '[1, "SECRET_STDOUT"]', '{"error": "SECRET_STDOUT"}',
+                                    '{"error": {"code": 7, "message": 7, "x": "SECRET_STDOUT"}}', '{"error": {"message": "  "}}',
+                                    '{"error": null, "SECRET_STDOUT": 1}', '', '"SECRET_STDOUT"'])
+def test_V7_anything_else_it_answered_is_not_said(monkeypatch, stdout):
+    monkeypatch.setattr(subprocess, 'run', Ran(1, stdout, ''))
+    with pytest.raises(OrcaError) as failed:
+        Orca()._run(['orca', 'orchestration', 'worker-start'])
+    assert failed.value.code is None and 'SECRET_STDOUT' not in str(failed.value)
+    assert str(failed.value) == 'orca orchestration worker-start exited 1: '
+
+
+def test_V7_a_long_message_is_cut(monkeypatch):
+    monkeypatch.setattr(subprocess, 'run', Ran(2, json.dumps({'error': {'code': 'c', 'message': 'm' * 1000}}), ''))
+    with pytest.raises(OrcaError) as failed:
+        Orca()._run(['orca', 'orchestration', 'worker-start'])
+    assert str(failed.value) == 'orca orchestration worker-start exited 2 (c): ' + 'm' * 300

@@ -220,16 +220,21 @@ def launched(receipt: Mapping[str, Any]) -> tuple[str | None, str | None, str | 
     """(run, agent, model, when) as the receipt of a start tells them, and nothing more.
 
     Two runs that disagree, or none, are no run. What was launched is only what Orca says it launched: what was asked
-    is never taken for it.
+    is never taken for it. It may say it in the options of the start or, as ``worker-start --full`` does, at the root;
+    where both say it and disagree, nothing is said of it.
     """
     runs = [receipt.get("runId"), _part(receipt, "dispatch").get("runId")]
     told = [r for r in runs if r is not None]
     run = told[0] if told and all(_text(r) and r == told[0] for r in told) else None
     options = receipt.get("startOptions") if isinstance(receipt.get("startOptions"), Mapping) else _part(
         _part(receipt, "worker"), "startOptions")
-    effective = _part(_part(options, "launch"), "effective")
+    said = [e for e in (_part(_part(options, "launch"), "effective"), _part(_part(receipt, "launch"), "effective")) if e]
+
+    def one(key: str) -> str | None:
+        values = [e.get(key) for e in said if e.get(key) is not None]  # as of the runs: two that disagree are none
+        return values[0] if values and all(_text(v) and v == values[0] for v in values) else None
     when = receipt.get("dispatchedAt") if receipt.get("dispatchedAt") is not None else _part(receipt, "dispatch").get("dispatchedAt")
-    return run, _text(effective.get("agent")), _text(effective.get("model")), when
+    return run, one("agent"), one("model"), when
 
 
 class PurposedDispatch:
