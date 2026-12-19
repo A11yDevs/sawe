@@ -32,10 +32,11 @@ CONTRACTED = {**OPERATIONS, 'contracts': ['technical_review']}
 
 class Allows:
     """The policy when it is not what is tested: it wants every fact, as the one of ``POLICY``, which knows nothing of
-    ``execution_publishable`` and wants the execution running."""
+    ``execution_publishable`` nor of ``authorized_scoped`` (V08-R1) and wants the execution running."""
 
     def evaluate(self, action, facts):
-        lacking = sorted(k for k, v in facts.items() if not v and k not in ('already_called', 'execution_publishable'))
+        lacking = sorted(k for k, v in facts.items() if not v and k not in (
+            'already_called', 'execution_publishable', 'authorized_scoped'))
         return Decision(not lacking, tuple(lacking))
 
 

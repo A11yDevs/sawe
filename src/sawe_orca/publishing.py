@@ -12,7 +12,7 @@ import re
 import time
 from typing import Any, Callable, Mapping
 
-from sawe.authorization import AuthorizationError, check_binding, valid_at
+from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.profile import ProjectProfile
@@ -27,6 +27,8 @@ from .orca import OrcaError
 from .orca import ended as is_over, same_execution
 
 ADAPTER, CAPABILITY = "github", "publish_review"
+# What a scoped authorization may not set by itself: what it is for is the PR at its revisions (V08-R1, #68).
+SCOPED_OPERATIONAL = ("repository", "pr", "head", "base", "operation", "execution", "version")
 # Where GitHub says the review is: its PR in the API, and the review itself on the page of the PR.
 _API = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/pulls/(\d+)")
 _PAGE = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)#pullrequestreview-(\d+)")
@@ -147,12 +149,25 @@ class Publishing:
         intent = {**{k: v for k, v in asked.items() if k not in ("operation", "execution")}, "kind": REVIEW,
                   "report": None, "report_type": leaf["with"]["report"], "publisher": self.publisher.name,
                   "authority": self.authorization.get("authority_id")}
+        scoped = self.authorization.get("grant_mode") == "scoped"  # what is said of why not is of the grant given
         try:
             check_binding(self.authorization, profile=self.profile.name, target=action.target, capability=CAPABILITY, material=asked)
             authorized = valid_at(self.authorization, time.time()) and bool(intent["authority"])
         except AuthorizationError as exc:
             authorized = False
-            notes.append(str(exc))
+            if scoped is False:
+                notes.append(str(exc))
+        # Or one grant for the PR at its revisions, whatever review of it is published (V08-R1): a fact of its own.
+        try:
+            check_scoped_binding(self.authorization, profile=self.profile.name, target=action.target, capability=CAPABILITY,
+                                 scope={"repository": binding["repository"], "pr": binding["pr"],
+                                        "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
+                                 operational=SCOPED_OPERATIONAL)
+            authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])
+        except AuthorizationError as exc:
+            authorized_scoped = False
+            if scoped:
+                notes.append(str(exc))
         running = publishable = own = current = admissible = False
         try:
             worker = self.runtime.worker(operation["dispatch_id"])
@@ -178,7 +193,7 @@ class Publishing:
                         "head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")} == binding["snapshot"]
         except GitHubError as exc:
             notes.append(str(exc))
-        facts = {"authorized": authorized, "operation_open": operation["state"] == "submitted",
+        facts = {"authorized": authorized, "authorized_scoped": authorized_scoped, "operation_open": operation["state"] == "submitted",
                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
                  "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
                  "execution_verified": own, "execution_running": running, "execution_publishable": publishable,
@@ -196,8 +211,12 @@ class Publishing:
         facts, intent, notes = self._examined(action)  # again, right before the effect
         call = self._call(operation, binding, leaf)
         if call is None:
-            # That it runs is told to the policy; what has to hold is that what it made may be published.
-            if lacking := sorted(k for k, v in facts.items() if not v and k not in ("already_called", "execution_running")):
+            # That it runs is told to the policy; what has to hold is that what it made may be published. It is
+            # authorized by an exact grant or by a scoped one: either is enough, and neither is lacking alone.
+            lacking = sorted([k for k, v in facts.items() if not v and k not in (
+                "already_called", "execution_running", "authorized", "authorized_scoped")]
+                + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
+            if lacking:
                 raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
             call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
         else:

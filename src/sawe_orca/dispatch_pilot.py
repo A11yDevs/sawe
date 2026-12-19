@@ -31,6 +31,7 @@ from .runtime import OrcaRuntime
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#[1-9][0-9]{0,18}")
 _SHA = re.compile(r"[0-9a-f]{40}")
+_OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
 
 
@@ -61,6 +62,7 @@ class DispatchPilotExtension:
         dispatch.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
         dispatch.add_argument("--head", help="HEAD of the PR it is authorized at")
         dispatch.add_argument("--base", help="base of the PR it is authorized at")
+        dispatch.add_argument("--supersedes", help="operation id being explicitly superseded")
         dispatch.add_argument("--live", action="store_true", help="dispatch; default is observe")
         dispatch.set_defaults(handler=self._dispatch)
 
@@ -71,7 +73,8 @@ class DispatchPilotExtension:
         if spec["capability"] not in PURPOSES:
             raise ValueError(f"purpose {args.purpose} is of {spec['capability']}, which is not dispatched here")
         parameters = {"purpose": args.purpose, "task_id": args.task, "worktree": args.worktree, "agent": args.agent,
-                      "model": args.model, "findings": sorted(set(args.finding)), **_revisions(args.head, args.base)}
+                      "model": args.model, "findings": sorted(set(args.finding)), **_revisions(args.head, args.base),
+                      **({"supersedes": args.supersedes} if args.supersedes is not None else {})}
         return ctx.perform(spec["capability"], args.target, parameters, live=args.live)
 
 
@@ -114,6 +117,7 @@ def _asked(argv: Sequence[str], repository: str) -> argparse.Namespace:
     parser.add_argument("--finding", action="append", default=[])
     parser.add_argument("--head")
     parser.add_argument("--base")
+    parser.add_argument("--supersedes")
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args(list(argv))
     found = _TARGET.fullmatch(args.target)
@@ -125,6 +129,8 @@ def _asked(argv: Sequence[str], repository: str) -> argparse.Namespace:
             raise _Refused(f"not a value for --{name}")
     if any(not f or f.startswith("-") for f in args.finding):
         raise _Refused("not a finding key")
+    if args.supersedes is not None and (args.supersedes.startswith("-") or not _OPERATION.fullmatch(args.supersedes)):
+        raise _Refused("not an operation id for --supersedes")
     try:
         _revisions(args.head, args.base)
     except ValueError as exc:
@@ -140,8 +146,8 @@ def _refused(kind: str, message: str) -> int:
 def pilot_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, authorization: Path, profile: str,
                repository: str, capabilities: Sequence[str] = CAPABILITIES, runtime: OrcaRuntime | None = None,
                worker_limit: int = 8) -> int:
-    """``target --purpose P --task T --worktree W --agent A --model M [--finding K]... [--head H --base B] [--live]``,
-    with everything else fixed by the host."""
+    """``target --purpose P --task T --worktree W --agent A --model M [--finding K]... [--head H --base B]
+    [--supersedes OP] [--live]``, with everything else fixed by the host."""
     try:
         args = _asked(argv, repository)
     except _Refused as exc:
@@ -153,5 +159,6 @@ def pilot_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, author
                      "--task", args.task, "--worktree", args.worktree, "--agent", args.agent, "--model", args.model,
                      *(x for f in args.finding for x in ("--finding", f)),
                      *(["--head", args.head, "--base", args.base] if args.head else []),
+                     *(["--supersedes", args.supersedes] if args.supersedes is not None else []),
                      *(["--live"] if args.live else [])],
                     runtimes=[composed], extensions=[DispatchPilotExtension()])
