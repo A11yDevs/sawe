@@ -1,4 +1,4 @@
-"""Publishing one technical review, for an operation whose contract asks for it.
+"""Publishing one review, for an operation whose contract asks for it.
 
 Nothing of this is in the composition by default: ``OrcaRuntime`` publishes only if it
 is given a publisher, and then only what the policy, an authorization for this very text
