@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sawe-engine"
-version = "0.4.0"
+version = "0.4.1"
 description = "Symbolic Agentic Workflow Engine: a domain-independent execution kernel"
 # clipspy is needed, and 1.0.6 has no wheels for 3.15. Raise the limit once it installs there, its rules load and the suite passes.
 requires-python = ">=3.11,<3.15"
