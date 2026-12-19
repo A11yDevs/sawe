@@ -2,13 +2,15 @@ package sawe.pilot
 import rego.v1
 
 # Synthetic Orca adapter fixture. No application-specific rules.
-# Two actions: dispatching a developer, and publishing the technical review of an operation whose contract asks
-# for it. Anything else is refused, and so is every fact that is missing, null or not the value asked for.
-supported := {"dispatch_developer", "publish_review"}
+# Three actions: dispatching a developer, dispatching a reviewer for the technical review of a PR, and publishing the
+# technical review of an operation whose contract asks for it. Anything else is refused, and so is every fact that is
+# missing, null or not the value asked for. Each action has its own facts: those of one never open another.
+supported := {"dispatch_developer", "dispatch_reviewer", "publish_review"}
 
 reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in supported }
 
 reasons contains r if { input.action.name == "dispatch_developer"; some r in dispatch }
+reasons contains r if { input.action.name == "dispatch_reviewer"; some r in reviewer_dispatch }
 reasons contains r if { input.action.name == "publish_review"; some r in publish }
 
 dispatch contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
@@ -20,6 +22,19 @@ dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
 dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
 dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
 dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+
+# A reviewer is dispatched on an open PR at the revisions it was authorized for, with the contract its purpose asks for.
+reviewer_dispatch contains "UNAUTHORIZED_TARGET" if { not input.facts.authorized == true }
+reviewer_dispatch contains "PR_NOT_OPEN" if { not input.facts.pr_open == true }
+reviewer_dispatch contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
+reviewer_dispatch contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
+reviewer_dispatch contains "LAUNCH_BUDGET_UNVERIFIED" if { not input.facts.budget_attested == true }
+reviewer_dispatch contains "MODEL_OR_ACCOUNT_UNVERIFIED" if { not input.facts.profile_attested == true }
+reviewer_dispatch contains "DEPENDENCIES_OR_WORKTREE_UNVERIFIED" if { not input.facts.prerequisites_attested == true }
+reviewer_dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
+reviewer_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+reviewer_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+reviewer_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
 
 # The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at).
 publish contains "UNAUTHORIZED_PUBLICATION" if { not input.facts.authorized == true }

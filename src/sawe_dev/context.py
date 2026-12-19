@@ -12,7 +12,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
 
 from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
-from .operations import moment
+from .operations import is_followed, moment
 from .projection import reference
 from .published import Published
 
@@ -186,10 +186,12 @@ def operation(view: Mapping[str, Any], row: Mapping[str, Any], reports: Reports 
     """An operation in the words of this domain: what was asked, launched and observed stay apart."""
     expected = json.loads(row["expectation"] or "{}")
     seen = json.loads(row["observation"] or "{}")
-    if row["origin"] != "external":
+    if not is_followed(row):
         return {**view, "target": row["target"]}
-    execution, session, start = expected["execution"], seen.get("session") or {}, expected["snapshot"]
-    since = reports.same_role_since(expected["role"], expected["started_at"]) if reports else None
+    # Dispatched here, it may not have been started yet: what only its receipt tells is not known before it.
+    execution, session, start = expected.get("execution") or {}, seen.get("session") or {}, expected.get("snapshot") or {}
+    runtime, model, started = execution.get("runtime") or {}, execution.get("model") or {}, expected.get("started_at")
+    since = reports.same_role_since(expected["role"], started) if reports and started is not None else None
     return {
         **view, "purpose": expected["purpose"], "role": expected["role"], "expects": expected["reports"],
         # Published by the same role since it started: whose they are is what ``delivery`` says.
@@ -197,15 +199,14 @@ def operation(view: Mapping[str, Any], row: Mapping[str, Any], reports: Reports 
         "started_from": start.get("head"),
         # The session is looked for where the launched runtime keeps its own. That it is there says which
         # reader found it, not which runtime ran: no reader attests that. Models and profiles are in its messages.
-        "runtime": {**execution["runtime"], "observed": None,
-                    **({"session_read_as": execution["runtime"]["launched"]} if session else {})},
-        "model": {**execution["model"], "observed": session.get("models") or None,
+        "runtime": {**runtime, "observed": None, **({"session_read_as": runtime.get("launched")} if session else {})},
+        "model": {**model, "observed": session.get("models") or None,
                   **({"observed_in": "session"} if session.get("models") else {})},
         "acts_as": {"expected": expected["profiles"], "observed": session.get("profiles") or None,
                     "status": (seen.get("compatibility") or {}).get("status", NOT_OBSERVED)},
         "authority": {k: v for k, v in (expected.get("authority") or {}).items() if k in ("status", "id", "expires_at")},
         "detail": {"effects": expected["effects"], "missing": (seen.get("objective") or {}).get("missing"),
-                   "findings": expected["findings"], "run": execution["run"], "task": execution["task"],
+                   "findings": expected["findings"], "run": execution.get("run"), "task": execution.get("task"),
                    "snapshots": seen.get("snapshots"), "checks": (seen.get("compliance") or {}).get("checks"),
                    "notes": seen.get("notes"), "divergences": seen.get("divergences")}}
 

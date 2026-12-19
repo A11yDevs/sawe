@@ -11,7 +11,7 @@ test_each_required_fact if {
     not allow with input as bad
   }
 }
-test_unsupported if { not allow with input as object.union(valid, {"action": {"name": "dispatch_reviewer"}}) }
+test_unsupported if { not allow with input as object.union(valid, {"action": {"name": "dispatch_architect"}}) }
 
 publication := {"action": {"name": "publish_review", "target": "demo/repo#1"}, "facts": {"authorized": true, "operation_open": true, "contract_supported": true, "execution_verified": true, "execution_running": true, "snapshot_current": true, "report_admissible": true, "publisher_in_scope": true, "already_called": false}}
 
@@ -41,4 +41,43 @@ test_publish_reasons if {
 }
 test_publish_facts_do_not_open_dispatch if {
   not allow with input as {"action": {"name": "dispatch_developer"}, "facts": publication.facts}
+}
+
+reviewer := {"action": {"name": "dispatch_reviewer", "target": "demo/repo#1"}, "facts": {"authorized": true, "pr_open": true, "snapshot_current": true, "contract_supported": true, "budget_attested": true, "profile_attested": true, "prerequisites_attested": true, "unused": true, "orca_available": true, "capacity_available": true, "no_duplicate": true}}
+
+test_reviewer_allow if { allow with input as reviewer }
+test_reviewer_refused_by_default if { not allow with input as {"action": {"name": "dispatch_reviewer"}, "facts": {}} }
+test_reviewer_each_fact_false if {
+  every key, _ in reviewer.facts {
+    bad := object.union(reviewer, {"facts": object.union(reviewer.facts, {key: false})})
+    not allow with input as bad
+  }
+}
+test_reviewer_each_fact_missing if {
+  every key, _ in reviewer.facts {
+    bad := {"action": reviewer.action, "facts": object.remove(reviewer.facts, [key])}
+    not allow with input as bad
+  }
+}
+test_reviewer_each_fact_null if {
+  every key, _ in reviewer.facts {
+    bad := object.union(reviewer, {"facts": object.union(reviewer.facts, {key: null})})
+    not allow with input as bad
+  }
+}
+test_reviewer_reasons if {
+  d := decision with input as object.union(reviewer, {"facts": object.union(reviewer.facts, {"snapshot_current": false, "pr_open": false, "contract_supported": false})})
+  d == {"allow": false, "reasons": ["CONTRACT_UNSUPPORTED", "PR_NOT_OPEN", "SNAPSHOT_NOT_CURRENT"]}
+}
+test_developer_facts_do_not_open_reviewer if {
+  not allow with input as {"action": {"name": "dispatch_reviewer"}, "facts": valid.facts}
+}
+test_reviewer_facts_do_not_open_developer if {
+  not allow with input as {"action": {"name": "dispatch_developer"}, "facts": reviewer.facts}
+}
+test_reviewer_facts_do_not_open_publish if {
+  not allow with input as {"action": {"name": "publish_review"}, "facts": reviewer.facts}
+}
+test_publish_facts_do_not_open_reviewer if {
+  not allow with input as {"action": {"name": "dispatch_reviewer"}, "facts": publication.facts}
 }

@@ -35,15 +35,15 @@ from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
 from sawe_dev import context as projected
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged, moment,
-                                 recorded_proofs, since, stage_mismatch, undated, witness)
+from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
+                                 is_followed, moment, recorded_proofs, since, stage_mismatch, undated, witness)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
 from . import publishing
-from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, reconcile_operations, validate_config, worktree_ref
+from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
 from .github import GitHub, GitHubError, GitHubMismatch, head_repository
@@ -205,7 +205,7 @@ class OrcaRuntime:
         """A journal record as it has always been shown here."""
         execution = json.loads(row["expectation"] or "{}").get("execution") or {}
         worktree = execution.get("worktree") if row["resource"] else None
-        if worktree and row["origin"] == "external":  # Orca's id, as the selector that names it
+        if worktree and (row["origin"] == "external" or "::" in worktree):  # Orca's id, as the selector that names it
             worktree = f"id:{worktree}"
         return {**row, "worktree": worktree, "task": execution.get("task"), "run_id": execution.get("run")}
 
@@ -268,6 +268,24 @@ class OrcaRuntime:
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
                           worker_limit=capacity, profile=profile.name).capability(name)
+
+    def purposed(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
+                 parameters: Mapping[str, Any], journal: Journal, *, repository: str) -> Capability:
+        """A dispatch with the purpose it is for, only on ``repository``: what it has to achieve is recorded with it.
+
+        Composed only by a host that asks for it (``sawe_orca.dispatch_pilot``); the default one has none.
+        """
+        limit = profile.config.get("worker_limit", self.worker_limit)
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("worker_limit must be a positive integer")
+        capacity = min(limit, self.worker_limit)
+        if "capacity_limit" in authorization:
+            bounded = authorization["capacity_limit"]
+            if type(bounded) is not int or bounded <= 0:
+                raise ValueError("capacity_limit must be a positive integer")
+            capacity = min(capacity, bounded)
+        return PurposedDispatch(name, profile, authorization, parameters, journal, runtime=self,
+                                repository=repository, worker_limit=capacity).capability()
 
     def _paths(self, config: Mapping[str, Any], repository: str, pr: int,
                pull: Mapping[str, Any]) -> list[str] | None:
@@ -510,8 +528,10 @@ class OrcaRuntime:
 
     @staticmethod
     def followed(profile: ProjectProfile, operation: Mapping[str, Any]) -> dict[str, Any]:
-        if operation["origin"] != "external":
-            raise ValueError(f"{operation['operation_id']} was not registered from an external dispatch")
+        if not is_followed(operation):
+            raise ValueError(f"{operation['operation_id']} is not followed: registered from no dispatch, or dispatched without a purpose")
+        if not operation.get("dispatch_id"):
+            raise ValueError(f"{operation['operation_id']} has no dispatch_id: nothing is known to have been started")
         if operation["profile"] != profile.name:
             raise ValueError(f"{operation['operation_id']} belongs to profile {operation['profile']}")
         return json.loads(operation["expectation"])
@@ -1145,7 +1165,7 @@ class OrcaRuntime:
     def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]],
               transitions: Sequence[str]) -> dict[str, list[str]]:
         """Followed operations whose compliance the project does not accept, by transition and stage."""
-        followed = [r for r in records if r["origin"] == "external"]
+        followed = [r for r in records if is_followed(r)]
         if not followed:
             return {}
         return held(followed, compliance_rules(profile.config, self._names(profile)),

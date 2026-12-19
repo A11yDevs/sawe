@@ -6,17 +6,23 @@ authorization policy lives in the external domain definition.
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Mapping
 from urllib.parse import quote
 
 from sawe import coordination
+from sawe.authorization import AuthorizationError, check_binding, valid_at
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.work_unit import ResourceRef
-from sawe_dev import DOMAIN, units
+from sawe_dev import DOMAIN, effects as contracted_effects, units
+from sawe_dev.operations import is_followed, moment
+from sawe_dev.operations import purpose as purpose_of
 
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError, summarized
@@ -180,6 +186,308 @@ class OrcaDomain:
         return reconcile_operations(self.journal, self.orca)
 
 
+
+# A dispatch that says what it is for (TD1): the purposes each capability may be dispatched for.
+PURPOSES = {"dispatch_developer": frozenset({"implementation", "correction"}),
+            "dispatch_reviewer": frozenset({"technical_review"})}
+# What an authorization of one is given for, and what it may not set by itself.
+PURPOSED_MATERIAL = ("repository", "issue", "pr", "purpose", "task_id", "worktree", "agent", "model", "head", "base",
+                     "findings")
+PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
+# The facts each one is decided on. A developer's are the ones it always had: the policy of a dispatch is the same.
+FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
+                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
+         "dispatch_reviewer": ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available",
+                               "unused", "capacity_available", "no_duplicate", "budget_attested", "profile_attested",
+                               "prerequisites_attested")}
+_SHA = re.compile(r"[0-9a-f]{40}")
+_ON = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,18})")
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _part(found: Any, name: str) -> Mapping[str, Any]:
+    part = found.get(name) if isinstance(found, Mapping) else None
+    return part if isinstance(part, Mapping) else {}
+
+
+def launched(receipt: Mapping[str, Any]) -> tuple[str | None, str | None, str | None, Any]:
+    """(run, agent, model, when) as the receipt of a start tells them, and nothing more.
+
+    Two runs that disagree, or none, are no run. What was launched is only what Orca says it launched: what was asked
+    is never taken for it.
+    """
+    runs = [receipt.get("runId"), _part(receipt, "dispatch").get("runId")]
+    told = [r for r in runs if r is not None]
+    run = told[0] if told and all(_text(r) and r == told[0] for r in told) else None
+    options = receipt.get("startOptions") if isinstance(receipt.get("startOptions"), Mapping) else _part(
+        _part(receipt, "worker"), "startOptions")
+    effective = _part(_part(options, "launch"), "effective")
+    when = receipt.get("dispatchedAt") if receipt.get("dispatchedAt") is not None else _part(receipt, "dispatch").get("dispatchedAt")
+    return run, _text(effective.get("agent")), _text(effective.get("model")), when
+
+
+class PurposedDispatch:
+    """One dispatch of a developer or a reviewer with the purpose it is for, on one repository.
+
+    What it has to achieve is recorded when it is reserved, and bound to its execution with its receipt, in the same
+    transaction: it is followed as one registered from outside is. Looking at it writes nothing; only ``execute``
+    records the Work Unit and the reservation.
+    """
+
+    def __init__(self, name: str, profile: Any, authorization: Mapping[str, Any], parameters: Mapping[str, Any],
+                 journal: Journal, *, runtime: Any, repository: str, worker_limit: int):
+        if name not in PURPOSES:
+            raise ValueError(f"unsupported capability: {name}")
+        given = dict(parameters)
+        if "issue" in given and "pr" in given:
+            raise ValueError("ambiguous target: both an issue and a pr")
+        purpose = given.get("purpose")
+        if not isinstance(purpose, str) or purpose not in PURPOSES[name]:
+            raise ValueError(f"{name} is not dispatched for purpose {purpose!r}")
+        spec = purpose_of(profile.config, purpose)
+        if spec["capability"] != name:
+            raise ValueError(f"purpose {purpose} is of {spec['capability']}, not of {name}")
+        if spec["writes"] != (name == "dispatch_developer"):
+            raise ValueError(f"purpose {purpose}: a developer writes and a reviewer does not")
+        configured = profile.config.get("repository")
+        if not isinstance(configured, str) or configured.casefold() != str(repository).casefold():
+            raise ValueError(f"profile {profile.name} is not of {repository}")
+        for key in ("task_id", "worktree", "agent", "model"):
+            if not isinstance(given.get(key), str) or not given[key] or given[key].startswith("-"):
+                raise ValueError(f"invalid {key}")
+        if not given["task_id"].startswith("task_") or not given["worktree"].startswith(("id:", "identity:")):
+            raise ValueError("require an existing task and an exact worktree")
+        findings = given.get("findings", [])
+        if not isinstance(findings, list) or not all(isinstance(f, str) and f for f in findings):
+            raise ValueError("findings must be finding keys")
+        if (purpose == "correction") != bool(findings):
+            raise ValueError("a correction needs the findings it has to address, and nothing else names any")
+        head, base = given.get("head"), given.get("base")
+        if (head is None) != (base is None) or not all(v is None or (isinstance(v, str) and _SHA.fullmatch(v))
+                                                       for v in (head, base)):
+            raise ValueError("--head and --base go together, as full commit SHAs")
+        self.name, self.profile, self.authorization, self.journal = name, profile, dict(authorization), journal
+        self.runtime, self.orca, self.github, self.worker_limit = runtime, runtime.orca, runtime.github, worker_limit
+        self.spec, self.repository, self.given, self.findings = spec, configured, given, sorted(set(findings))
+        self.frozen = {"head": head, "base": base} if head else None
+
+    def capability(self) -> Capability:
+        return Capability(self.observe, self.execute)
+
+    # --- what it is about -----------------------------------------------------------------
+
+    def _number(self, target: str) -> int | None:
+        found = _ON.fullmatch(str(target))
+        return int(found[2]) if found and found[1].casefold() == self.repository.casefold() else None
+
+    def _seen(self, number: int) -> tuple[str, bool, dict[str, Any] | None, Any]:
+        """(issue or pr, whether it is open, its revisions, the reading of the PR), as GitHub says now."""
+        if self.github.is_pull_request(self.repository, number):
+            read = self.runtime.read(self.profile, number, self.repository)
+            return ("pr", read.pull.get("state") == "OPEN",
+                    {"head": read.pull.get("headRefOid"), "base": read.pull.get("baseRefOid")}, read)
+        return "issue", self.github.issue(self.repository, number).get("state") == "OPEN", None, None
+
+    def _admissible(self, kind: str) -> bool:
+        """A review and a correction are of a PR at revisions frozen for them; an implementation may start from an issue."""
+        if kind == "pr":
+            return self.frozen is not None
+        return self.spec["purpose"] == "implementation" and self.frozen is None
+
+    def _key(self, kind: str, target: str) -> str:
+        """The same work has the same key (TD4): who executes it, and with what, is no other work; another HEAD is."""
+        asked = {"purpose": self.spec["purpose"], **({**self.frozen, "findings": self.findings} if kind == "pr" else {})}
+        return coordination.operation_key(self.name, target, asked)
+
+    def _material(self, kind: str, number: int) -> dict[str, Any]:
+        return {"repository": self.repository, kind: number, "purpose": self.spec["purpose"],
+                **{k: self.given[k] for k in ("task_id", "worktree", "agent", "model")},
+                **(self.frozen if kind == "pr" else {}),
+                **({"findings": self.findings} if self.spec["purpose"] == "correction" else {})}
+
+    def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
+        try:
+            check_binding(self.authorization, profile=self.profile.name, target=target, capability=self.name,
+                          material=self._material(kind, number), operational=PURPOSED_OPERATIONAL)
+        except AuthorizationError as exc:
+            return False, str(exc)
+        if not valid_at(self.authorization, time.time()):
+            return False, "authorization not approved, expired, or without a date and timezone"
+        if not _text(self.authorization.get("authority_id")):
+            return False, "authorization without an authority_id"
+        return True, None
+
+    def _findings(self, number: int, read: Any) -> set[str]:
+        """The findings stated on the PR, as ``next`` lists them; computed, never recorded."""
+        link = self.runtime._link(self.journal, self.profile, self.repository, number, read.pull)
+        return {item["key"] for item in self.runtime._state(self.journal, self.profile, number, read, link)[0]["findings"]["items"]}
+
+    def _contract(self, kind: str, number: int | None, target: str, *, key: str, unit: str, execution: str) -> dict[str, Any] | None:
+        """The contract the profile asks of this purpose, if any; ``ValueError`` if it asks for one that cannot be made."""
+        if not contracted_effects.contracted(self.profile.config, self.spec):
+            return None
+        made = contracted_effects.contract(
+            self.spec["purpose"], work_unit=unit, target=target, profile=self.profile.name, repository=self.repository,
+            pr=number if kind == "pr" else None, snapshot=self.frozen or {}, operation=key, execution=execution)
+        problem = contracted_effects.unsupported(made)
+        if problem:
+            raise ValueError(f"the contract of {self.spec['purpose']} is not supported: {problem}")
+        return made
+
+    # --- the capability ---------------------------------------------------------------------
+
+    def observe(self, action: Action) -> dict:
+        """Facts for the policy. It reads, and writes nothing: not the journal, not a Work Unit."""
+        facts = dict.fromkeys(FACTS[self.name], False)
+        number = self._number(action.target)
+        if number is None:
+            return facts
+        try:
+            kind, open_, current, read = self._seen(number)
+            admissible = self._admissible(kind)
+            if admissible and self.spec["purpose"] == "correction":
+                admissible = set(self.findings) <= self._findings(number, read)
+        except GitHubError:
+            return facts
+        at_frozen = kind == "issue" or current == self.frozen
+        facts["authorized"] = admissible and self._authorized(kind, number, action.target)[0]
+        if self.name == "dispatch_developer":
+            facts["issue_open"] = open_ and at_frozen
+        else:
+            facts["pr_open"], facts["snapshot_current"] = kind == "pr" and open_, kind == "pr" and at_frozen
+            try:
+                facts["contract_supported"] = kind == "pr" and admissible and self._contract(
+                    kind, number, action.target, key=self._key(kind, action.target), unit="unit",
+                    execution=f"{EXECUTOR}:dispatch") is not None
+            except ValueError:
+                facts["contract_supported"] = False
+        if kind == "issue" or self.frozen is not None:  # a PR without its revisions has no key: it is no dispatch
+            existing = self.journal.by_key(self._key(kind, action.target))
+            facts["unused"] = existing is None
+            facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
+        facts["budget_attested"] = self.authorization.get("single_launch_within_global_limit") is True
+        facts["profile_attested"] = self.authorization.get("model_and_account_verified") is True
+        facts["prerequisites_attested"] = self.authorization.get("dependencies_and_exclusive_worktree_verified") is True
+        try:
+            inventory = self.orca.inventory()
+            facts["orca_available"] = True
+            observed = tuple(w["dispatchId"] for w in inventory.active)
+            facts["capacity_available"] = (inventory.incomplete is None and
+                                           self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
+        except OrcaError:
+            pass
+        return facts
+
+    def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
+        """Critical preconditions, again, immediately before the worker is started."""
+        problems = []
+        if action.name != self.name or action.name not in PURPOSES:
+            problems.append(f"unsupported capability: {action.name}")
+        if self._number(action.target) != number:
+            problems.append(f"target mismatch: {action.target}")
+        authorized, why = self._authorized(kind, number, action.target)
+        if not authorized:
+            problems.append(f"not authorized: {why}")
+        try:
+            now_kind, open_, current, _ = self._seen(number)
+            if now_kind != kind or not open_:
+                problems.append(f"{kind} not open")
+            elif kind == "pr" and current != self.frozen:
+                problems.append("the PR is no longer at the revisions it was authorized for")
+        except GitHubError as exc:
+            problems.append(f"github unavailable: {exc}")
+        try:
+            inventory = self.orca.inventory()
+            active = len(inventory.active)
+            if active >= self.worker_limit:
+                problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
+            elif inventory.incomplete:
+                problems.append(f"capacity not proven: {inventory.incomplete}")
+        except OrcaError as exc:
+            problems.append(f"orca unavailable: {exc}")
+        try:
+            if self.orca.worktree_info(self.given["worktree"]) != dict(worktree):
+                problems.append(f"{self.given['worktree']} is no longer the worktree it was reserved with")
+        except OrcaError as exc:
+            problems.append(f"worktree not identified: {exc}")
+        return problems
+
+    def execute(self, action: Action) -> dict:
+        number = self._number(action.target)
+        if number is None:
+            raise JournalError(f"{action.target} is not of {self.repository}")
+        try:
+            kind = self._seen(number)[0]
+        except GitHubError as exc:
+            raise JournalError(f"github unavailable: {exc}") from None
+        if not self._admissible(kind):
+            raise JournalError(f"{self.spec['purpose']} is not dispatched on this {kind}")
+        try:
+            inventory = self.orca.inventory()
+        except OrcaError as exc:
+            raise JournalError(f"orca inventory unavailable: {exc}") from None
+        if inventory.incomplete:
+            raise JournalError(f"orca inventory incomplete: {inventory.incomplete}")
+        observed = tuple(w["dispatchId"] for w in inventory.active)
+        try:  # a reviewer holds no worktree, and still has to be launched in the one that was verified
+            worktree = self.orca.worktree_info(self.given["worktree"])
+        except OrcaError as exc:
+            raise JournalError(f"worktree not identified: {exc}") from None
+        key = self._key(kind, action.target)
+        try:  # before anything is recorded: a contract asked for and not supported is no dispatch
+            contracted = self._contract(kind, number, action.target, key=key, unit="unit",
+                                        execution=f"{EXECUTOR}:dispatch") is not None
+        except ValueError as exc:
+            raise JournalError(str(exc)) from None
+        if kind == "pr":
+            result = self.runtime.next(self.journal, self.profile, number, repository=self.repository)
+            unit_id, pr = result["work_unit"], number
+            issue = (units.record(self.journal, unit_id) or {}).get("issue")
+            unknown = sorted(set(self.findings) - {i["key"] for i in result["findings"]["items"]})
+            if unknown:
+                raise JournalError(f"findings not stated in {action.target}: {', '.join(unknown)}")
+            snapshot = {**self.frozen, "source": "observed"}
+        else:
+            unit_id = units.observe(self.journal, self.repository, issue=number, profile=self.profile.name)["unit_id"]
+            issue, pr, snapshot = number, None, {"head": None, "base": None, "source": "no_pull_request"}
+        given, reserved = self.given, time.time()
+        preliminary = {
+            **self.spec, "work_unit": unit_id, "issue": issue, "pr": pr, "snapshot": snapshot, "findings": self.findings,
+            "started_at": None,
+            "execution": {"run": None, "task": given["task_id"], "dispatch": None, "host": worktree["host"],
+                          "worktree": worktree["id"], "runtime": {"requested": given["agent"], "launched": None},
+                          "model": {"requested": given["model"], "launched": None}},
+            "configuration": {"at": reserved, "running": False, "permissions": {}},
+            "authority": {"status": "covered", "id": self.authorization.get("authority_id"),
+                          "expires_at": self.authorization.get("expires_at"), "bound_to": kind}}
+
+        def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
+            """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""
+            run, agent, model, when = launched(receipt)
+            expectation = copy.deepcopy(preliminary)
+            expectation["started_at"] = moment(when) if when is not None and moment(when) is not None else time.time()
+            expectation["execution"].update(run=run, dispatch=dispatch)
+            expectation["execution"]["runtime"]["launched"] = agent
+            expectation["execution"]["model"]["launched"] = model
+            if contracted:
+                expectation["contract"] = self._contract(kind, number, action.target, key=key, unit=unit_id,
+                                                         execution=f"{EXECUTOR}:{dispatch}")
+            return expectation
+
+        return coordination.submit(
+            self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
+            recheck=lambda: self._recheck(action, kind, number, worktree),
+            start=lambda _: self.orca.worker_start(task=given["task_id"], worktree=given["worktree"],
+                                                   agent=given["agent"], model=given["model"]),
+            identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
+            profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
+            resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,
+            authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
+            observed_dispatch_ids=observed)
+
 def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
     """Compare pending records with Orca, asking for each dispatch by its id.
 
@@ -211,7 +519,7 @@ def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
                     observation["liveness"] = worker.get("liveness")
                 elif worker.get("state") in ("failed", "cancelled") and worker.get("liveness") == "exited":
                     # A followed operation has effects to check before it is settled.
-                    settled = "worker_completed" if record.get("origin") == "external" else "failed"
+                    settled = "worker_completed" if is_followed(record) else "failed"
                     journal.mark(record["operation_id"], settled, detail=f"orca reported {worker.get('state')}")
                     observation["reconciled"] = settled
         observations.append(observation)

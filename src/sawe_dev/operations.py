@@ -20,6 +20,23 @@ CORRECTING = frozenset({"dispatch_developer"})
 EFFECTS = ("head_advanced", "report_published", "findings_answered")
 
 
+def is_followed(record: Mapping[str, Any]) -> bool:
+    """Whether an operation is followed by what it has to achieve: registered from a dispatch somebody else made, or
+    dispatched here with a purpose. One dispatched without one, as it always was, is not."""
+    if record.get("origin") == "external":
+        return True
+    if record.get("origin") is not None:
+        return False
+    found = record.get("expectation")
+    if isinstance(found, str):
+        try:
+            found = json.loads(found) if found else None
+        except ValueError:
+            return False
+    told = found.get("purpose") if isinstance(found, Mapping) else None
+    return isinstance(told, str) and bool(told)
+
+
 def _names(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
 
@@ -256,7 +273,7 @@ def describe(record: Mapping[str, Any], reports: Sequence[Mapping[str, Any]],
     remains is ``consistent``, never proof of causality.
     """
     finished = record["state"] not in SLOT_STATES
-    if record.get("origin") == "external":
+    if is_followed(record):
         expectation, seen = json.loads(record["expectation"]), json.loads(record["observation"] or "{}")
         worker = (seen.get("worker") or {}).get("status")
         ended = worker == "ended" or (worker is None and finished)

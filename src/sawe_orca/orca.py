@@ -277,6 +277,11 @@ class Orca:
 
     def worktree(self, selector: str) -> dict[str, str]:
         """The host and directory a selector names now, if every identifier Orca gives agrees."""
+        found = self.worktree_info(selector)
+        return {"host": found["host"], "directory": found["directory"]}
+
+    def worktree_info(self, selector: str) -> dict[str, str]:
+        """The same, with the id Orca gives the worktree: ``<repo>::<path>``."""
         found = self._shown(selector)
         host, path, identity = found.get("hostId"), found.get("path"), found.get("identity") or {}
         if not all(isinstance(v, str) and v for v in (host, path, found.get("id"))) or directory(found["id"]) != path:
@@ -285,7 +290,7 @@ class Orca:
         named = {"id": found["id"], "identity": identity.get("key")}.get(form)
         if named != asked or (identity and identity.get("executionHostId") != host):
             raise OrcaError(f"{selector}: Orca answered with another worktree")
-        return {"host": host, "directory": path}
+        return {"id": found["id"], "host": host, "directory": path}
 
     def agents(self) -> list[dict[str, Any]]:
         result = self._json(["agent", "list", "--json"])

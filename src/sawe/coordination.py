@@ -27,11 +27,14 @@ def operation_key(capability: str, target: str, parameters: Mapping[str, Any]) -
 
 def submit(journal: Journal, *, key: str, capability: str, target: str, parameters: Mapping[str, Any],
            recheck: Callable[[], Sequence[str]], start: Callable[[str], Mapping[str, Any]],
-           identify: Callable[[Mapping[str, Any]], Any], **reservation: Any) -> dict[str, Any]:
+           identify: Callable[[Mapping[str, Any]], Any],
+           bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
+           **reservation: Any) -> dict[str, Any]:
     """Start an operation at most once; returns the receipt of its attempt.
 
     ``recheck`` lists what no longer holds. ``start`` receives the attempt id.
-    ``identify`` finds in the receipt the identity the executor gave.
+    ``identify`` finds in the receipt the identity the executor gave. ``bind_expectation``, if given, completes
+    the expectation of the reservation with the receipt and that identity, in memory: it is recorded with them.
     """
     record, created = journal.reserve(operation_key=key, capability=capability, target=target,
                                       parameters=parameters, **reservation)
@@ -40,13 +43,19 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
         if record["state"] in ("failed", "not_committed"):
             raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
         raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
-    return attempt(journal, operation_id, recheck=recheck, start=start, identify=identify)
+    return attempt(journal, operation_id, recheck=recheck, start=start, identify=identify,
+                   bind_expectation=bind_expectation)
 
 
 def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequence[str]],
             start: Callable[[str], Mapping[str, Any]],
-            identify: Callable[[Mapping[str, Any]], Any]) -> dict[str, Any]:
-    """One attempt of a reserved, or explicitly reopened, operation."""
+            identify: Callable[[Mapping[str, Any]], Any],
+            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """One attempt of a reserved, or explicitly reopened, operation.
+
+    Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
+    the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
+    """
     problems = list(recheck())
     if problems:
         journal.mark(operation_id, "not_committed", detail="; ".join(problems)[:500])
@@ -66,7 +75,19 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         detail = "invalid receipt: the executor did not identify the execution"
         journal.record_failure(operation_id, attempt_id, detail)
         raise JournalError(detail)
-    journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity)
+    if bind_expectation is None:
+        journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity)
+        return dict(receipt)
+    try:
+        bound = bind_expectation(receipt, identity)
+        if not isinstance(bound, Mapping):
+            raise TypeError("bound expectation must be a mapping")
+        json.dumps(dict(bound), ensure_ascii=False)  # what cannot be recorded is not bound either
+    except BaseException as exc:
+        journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity)
+        journal.mark(operation_id, "uncertain", detail=f"expectation not bound to the execution: {type(exc).__name__}")
+        raise
+    journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity, expectation=bound)
     return dict(receipt)
 
 
