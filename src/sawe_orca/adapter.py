@@ -364,9 +364,10 @@ class PurposedDispatch:
                     execution=f"{EXECUTOR}:dispatch") is not None
             except ValueError:
                 facts["contract_supported"] = False
-        existing = self.journal.by_key(self._key(kind, action.target))
-        facts["unused"] = existing is None
-        facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
+        if kind == "issue" or self.frozen is not None:  # a PR without its revisions has no key: it is no dispatch
+            existing = self.journal.by_key(self._key(kind, action.target))
+            facts["unused"] = existing is None
+            facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
         facts["budget_attested"] = self.authorization.get("single_launch_within_global_limit") is True
         facts["profile_attested"] = self.authorization.get("model_and_account_verified") is True
         facts["prerequisites_attested"] = self.authorization.get("dependencies_and_exclusive_worktree_verified") is True

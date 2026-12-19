@@ -670,3 +670,33 @@ def test_T11_the_policy_of_the_fixture_decides_with_the_facts_of_each_dispatch(y
     yard.authorize(**{ATTESTATIONS[0]: False})
     code, out = yard.dispatch(*argv(live=False))
     assert (code, out) == (2, {'status': 'denied', 'reasons': ['LAUNCH_BUDGET_UNVERIFIED']})
+
+
+# Corrections of the review of #51 ----------------------------------------------------------------------------
+
+@needs_opa
+@pytest.mark.parametrize('purpose, capability', [('technical_review', 'dispatch_reviewer'),
+                                                 ('implementation', 'dispatch_developer')])
+def test_a_pr_without_its_revisions_is_denied_cleanly(yard, purpose, capability):
+    yard.journal
+    yard.authorize(capability, asked=material(purpose))
+    before = journal_state(yard)
+    for live in (False, True):
+        code, out = yard.dispatch(*argv(purpose, head=None, live=live))
+        assert (code, out['status']) == (2, 'denied'), out
+        assert {'UNAUTHORIZED_TARGET', 'DUPLICATE_OR_UNCERTAIN', 'DUPLICATE_OPERATION'} <= set(out['reasons'])
+    assert yard.started == [] and journal_state(yard) == before
+
+
+@pytest.mark.parametrize('bound', [['not', 'a', 'mapping'], {'value': object()}, {'value': {1, 2}}])
+def test_an_expectation_that_cannot_be_recorded_keeps_the_receipt_and_is_uncertain(tmp_path, bound):
+    journal = Journal(tmp_path / 'j.db')
+    receipt = {'dispatchId': 'ctx_1', 'runId': 'run_1'}
+    with pytest.raises(TypeError):
+        coordination.submit(journal, key='k', capability='dispatch_reviewer', target=TARGET, parameters={},
+                            recheck=lambda: [], start=lambda _: receipt, identify=lambda r: r['dispatchId'],
+                            bind_expectation=lambda r, d: bound, executor='orca', expectation={'purpose': 'technical_review'})
+    record = journal.by_dispatch('ctx_1', 'orca')
+    assert record['state'] == 'uncertain' and record['dispatch_id'] == 'ctx_1'
+    assert json.loads(record['receipt']) == receipt and json.loads(record['expectation']) == {'purpose': 'technical_review'}
+    assert 'expectation not bound' in record['detail']

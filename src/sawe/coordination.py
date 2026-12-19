@@ -80,6 +80,9 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         return dict(receipt)
     try:
         bound = bind_expectation(receipt, identity)
+        if not isinstance(bound, Mapping):
+            raise TypeError("bound expectation must be a mapping")
+        json.dumps(dict(bound), ensure_ascii=False)  # what cannot be recorded is not bound either
     except BaseException as exc:
         journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity)
         journal.mark(operation_id, "uncertain", detail=f"expectation not bound to the execution: {type(exc).__name__}")
