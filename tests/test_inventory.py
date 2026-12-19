@@ -3,11 +3,11 @@ import json
 
 import pytest
 
-from orca_fixtures import listing, shown, worker, workers_answer
+from orca_fixtures import ABSENT, full, listing, not_materialized, retained, row, shown, transferred, worker, workers_answer
 from sawe import Action
 from sawe.journal import Journal, JournalError
 from sawe_orca.adapter import OrcaDomain, reconcile_operations
-from sawe_orca.orca import Orca, OrcaError
+from sawe_orca.orca import _IDENTITY, Inventory, Orca, OrcaError, ended
 from sawe_orca.runtime import OrcaRuntime
 from test_reliability import GitHub, cfg, github_runner
 
@@ -188,3 +188,128 @@ def test_the_reason_orca_gives_is_kept(tmp_path):
     with pytest.raises(OrcaError) as failed:
         Orca(executable=str(program)).seen('d')
     assert failed.value.code is None
+
+
+# Q03 of #60: a slot is freed only by a record that proves, by its structure alone, that it holds nothing ---------
+
+def ids(workers):
+    return [w['dispatchId'] for w in workers]
+
+
+def test_Q1_a_dispatch_handed_on_holds_no_slot():
+    inventory = Orca(runner=listing([transferred('t1'), worker('now', 'ready', 'running')])).inventory()
+    assert all(tuple(w) == _IDENTITY for w in inventory.workers)  # what is listed is still only who it is
+    assert ids(inventory.active) == ['now'] and inventory.non_occupying == {'t1': 'transferred'}
+    assert inventory.summary() == {'total': 2, 'active': 1, 'unverifiable': 0, 'pages': 1, 'complete': True,
+                                   'non_occupying': {'transferred': 1}}
+
+
+NOT_TRANSFERRED = {
+    'owned': {'resource': {'state': 'owned'}}, 'external': {'resource': {'state': 'external'}},
+    'absent': {'resource': {'state': 'absent'}}, 'no resource': {'resource': ABSENT},
+    'another reason': {'reason': 'host_unavailable'}, 'no reason': {'reason': None},
+    'a terminal retained': {'terminal': 'retained'}, 'an empty terminal': {'terminal': ''},
+    'no terminal key': {'terminal': ABSENT}, 'a terminal handle': {'handle': 'structworker_x'},
+    'an empty handle': {'handle': ''}, 'no handle key': {'handle': ABSENT}, 'running': {'verdict': 'running'},
+}
+
+
+@pytest.mark.parametrize('change', NOT_TRANSFERRED)
+def test_Q2_handed_on_without_all_of_its_proof_holds_its_slot(change):
+    inventory = Orca(runner=listing([transferred('t1', **NOT_TRANSFERRED[change])])).inventory()
+    assert ids(inventory.active) == ['t1'] and inventory.non_occupying == {}
+    assert 'non_occupying' not in inventory.summary()
+
+
+@pytest.mark.parametrize('state', ['failed', 'cancelled', 'stopped'])
+def test_Q3_a_dispatch_never_materialized_holds_no_slot(state):
+    inventory = Orca(runner=listing([not_materialized('n1', state), worker('now', 'ready', 'running')])).inventory()
+    assert ids(inventory.active) == ['now'] and inventory.non_occupying == {'n1': 'not_materialized'}
+    assert inventory.summary()['non_occupying'] == {'not_materialized': 1}
+
+
+NOT_ABSENT = {
+    **{state: {'state': state} for state in ('ready', 'running', 'succeeded', 'queued')},
+    'owned': {'resource': {'state': 'owned', 'reason': 'not_materialized'}},
+    'another reason': {'resource': {'state': 'absent', 'reason': 'released'}},
+    'no reason': {'resource': {'state': 'absent'}}, 'no resource': {'resource': ABSENT},
+    'a terminal retained': {'terminal': 'retained'}, 'no terminal key': {'terminal': ABSENT},
+    'a terminal handle': {'handle': 'term_x'}, 'no handle key': {'handle': ABSENT},
+}
+
+
+@pytest.mark.parametrize('change', NOT_ABSENT)
+def test_Q4_never_materialized_without_all_of_its_proof_holds_its_slot(change):
+    inventory = Orca(runner=listing([not_materialized('n1', **NOT_ABSENT[change])])).inventory()
+    assert ids(inventory.active) == ['n1'] and inventory.non_occupying == {}
+    assert 'non_occupying' not in inventory.summary()
+
+
+def test_Q5_a_retained_terminal_and_free_text_never_free_a_slot():
+    held = [retained('h1'), retained('h2', 'external'), retained('m1', reason='missing_status', handle='term_x'),
+            # what the text says is never read: only the structure frees
+            full('d1', reason='host_unavailable', resource={'state': 'owned'},
+                 detail='No durable record backs structured session 00000000-0000-0000-0000-000000000000.')]
+    inventory = Orca(runner=listing(held)).inventory()
+    assert ids(inventory.active) == ['h1', 'h2', 'm1', 'd1'] and inventory.non_occupying == {}
+    summary = inventory.summary()
+    assert summary['unverifiable'] == 4 and 'non_occupying' not in summary
+
+
+def test_Q6_what_was_counted_before_is_counted_and_q04_is_unchanged():
+    legacy = [worker('old', 'succeeded', 'unverifiable'), worker('now', 'ready', 'running'), *MANY]
+    inventory = Orca(runner=listing(legacy)).inventory()
+    assert ids(inventory.active) == ['old', 'now'] and inventory.non_occupying == {}
+    assert inventory.summary() == {'total': 252, 'active': 2, 'unverifiable': 1, 'pages': 3, 'complete': True}
+    assert Inventory(legacy, 3, None).active == inventory.active  # built as before, it is read as before
+    assert [ended(v) for v in ('exited', 'live', 'running', 'unverifiable')] == [True, False, False, None]
+    shown_ = Orca(runner=listing([transferred('t1'), not_materialized('n1')]))
+    assert shown_.seen('t1') == worker('t1', 'succeeded', 'unverifiable')  # worker-show says what it said
+    assert shown_.seen('n1') == worker('n1', 'failed', 'unverifiable')
+
+
+def test_Q7_an_incomplete_inventory_frees_nothing():
+    freed = [transferred('t1'), not_materialized('n1')]
+    inventory = Orca(runner=listing([*freed, *MANY], page=DOUBTS['a later page fails'])).inventory()
+    assert inventory.incomplete and {'t1', 'n1'} <= set(ids(inventory.active))
+    assert 'non_occupying' not in inventory.summary()
+    with pytest.raises(OrcaError, match='one Run'):
+        Orca(runner=listing(freed, scope='bound')).inventory()
+
+
+HOLDING = {'owned': transferred('t1', resource={'state': 'owned'}, terminal='retained', handle='h'),
+           'running': worker('t1', 'ready', 'running')}
+
+
+@pytest.mark.parametrize('other', HOLDING)
+@pytest.mark.parametrize('first', ['transferred', 'holding'])
+def test_Q7_two_answers_of_one_dispatch_free_nothing(first, other):
+    """In either order, the one that may hold a slot is kept, and the inventory is incomplete."""
+    proof, holding = transferred('t1'), HOLDING[other]
+    listed, later = (proof, holding) if first == 'transferred' else (holding, proof)
+    inventory = Orca(runner=listing([listed, *MANY], page=broken(2, lambda a: a['result']['workers'].append(
+        row(later))))).inventory()
+    assert 'twice' in inventory.incomplete and 't1' in ids(inventory.active) and 't1' not in inventory.non_occupying
+    assert 'non_occupying' not in inventory.summary()
+    with pytest.raises(OrcaError, match='twice'):  # on the first page, not even it can be used
+        Orca(runner=listing([listed], page=broken(1, lambda a: a['result']['workers'].append(row(later))))).inventory()
+
+
+def test_Q7_the_same_proof_listed_twice_is_one():
+    inventory = Orca(runner=listing([transferred('t1'), *MANY], page=broken(2, lambda a: a['result']['workers'].append(
+        row(transferred('t1')))))).inventory()
+    assert inventory.incomplete is None and inventory.non_occupying == {'t1': 'transferred'}
+
+
+def test_Q8_status_and_doctor_tell_what_holds_no_slot(tmp_path):
+    listed = [transferred('t1'), transferred('t2'), not_materialized('n1'), worker('now', 'ready', 'running'),
+              worker('old', 'succeeded', 'unverifiable')]
+    runtime = OrcaRuntime(orca=Orca(runner=listing(listed)), github=GitHub(runner=github_runner))
+    seen = runtime.status(Journal(tmp_path / 'j.db'))['workers']
+    assert seen['non_occupying'] == {'transferred': 2, 'not_materialized': 1}
+    assert (seen['total'], seen['active'], seen['unverifiable']) == (5, 2, 1) and ids(seen['items']) == ['now', 'old']
+    check = next(c for c in runtime.doctor(None) if c['check'] == 'orca-workers')
+    assert check['ok'] is True and check['non_occupying'] == {'transferred': 2, 'not_materialized': 1}
+    runtime.orca = Orca(runner=listing([*listed, *MANY], page=DOUBTS['a later page fails']))
+    check = next(c for c in runtime.doctor(None) if c['check'] == 'orca-workers')
+    assert check['ok'] is False and 'non_occupying' not in check and 'detail' in check

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 
@@ -45,22 +45,40 @@ class Inventory:
 
     With ``incomplete``, they prove who is there, never that nobody else is. Pages
     are read one after another: it is not a picture of a single moment.
+
+    ``non_occupying`` names the ``unverifiable`` dispatches whose record proves, by its structure alone, that they
+    hold nothing (Q03-R1, Q03-R2 of #60): ``transferred`` or ``not_materialized``. It frees their slot only when
+    the inventory is complete.
     """
 
     workers: list[dict[str, Any]]
     pages: int
     incomplete: str | None = None
+    non_occupying: Mapping[str, str] = field(default_factory=dict)
+
+    def _holds_nothing(self, worker: Mapping[str, Any]) -> bool:
+        return (self.incomplete is None and worker["liveness"] == "unverifiable"
+                and worker["dispatchId"] in self.non_occupying)
 
     @property
     def active(self) -> list[dict[str, Any]]:
-        """Workers that may still hold resources: a terminal state is not proof of exit, only ``exited`` is."""
-        return [w for w in self.workers if w["liveness"] != "exited"]
+        """Workers that may still hold resources: a terminal state is not proof of exit, only ``exited`` is.
+
+        In a complete inventory, an ``unverifiable`` one whose record proves it holds nothing does not count either.
+        """
+        return [w for w in self.workers if w["liveness"] != "exited" and not self._holds_nothing(w)]
 
     def summary(self) -> dict[str, Any]:
         active = self.active
+        counts: dict[str, int] = {}
+        for worker in self.workers:
+            if self._holds_nothing(worker):
+                reason = self.non_occupying[worker["dispatchId"]]
+                counts[reason] = counts.get(reason, 0) + 1
         return {"total": len(self.workers), "active": len(active),
                 "unverifiable": sum(w["liveness"] == "unverifiable" for w in active), "pages": self.pages,
-                "complete": self.incomplete is None, **({"detail": self.incomplete} if self.incomplete else {})}
+                "complete": self.incomplete is None, **({"detail": self.incomplete} if self.incomplete else {}),
+                **({"non_occupying": counts} if counts else {})}
 
 
 _IDENTITY = ("dispatchId", "taskId", "state", "liveness")
@@ -82,6 +100,39 @@ def _part(found: Any, name: str) -> Mapping[str, Any]:
     """An object inside another; an empty one if it came in any other form."""
     part = found.get(name) if isinstance(found, Mapping) else None
     return part if isinstance(part, Mapping) else {}
+
+
+# A dispatch never materialized holds nothing only once it ended without running.
+_NOT_MATERIALIZED_STATES = frozenset({"failed", "cancelled", "stopped"})
+
+
+def _non_occupying_reason(raw: Any, worker: Mapping[str, Any]) -> str | None:
+    """Why an ``unverifiable`` dispatch holds nothing, if its record proves it by its structure alone; None if not.
+
+    Both terminal keys have to be there, and null: a field that was not sent is no proof that there is none. Free
+    text (``liveness.detail``) is never read.
+    """
+    if not isinstance(raw, Mapping) or worker["liveness"] != "unverifiable":
+        return None
+    if "terminalState" not in raw or raw["terminalState"] is not None:
+        return None
+    if "agentTerminalHandle" not in raw or raw["agentTerminalHandle"] is not None:
+        return None
+    projection = _part(raw, "projection")
+    liveness, resource = _part(projection, "liveness"), _part(projection, "resource")
+    if liveness.get("reason") == "handed_on" and resource.get("state") == "transferred":
+        return "transferred"  # Q03-R1: its successor is listed on its own
+    if (resource.get("state") == "absent" and resource.get("reason") == "not_materialized"
+            and worker["state"] in _NOT_MATERIALIZED_STATES):
+        return "not_materialized"  # Q03-R2
+    return None
+
+
+def _entry(raw: Any) -> tuple[dict[str, Any], str | None]:
+    """One entry of ``worker-list --full``: the worker, and why it holds nothing if its record proves it."""
+    worker = _worker({**raw, "state": raw.get("workerState"), "liveness": _part(
+        _part(raw, "projection"), "liveness").get("verdict")} if isinstance(raw, dict) else raw)
+    return worker, _non_occupying_reason(raw, worker)
 
 
 def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, Any]:
@@ -171,10 +222,11 @@ class Orca:
         leaves the inventory incomplete.
         """
         found: dict[str, dict[str, Any]] = {}
+        non_occupying: dict[str, str] = {}
         pages, cursors, cursor, total, deadline = 0, set(), None, None, time.monotonic() + self.SECONDS
         while True:
             try:
-                total, cursor = self._page(cursor, total, found)
+                total, cursor = self._page(cursor, total, found, non_occupying)
                 pages += 1
                 if cursor is None:
                     problem = None if len(found) == total else f"{len(found)} workers were listed of {total}"
@@ -189,10 +241,11 @@ class Orca:
                 if not pages:
                     raise
                 problem = str(exc)
-            return Inventory(list(found.values()), pages, problem)
+            return Inventory(list(found.values()), pages, problem, non_occupying)
 
-    def _page(self, cursor: str | None, total: int | None, found: dict[str, dict[str, Any]]) -> tuple[int, str | None]:
-        """Read one page into ``found``; how many workers there are, and where the next page starts."""
+    def _page(self, cursor: str | None, total: int | None, found: dict[str, dict[str, Any]],
+              non_occupying: dict[str, str]) -> tuple[int, str | None]:
+        """Read one page into ``found`` and ``non_occupying``; how many workers there are, and where the next page starts."""
         result = self._json(["orchestration", "worker-list", "--limit", "100", "--full", "--json",
                              *(["--cursor", cursor] if cursor else [])])
         workers, page, scope = result.get("workers"), result.get("page"), result.get("scope")
@@ -201,15 +254,21 @@ class Orca:
         if not isinstance(page, dict) or type(page.get("total")) is not int or type(page.get("hasMore")) is not bool:
             raise OrcaError("invalid worker inventory: Orca does not say how many there are")
         # All are read before any is kept: one of them not understood must not hide the others.
-        listed = [_worker({**w, "state": w.get("workerState"), "liveness": _part(
-            _part(w, "projection"), "liveness").get("verdict")} if isinstance(w, dict) else w)
-            for w in workers]
-        for worker in listed:
-            known = found.setdefault(worker["dispatchId"], worker)
-            if known != worker:
-                if known["liveness"] == "exited":
-                    found[worker["dispatchId"]] = worker
-                raise OrcaError(f"Orca listed {worker['dispatchId']} twice, and not the same")
+        listed = [_entry(w) for w in workers]
+        for worker, reason in listed:
+            dispatch = worker["dispatchId"]
+            if dispatch in found:
+                known, known_reason = found[dispatch], non_occupying.get(dispatch)
+                if known != worker or known_reason != reason:
+                    # Two answers of one dispatch: the one that may hold a slot is kept, and neither frees it.
+                    if known["liveness"] == "exited" or (known_reason is not None and reason is None):
+                        found[dispatch] = worker
+                    non_occupying.pop(dispatch, None)
+                    raise OrcaError(f"Orca listed {dispatch} twice, and not the same")
+                continue
+            found[dispatch] = worker
+            if reason is not None:
+                non_occupying[dispatch] = reason
         if not isinstance(scope, dict) or scope.get("source") != "all":
             # Called from a terminal bound to a Run, Orca lists that Run alone.
             raise OrcaError("Orca listed the workers of one Run, not all")

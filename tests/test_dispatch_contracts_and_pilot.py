@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acp_fixtures import BASE, H1, H2, H3, PR, REPO, finding
-from orca_fixtures import shown, worker, workers_answer
+from orca_fixtures import not_materialized, retained, shown, transferred, worker, workers_answer
 from sawe import coordination
 from sawe.authorization import parameters_digest
 from sawe.effect_verification import RULES as KERNEL
@@ -1005,3 +1005,37 @@ def test_55_T6_the_same_purpose_at_a_new_head_is_new_work(office):
     second = out['receipt']['dispatchId']
     assert office.record(first)['operation_key'] != office.record(second)['operation_key']
     assert office.record(second)['operation_key'] == architect_key('architectural_review', head=H2)
+
+
+# Q9 of #60: what holds no slot does not hold the pilot, and what may hold one still does -----------------------
+
+CAPACITIES = {'dispatch_developer': 'implementation', 'dispatch_reviewer': 'technical_review',
+              'dispatch_architect': 'architectural_review'}
+FREE = [*(transferred(f'ctx_t{i}') for i in range(3)), not_materialized('ctx_n')]
+
+
+@needs_opa
+@pytest.mark.parametrize('capability', CAPACITIES)
+def test_Q9_dispatches_that_hold_nothing_do_not_take_the_slots(yard, capability):
+    purpose = CAPACITIES[capability]
+    if capability == 'dispatch_architect':
+        architect(yard)
+    yard.with_config(worker_limit=2)
+    yard.extra = [*FREE, retained('ctx_r')]  # four that hold nothing, over the limit, and one that may
+    yard.authorize(capability, asked=material(purpose))
+    assert yard.dispatch(*argv(purpose, live=False)) == (0, {'status': 'observed', 'allowed': True})
+    code, out = yard.dispatch(*argv(purpose))
+    assert code == 0 and out['status'] == 'submitted' and len(yard.started) == 1, out
+
+
+@needs_opa
+@pytest.mark.parametrize('capability', CAPACITIES)
+def test_Q9_the_ones_that_may_hold_a_slot_still_fill_them(yard, capability):
+    purpose = CAPACITIES[capability]
+    if capability == 'dispatch_architect':
+        architect(yard)
+    yard.with_config(worker_limit=2)
+    yard.extra = [*FREE, retained('ctx_r'), worker('ctx_u', 'succeeded', 'unverifiable')]
+    yard.authorize(capability, asked=material(purpose))
+    code, out = yard.dispatch(*argv(purpose))
+    assert code == 2 and 'CAPACITY_UNAVAILABLE' in out['reasons'] and yard.started == []
