@@ -153,11 +153,14 @@ class Publishing:
         except AuthorizationError as exc:
             authorized = False
             notes.append(str(exc))
-        running = own = current = admissible = False
+        running = publishable = own = current = admissible = False
         try:
             worker = self.runtime.worker(operation["dispatch_id"])
             own = same_execution(worker, expectation["execution"])
             running = is_over(worker["liveness"]) is False
+            # A report is also of a worker that ended well: one known to have exited, and to have succeeded. Its
+            # resource may have been released while a human authorized it. Anything else Orca says is no such end.
+            publishable = running or (worker.get("liveness") == "exited" and worker.get("state") == "succeeded")
         except OrcaError as exc:
             notes.append(str(exc))
         try:
@@ -178,7 +181,8 @@ class Publishing:
         facts = {"authorized": authorized, "operation_open": operation["state"] == "submitted",
                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
                  "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
-                 "execution_verified": own, "execution_running": running, "snapshot_current": current, "report_admissible": admissible,
+                 "execution_verified": own, "execution_running": running, "execution_publishable": publishable,
+                 "snapshot_current": current, "report_admissible": admissible,
                  "already_called": self._call(operation, binding, leaf) is not None}
         return facts, intent, notes
 
@@ -192,7 +196,8 @@ class Publishing:
         facts, intent, notes = self._examined(action)  # again, right before the effect
         call = self._call(operation, binding, leaf)
         if call is None:
-            if lacking := sorted(k for k, v in facts.items() if not v and k != "already_called"):
+            # That it runs is told to the policy; what has to hold is that what it made may be published.
+            if lacking := sorted(k for k, v in facts.items() if not v and k not in ("already_called", "execution_running")):
                 raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
             call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
         else:

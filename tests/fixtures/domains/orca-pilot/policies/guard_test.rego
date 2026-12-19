@@ -16,7 +16,7 @@ test_developer_facts_do_not_open_architect if {
   not allow with input as object.union(valid, {"action": {"name": "dispatch_architect"}})
 }
 
-publication := {"action": {"name": "publish_review", "target": "demo/repo#1"}, "facts": {"authorized": true, "operation_open": true, "contract_supported": true, "execution_verified": true, "execution_running": true, "snapshot_current": true, "report_admissible": true, "publisher_in_scope": true, "already_called": false}}
+publication := {"action": {"name": "publish_review", "target": "demo/repo#1"}, "facts": {"authorized": true, "operation_open": true, "contract_supported": true, "execution_verified": true, "execution_publishable": true, "snapshot_current": true, "report_admissible": true, "publisher_in_scope": true, "already_called": false}}
 
 test_publish_allow if { allow with input as publication }
 test_publish_refused_by_default if { not allow with input as {"action": {"name": "publish_review"}, "facts": {}} }
@@ -41,6 +41,20 @@ test_publish_each_fact_null if {
 test_publish_reasons if {
   d := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"already_called": true, "authorized": false})})
   d == {"allow": false, "reasons": ["ALREADY_CALLED", "UNAUTHORIZED_PUBLICATION"]}
+}
+# P072-R1: what may be published is of an execution running, or known to have exited with success; running alone is not asked.
+test_publish_ended_well_allow if {
+  allow with input as object.union(publication, {"facts": object.union(publication.facts, {"execution_running": false})})
+}
+test_publish_not_publishable_refused if {
+  every value in [false, null] {
+    d := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"execution_running": true, "execution_publishable": value})})
+    d == {"allow": false, "reasons": ["EXECUTION_NOT_PUBLISHABLE"]}
+  }
+}
+test_publish_publishable_missing_refused if {
+  d := decision with input as {"action": publication.action, "facts": object.union(object.remove(publication.facts, ["execution_publishable"]), {"execution_running": true})}
+  d == {"allow": false, "reasons": ["EXECUTION_NOT_PUBLISHABLE"]}
 }
 test_publish_facts_do_not_open_dispatch if {
   not allow with input as {"action": {"name": "dispatch_developer"}, "facts": publication.facts}

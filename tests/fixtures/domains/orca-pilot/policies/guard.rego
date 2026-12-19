@@ -56,7 +56,8 @@ publish contains "UNAUTHORIZED_PUBLICATION" if { not input.facts.authorized == t
 publish contains "OPERATION_NOT_OPEN" if { not input.facts.operation_open == true }
 publish contains "CONTRACT_UNSUPPORTED" if { not input.facts.contract_supported == true }
 publish contains "EXECUTION_UNVERIFIED" if { not input.facts.execution_verified == true }
-publish contains "EXECUTION_NOT_RUNNING" if { not input.facts.execution_running == true }
+# Running, or known to have exited with success: a human may authorize after its resource was released.
+publish contains "EXECUTION_NOT_PUBLISHABLE" if { not input.facts.execution_publishable == true }
 publish contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
 publish contains "REPORT_NOT_ADMISSIBLE" if { not input.facts.report_admissible == true }
 publish contains "PUBLISHER_OUT_OF_SCOPE" if { not input.facts.publisher_in_scope == true }

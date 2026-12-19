@@ -1039,3 +1039,70 @@ def test_Q9_the_ones_that_may_hold_a_slot_still_fill_them(yard, capability):
     yard.authorize(capability, asked=material(purpose))
     code, out = yard.dispatch(*argv(purpose))
     assert code == 2 and 'CAPACITY_UNAVAILABLE' in out['reasons'] and yard.started == []
+
+
+# P072-R1 through the pilots: a reviewer that ended well while its publication was authorized ---
+
+@needs_opa
+def test_V1_a_reviewer_that_exited_and_succeeded_is_published_once_and_tracked_until_proven(yard):
+    assert digests() == (CLP, '392c6d67dfd4', '52b72b0a436c')
+    dispatch = yard.reviewed()
+    yard.host.finish(dispatch, 'succeeded', 'exited')  # its resource released while the human authorized
+    code, out = yard.publish(dispatch, written())
+    assert code == 0 and out['receipt']['outcome'] == 'answered' and len(yard.posted) == 1, out
+    assert told(yard.ends(dispatch)) == COMMITTED and len(yard.posted) == 1
+    assert yard.publish(dispatch, written()) == (2, {'status': 'denied', 'reasons': ['ALREADY_CALLED', 'OPERATION_NOT_OPEN']})
+    assert len(yard.posted) == 1
+
+
+@needs_opa
+@pytest.mark.parametrize('state, liveness', [('failed', 'exited'), ('cancelled', 'exited'), ('ready', 'exited'),
+                                             ('succeeded', 'unverifiable')])
+def test_V3_a_reviewer_that_did_not_end_well_is_not_published(yard, state, liveness):
+    dispatch = yard.reviewed()
+    yard.host.finish(dispatch, state, liveness)
+    code, out = yard.publish(dispatch, written())
+    assert (code, out) == (2, {'status': 'denied', 'reasons': ['EXECUTION_NOT_PUBLISHABLE']}) and yard.posted == []
+    assert yard.journal.calls(yard.record(dispatch)['operation_id']) == []
+
+
+@needs_opa
+def test_V5_one_that_ended_well_but_is_of_another_execution_is_not_published(yard):
+    dispatch = yard.reviewed()
+    yard.host.finish(dispatch, 'succeeded', 'exited')
+    yard.host.workers[dispatch]['dispatch']['runId'] = 'run_other'
+    code, out = yard.publish(dispatch, written())
+    assert (code, out) == (2, {'status': 'denied', 'reasons': ['EXECUTION_UNVERIFIED']}) and yard.posted == []
+
+
+# P072-R4: what was launched, where worker-start --full says it -------------------------------
+
+EFFECTIVE = {'agent': 'claude', 'model': 'claude-sonnet-5', 'effort': 'high'}
+
+
+@pytest.mark.parametrize('receipt, told', [
+    ({'runId': 'run_1', 'launch': {'requested': {'agent': 'codex', 'model': 'm'}, 'effective': EFFECTIVE}},
+     ('run_1', 'claude', 'claude-sonnet-5', None)),                                                   # at the root, as Orca says it
+    ({'runId': 'run_1', 'startOptions': {'launch': {'effective': EFFECTIVE}}}, ('run_1', 'claude', 'claude-sonnet-5', None)),
+    ({'runId': 'run_1', 'worker': {'startOptions': {'launch': {'effective': EFFECTIVE}}}}, ('run_1', 'claude', 'claude-sonnet-5', None)),
+    ({'runId': 'run_1', 'launch': {'requested': EFFECTIVE}}, ('run_1', None, None, None)),                # asked is not launched
+    ({'runId': 'run_1', 'launch': {'requested': EFFECTIVE, 'effective': {}}}, ('run_1', None, None, None)),
+    ({'runId': 'run_1', 'startOptions': {'launch': {'effective': EFFECTIVE}}, 'launch': {'effective': EFFECTIVE}},
+     ('run_1', 'claude', 'claude-sonnet-5', None)),                                                   # both, and they agree
+    ({'runId': 'run_1', 'startOptions': {'launch': {'effective': EFFECTIVE}}, 'launch': {'effective': {**EFFECTIVE, 'model': 'other'}}},
+     ('run_1', 'claude', None, None)),                                                                # the model they disagree on
+    ({'runId': 'run_1', 'worker': {'startOptions': {'launch': {'effective': EFFECTIVE}}}, 'launch': {'effective': {**EFFECTIVE, 'agent': 'codex'}}},
+     ('run_1', None, 'claude-sonnet-5', None)),                                                       # the agent
+    ({'runId': 'run_1', 'startOptions': {'launch': {'effective': {'agent': 'claude'}}}, 'launch': {'effective': {'model': 'm'}}},
+     ('run_1', 'claude', 'm', None)),                                                                 # each told once
+    ({'runId': 'run_1', 'launch': {'effective': {'agent': 7, 'model': ''}}}, ('run_1', None, None, None))])
+def test_V8_what_was_launched_is_what_orca_says_it_launched(receipt, told):
+    assert adapter.launched(receipt) == told
+
+
+@needs_opa
+def test_V8_a_start_that_says_it_at_the_root_is_recorded_as_launched(yard):
+    yard.reshape = lambda r: {**r, 'worker': {}, 'launch': {'requested': {'agent': 'codex', 'model': 'm'}, 'effective': EFFECTIVE}}
+    expected = yard.expected(yard.reviewed())
+    assert expected['execution']['runtime'] == {'requested': AGENT, 'launched': 'claude'}
+    assert expected['execution']['model'] == {'requested': MODEL, 'launched': 'claude-sonnet-5'}

@@ -7,6 +7,7 @@ authorization policy or workflow semantics. Every call returns the confirmed
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -85,6 +86,8 @@ _IDENTITY = ("dispatchId", "taskId", "state", "liveness")
 
 
 Runner = Callable[[list[str]], Any]
+# What binds a terminal to one Run: the list of workers is read without it, and every other command with it.
+_RUN_BOUND_ENV = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN")
 
 
 def _worker(found: Any) -> dict[str, Any]:
@@ -179,16 +182,29 @@ class Orca:
         self.runner = runner or self._run
 
     def _run(self, args: list[str]) -> str:
+        env = None  # every command is run with the environment it was given
+        if args[1:3] == ["orchestration", "worker-list"]:
+            # Of a terminal bound to a Run, Orca lists only that Run: the inventory is of all, or of none.
+            env = {k: v for k, v in os.environ.items() if k not in _RUN_BOUND_ENV}
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            try:  # the same envelope tells why
-                code = json.loads(proc.stdout)["error"]["code"]
-            except (ValueError, KeyError, TypeError):
-                code = None
-            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}", code)
+            code, detail = None, (proc.stderr or "").strip()
+            try:  # the same envelope tells why; of what it answered, only its code and message are said
+                payload = json.loads(proc.stdout)
+                error = payload.get("error") if isinstance(payload, dict) else None
+                if isinstance(error, dict):
+                    if isinstance(error.get("code"), str) and error["code"]:
+                        code = error["code"]
+                    message = error.get("message")
+                    if not detail and isinstance(message, str) and message.strip():
+                        detail = message.strip()
+            except (ValueError, TypeError):
+                pass
+            suffix = f" ({code})" if code else ""
+            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}{suffix}: {detail[:300]}", code)
         return proc.stdout
 
     def _json(self, args: list[str]) -> dict[str, Any]:
