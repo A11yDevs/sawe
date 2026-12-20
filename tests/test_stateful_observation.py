@@ -149,7 +149,7 @@ def test_s1b_04_timeout_without_an_identity_abstains_and_asks_nobody(docs):
     result = observed_plan(docs, observer)
     assert result["status"] == "abstain" and result["steps"] == []
     assert {"code": "execution_identity_unknown", "operation": row["operation_id"], "attempt": 1,
-            "missing": ["external_execution_id"]} in result["reasons"]
+            "missing": ["receipt", "external_execution_id"]} in result["reasons"]
     assert {"code": "operation_uncertain", "operation": row["operation_id"], "attempt": 1} in result["reasons"]
     assert result["execution_observation"][0]["status"] == "identity_unknown"
     assert observer.calls == []  # nothing to look it up by: nothing is chosen by time or by capability
@@ -191,6 +191,73 @@ def test_s1b_06_a_reading_of_another_identity_is_a_conflict(docs, change, fields
         {"code": "execution_identity_conflict", "operation": op, "source": "jobs", "fields": fields}]
     assert not held(result, "reconciliation_required")  # nothing of it is attributed to this attempt
     assert {a for _, a in observer.calls} == {second}
+
+
+# --- R78-01: the external id is of the current attempt only once that attempt has its receipt ---
+
+def reopened(path):
+    """job-1 received for a1, a1 failed and reopened: the operation keeps job-1, of a1."""
+    journal = Journal(path)
+    row = journal.reserve(operation_key="extract", capability="extract_structure", target="report", unit=UNIT,
+                          executor=demo.EXECUTOR)[0]
+    op = row["operation_id"]
+    first = journal.begin_attempt(op)
+    journal.record_receipt(op, first, {"execution": "job-1"}, dispatch_id="job-1")
+    journal.mark(op, "failed")
+    journal.reopen(op, "proven not executed")
+    return op, first
+
+
+def test_r78_kernel_an_id_kept_from_an_earlier_attempt_identifies_nothing(tmp_path):
+    path = tmp_path / "journal.db"
+    op, first = reopened(path)
+    journal = Journal(path)
+    assert stateful_observation.identity(journal.get(op), journal.attempts(op)) == (None, ["receipt"])  # reopened
+    second = journal.begin_attempt(op)
+    row = journal.get(op)
+    assert row["dispatch_id"] == "job-1" and row["attempt"] == 2  # the operation still says job-1
+    assert stateful_observation.identity(row, journal.attempts(op)) == (None, ["receipt"])
+    journal.record_receipt(op, second, {"execution": "job-2"}, dispatch_id="job-2")
+    attempt, missing = stateful_observation.identity(journal.get(op), journal.attempts(op))
+    assert missing == [] and attempt["attempt_id"] == second and journal.get(op)["dispatch_id"] == "job-2"
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_r78_a_b_an_attempt_without_its_receipt_is_not_observed_by_the_earlier_id(docs, timeout):
+    op, _ = reopened(journal_of(docs))
+    journal = Journal(journal_of(docs))
+    second = journal.begin_attempt(op)
+    if timeout:  # R78-B: the call started, and no receipt came
+        journal.record_failure(op, second, "timeout before the receipt")
+    before = recorded(docs.path)
+    observer = Observer("ended", "known")
+    result = observed_plan(docs, observer)
+    assert observer.calls == []
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert {"code": "execution_identity_unknown", "operation": op, "attempt": 2, "missing": ["receipt"]} in result["reasons"]
+    [summary] = result["execution_observation"]
+    assert summary["external_execution_id"] is None and summary["status"] == "identity_unknown"
+    assert "job-1" not in str(result["execution_observation"])
+    if timeout:
+        assert {"code": "operation_uncertain", "operation": op, "attempt": 2} in result["reasons"]
+    assert recorded(docs.path) == before and docs.calls == []
+    assert [a["number"] for a in JournalReading(journal_of(docs)).attempts(op)] == [1, 2]  # no attempt of its own
+
+
+def test_r78_c_the_receipt_of_the_current_attempt_is_what_is_observed(docs):
+    op, first = reopened(journal_of(docs))
+    journal = Journal(journal_of(docs))
+    second = journal.begin_attempt(op)
+    journal.record_receipt(op, second, {"execution": "job-2"}, dispatch_id="job-2")
+    asked = []
+    observer = Observer("running", shape=lambda r, n: (asked.append(r["external_execution_id"]), [r])[1])
+    result = observed_plan(docs, observer)
+    assert observer.calls == [(op, second)] * 2 and asked == ["job-2", "job-2"]
+    assert result["execution_observation"][0]["external_execution_id"] == "job-2"
+    assert {"code": "execution_running", "operation": op, "attempt": 2, "worker_status": "running"} in result["reasons"]
+    assert result["status"] == "abstain" and result["steps"] == []
+    attempts = JournalReading(journal_of(docs)).attempts(op)
+    assert [(a["attempt_id"], a["number"]) for a in attempts] == [(first, 1), (second, 2)] and "job-1" in attempts[0]["receipt"]
 
 
 # --- S1B-07: partial, unrevised, unreadable, or not read again ---

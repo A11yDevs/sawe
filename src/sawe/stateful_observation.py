@@ -16,7 +16,8 @@ twice in the window of the query, and reads the journal file again at the end
 
 A reading is attributed to the operation only when its identity is the one recorded:
 the same operation, attempt (identifier and number), executor, external execution id
-(the ``dispatch_id`` the receipt recorded) and Work Unit. Without a recorded identity
+(the ``dispatch_id`` recorded with the receipt of the current attempt) and Work Unit.
+Without a recorded identity, an id the operation kept from an earlier attempt included,
 the observer is not asked: there is nothing to look up by, and nothing is chosen by
 time or by capability. A reading that names another identity is a conflict. A reading
 that is partial, without a revision, or not the same when read again is not current.
@@ -98,12 +99,23 @@ def execution(data: Any, path: str) -> Execution:
         evidence_refs=tuple(_text(r, f"{path}.evidence_refs[{i}]", unknown=False) for i, r in enumerate(refs)))
 
 
-def _current(row: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    return next((a for a in attempts if a["number"] == row["attempt"]), None)
+def identity(row: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, list[str]]:
+    """(the current attempt, if the journal identified its execution; what is missing, if it did not).
 
-
-def _identified(row: Mapping[str, Any], attempt: Mapping[str, Any] | None) -> bool:
-    return attempt is not None and bool(row.get("dispatch_id"))
+    The external id of an operation is that of its current attempt only once that attempt has its own
+    receipt: the journal records both in one transaction, and a later attempt starts without either.
+    The operation keeps the id of an earlier attempt until then, and that id says nothing of this one.
+    """
+    attempt = next((a for a in attempts if a["number"] == row["attempt"]), None)
+    later = any(a["number"] > row["attempt"] for a in attempts)
+    missing = []
+    if attempt is None or later:
+        missing.append("attempt")
+    elif attempt.get("receipt") is None or row["state"] == "intended":  # intended: what ran before was reopened
+        missing.append("receipt")
+    if not row.get("dispatch_id"):
+        missing.append("external_execution_id")
+    return (attempt, []) if not missing else (None, missing)
 
 
 def observe(journal: Any, rows: Iterable[Mapping[str, Any]], observer: Observer) -> dict[str, Any]:
@@ -113,8 +125,8 @@ def observe(journal: Any, rows: Iterable[Mapping[str, Any]], observer: Observer)
     for row in rows:
         if row["state"] not in ACTIVE:
             continue
-        attempt = _current(row, journal.attempts(row["operation_id"]))
-        if not _identified(row, attempt):
+        attempt, missing = identity(row, journal.attempts(row["operation_id"]))
+        if missing:
             continue
         try:
             told[row["operation_id"]] = list(observer(MappingProxyType(dict(row)), MappingProxyType(dict(attempt))))
@@ -151,14 +163,14 @@ def assess(journal: Any, rows: Iterable[Mapping[str, Any]], first: Mapping[str, 
         if row["state"] not in ACTIVE:
             continue
         op = row["operation_id"]
-        attempt = _current(row, journal.attempts(op))
+        attempt, missing = identity(row, journal.attempts(op))
         summary: dict[str, Any] = {"operation": op, "attempt": row["attempt"], "state": row["state"],
-                                   "external_execution_id": row.get("dispatch_id"), "sources": [], "status": "unknown"}
+                                   "external_execution_id": None if missing else row["dispatch_id"],
+                                   "sources": [], "status": "unknown"}
         if row.get("resource"):
             summary["resource"] = {"id": row["resource"], "released": None}  # nothing here proves a release
         summaries.append(summary)
-        if not _identified(row, attempt):
-            missing = [k for k, v in (("attempt", attempt), ("external_execution_id", row.get("dispatch_id"))) if not v]
+        if missing:
             reasons.append({"code": "execution_identity_unknown", "operation": op, "attempt": row["attempt"],
                             "missing": missing})
             summary["status"] = "identity_unknown"
