@@ -320,8 +320,12 @@ class DocumentsHost:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
 
     def plan(self, journal: JournalReading, profile, target: str, *, goal: str | None = None,
-             limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
-        """A shadow plan over what ``next`` would see. It registers, writes and runs nothing."""
+             limits: planning.Limits = planning.Limits(), bindings: Mapping[str, str] | None = None) -> dict[str, Any]:
+        """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
+
+        ``bindings``: the adapter the domain declares for each capability, to check each action against the
+        tools this host has (S-2a); what ``PRODUCES`` describes is not a tool.
+        """
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
         folder = self._folder(profile, target)
         before, (_, first) = _revisions(folder), _seen(folder)
@@ -346,7 +350,8 @@ class DocumentsHost:
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=PRODUCES, contracts={f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()},
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
+            **({} if bindings is None else {"bindings": {"declared": bindings, "installed": set(self.capabilities)}}))
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod

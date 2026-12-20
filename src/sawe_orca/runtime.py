@@ -1030,11 +1030,12 @@ class OrcaRuntime:
         return result, normalized, untold
 
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None = None,
-             limits: planning.Limits = planning.Limits()) -> Mapping[str, Any]:
+             limits: planning.Limits = planning.Limits(), bindings: Mapping[str, str] | None = None) -> Mapping[str, Any]:
         """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
 
         Nothing is registered, followed, associated, dispatched or published: the Work Unit
-        is not recorded, as ``next`` does, and the journal is a copy.
+        is not recorded, as ``next`` does, and the journal is a copy. ``bindings``: the adapter the domain
+        declares for each capability, to check each action against what this runtime installed (S-2a).
         """
         planning.enabled(profile.config, planned.OFFERED)  # before anything is read
         repository, pr = units.parse(target)
@@ -1068,7 +1069,9 @@ class OrcaRuntime:
                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
-                                goal=goal, limits=limits, records=rows, sources=sources, executions=assessed)
+                                goal=goal, limits=limits, records=rows, sources=sources, executions=assessed,
+                                bindings=None if bindings is None else {"declared": bindings,
+                                                                        "installed": set(self.capabilities)})
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

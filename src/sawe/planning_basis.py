@@ -313,7 +313,7 @@ def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, pro
         return {"shadow": True, "catalog": {"id": found.get("id"), "version": found.get("version")},
                 "goal": {"name": how.get("goal")}, "snapshot": told.get("snapshot") if isinstance(told, Mapping) else None,
                 "status": "invalid_model", "steps": [],
-                "reasons": [{"code": exc.code, "path": exc.path, "message": str(exc)}],
+                "reasons": [{"code": exc.code, "path": exc.path, "message": str(exc), **exc.detail}],
                 "comparison": {"result": "abstain", "propose": {k: proposal.get(k) for k in ("label", "kind", "transition")},
                                "reasons": [{"code": "plan_not_conclusive", "status": "invalid_model"}]}}
     facts, reasons, summary = qualify(read)

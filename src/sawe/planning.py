@@ -39,9 +39,9 @@ _GOAL = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 class PlanningError(ValueError):
     """A catalog, goal or problem that cannot be planned with, said where."""
 
-    def __init__(self, code: str, path: str, message: str):
+    def __init__(self, code: str, path: str, message: str, *, detail: Mapping[str, Any] | None = None):
         super().__init__(f"{path}: {message}")
-        self.code, self.path = code, path
+        self.code, self.path, self.detail = code, path, dict(detail or {})
 
 
 @dataclass(frozen=True)
@@ -475,19 +475,32 @@ def abstention(data: Mapping[str, Any], proposal: Mapping[str, Any], reasons: Se
 
 def shadow(data: Any, transitions: Iterable[Mapping[str, Any]], facts: Mapping[str, Any],
            proposal: Mapping[str, Any], *, capabilities: Iterable[str] | None = None,
-           contracts: Mapping[str, str | None] | None = None, **how: Any) -> dict[str, Any]:
-    """The query a host answers: validate the catalog, ``plan`` and ``compare``. It writes nothing."""
+           contracts: Mapping[str, str | None] | None = None, bindings: Mapping[str, Any] | None = None,
+           **how: Any) -> dict[str, Any]:
+    """The query a host answers: validate the catalog, ``plan`` and ``compare``. It writes nothing.
+
+    ``bindings``, in the queries that opt in to them (S-2a): ``declared``, the adapter the domain declares
+    for each capability, and ``installed``, the (adapter, capability) pairs the host composed. Each action is
+    then checked against them (``planning_binding``), and the answer has ``action_bindings``.
+    """
+    from . import planning_binding  # it builds on this module
+
     try:
         built = catalog(data, transitions, capabilities=capabilities, contracts=contracts)
+        bound = None if bindings is None else planning_binding.bindings(
+            built, declared=bindings.get("declared"), installed=bindings.get("installed"))
     except PlanningError as exc:
         found = data if isinstance(data, Mapping) else {}
         return {"shadow": True, "catalog": {"id": found.get("id"), "version": found.get("version")},
                 "goal": {"name": how.get("goal")}, "snapshot": how.get("snapshot"), "status": "invalid_model",
-                "steps": [], "reasons": [_reason(exc.code, path=exc.path, message=str(exc))],
+                "steps": [], "reasons": [_reason(exc.code, path=exc.path, message=str(exc), **exc.detail)],
                 "comparison": {"result": "abstain", "propose": {k: proposal.get(k) for k in ("label", "kind", "transition")},
                                "reasons": [_reason("plan_not_conclusive", status="invalid_model")]}}
     result = plan(built, facts, **how)
     result["actions"] = [{"name": a.name, "stage": a.stage, "capability": a.capability, "human_only": a.human_only,
                           "contract": a.contract} for a in built.actions]
     result["comparison"] = compare(result, proposal)
+    if bound is not None:
+        result["action_bindings"] = bound
+        result["action_bindings_sha256"] = planning_binding.digest(bound)
     return result

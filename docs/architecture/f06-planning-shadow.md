@@ -118,10 +118,11 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 
 ## Fases
 
-- **Fase 1 (esta página, [#75](https://github.com/A11yDevs/sawe/pull/75)):** desenho e D1–D6 ratificadas, ligados ao roadmap e ao índice; naquela fase, F06 ficou como planejado em `current.md`. Hoje F06 e S-1a estão em `main`, S-1b1 está em revisão no seu PR, e nenhuma tag nova foi criada.
+- **Fase 1 (esta página, [#75](https://github.com/A11yDevs/sawe/pull/75)):** desenho e D1–D6 ratificadas, ligados ao roadmap e ao índice; naquela fase, F06 ficou como planejado em `current.md`. Hoje F06, S-1a e S-1b1 estão em `main`, S-2a está em revisão no seu PR, e nenhuma tag nova foi criada.
 - **Fase 2 ([#76](https://github.com/A11yDevs/sawe/pull/76)):** núcleo, catálogos nos dois domínios, consulta opt-in, exportação PDDL, busca, comparação e a matriz acima, sobre a Fase 1 integrada. `current.md` muda só com o que os testes comprovarem; nenhum bump ou tag.
 - **S-1a ([observação qualificada](#s1a), [#77](https://github.com/A11yDevs/sawe/pull/77)):** os fatos de entrada passam a citar fonte, revisão e escopo, com abstenção quando a leitura não sustenta a conclusão (O01–O12).
-- **S-1b1 ([observação de execuções](#s1b1)):** primeira parte da S-1b, a leitura somente leitura do estado externo de uma operação registrada, que explica a espera ou a reconciliação sem decidir o efeito (S1B-01–S1B-14). O resto da S-1b, a reconciliação que muda estados, segue pendente.
+- **S-1b1 ([observação de execuções](#s1b1), [#78](https://github.com/A11yDevs/sawe/pull/78)):** primeira parte da S-1b, a leitura somente leitura do estado externo de uma operação registrada, que explica a espera ou a reconciliação sem decidir o efeito (S1B-01–S1B-14). O resto da S-1b, a reconciliação que muda estados, segue pendente.
+- **S-2a ([vínculo das ações](#s2a)):** primeira parte da S-2, cada ação do catálogo conferida contra a transição canônica, a capability, o adapter declarado, o par instalado no host e o contrato F03 (B01–B12). S-2b (parâmetros, implementações e observadores versionados) e S-3 (IR/PDDL versionado) seguem pendentes.
 
 <a id="implementacao"></a>
 ## Implementação (Fase 2)
@@ -154,7 +155,7 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="s1b1"></a>
 ## Observação de execuções (S-1b1)
 
-**Em revisão no seu próprio PR, fora da tag `v0.8.0`.** Enquanto uma operação da Work Unit não terminou de vez, a S-1a já se abstém. A S-1b1 diz por quê, de fora do journal: se a execução que o journal registrou está na fila, rodando ou encerrada, ou se isso não se sabe. Não decide o efeito.
+**Em `main` desde [#78](https://github.com/A11yDevs/sawe/pull/78), fora da tag `v0.8.0`.** Enquanto uma operação da Work Unit não terminou de vez, a S-1a já se abstém. A S-1b1 diz por quê, de fora do journal: se a execução que o journal registrou está na fila, rodando ou encerrada, ou se isso não se sabe. Não decide o efeito.
 
 - **Opt-in em código.** O host recebe um observador no construtor (`OrcaRuntime(execution_observer=...)`, `DocumentsHost(..., execution_observer=...)`); nada o carrega de perfil, journal ou agente. Sem observador, a resposta é a da S-1a, byte a byte. Com ele, a resposta ganha `execution_observation`: por operação, identificador externo, tentativa, fontes (revisão, cobertura, `current`, estado do worker e se o resultado foi dito) e o que falta (`wait`, `reconcile`, `identity_unknown` ou `unknown`), sem conteúdo bruto.
 - **Contrato (`sawe.stateful_observation`).** O observador recebe a operação e a tentativa atual, como a cópia do journal as registrou, e responde uma leitura por fonte: `source`, `revision` (da projeção inteira), `scope`, `complete`, `operation_id`, `attempt_id`, `attempt_number`, `executor`, `external_execution_id`, `worker_status` (`queued`, `running`, `ended`, `unknown`), `result_status` (`known`, `unknown`) e `evidence_refs`. Ele só lê; não inicia, reenvia, marca nem libera. O núcleo valida (malformado: `invalid_model` com código e caminho) e qualifica, sem saber o que é executor, review ou documento.
@@ -163,3 +164,14 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 - **O que se conclui.** Fila ou execução: `execution_running`. Encerrada: `reconciliation_required`, porque o que ela fez é do veredito do efeito (F03), não do worker; um “success” do provedor não é `proven`, e a operação continua bloqueando como na S-1a. Um recurso nunca aparece liberado (`released: null`). Todas são razões de `abstain`, com `steps=[]`; nenhuma vira fato do plano. Achados de uma extração ou validação continuam desconhecidos até o relatório ser lido.
 - **Custo.** Duas chamadas do observador por operação ativa e identificada; nenhuma leitura a mais do GitHub (10 por `sawe plan` nas fixtures, como na S-1a); a mesma reabertura do journal.
 - **Limites.** Sem reconciliação que mude estados, `sawe reconcile` automático, nova tentativa, adaptador real (Orca, Toolbox) ou API pública de observadores: os dois observadores são fixtures. Operações encerradas não são observadas; seu efeito é julgado onde já era.
+
+<a id="s2a"></a>
+## Vínculo das ações planejáveis (S-2a)
+
+**Em revisão no seu próprio PR, fora da tag `v0.8.0`.** O catálogo já liga cada ação, pelo nome, à transição declarada, de onde vêm `requires`, estágio, capability e `human_only`; não tem precondições próprias. A S-2a confere o resto da cadeia contra o que o host compôs em código.
+
+- **Opt-in.** `sawe plan --bindings`: o CLI passa o adapter que o `domain.json` declara para cada capability, e o host passa os pares `(adapter, capability)` que instalou (`OrcaRuntime.capabilities`; no exemplo documental, as ferramentas de `DocumentsHost.tools`, não o que `PRODUCES` descreve). Nada é instanciado, perguntado à política ou executado. Sem a opção, a resposta é a de antes.
+- **Regra (`sawe.planning_binding`).** Ação com capability: a capability declarada pelo domínio e o par exato instalado; o mesmo nome sob outro adapter não serve, e ser declarado não é estar instalado. Falta ou divergência é `invalid_model` com código (`capability_undeclared`, `capability_not_installed`, `adapter_mismatch`), caminho da ação, par esperado e pares encontrados. Ação sem capability (as recomendações do ciclo de software) recebe `no_direct_capability` e continua hipótese do plano. O contrato F03 `id@version` continua validado pelo catálogo, contra a capability da transição; nomeá-lo não prova efeito.
+- **Resposta.** `action_bindings`, por ação em ordem de nome: estágio, capability, adapter, `human_only`, contrato, estado e a definição canônica (transição e SHA-256 de nome, estágio, capability, `human_only` e `requires`); e `action_bindings_sha256`. PDDL, busca, primeira ação e comparação com `propose` não mudam.
+- **O que não é.** Estar vinculado não é autorização nem decisão: `human_only` continua, e política, aprovação humana e nova leitura vêm antes de qualquer execução. Não há `not_executable`, parâmetros tipados, pacote PDDL, importador ou execução guiada.
+- **Limites.** Uma consulta que se abstém antes do catálogo (PR encerrada, snapshot desconhecido) não confere os vínculos. A instalação é a que o host declara em código; a S-2a não prova que uma implementação funciona.

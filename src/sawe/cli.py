@@ -166,9 +166,14 @@ def _context(ctx: Context) -> Mapping[str, Any]:
 def _plan(ctx: Context) -> Mapping[str, Any]:
     """A plan in shadow mode, over a copy of the journal: nothing is created, written or executed."""
     limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
+    # S-2a: each action checked against the adapter the domain declares and the pair the host installed.
+    bound = {}
+    if ctx.args.bindings:
+        _, domain, _ = ctx._resolved
+        bound = {"bindings": {name: spec["adapter"] for name, spec in domain.capabilities.items()}}
     with closing(JournalReading(ctx.journal_path)) as journal:
         result = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
-                              limits=limits))
+                              limits=limits, **bound))
     if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
         result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
     return result
@@ -334,6 +339,8 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         planned.add_argument("--max-depth", type=int, default=planning.Limits.max_depth)
         planned.add_argument("--max-states", type=int, default=planning.Limits.max_states)
         planned.add_argument("--pddl", action="store_true", help="include the domain and problem texts")
+        planned.add_argument("--bindings", action="store_true",
+                             help="check each action against the declared adapter and the installed capability")
         extend("plan", planned)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
