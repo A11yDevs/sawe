@@ -1,0 +1,118 @@
+# F06 — Planejamento simbólico em modo shadow
+
+**Estado: planejado, desenho ratificado.** Desenho do primeiro recorte da [#73](https://github.com/A11yDevs/sawe/issues/73) (`v0.9.0`, Trilha C). O mantenedor ratificou D1–D6 para este recorte em 19/12/2026, com a precisão sobre a D1 registrada abaixo. Nada desta página está implementado em `main` nem na `v0.8.0`; o que está integrado fica em [current.md](current.md), e o tema no [roadmap](roadmap.md#pddl).
+
+## Propósito e recorte
+
+Para **uma Work Unit**, o SAWE projeta o estado observado em fatos trivalentes, avalia um catálogo pequeno e fechado de ações declaradas pelo domínio, gera `domain.pddl` e `problem.pddl` reproduzíveis, busca um plano candidato com limites explícitos, explica a primeira ação e a compara com a recomendação que `sawe.transitions.propose` calcula sobre os mesmos fatos. O plano é uma hipótese: nada é despachado, publicado ou autorizado por ele.
+
+Ficam fora deste recorte: workflows longos ou multiunidade persistidos, replanejamento automático, execução guiada pelo plano, Fast Downward como motor de runtime, integração com a Toolbox ou o Core do Acessília, HTTP/MCP, HTN, planejamento temporal ou numérico e linguagem natural no núcleo.
+
+## Decisões D1–D6 (ratificadas para o recorte)
+
+| ID | Decisão | Limite |
+| --- | --- | --- |
+| D1 · motor | Busca determinística limitada em Python puro sobre um modelo proposicional finito, como primeiro motor do modo shadow, com exportação de PDDL clássico. Na Fase 2, ao menos os casos PDDL representativos são validados com um parser ou solucionador externo real (por exemplo, Fast Downward). | Fast Downward não é motor de runtime nesta versão, e a busca em Python não é decisão de manter dois planejadores permanentemente. A validação externa pode ficar fora da matriz obrigatória da CI (Python 3.11–3.14, sem binário obrigatório); sem ela, a exportação é descrita como experimental, sem afirmar interoperabilidade comprovada. |
+| D2 · desconhecido | Cada fato `p` vira dois símbolos de prova disjuntos, `known-true-p` e `known-false-p`. `True` emite só o primeiro, `False` só o segundo, `None` nenhum. Um requisito `p = True` ou `p = False` exige o símbolo positivo correspondente. | Nunca `(not p)` no lugar de desconhecido, nem ausência tomada como `False` (sem hipótese de mundo fechado). |
+| D3 · ações | Catálogo de planejamento opt-in e versionado no domínio, ligado **por nome** às transições já declaradas. Os requisitos vêm da avaliação existente (transição, guardas, condições humanas); o catálogo acrescenta efeitos esperados, meta e vínculo de capacidade e contrato. | Uma só fonte para `requires`. `domain.json` versão 1, `validate_transitions` e `propose` não mudam para perfis sem catálogo. |
+| D4 · interface | Consulta `plan` opt-in do host, composta como extensão da CLI existente, com saída JSON em stdout e cálculo em memória. | Nenhuma gravação lógica no journal (`user_version=1`), nenhuma mudança em `sawe next` ou `sawe dispatch`, nenhum HTTP/MCP. |
+| D5 · guardas | As guardas trivalentes do F01 (`conflicting_operation_pending`, `operation_outcome_unproven`), `held`, `prevented`, condições humanas e a necessidade de reconciliação entram como requisitos ou abstenções, avaliados sobre o mesmo snapshot. | Elegível é recomendação, não permissão. O catálogo não vai ao Rego, e a OPA continua sendo a única autoridade de política. |
+| D6 · aceite | Dois domínios (software e `examples/documents`) sobre o mesmo núcleo, comparação com `propose`, casos de desconhecido, efeito previsto, determinismo, limite de busca e PDDL externo quando disponível, e mutações que detectem as duas violações centrais. Fases documental e de código separadas. | Sem operação real, workflow persistido, migração do Acessília ou mudança no schema do journal. |
+
+Trocar o motor do modo shadow por um solucionador PDDL externo é uma decisão posterior, que revê CI, limites e matriz de aceite.
+
+## Fronteiras
+
+| Camada | Papel | Não faz |
+| --- | --- | --- |
+| `sawe` | Modelo genérico imutável de fatos, ações, metas e estados simulados; validação fail-closed; busca limitada; serialização PDDL com digests; comparação e diagnóstico. | Não conhece PR, GitHub, Orca, ACP, LLM ou Toolbox. |
+| `sawe_dev` | Meta e ações a partir das transições do ciclo de vida (`default_transitions`), com estágio, capacidade e efeito esperado. | Não importa integrações nem inventa recibos. |
+| `sawe_orca` | Host opt-in que lê as observações de software e expõe a consulta. | Não dispara worker nem publica review. |
+| `examples/documents` | Segundo domínio do mesmo núcleo, com `extract`, `validate`, `correct` e `decide_export`. | Não exige mudança no núcleo. |
+| F03 e CLIPS | Únicas fontes de fato e evidência comprovados. | Um efeito simulado no plano nunca entra como fato observado. |
+| OPA/Rego | Autoridade de política e autorização quando uma ação real é pedida por outro caminho. | Não recebe o catálogo PDDL nem decide se a meta é alcançável. |
+
+## Modelo
+
+**Entrada interna.** Um problema imutável reúne: identidade e versão do domínio; fatos trivalentes normalizados pelo domínio, com a referência do snapshot e o alcance da observação; ações com nome estável, requisitos booleanos, efeitos **esperados** booleanos, capacidade, estágio e `human_only`; uma meta positiva ou negativa declarada; e limites de profundidade e de estados. A validação recusa símbolos desconhecidos ou repetidos, nomes que colidem depois da sanitização, efeitos contraditórios, meta sem cobertura e capacidade ou contrato não vinculados. Um limite operacional nunca é um efeito esperado.
+
+**Observado e simulado.** No estado inicial, `known-true-p` e `known-false-p` só surgem de prova admissível, e nunca juntos. A busca aplica efeitos esperados a uma cópia simulada; todo passo que depende disso leva `predicted_only`. Um passo previsto nunca é precondição verificada nem motivo para despacho, e o estado efetivo só muda pela verificação de efeitos (F03) depois de uma execução externa. Exemplo: com `validated = None`, a ação que exige `validated = False` não é elegível; um resultado futuro previsto de `validate` pode habilitar o passo seguinte só no plano hipotético.
+
+**PDDL exportado.** PDDL clássico portável: nomes sanitizados com mapeamento bijetivo para os IDs do domínio; predicados de prova de aridade zero; precondições positivas explícitas; efeitos add/delete que mantêm `known-true` e `known-false` exclusivos; `:init` só com fatos provados; `:goal` da meta tipada. O par de arquivos é renderizado em bytes determinísticos, com SHA-256 no resultado. O compilador nunca aceita texto PDDL ou CLIPS de perfil, journal, agente ou transcript. Cada snapshot e meta geram um problema novo, porque as transformações do Fast Downward dependem do estado inicial e da meta ([documentação](https://www.fast-downward.org/latest/for-developers/problem-transformations/)).
+
+## Busca e resultado
+
+A busca ordena as ações de forma estável, deduplica estados imutáveis e respeita limites explícitos. O resultado é um destes estados:
+
+| `status` | Quando |
+| --- | --- |
+| `goal_satisfied` | A meta já está provada pela observação; o plano é vazio. |
+| `plan_found` | Há uma sequência de ações no modelo; só a primeira tem precondições observadas. |
+| `search_limit` | O teto de profundidade ou de estados foi atingido antes de terminar. Nunca vira `unsolvable_in_model`. |
+| `unsolvable_in_model` | A busca foi exaustiva no modelo finito e as condições relevantes tinham cobertura. Não afirma impossibilidade no mundo. |
+| `abstain` | Observação incompleta ou incoerente, snapshot diferente, operação pendente, `held`/`prevented` ou guarda desconhecida: a razão é dita. |
+| `invalid_model` | O catálogo ou a meta não passam na validação; o símbolo ou a ação são identificados. |
+
+**Comparação com `propose`.** A primeira ação candidata é comparada à recomendação do mesmo snapshot por nome, estágio e capacidade. `agree` só quando ambas são uma ação elegível equivalente; `diverge` quando ambas são conclusivas e incompatíveis; `abstain` quando uma fonte é desconhecida, bloqueada, aguardando ou sem equivalente. Aquisições diferentes nunca produzem `diverge`.
+
+**Saída JSON.** `shadow: true`, identidade e versão do domínio, meta, referência e alcance da observação, limites, digests de `domain.pddl` e `problem.pddl`, `status`, `comparison`, passos e razões de abstenção. Cada passo traz `capability`, `stage`, `human_only`, `expected_only: true` e, quando depende de efeito simulado, `predicted_only: true`. Nenhum campo diz `authorized` por mera elegibilidade.
+
+## Interação com agentes externos
+
+Direção futura: um agente externo propõe um **objetivo tipado** (vocabulário fechado do domínio, alvo e restrições), nunca fatos, `:init` ou fragmentos PDDL; o SAWE valida, observa, compõe o problema e devolve plano e razões. Uma proposta de workflow seria um grafo versionado de objetivos com dependências obrigatórias, validado sem efeitos, qualificado contra as fontes (`invalid`, `stale`, `waiting_for_evidence`, `blocked`, `accepted_shadow`) e adotado por revisão, sem reescrever a história das operações. Este recorte implementa só a consulta de uma Work Unit; o contrato externo, o schema e a persistência de workflows ficam para incrementos posteriores. O bloco opcional do diagrama é etapa futura.
+
+```mermaid
+sequenceDiagram
+    actor Agente as Agente externo
+    participant SAWE as SAWE
+    participant Fontes as Journal e fontes
+    participant Solver as Planejador
+    participant Host as Adaptador de execução
+
+    Agente->>SAWE: Propõe objetivo estruturado
+    SAWE->>SAWE: Valida vocabulário, vínculos e dependências
+    alt Proposta inválida
+        SAWE-->>Agente: Diagnósticos com código e caminho
+    end
+    SAWE->>Fontes: Consulta estado, evidência e operações
+    Fontes-->>SAWE: Fatos com referência e lacunas
+    alt Evidência insuficiente
+        SAWE-->>Agente: Abstenção: esperar observação ou reconciliação
+    else Fatos suficientes
+        SAWE->>SAWE: Compõe domínio e gera problema PDDL
+        SAWE->>Solver: Busca limitada para a meta
+        Solver-->>SAWE: Plano candidato, limite ou insolúvel no modelo
+        SAWE-->>Agente: Próximo passo, comparação e razões (shadow)
+        opt Execução autorizada (etapa futura, fora da v0.9.0)
+            SAWE->>SAWE: Revalida estado, política e autoridade
+            SAWE->>Host: Solicita uma operação reservada
+            Host-->>SAWE: Recibo e identidade da tentativa
+            SAWE->>Fontes: Reobserva efeito e atribuição (F03)
+            SAWE-->>Agente: Progresso, reconciliação ou replanejamento
+        end
+    end
+```
+
+## Critérios de aceite da Fase 2
+
+| Cenário | Resultado exigido |
+| --- | --- |
+| Meta já provada | `goal_satisfied`, plano vazio, nenhuma escrita lógica. |
+| Revisão técnica necessária, guardas provadas | Primeira ação compatível com `propose`, ou divergência fundamentada; um parecer não é dado como publicado. |
+| `None` onde se exige `False` | Ação inelegível ou abstenção; nunca elegível por hipótese de mundo fechado. |
+| Capacidade ou contrato ausente ou incompatível | `invalid_model` com o símbolo ou a ação; nenhum contrato inferido por nome parecido. |
+| Operação pendente, resultado não provado, `held` ou `prevented` | Ação não recomendada, com a razão; a reserva continua valendo. |
+| Decisão humana (export, merge) | Passo `human_only`; o plano não concede permissão nem executa. |
+| Documentos: `extract → validate` | O segundo passo é só previsto; nenhum artefato é criado. Um resultado variável de `validate` não prova `findings_open = False` nem justifica `export`. |
+| Snapshot alterado ou observação parcial | Abstenção coerente, sem comparar snapshots diferentes. |
+| Teto de busca atingido | `search_limit`, nunca `unsolvable_in_model`. |
+| Modelo finito completo sem caminho | `unsolvable_in_model`, com cobertura declarada e zero efeitos. |
+| Mesma entrada, dois domínios | Bytes e digests reproduzíveis; o domínio documental não importa `sawe_dev`. |
+| Journal sem permissão de escrita | A consulta funciona com fontes legíveis; `journal.db` e `user_version` não mudam. |
+
+Os testes incluem casos adversariais contra a hipótese de mundo fechado e contra efeito previsto apresentado como observado, e mutações focais provam que a suíte detecta as duas. Procurar a string `(:action` não qualifica o PDDL. A validação externa verifica sintaxe e plano nos casos representativos; onde não for executada, o relatório diz isso e a exportação segue como experimental.
+
+## Fases
+
+- **Fase 1 (esta página):** desenho e D1–D6 ratificadas, ligados ao roadmap e ao índice; F06 continua planejado, sem implementação, em `current.md`.
+- **Fase 2:** núcleo, catálogos nos dois domínios, consulta opt-in, exportação PDDL, busca, comparação e a matriz acima, sobre a Fase 1 integrada. `current.md` muda só com o que os testes comprovarem; nenhum bump ou tag.
