@@ -722,3 +722,127 @@ def documents_plan(goal):
     built = catalog(demo.PLANNING, demo.TRANSITIONS, capabilities=demo.PRODUCES,
                     contracts={"documents.export@1": "export_document"})
     return plan(built, facts, goal=goal, human=demo.HUMAN, snapshot="s1")
+
+
+# --- R76: every predicate used is declared; goal names are PDDL names; malformed catalogs fail closed ---
+
+def declared_and_used(result):
+    """The predicates the domain declares, and every atom the domain and problem use."""
+    domain, problem = sexpr(result["pddl"]["domain"]), sexpr(result["pddl"]["problem"])
+    declared = {p[0] for p in next(part for part in domain if part[0] == ":predicates")[1:]}
+
+    def walk(expr):
+        if isinstance(expr, list):
+            if expr and isinstance(expr[0], str) and expr[0].startswith(("known-", "allowed-")) and len(expr) == 1:
+                yield expr[0]
+            for item in expr:
+                yield from walk(item)
+    used = set(walk([p for p in domain if p[0] == ":action"])) | set(walk([p for p in problem if p[0] in (":init", ":goal")]))
+    return declared, used
+
+
+def test_r76_01_a_hold_is_declared_when_the_problem_states_it():
+    result = lamp(facts(reconciliation_required=False), holds={"reconciliation_required": False}, goal="inspected")
+    assert result["status"] == "plan_found"
+    declared, used = declared_and_used(result)
+    assert used <= declared and "known-false-reconciliation-required" in used
+    assert result["observation"]["facts"]["reconciliation_required"] is False
+    assert all("reconciliation_required" not in s["expected_effects"] for s in result["steps"])
+
+
+@pytest.mark.parametrize("value", [True, None])
+def test_r76_01_a_hold_not_proven_abstains_and_its_pddl_stays_whole(value):
+    observed = facts() if value is None else facts(reconciliation_required=value)  # untold is unknown, as None
+    result = lamp(observed, holds={"reconciliation_required": False})
+    assert result["status"] == "abstain"
+    assert result["reasons"] == [{"code": "guard_unproven", "fact": "reconciliation_required", "expected": False,
+                                  "observed": value}]
+    declared, used = declared_and_used(result)
+    assert used <= declared
+    _, init, _ = strips(result)
+    assert ("known-true-reconciliation-required" in init) is (value is True)
+    assert "known-false-reconciliation-required" not in init
+
+
+@pytest.mark.parametrize("holds,observed,code", [
+    ({"plugged_in": False, "plugged-in": False}, {"plugged_in": False, "plugged-in": False}, "name_collision"),
+    ({"Bad": False}, {"Bad": False}, "fact_name"),
+    ({"reconciliation_required": None}, {"reconciliation_required": False}, "fact_value"),
+    ({"reconciliation_required": False}, {"reconciliation_required": "no"}, "fact_value"),
+])
+def test_r76_01_malformed_holds_are_invalid(holds, observed, code):
+    result = lamp(facts(**observed), holds=holds)
+    assert result["status"] == "invalid_model" and result["reasons"][0]["code"] == code, result["reasons"]
+    assert "pddl" not in result
+
+
+@pytest.mark.parametrize("goals,code", [
+    ({"review.done": {"lit": True}}, "goal_name"),
+    ({"lit-up": {"lit": True}, "lit_up": {"lit": True}}, "name_collision"),
+])
+def test_r76_02_goal_names_are_pddl_names(goals, code):
+    result = shadow(lamp_catalog(goals=goals, default_goal=next(iter(goals))), LAMP, facts(), {"snapshot": "s1"},
+                    snapshot="s1")
+    assert result["status"] == "invalid_model" and result["comparison"]["result"] == "abstain"
+    assert result["reasons"][0]["code"] == code and result["reasons"][0]["path"].startswith("catalog.goals.")
+    assert "pddl" not in result
+
+
+def test_r76_02_a_valid_goal_names_the_problem():
+    result = lamp(data=lamp_catalog(goals={"lit_up-2": {"lit": True}}, default_goal="lit_up-2"))
+    assert result["status"] == "plan_found"
+    assert result["pddl"]["problem"].startswith("(define (problem lamp-planning-v1-lit-up-2)")
+
+
+@pytest.mark.parametrize("change,path", [
+    ({"actions": [{"transition": [], "effects": {"lit": True}}]}, "catalog.actions[0].transition"),
+    ({"actions": [{"transition": "plug", "contract": [], "effects": {"plugged": True}}]}, "catalog.actions[0].contract"),
+    ({"actions": [{"transition": "plug", "capability": [], "effects": {"plugged": True}}]}, "catalog.actions[0].capability"),
+    ({"default_goal": []}, "catalog.default_goal"),
+    ({"default_goal": {"lit": True}}, "catalog.default_goal"),
+])
+def test_r76_03_malformed_types_are_invalid_not_a_crash(change, path):
+    result = shadow(lamp_catalog(**change), LAMP, facts(), {"snapshot": "s1", "kind": "action", "transition": "plug"},
+                    snapshot="s1")
+    assert result["status"] == "invalid_model" and result["steps"] == []
+    assert result["reasons"][0]["code"] == "type" and result["reasons"][0]["path"] == path
+    assert result["comparison"]["result"] == "abstain"
+
+
+def software_reassessment(tmp_path, capsys):
+    pull, architect = reviewed()
+    pull.head = H2
+    pull.report("correction-report", [proposal()], [responds_to(architect)])
+    return Software(tmp_path, capsys, pull)
+
+
+def test_r76_01_software_pddl_declares_everything_it_uses(tmp_path, capsys):
+    software = software_reassessment(tmp_path, capsys)
+    result = software.plan("--pddl")
+    assert result["status"] == "plan_found"
+    declared, used = declared_and_used(result)
+    assert used <= declared, used - declared
+    _, init, goal = strips(result)
+    assert "known-false-reconciliation-required" in init and "known-false-conflicting-operation-pending" in init
+    assert goal == {"known-false-reassessment-required", "known-false-revalidation-required",
+                    "known-false-consolidation-required"}
+    state, wanted = run_strips(result, [s["action"] for s in result["steps"]])
+    assert wanted <= state
+    again = software.plan("--pddl")
+    assert again["pddl"] == result["pddl"]
+    assert not (tmp_path / "state").exists() and software.orca == []
+
+
+@pytest.mark.skipif(not FAST_DOWNWARD, reason="SAWE_FAST_DOWNWARD (path to fast-downward.py) is not set; "
+                                              "the export is validated outside the required CI")
+def test_a15_fast_downward_on_the_software_catalog(tmp_path, capsys):
+    result = software_reassessment(tmp_path / "w", capsys).plan("--pddl")
+    (tmp_path / "domain.pddl").write_text(result["pddl"]["domain"])
+    (tmp_path / "problem.pddl").write_text(result["pddl"]["problem"])
+    python = os.environ.get("SAWE_FAST_DOWNWARD_PYTHON", sys.executable)
+    run = subprocess.run([python, FAST_DOWNWARD, "--plan-file", str(tmp_path / "plan"), str(tmp_path / "domain.pddl"),
+                          str(tmp_path / "problem.pddl"), "--search", "astar(blind())"],
+                         capture_output=True, text=True, cwd=tmp_path)
+    assert run.returncode == 0, run.stdout[-2000:]
+    found = [line.strip("() \n").split()[0] for line in (tmp_path / "plan").read_text().splitlines() if line.startswith("(")]
+    assert found == [planning.symbol(s["action"]) for s in result["steps"]]

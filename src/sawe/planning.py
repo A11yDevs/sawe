@@ -32,6 +32,8 @@ STATUSES = ("goal_satisfied", "plan_found", "search_limit", "unsolvable_in_model
 MAX_DEPTH, MAX_STATES = 64, 100_000
 _ID = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 _SYMBOL = re.compile(r"[a-z][a-z0-9-]*")
+# A goal names the PDDL problem: letters, digits, "-" and "_" (PDDL 3.1 <name>), never a dot.
+_GOAL = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 
 class PlanningError(ValueError):
@@ -149,6 +151,11 @@ def catalog(data: Any, transitions: Iterable[Mapping[str, Any]], *, capabilities
         path = f"catalog.actions[{i}]"
         entry = _keys(entry, ("transition", "capability", "contract", "effects"), ("transition", "effects"), path)
         name = entry["transition"]
+        if not isinstance(name, str):
+            raise PlanningError("type", f"{path}.transition", "must be the name of a declared transition")
+        for key in ("capability", "contract"):
+            if entry.get(key) is not None and not isinstance(entry[key], str):
+                raise PlanningError("type", f"{path}.{key}", "must be a string or null")
         if name not in declared:
             raise PlanningError("unknown_transition", f"{path}.transition", f"no declared transition {name!r}")
         if any(a.name == name for a in actions):
@@ -187,8 +194,8 @@ def catalog(data: Any, transitions: Iterable[Mapping[str, Any]], *, capabilities
     built = []
     for name, facts in sorted(goals.items()):
         path = f"catalog.goals.{name}"
-        if not isinstance(name, str) or not _ID.fullmatch(name):
-            raise PlanningError("type", path, "a goal needs a lower-case name")
+        if not isinstance(name, str) or not _GOAL.fullmatch(name):
+            raise PlanningError("goal_name", path, "a goal is named with lower-case letters, digits, '-' and '_'")
         if not isinstance(facts, Mapping) or not facts:
             raise PlanningError("goal_empty", path, "a goal states at least one fact")
         for fact, value in facts.items():
@@ -196,7 +203,10 @@ def catalog(data: Any, transitions: Iterable[Mapping[str, Any]], *, capabilities
             claim("fact", fact, f"{path}.{fact}")
             if type(value) is not bool:
                 raise PlanningError("effect_value", f"{path}.{fact}", "a goal is proven true or false")
+        claim("goal", name, path)
         built.append(Goal(name, tuple(sorted(facts.items()))))
+    if not isinstance(data["default_goal"], str):
+        raise PlanningError("type", "catalog.default_goal", "must be the name of a goal")
     if data["default_goal"] not in goals:
         raise PlanningError("unknown_goal", "catalog.default_goal", f"{data['default_goal']!r} is not a goal")
     for transition in linked:  # what the actions require has to be nameable too
@@ -287,24 +297,29 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
                 "reasons": [_reason(exc.code, path=exc.path, message=str(exc))]}
     result["goal"] = {"name": chosen.name, "facts": dict(chosen.facts)}
     bound = {**guards, **holds}
+    # One vocabulary for both files: every fact the problem may state is a predicate of the domain, the
+    # holds included. A hold is in it only to be stated: no action has it as effect, and it is still
+    # checked against the snapshot before anything is planned.
     vocabulary = sorted({f for a in catalog.actions for f, _ in a.effects} | {f for f, _ in chosen.facts}
-                        | {f for t in catalog.transitions for f in _requirements(t, guards, human, waived)})
+                        | {f for t in catalog.transitions for f in _requirements(t, guards, human, waived)}
+                        | set(holds))
     state: dict[str, Any] = {}
     try:
+        for fact, expected in sorted(holds.items()):
+            if type(expected) is not bool:
+                raise PlanningError("fact_value", f"holds.{fact}", "a hold is required true or false")
         for action in catalog.actions:
             for fact, _ in action.effects:
                 if fact in bound:
                     raise PlanningError("effect_on_bound_fact", f"actions.{action.name}.effects.{fact}",
                                         f"{fact} holds to the snapshot; no plan changes it")
         for fact in vocabulary:
-            if fact not in facts and fact not in guards:
+            if fact not in facts and fact not in guards and fact not in holds:  # an untold hold is unknown
                 raise PlanningError("unknown_fact", f"facts.{fact}", "the observation does not tell it, not even as unknown")
             value = facts.get(fact)
             if value is not None and type(value) is not bool:
                 raise PlanningError("fact_value", f"facts.{fact}", "a fact is true, false or null")
             state[fact] = value
-        for fact in holds:
-            state.setdefault(fact, facts.get(fact))
         seen: dict[str, str] = {}
         for fact in vocabulary:
             if seen.setdefault(symbol(_fact(fact, f"facts.{fact}")), fact) != fact:
