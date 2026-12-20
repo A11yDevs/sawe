@@ -31,7 +31,7 @@ from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
-from sawe import planning, planning_basis
+from sawe import planning, planning_basis, stateful_observation
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -265,8 +265,10 @@ class DocumentsHost:
 
     domain = DOMAIN
 
-    def __init__(self, tools: Mapping[str, Tool] = TOOLS):
+    def __init__(self, tools: Mapping[str, Tool] = TOOLS, execution_observer: Any = None):
         self.tools = dict(tools)
+        # What reads, and only reads, the state of a recorded execution for ``plan``: installed in code, or none.
+        self.execution_observer = execution_observer
         self.capabilities = {("local", name) for name in self.tools if name in PRODUCES}
 
     # What a target means.
@@ -323,19 +325,28 @@ class DocumentsHost:
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
         folder = self._folder(profile, target)
         before, (_, first) = _revisions(folder), _seen(folder)
+        rows = planning_basis.journal_rows(journal, targets=[target], unit=(DOMAIN, target))
+        observer = self.execution_observer
+        executions = None if observer is None else stateful_observation.observe(journal, rows, observer)
         now = self._state(journal, profile, target)
         records = self._records(journal, target)
         holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
         after, (_, last) = _revisions(folder), _seen(folder)
         unread = sorted(name for name, (found, _, _) in last.items() if found is None)
         reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
+        assessed = None
+        if observer is not None:
+            again = stateful_observation.observe(journal, rows, observer)
+
+            def assessed():
+                return stateful_observation.assess(journal, rows, executions, again, unit=target)
         told = self._reading(folder, target, now, journal, (before, first), (after, last))
         told["coverage"] = {"complete": folder.is_dir() and not unread, "gaps": [f"unreadable: {n}" for n in unread]
                             + ([] if folder.is_dir() else ["the document is not there"])}
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=PRODUCES, contracts={f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()},
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons)
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod
