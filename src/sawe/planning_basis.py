@@ -32,7 +32,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from . import planning
 from .journal import ACTIVE, STATES
@@ -282,22 +282,32 @@ def journal_rows(journal: Any, *, targets: Iterable[str], unit: tuple[str, str])
 
 def journal_revision(journal: Any, *, targets: Iterable[str], unit: tuple[str, str],
                      refs: Sequence[ResourceRef] = ()) -> str:
-    """A digest of what a journal says of one work: its operations, its record and references, and the
-    units associated with ``refs``. Two readings with the same digest said the same of it."""
-    told = {"operations": journal_rows(journal, targets=targets, unit=unit), "unit": journal.unit(*unit),
+    """A digest of what a journal says of one work: its operations and their attempts, its record and
+    references, and the units associated with ``refs``. Two readings with the same digest said the same of it."""
+    rows = journal_rows(journal, targets=targets, unit=unit)
+    told = {"operations": rows, "unit": journal.unit(*unit),
             "references": journal.references(*unit), "associated": [journal.units_with(unit[0], ref) for ref in refs]}
+    attempts = {r["operation_id"]: found for r in rows if (found := journal.attempts(r["operation_id"]))}
+    if attempts:  # each attempt as recorded, receipt included: an observation is of one of them
+        told["attempts"] = attempts
     return hashlib.sha256(json.dumps(told, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, proposal: Mapping[str, Any], *,
              capabilities: Iterable[str] | None = None, contracts: Mapping[str, str | None] | None = None,
+             executions: Callable[[], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None = None,
              **how: Any) -> dict[str, Any]:
-    """``planning.shadow`` over a qualified reading: the facts, snapshot and coverage come from it alone."""
+    """``planning.shadow`` over a qualified reading: the facts, snapshot and coverage come from it alone.
+
+    ``executions``, when the host observes them (``sawe.stateful_observation.assess``): what was observed of
+    the operations of the work, and its reasons to abstain; never a fact. Its answer is ``execution_observation``.
+    """
     for key in ("snapshot", "coverage"):
         if key in how:
             raise TypeError(f"{key} comes from the reading")
     try:
         read = reading(told)
+        observed_executions = None if executions is None else executions()
     except PlanningError as exc:
         found = data if isinstance(data, Mapping) else {}
         return {"shadow": True, "catalog": {"id": found.get("id"), "version": found.get("version")},
@@ -309,9 +319,11 @@ def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, pro
     facts, reasons, summary = qualify(read)
     if proposal.get("snapshot") != read.snapshot:
         reasons.append({"code": "snapshot_mismatch"})
-    abstain = [*how.pop("abstain", ()), *reasons]
+    abstain = [*how.pop("abstain", ()), *reasons, *(observed_executions[1] if observed_executions else ())]
     result = planning.shadow(data, transitions, facts, proposal, capabilities=capabilities, contracts=contracts,
                              abstain=abstain, snapshot=read.snapshot,
                              coverage={"complete": read.coverage["complete"], "gaps": list(read.coverage["gaps"])}, **how)
     result["observation_basis"] = summary
+    if observed_executions is not None:
+        result["execution_observation"] = observed_executions[0]
     return result

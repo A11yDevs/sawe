@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
-from sawe import planning, planning_basis
+from sawe import planning, planning_basis, stateful_observation
 from sawe.authorization import check_binding, valid_at
 from sawe.coordination import held
 from sawe.engine import Capability
@@ -252,7 +252,8 @@ class OrcaRuntime:
                  worker_limit: int = 8, validator: Callable[[Mapping[str, Any]], bool] | None = None,
                  runtimes: Mapping[str, Any] | None = None,
                  capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None,
-                 publisher: Any = None, allow_dispatch: bool = True):
+                 publisher: Any = None, allow_dispatch: bool = True,
+                 execution_observer: stateful_observation.Observer | None = None):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
@@ -269,6 +270,8 @@ class OrcaRuntime:
                 publishing.Publishing(self, publisher, profile, authorization, journal).capability())
         # Hard ceiling authorized on this host; a profile may not exceed it.
         self.worker_limit = worker_limit
+        # What reads, and only reads, the state of a recorded execution for ``plan``; installed in code, or none.
+        self.execution_observer = execution_observer
 
     def _effective(self, profile: ProjectProfile, parameters: Mapping[str, Any]) -> dict[str, Any]:
         return {**profile.config, **parameters}
@@ -1045,19 +1048,27 @@ class OrcaRuntime:
 
         read, link, result, untold = acquired()
         first = _fingerprints(read, result)
+        scope = {"targets": result.get("journal_scope", ()), "unit": (DOMAIN, link["unit"]),
+                 "refs": [units.reference(repository, units.PULL_REQUEST, pr)]}
+        rows = planning_basis.journal_rows(journal, targets=scope["targets"], unit=scope["unit"])
+        observer = self.execution_observer
+        executions = None if observer is None else stateful_observation.observe(journal, rows, observer)
         # Everything once more, after everything was read: each source is current only if it says the same.
         try:
             again = _fingerprints(*acquired()[::2])
         except GitHubError:
             again = {}
-        scope = {"targets": result.get("journal_scope", ()), "unit": (DOMAIN, link["unit"]),
-                 "refs": [units.reference(repository, units.PULL_REQUEST, pr)]}
         sources = {name: (revision, again.get(name) == revision if name in again else None)
                    for name, revision in first.items()}
+        assessed = None
+        if observer is not None:
+            last = stateful_observation.observe(journal, rows, observer)
+
+            def assessed():
+                return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
-                                goal=goal, limits=limits, records=planning_basis.journal_rows(
-                                    journal, targets=scope["targets"], unit=scope["unit"]), sources=sources)
+                                goal=goal, limits=limits, records=rows, sources=sources, executions=assessed)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

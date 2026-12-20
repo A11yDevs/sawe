@@ -83,11 +83,12 @@ def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Seque
 def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping[str, Any], *,
            capabilities: Iterable[str], goal: str | None = None,
            limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]],
-           sources: Mapping[str, tuple[str | None, bool | None]]) -> dict[str, Any]:
+           sources: Mapping[str, tuple[str | None, bool | None]], executions: Any = None) -> dict[str, Any]:
     """The plan for the PR of ``result`` (``reconstruct(..., basis=True)``), compared with its ``next``.
 
     ``untold`` is what the reading could not say; then the observation is partial. The facts
     enter the plan through the qualified ``reading``, with ``sources`` as ``reading`` takes them.
+    ``executions``: what the host observed of the operations of the work, as ``planning_basis.observed`` takes it.
     """
     data = planning.enabled(config, OFFERED)
     snapshot = {k: result["snapshot"][k] for k in ("head", "base")}
@@ -108,5 +109,5 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
     return planning_basis.observed(
         data, basis["transitions"], told, proposal, capabilities=capabilities, goal=goal, limits=limits,
         guards={k: v for k, v in GUARDS.items() if k in facts}, human=MERGE_READINESS, waived=basis["waived"],
-        held=basis["held"], prevented=basis["prevented"], holds=HOLDS, abstain=reasons)
+        held=basis["held"], prevented=basis["prevented"], holds=HOLDS, abstain=reasons, executions=executions)
 
