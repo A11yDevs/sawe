@@ -1,6 +1,6 @@
 # SAWE — Symbolic Agentic Workflow Engine
 
-A domain-independent, library-first orchestration kernel: an operation journal, versioned effect contracts, and policy (OPA/Rego) and rule (CLIPS) evaluation. Today it observes and follows software-development work (issues, PRs, reviews and workers dispatched by an orchestrator) and ships a second, local domain (documents) as a demonstration. It is not a planner: PDDL planning is a future direction.
+A domain-independent, library-first orchestration kernel: an operation journal, versioned effect contracts, and policy (OPA/Rego) and rule (CLIPS) evaluation. Today it observes and follows software-development work (issues, PRs, reviews and workers dispatched by an orchestrator) and ships a second, local domain (documents) as a demonstration. It does not execute plans: an opt-in `sawe plan` query produces a PDDL plan in shadow mode, which dispatches, authorizes and writes nothing.
 
 Where to go next:
 

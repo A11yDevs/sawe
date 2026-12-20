@@ -31,7 +31,7 @@ from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
-from sawe import planning, planning_basis, stateful_observation
+from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -264,6 +264,8 @@ class DocumentsHost:
     """Composition of this domain with local files. ``tools`` is the explicit registry of what can run."""
 
     domain = DOMAIN
+    # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
+    supports_bindings = True
 
     def __init__(self, tools: Mapping[str, Tool] = TOOLS, execution_observer: Any = None):
         self.tools = dict(tools)
@@ -319,10 +321,25 @@ class DocumentsHost:
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
 
-    def plan(self, journal: JournalReading, profile, target: str, *, goal: str | None = None,
-             limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
-        """A shadow plan over what ``next`` would see. It registers, writes and runs nothing."""
+    def plan(self, journal: JournalReading, profile, target: str, *, declared: Mapping[str, str],
+             goal: str | None = None, limits: planning.Limits = planning.Limits(),
+             bindings: bool = False) -> dict[str, Any]:
+        """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
+
+        ``declared``: the adapter the domain declares for each capability (``planning_binding.declared_of``).
+        ``bindings`` (S-2a): check each action, before anything is read, against the tools this host has;
+        what ``PRODUCES`` describes is not a tool.
+        """
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
+        contracts = {f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()}
+        checked = None
+        if bindings:
+            try:
+                checked = planning_binding.check(data, TRANSITIONS, capabilities=set(declared), contracts=contracts,
+                                                 declared=declared, installed=set(self.capabilities))
+            except planning.PlanningError as exc:
+                return {"domain": DOMAIN, "work_unit": target, "profile": profile.name,
+                        **planning.invalid_model(exc, data, goal=goal)}
         folder = self._folder(profile, target)
         before, (_, first) = _revisions(folder), _seen(folder)
         rows = planning_basis.journal_rows(journal, targets=[target], unit=(DOMAIN, target))
@@ -345,8 +362,9 @@ class DocumentsHost:
                             + ([] if folder.is_dir() else ["the document is not there"])}
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
-            capabilities=PRODUCES, contracts={f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()},
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
+            capabilities=set(declared), contracts=contracts,
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
+            **({} if checked is None else {"checked": checked}))
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod

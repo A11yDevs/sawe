@@ -16,7 +16,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from . import context, planning
+from . import context, planning, planning_binding
 from .composition import Composition, CompositionError, Extension, Runtime
 from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
@@ -166,9 +166,17 @@ def _context(ctx: Context) -> Mapping[str, Any]:
 def _plan(ctx: Context) -> Mapping[str, Any]:
     """A plan in shadow mode, over a copy of the journal: nothing is created, written or executed."""
     limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
+    # A runtime that says it supports bindings (S-2a) plans with the capabilities its domain declares, and checks,
+    # when asked, each action against them and against what it installed. Asking another is refused before reading.
+    _, domain, runtime = ctx._resolved
+    bound = {}
+    if getattr(runtime, "supports_bindings", False) is True:
+        bound = {"declared": planning_binding.declared_of(domain), "bindings": ctx.args.bindings}
+    elif ctx.args.bindings:
+        raise ValueError(f"{runtime.domain} does not support --bindings")
     with closing(JournalReading(ctx.journal_path)) as journal:
         result = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
-                              limits=limits))
+                              limits=limits, **bound))
     if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
         result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
     return result
@@ -334,6 +342,8 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         planned.add_argument("--max-depth", type=int, default=planning.Limits.max_depth)
         planned.add_argument("--max-states", type=int, default=planning.Limits.max_states)
         planned.add_argument("--pddl", action="store_true", help="include the domain and problem texts")
+        planned.add_argument("--bindings", action="store_true",
+                             help="diagnostic (S-2a): what each action is bound to, declared and installed; changes no plan")
         extend("plan", planned)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
