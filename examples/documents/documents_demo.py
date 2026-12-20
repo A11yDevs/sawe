@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import closing
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -30,7 +31,7 @@ from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
-from sawe import planning
+from sawe import planning, planning_basis
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -321,23 +322,79 @@ class DocumentsHost:
         """A shadow plan over what ``next`` would see. It registers, writes and runs nothing."""
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
         folder = self._folder(profile, target)
-        before = _revisions(folder)
+        before, (_, first) = _revisions(folder), _seen(folder)
         now = self._state(journal, profile, target)
         records = self._records(journal, target)
         holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
-        after = _revisions(folder)
-        unread = sorted(name for name, (found, _, _) in _seen(folder)[1].items() if found is None)
-        facts = dict(now["facts"])
-        # The goal is the export of this document, proven by its operation: being there is not enough.
-        facts["export_proven"] = True if now["goal"]["proven"] else False if facts["exported"] is False else None
+        after, (_, last) = _revisions(folder), _seen(folder)
+        unread = sorted(name for name, (found, _, _) in last.items() if found is None)
         reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
-        result = planning.shadow(
-            data, TRANSITIONS, facts, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
+        told = self._reading(folder, target, now, journal, (before, first), (after, last))
+        told["coverage"] = {"complete": folder.is_dir() and not unread, "gaps": [f"unreadable: {n}" for n in unread]
+                            + ([] if folder.is_dir() else ["the document is not there"])}
+        result = planning_basis.observed(
+            data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=PRODUCES, contracts={f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()},
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, snapshot=after,
-            coverage={"complete": folder.is_dir() and not unread, "gaps": [f"unreadable: {n}" for n in unread]
-                      + ([] if folder.is_dir() else ["the document is not there"])})
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons)
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
+
+    @staticmethod
+    def _reading(folder: Path, target: str, now: Mapping[str, Any], journal, first, last) -> dict[str, Any]:
+        """What the plan of one document rests on: its files, each read before and after, and the journal,
+        whose file is read again at the end."""
+        (before, seen_before), (after, seen_after) = first, last
+        scope = {"targets": [target], "unit": (DOMAIN, target)}
+        rows = planning_basis.journal_rows(journal, **scope)
+        settled = [r for r in rows if r["state"] not in ACTIVE]
+
+        def revision(name: str) -> str | None:
+            if name == "source":
+                return after["source"] if (folder / "source.txt").exists() else "absent" if folder.is_dir() else None
+            found, _, revision = seen_after[name]
+            return revision if found else "absent" if found is False else None
+
+        def current(name: str) -> bool:
+            if name == "source":
+                return before["source"] == after["source"] == now["snapshot"]["source"]
+            return seen_before[name][0] == seen_after[name][0] and seen_before[name][2] == seen_after[name][2]
+
+        files = ("source", "structure", "validation", "export")
+        revisions = {name: revision(name) for name in files} | {"journal": planning_basis.journal_revision(journal, **scope)}
+        sources = [{"id": name, "kind": "artifact", "revision": revisions[name], "scope": target,
+                    "current": current(name)} for name in files]
+        live = None
+        if getattr(journal, "available", False) and getattr(journal, "path", None) is not None:
+            with closing(JournalReading(journal.path)) as again:  # the file itself, read again, and only read
+                live = planning_basis.journal_revision(again, **scope) == revisions["journal"] if again.available else None
+        sources.append({"id": "journal", "kind": "journal", "revision": revisions["journal"], "scope": target,
+                        "current": live})
+
+        def claim(value, *cited, origin="observed", effect=None):
+            missing = [name for name in cited if revisions[name] is None]
+            if value is None or missing:
+                return [{"value": None, "origin": origin, "gap": f"unreadable: {', '.join(missing)}" if missing and value
+                         is not None else "not established by what was read"}]
+            return [{"value": value, "origin": origin, "evidence": [{"source": n, "revision": revisions[n]} for n in cited],
+                     **({"effect": effect} if effect else {})}]
+
+        facts = now["facts"]
+        told = {"source_available": claim(facts["source_available"], "source"),
+                "structure_available": claim(facts["structure_available"], "structure", "source"),
+                "validated": claim(facts["validated"], "validation", "structure", "source"),
+                "findings_open": claim(facts["findings_open"], "validation", "structure", "source"),
+                "exported": claim(facts["exported"], "export", "structure", "source"),
+                **{name: claim(facts[name], "journal") for name in ("conflicting_operation_pending", "operation_outcome_unproven")}}
+        # The goal is the export of this document, proven by its operation: being there is not enough.
+        proof = next((r for r in reversed(settled) if r["capability"] == "export_document" and r["state"] == "committed"
+                      and matches(json.loads(r["expectation"])["snapshot"], now["snapshot"])), None)
+        if now["goal"]["proven"] and proof is not None:
+            verdict = (json.loads(proof["observation"] or "{}").get("objective") or {}).get("status") or "none"
+            told["export_proven"] = claim(True, "journal", "export", "structure", "source", origin="effect", effect={
+                "operation": proof["operation_id"], "attempt": proof["attempt"], "verdict": verdict})
+        else:
+            told["export_proven"] = claim(False if facts["exported"] is False else None, "export", "structure", "source")
+        return {"domain": DOMAIN, "work_unit": target, "snapshot": after, "sources": sources, "facts": told,
+                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in rows]}
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
