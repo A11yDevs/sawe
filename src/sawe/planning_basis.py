@@ -309,13 +309,8 @@ def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, pro
         read = reading(told)
         observed_executions = None if executions is None else executions()
     except PlanningError as exc:
-        found = data if isinstance(data, Mapping) else {}
-        return {"shadow": True, "catalog": {"id": found.get("id"), "version": found.get("version")},
-                "goal": {"name": how.get("goal")}, "snapshot": told.get("snapshot") if isinstance(told, Mapping) else None,
-                "status": "invalid_model", "steps": [],
-                "reasons": [{"code": exc.code, "path": exc.path, "message": str(exc), **exc.detail}],
-                "comparison": {"result": "abstain", "propose": {k: proposal.get(k) for k in ("label", "kind", "transition")},
-                               "reasons": [{"code": "plan_not_conclusive", "status": "invalid_model"}]}}
+        return planning.invalid_model(exc, data, proposal, goal=how.get("goal"), checked=how.get("checked"),
+                                      snapshot=told.get("snapshot") if isinstance(told, Mapping) else None)
     facts, reasons, summary = qualify(read)
     if proposal.get("snapshot") != read.snapshot:
         reasons.append({"code": "snapshot_mismatch"})

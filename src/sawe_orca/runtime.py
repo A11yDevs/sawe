@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
-from sawe import planning, planning_basis, stateful_observation
+from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.authorization import check_binding, valid_at
 from sawe.coordination import held
 from sawe.engine import Capability
@@ -198,6 +198,8 @@ class OrcaRuntime:
 
     domain = DOMAIN
     attestations = ATTESTATIONS
+    # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
+    supports_bindings = True
 
     @staticmethod
     def options(command: str, parser: argparse.ArgumentParser) -> None:
@@ -722,6 +724,16 @@ class OrcaRuntime:
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path, revision=revision))
 
     @staticmethod
+    def _declared_transitions(profile: ProjectProfile) -> list[dict[str, Any]]:
+        """The transitions as the profile declares them, before anything is read: the stages of the default ones
+        may be named by the reading, their names, capabilities and requirements are not."""
+        transitions = profile.config.get("transitions")
+        if transitions is None:
+            config = profile.config
+            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
+        return [dict(t) for t in validate_transitions(transitions)]
+
+    @staticmethod
     def _names(profile: ProjectProfile) -> list[str]:
         """Transitions and stages a compliance rule may name."""
         config = profile.config
@@ -1029,18 +1041,28 @@ class OrcaRuntime:
             untold["publications"] = "; ".join(f"not all {kind} of the PR were read: {why}" for kind, why in read.published.missing.items())
         return result, normalized, untold
 
-    def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None = None,
-             limits: planning.Limits = planning.Limits(), bindings: Mapping[str, str] | None = None) -> Mapping[str, Any]:
+    def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Mapping[str, str],
+             goal: str | None = None, limits: planning.Limits = planning.Limits(),
+             bindings: bool = False) -> Mapping[str, Any]:
         """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
 
         Nothing is registered, followed, associated, dispatched or published: the Work Unit
-        is not recorded, as ``next`` does, and the journal is a copy. ``bindings``: the adapter the domain
-        declares for each capability, to check each action against what this runtime installed (S-2a).
+        is not recorded, as ``next`` does, and the journal is a copy. ``declared``: the adapter the domain
+        declares for each capability (``planning_binding.declared_of``); the catalog knows those, and only
+        ``bindings`` (S-2a) checks what this runtime installed, before anything is read.
         """
-        planning.enabled(profile.config, planned.OFFERED)  # before anything is read
+        data = planning.enabled(profile.config, planned.OFFERED)  # before anything is read
         repository, pr = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        checked = None
+        if bindings:
+            try:
+                checked = planning_binding.check(data, self._declared_transitions(profile), capabilities=set(declared),
+                                                 contracts=None, declared=declared, installed=set(self.capabilities))
+            except planning.PlanningError as exc:
+                return {"domain": DOMAIN, "work_unit": None, "profile": profile.name, "pr": f"{repository}#{pr}",
+                        **planning.invalid_model(exc, data, goal=goal)}
 
         def acquired() -> tuple[Reading, dict[str, Any], dict[str, Any], dict[str, str]]:
             read = self.read(profile, pr, repository)
@@ -1068,10 +1090,8 @@ class OrcaRuntime:
             def assessed():
                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
-        shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
-                                goal=goal, limits=limits, records=rows, sources=sources, executions=assessed,
-                                bindings=None if bindings is None else {"declared": bindings,
-                                                                        "installed": set(self.capabilities)})
+        shadow = planned.shadow(result, untold, profile.config, capabilities=set(declared), goal=goal, limits=limits,
+                                records=rows, sources=sources, executions=assessed, checked=checked)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

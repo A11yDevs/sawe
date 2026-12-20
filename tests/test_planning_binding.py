@@ -1,8 +1,13 @@
-"""S-2a: what each planning action is bound to, as the host composed it (B01-B12).
+"""S-2a: what each planning action is bound to, as the host composed it (B01-B20).
 
 The kernel is exercised with the lamp of ``test_planning``; the two hosts through
 ``sawe plan --bindings``, with the registries they compose in code. Nothing is
 instantiated, asked, authorized or run.
+
+Bindings are a dimension of their own (R79-02, option A, proposed by the Architect and
+pending ratification): a divergence is said by the action and by ``bindings_status``,
+and what is planned is what F06 plans without them. Only registries of the wrong type,
+or a catalog F06 refuses, are ``invalid_model``.
 """
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import pytest
 
 from sawe import planning, planning_binding
 from sawe.transitions import evaluate
+from sawe.cli import main
 from test_planning import HUMAN, LAMP, Documents, Software, canonical, demo, facts, files, lamp_catalog, needs_opa, strips
 from test_planning_basis import PROPOSAL, CAPABILITIES, reassessment
 
@@ -23,10 +29,19 @@ INSTALLED = {(adapter, capability) for capability, adapter in DECLARED.items()}
 FORBIDDEN = ("authorized", "authorization", "ready_to_execute", "executable", "allowed")
 
 
-def shadow(observed=None, *, data=None, transitions=LAMP, bindings=None, **how):
-    return planning.shadow(data or lamp_catalog(), transitions, facts() if observed is None else observed, PROPOSAL,
-                           capabilities=CAPABILITIES, human=HUMAN, snapshot="s1",
-                           coverage={"complete": True, "gaps": []}, bindings=bindings, **how)
+def shadow(observed=None, *, data=None, transitions=LAMP, bindings=None, contracts=None, **how):
+    """What a host does: check the bindings before reading anything, then plan with them joined."""
+    data = data or lamp_catalog()
+    checked = None
+    if bindings is not None:
+        try:
+            checked = planning_binding.check(data, transitions, capabilities=CAPABILITIES, contracts=contracts,
+                                             declared=bindings.get("declared"), installed=bindings.get("installed"))
+        except planning.PlanningError as exc:
+            return planning.invalid_model(exc, data, PROPOSAL, goal=how.get("goal"))
+    return planning.shadow(data, transitions, facts() if observed is None else observed, PROPOSAL,
+                           capabilities=CAPABILITIES, contracts=contracts, human=HUMAN, snapshot="s1",
+                           coverage={"complete": True, "gaps": []}, checked=checked, **how)
 
 
 def bound(declared=DECLARED, installed=INSTALLED):
@@ -34,7 +49,15 @@ def bound(declared=DECLARED, installed=INSTALLED):
 
 
 def bare(result):
-    return {k: v for k, v in result.items() if not k.startswith("action_bindings")}
+    return {k: v for k, v in result.items() if not k.startswith(("action_bindings", "bindings_status"))}
+
+
+def diverged(result, plain, action, status):
+    """A divergence is said by its action; the plan is the one without bindings."""
+    assert bare(result) == plain and result["bindings_status"] == "broken", result
+    [entry] = [b for b in result["action_bindings"] if b["action"] == action]
+    assert entry["status"] == status, entry
+    return entry
 
 
 def refused(result, code):
@@ -54,6 +77,7 @@ def test_b01_kernel_every_action_bound_and_the_plan_unchanged():
         ("inspect", "eyes", "bound"), ("plug", "hands", "bound"), ("replace_bulb", "shop", "bound"),
         ("switch_on", "hands", "bound")]
     assert checked["action_bindings_sha256"] == planning_binding.digest(checked["action_bindings"])
+    assert checked["bindings_status"] == "complete"
 
 
 @pytest.mark.parametrize("goal", ["validated", "accessible_export"])
@@ -70,15 +94,15 @@ def test_b01_documents_bound_to_the_tools_of_the_host(tmp_path, capsys, goal):
 
 # --- B02, B03: not installed, or installed under another adapter ---
 
-def test_b02_documents_tool_not_installed_is_invalid_and_nothing_runs(tmp_path, capsys):
+def test_b02_documents_tool_not_installed_is_said_and_nothing_runs(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
     tools = {k: v for k, v in docs.tools().items() if k != "export_document"}
-    host = demo.DocumentsHost(tools)
-    reason = refused(docs.plan("--bindings", host=host), "capability_not_installed")
-    assert reason["path"] == "catalog.actions[3].capability" and reason["action"] == "decide_export"
-    assert reason["expected"] == ["local", "export_document"] and reason["found"] == []
-    # Without the opt-in, F06 answers as before: what PRODUCES declares is what it checked.
-    assert docs.plan(host=demo.DocumentsHost(tools))["status"] != "invalid_model"
+    plain = docs.plan(host=demo.DocumentsHost(tools))
+    # Without the opt-in, F06 answers as before: the catalog knows what the domain declares, not what is installed.
+    assert plain["status"] != "invalid_model"
+    entry = diverged(docs.plan("--bindings", host=demo.DocumentsHost(tools)), plain, "decide_export",
+                     "capability_not_installed")
+    assert entry["expected"] == ["local", "export_document"] and entry["found"] == []
     assert docs.calls == []
 
 
@@ -86,9 +110,8 @@ def test_b03_documents_same_name_under_another_adapter_is_not_it(tmp_path, capsy
     docs = Documents(tmp_path, capsys)
     host = demo.DocumentsHost(docs.tools())
     host.capabilities = {("remote" if name == "extract_structure" else a, name) for a, name in host.capabilities}
-    reason = refused(docs.plan("--bindings", host=host), "adapter_mismatch")
-    assert (reason["action"], reason["expected"], reason["found"]) == (
-        "extract", ["local", "extract_structure"], [["remote", "extract_structure"]])
+    entry = diverged(docs.plan("--bindings", host=host), docs.plan(host=host), "extract", "adapter_mismatch")
+    assert (entry["expected"], entry["found"]) == (["local", "extract_structure"], [["remote", "extract_structure"]])
 
 
 @needs_opa
@@ -105,16 +128,17 @@ def test_b03_software_dispatcher_under_another_adapter_is_not_it(tmp_path, capsy
     data = json.loads(domain.read_text())
     data["capabilities"]["publish_review"] = {"adapter": "github"}
     domain.write_text(json.dumps(data))
-    reason = refused(software.plan("--bindings"), "adapter_mismatch")
-    assert (reason["action"], reason["expected"]) == ("request_correction", ["orca", "dispatch_developer"])
+    entry = diverged(software.plan("--bindings"), software.plan(), "request_correction", "adapter_mismatch")
+    assert (entry["expected"], entry["found"]) == (["orca", "dispatch_developer"], [["not-orca", "dispatch_developer"]])
     assert software.orca == []
 
 
 def test_b02_b03_kernel_by_the_exact_pair():
-    missing = refused(shadow(bindings=bound(installed=INSTALLED - {("eyes", "look")})), "capability_not_installed")
-    assert (missing["path"], missing["expected"]) == ("catalog.actions[2].capability", ["eyes", "look"])
-    elsewhere = refused(shadow(bindings=bound(installed=INSTALLED - {("eyes", "look")} | {("hands", "look")})),
-                        "adapter_mismatch")
+    missing = diverged(shadow(bindings=bound(installed=INSTALLED - {("eyes", "look")})), shadow(), "inspect",
+                       "capability_not_installed")
+    assert missing["expected"] == ["eyes", "look"]
+    elsewhere = diverged(shadow(bindings=bound(installed=INSTALLED - {("eyes", "look")} | {("hands", "look")})),
+                         shadow(), "inspect", "adapter_mismatch")
     assert elsewhere["found"] == [["hands", "look"]]
 
 
@@ -127,12 +151,18 @@ def test_b02_b03_kernel_by_the_exact_pair():
                   contracts={"lamp.plug@1": "plug_in"}), "unknown_contract"),
     (lambda: dict(data=lamp_catalog(actions=[{"transition": "plug", "contract": "lamp.look@1", "effects": {"plugged": True}}]),
                   contracts={"lamp.look@1": "look"}), "contract_capability"),
-    (lambda: dict(bindings=bound(declared={k: v for k, v in DECLARED.items() if k != "switch"})), "capability_undeclared"),
 ])
-def test_b04_b05_undeclared_mismatched_or_unknown_contract(change, code):
+def test_b04_b05_mismatched_or_unknown_contract(change, code):
     how = change()
     how.setdefault("bindings", bound())
     refused(shadow(**how), code)
+
+
+def test_b04_kernel_a_capability_the_registry_does_not_declare():
+    # A host gives the catalog what its domain declares, so it does not get here; the kernel still says it.
+    entry = diverged(shadow(bindings=bound(declared={k: v for k, v in DECLARED.items() if k != "switch"})), shadow(),
+                     "switch_on", "capability_undeclared")
+    assert entry["expected"] == [None, "switch"] and entry["adapter"] is None
 
 
 def test_b05_documents_contract_bound_is_named_not_proven(tmp_path, capsys):
@@ -260,7 +290,7 @@ def test_b12_the_kernel_knows_no_domain():
     tree = ast.parse(Path(planning_binding.__file__).read_text())
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
         a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert imported <= {"__future__", "hashlib", "json", "typing", "planning"}
+    assert imported <= {"__future__", "dataclasses", "hashlib", "json", "typing", "planning", None}
     tree.body = tree.body[1:]
     code = ast.unparse(tree).lower()
     for name in ("orca", "github", "document", "local", "toolbox", "opa", "export"):
@@ -272,3 +302,204 @@ def test_b12_the_answer_carries_no_raw_object():
     json.dumps(result)  # plain data only
     assert set(result["action_bindings"][0]) == {"action", "stage", "capability", "human_only", "contract",
                                                  "definition", "adapter", "status"}
+
+
+# --- B13: bindings are checked before anything is read, and said whatever the status ---
+
+@needs_opa
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_b13_software_a_finished_pr_abstains_with_its_bindings(tmp_path, capsys, state):
+    from test_planning import reviewed
+    open_pr = Software(tmp_path / "open", capsys, reassessment()).plan("--bindings")
+    pull, _ = reviewed()
+    pull.state = state
+    if state == "MERGED":
+        pull.merged_at = "2026-12-19T00:00:00Z"
+    result = Software(tmp_path / "done", capsys, pull).plan("--bindings")
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert result["action_bindings"] == open_pr["action_bindings"]
+    assert result["action_bindings_sha256"] == open_pr["action_bindings_sha256"]
+    assert result["bindings_status"] == "complete"
+    assert "action_bindings" not in Software(tmp_path / "plain", capsys, pull).plan()
+
+
+def test_b13_documents_a_reading_that_cannot_be_planned_with_keeps_its_bindings(tmp_path, capsys, monkeypatch):
+    from sawe import planning_basis
+    docs = Documents(tmp_path, capsys)
+    expected = docs.plan("--bindings")
+
+    def unreadable(told):
+        raise planning.PlanningError("type", "reading.facts", "not a reading")
+    monkeypatch.setattr(planning_basis, "reading", unreadable)
+    result = docs.plan("--bindings")
+    assert result["status"] == "invalid_model" and result["reasons"][0]["path"] == "reading.facts"
+    assert result["action_bindings"] == expected["action_bindings"]
+    assert result["bindings_status"] == "complete"
+
+
+# --- B14: what cannot be checked is refused before anything is read ---
+
+def test_b14_documents_malformed_registry_is_refused_before_any_reading(tmp_path, capsys, monkeypatch):
+    docs = Documents(tmp_path, capsys)
+
+    def read(*args, **kwargs):
+        raise AssertionError("a file was read")
+
+    def observer(row, attempt):
+        raise AssertionError("the observer was asked")
+    host = demo.DocumentsHost(docs.tools(), execution_observer=observer)
+    host.capabilities = {*host.capabilities, ("local",)}
+    for name in ("_revisions", "_seen"):
+        monkeypatch.setattr(demo, name, read)
+    monkeypatch.setattr(demo.DocumentsHost, "_state", read)
+    reason = refused(docs.plan("--bindings", host=host), "type")
+    assert reason["path"].startswith("bindings.installed[")
+    assert docs.calls == []
+
+
+@needs_opa
+def test_b14_software_malformed_registry_is_refused_without_github(tmp_path, capsys):
+    class Malformed(Software):
+        def runtime(self):
+            runtime = super().runtime()
+            runtime.capabilities[("orca",)] = None
+            return runtime
+    pull = reassessment()
+    software = Malformed(tmp_path, capsys, pull)
+    calls = len(pull.calls)
+    reason = refused(software.plan("--bindings"), "type")
+    assert reason["path"].startswith("bindings.installed[")
+    assert pull.calls[calls:] == [] and software.orca == []
+
+
+# --- B15: the planner does not know bindings ---
+
+def test_b15_planning_does_not_import_planning_binding():
+    tree = ast.parse(Path(planning.__file__).read_text())
+    imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
+        a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names} | {
+        a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert not any(name and "planning_binding" in name for name in imported)
+
+
+# --- B16, B17: every action is checked, and the plan is what it was ---
+
+def test_b16_every_divergence_is_said_in_a_stable_order():
+    installed = INSTALLED - {("eyes", "look"), ("shop", "replace")} | {("hands", "replace")}
+    answers = set()
+    for order in (sorted(installed), sorted(installed, reverse=True)):
+        result = shadow(bindings={"declared": DECLARED, "installed": order})
+        told = [(b["action"], b["status"], b.get("expected"), b.get("found")) for b in result["action_bindings"]]
+        assert [t for t in told if t[1] not in ("bound", "no_direct_capability")] == [
+            ("inspect", "capability_not_installed", ["eyes", "look"], []),
+            ("replace_bulb", "adapter_mismatch", ["shop", "replace"], [["hands", "replace"]])]
+        answers.add((canonical(result["action_bindings"]), result["action_bindings_sha256"]))
+    assert len(answers) == 1
+
+
+def test_b17_a_divergence_does_not_change_the_plan():
+    for how in ({}, {"goal": "inspected"}, {"observed": facts(plugged=None)}):
+        observed = how.pop("observed", None)
+        plain = shadow(observed, **how)
+        broken = shadow(observed, bindings=bound(installed=INSTALLED - {("hands", "plug_in")}), **how)
+        for key in ("status", "steps", "pddl", "comparison", "reasons"):
+            assert broken[key] == plain[key], key
+        assert broken["bindings_status"] == "broken"
+        assert not any(r["code"] in planning_binding.DIVERGENCES for r in broken["reasons"])
+        assert shadow(observed, bindings=bound(), **how)["bindings_status"] == "complete"
+
+
+def test_b17_the_digest_covers_the_divergences():
+    complete = shadow(bindings=bound())
+    broken = shadow(bindings=bound(installed=INSTALLED - {("hands", "plug_in")}))
+    assert complete["action_bindings_sha256"] != broken["action_bindings_sha256"]
+    assert broken["action_bindings_sha256"] == planning_binding.digest(broken["action_bindings"])
+
+
+# --- B18: the catalog knows what the domain declares; only bindings check what is installed ---
+
+@needs_opa
+def test_b18_software_without_a_dispatcher_says_not_installed(tmp_path, capsys):
+    class Publishing(Software):
+        def runtime(self):
+            from sawe_orca.github import GitHub
+            from sawe_orca.orca import Orca
+            from sawe_orca.runtime import OrcaRuntime
+
+            def orca(args):
+                raise AssertionError(f"Orca was asked: {args}")
+            return OrcaRuntime(orca=Orca(runner=orca), github=GitHub(runner=self.pull.gh), validator=lambda r: True,
+                               allow_dispatch=False, capabilities={("github", "publish_review"): lambda *args: None})
+    software = Publishing(tmp_path, capsys, reassessment())
+    domain = tmp_path / "domains/d/domain.json"
+    data = json.loads(domain.read_text())
+    data["capabilities"]["publish_review"] = {"adapter": "github"}
+    domain.write_text(json.dumps(data))
+    plain = software.plan()
+    assert plain["status"] == "plan_found"  # not unknown_capability: the domain declares it
+    entry = diverged(software.plan("--bindings"), plain, "request_correction", "capability_not_installed")
+    assert entry["expected"] == ["orca", "dispatch_developer"] and entry["found"] == []
+
+
+# --- B19: a runtime that does not support bindings is refused, without reading ---
+
+def test_b19_a_runtime_without_bindings_is_refused_before_reading(tmp_path, capsys):
+    class Earlier(demo.DocumentsHost):
+        supports_bindings = False
+
+        def plan(self, journal, profile, target, *, goal=None, limits=planning.Limits()):
+            self.planned.append(target)
+            return {"status": "plan_found", "steps": []}
+    docs = Documents(tmp_path, capsys)
+    host = Earlier(docs.tools())
+    host.planned = []
+    got = main(["--config-dir", str(docs.path), "--state-dir", str(docs.path / "state"),
+                "plan", "report", "--profile", "documents", "--bindings"], runtimes=[host],
+               extensions=[demo.DocumentCommands()])
+    out = capsys.readouterr()
+    assert got != 0 and "does not support --bindings" in out.out + out.err and "TypeError" not in out.out + out.err
+    assert host.planned == [] and docs.calls == []
+    assert docs.plan(host=host)["status"] == "plan_found" and host.planned == ["report"]
+
+
+# --- B20: a reason says its code, path and message once, and is built in one place ---
+
+@pytest.mark.parametrize("key", ["code", "path", "message"])
+def test_b20_detail_cannot_carry_a_reserved_key(key):
+    with pytest.raises(ValueError, match=key):
+        planning.PlanningError("x", "p", "m", detail={key: "y"})
+
+
+def test_b20_one_builder_answers_invalid_model(tmp_path, capsys, monkeypatch):
+    from sawe import planning_basis
+    built = []
+    original = planning.invalid_model
+
+    def counted(exc, *args, **kwargs):
+        built.append(exc.code)
+        return original(exc, *args, **kwargs)
+    monkeypatch.setattr(planning, "invalid_model", counted)
+    shadow(data=lamp_catalog(actions=[{"transition": "nowhere", "effects": {"x": True}}]))  # the catalog
+    docs = Documents(tmp_path, capsys)
+    host = demo.DocumentsHost(docs.tools())
+    host.capabilities = {*host.capabilities, ("local",)}
+    docs.plan("--bindings", host=host)  # the check before reading
+    monkeypatch.setattr(planning_basis, "reading", lambda told: (_ for _ in ()).throw(
+        planning.PlanningError("type", "reading", "not one")))
+    docs.plan()  # the reading
+    assert len(built) == 3
+    for module in (planning, planning_basis):
+        text = Path(module.__file__).read_text()
+        assert text.count('"plan_not_conclusive", "status": "invalid_model"') <= (module is planning)
+
+
+def test_b20_the_transitions_read_have_to_bind_as_those_checked():
+    """What was checked before reading is what is planned with: a transition read otherwise is refused."""
+    checked = planning_binding.check(lamp_catalog(), LAMP, capabilities=CAPABILITIES, contracts=None,
+                                     declared=DECLARED, installed=INSTALLED)
+    read = tuple({**t, "capability": "look"} if t["name"] == "switch_on" else t for t in LAMP)
+    result = planning.shadow(lamp_catalog(), read, facts(), PROPOSAL, capabilities=CAPABILITIES, human=HUMAN,
+                             snapshot="s1", coverage={"complete": True, "gaps": []}, checked=checked)
+    assert result["status"] == "invalid_model" and result["steps"] == []
+    assert result["reasons"][0]["code"] == "bindings_changed"
+    assert result["action_bindings"] == list(map(dict, checked.bindings))
