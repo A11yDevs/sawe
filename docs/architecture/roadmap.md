@@ -52,6 +52,8 @@ Sequência indicativa: o recibo (#22, #20 e #26), a proteção concorrente (#23,
 
 **Já entregue.** F06 shadow para uma Work Unit ([#76](https://github.com/A11yDevs/sawe/pull/76), [#73](https://github.com/A11yDevs/sawe/issues/73)): fatos trivalentes projetados em símbolos de prova, catálogos opt-in ligados às transições existentes nos dois domínios, `domain.pddl`/`problem.pddl` determinísticos, busca limitada em Python e comparação da primeira ação com `sawe.transitions.propose`, sem execução nem escrita no journal ([implementação](f06-planning-shadow.md#implementacao)).
 
+**Em revisão.** S-1a: cada fato de entrada do planejamento cita fonte, revisão e escopo da leitura, e a consulta se abstém quando ela não sustenta a conclusão ([observação qualificada](f06-planning-shadow.md#s1a)). Depois dela: S-1b (observadores de efeitos com estado e reconciliação), S-2 (vínculo de ação e implementação instalada) e S-3 (IR/PDDL versionado), cada um com decisão própria.
+
 **Próximo marco.** Entrada estruturada de workflows longos, integração com a Toolbox e o Core do Acessília e execução guiada pelo plano são etapas posteriores.
 
 <a id="execucao"></a>

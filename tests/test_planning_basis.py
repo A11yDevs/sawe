@@ -1,0 +1,493 @@
+"""S-1a: the facts a shadow plan starts from, with where each was read (O01–O12).
+
+The kernel is exercised with a domain of its own (the lamp of ``test_planning``), and the
+two hosts through ``sawe plan``, over their real readings: files of the documents example,
+and a PR served by fixtures with a journal for the software domain.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from acp_fixtures import H2, REPO, PR, proposal, responds_to
+from sawe import planning
+from sawe.journal import Journal
+from sawe.planning_basis import observed, qualify, reading
+from sawe.work_unit import ResourceRef
+from test_planning import (HUMAN, LAMP, Documents, Software, canonical, demo, facts, files, lamp_catalog, needs_opa,
+                           reviewed)
+
+CAPABILITIES = {"plug_in", "switch", "look", "replace"}
+SOURCE = {"id": "s", "kind": "acquisition", "revision": "r1", "scope": "u", "current": True}
+PROPOSAL = {"label": "plug", "kind": "action", "transition": "plug", "stage": "plug", "capability": "plug_in",
+            "snapshot": "s1"}
+
+
+def told(observed_facts=None, *, sources=None, operations=(), coverage=None, snapshot="s1"):
+    """A reading in which every known fact is read from source ``s`` at ``r1``."""
+    claims = {fact: [{"value": value, "origin": "observed",
+                      **({"evidence": [{"source": "s", "revision": "r1"}]} if value is not None else {"gap": "not read"})}]
+              for fact, value in (facts() if observed_facts is None else observed_facts).items()}
+    return {"domain": "lamp", "work_unit": "u", "snapshot": snapshot, "sources": sources or [dict(SOURCE)],
+            "facts": claims, "coverage": coverage or {"complete": True, "gaps": []}, "operations": list(operations)}
+
+
+def lamp(reading_data, proposal_data=PROPOSAL, **how):
+    return observed(lamp_catalog(), LAMP, reading_data, proposal_data, capabilities=CAPABILITIES, human=HUMAN, **how)
+
+
+def raw(observed_facts=None, **how):
+    """The same plan through ``planning.shadow``, as F06 answered it before S-1a."""
+    return planning.shadow(lamp_catalog(), LAMP, facts() if observed_facts is None else observed_facts, PROPOSAL,
+                           capabilities=CAPABILITIES, human=HUMAN, snapshot="s1",
+                           coverage={"complete": True, "gaps": []}, **how)
+
+
+def codes(result):
+    return [r["code"] for r in result["reasons"]]
+
+
+# --- O01: a reading whose sources agree gives the plan F06 gave, byte for byte ---
+
+@pytest.mark.parametrize("goal", ["lit", "inspected", "fixed"])
+def test_o01_qualified_facts_give_the_same_pddl_and_search(goal):
+    result, before = lamp(told(), goal=goal), raw(goal=goal)
+    assert result["pddl"] == before["pddl"] and result["steps"] == before["steps"]
+    assert result["status"] == before["status"] and result["comparison"] == before["comparison"]
+    assert {k: v for k, v in result.items() if k != "observation_basis"} == before
+    assert result["observation_basis"]["facts"]["plugged"] == {"value": False, "sources": ["s"]}
+    assert result["observation_basis"]["sources"] == [{"id": "s", "kind": "acquisition", "revision": "r1", "current": True}]
+
+
+# --- O02: omitted, unknown and proven false are three different things ---
+
+def test_o02_omitted_unknown_and_false_are_distinct():
+    omitted = told()
+    del omitted["facts"]["plugged"]
+    assert lamp(omitted)["status"] == "invalid_model"
+    assert lamp(omitted)["reasons"][0]["code"] == "unknown_fact"
+    unknown, false = lamp(told(facts(plugged=None))), lamp(told(facts(plugged=False)))
+    assert "known-false-plugged" not in unknown["pddl"]["problem"] and "known-true-plugged" not in unknown["pddl"]["problem"]
+    assert "(known-false-plugged)" in false["pddl"]["problem"]
+    assert unknown["observation_basis"]["facts"]["plugged"] == {
+        "value": None, "sources": [], "reasons": [{"code": "unknown", "gap": "not read"}]}
+    assert unknown["pddl"]["problem_sha256"] == raw(facts(plugged=None))["pddl"]["problem_sha256"]
+    assert unknown["status"] == "abstain" and false["status"] == "plan_found"
+
+
+# --- O03: a known value without a source of this reading, of this work and of its revision is refused ---
+
+@pytest.mark.parametrize("change, code, path", [
+    (lambda r: r["facts"]["plugged"][0].pop("evidence"), "fact_unsourced", "reading.facts.plugged[0].evidence"),
+    (lambda r: r["facts"]["plugged"][0]["evidence"][0].update(source="other"), "unknown_source",
+     "reading.facts.plugged[0].evidence[0].source"),
+    (lambda r: r["sources"][0].update(scope="another-unit"), "source_out_of_scope",
+     "reading.facts.plugged[0].evidence[0].source"),
+    (lambda r: r["facts"]["plugged"][0]["evidence"][0].update(revision="r0"), "revision_mismatch",
+     "reading.facts.plugged[0].evidence[0].revision"),
+    (lambda r: r["sources"][0].update(revision=None), "source_unrevised",
+     "reading.facts.plugged[0].evidence[0].source"),
+])
+def test_o03_known_value_needs_a_source_of_this_reading(change, code, path):
+    data = told()
+    change(data)
+    result = lamp(data)
+    assert result["status"] == "invalid_model" and result["steps"] == [] and "pddl" not in result
+    assert result["reasons"][0]["code"] == code and result["reasons"][0]["path"] == path
+    assert result["comparison"]["result"] == "abstain"
+
+
+# --- O04: a reading that contradicts itself is refused; sources that disagree are not chosen between ---
+
+def test_o04_the_same_sources_saying_both_is_invalid():
+    data = told()
+    data["facts"]["plugged"].append({"value": True, "origin": "observed", "evidence": [{"source": "s", "revision": "r1"}]})
+    result = lamp(data)
+    assert result["status"] == "invalid_model"
+    assert result["reasons"][0] | {"message": None} == {"code": "contradiction", "path": "reading.facts.plugged", "message": None}
+
+
+def test_o04_sources_that_disagree_abstain_for_reconciliation():
+    data = told(sources=[dict(SOURCE), {**SOURCE, "id": "t", "revision": "r9"}])
+    data["facts"]["plugged"].append({"value": True, "origin": "observed", "evidence": [{"source": "t", "revision": "r9"}]})
+    result = lamp(data)
+    assert result["status"] == "abstain" and {"code": "sources_disagree", "fact": "plugged"} in result["reasons"]
+    assert result["observation"]["facts"]["plugged"] is None  # neither one is taken
+    assert result["observation_basis"]["facts"]["plugged"]["reasons"] == [{"code": "sources_disagree"}]
+    agreeing = told(sources=[dict(SOURCE), {**SOURCE, "id": "t", "revision": "r9"}])
+    agreeing["facts"]["plugged"].append({"value": False, "origin": "observed", "evidence": [{"source": "t", "revision": "r9"}]})
+    assert lamp(agreeing)["status"] == "plan_found"
+    assert lamp(agreeing)["observation_basis"]["facts"]["plugged"]["sources"] == ["s", "t"]
+
+
+# --- O05: an incomplete reading, unknown currency or a source changed since it was read ---
+
+@pytest.mark.parametrize("change, reason", [
+    (dict(coverage={"complete": False, "gaps": ["page 2 not read"]}), {"code": "observation_incomplete", "gaps": ["page 2 not read"]}),
+    (dict(sources=[{**SOURCE, "current": None}]), {"code": "freshness_unknown", "source": "s"}),
+    (dict(sources=[{**SOURCE, "current": False}]), {"code": "source_stale", "source": "s", "revision": "r1"}),
+    (dict(snapshot="s2"), {"code": "snapshot_mismatch"}),
+])
+def test_o05_incomplete_stale_or_other_snapshot_abstains(change, reason):
+    result = lamp(told(**change))
+    assert result["status"] == "abstain" and reason in result["reasons"] and result["steps"] == []
+    assert result["comparison"]["result"] == "abstain"
+
+
+# --- O06: an operation that may be running, or whose outcome is uncertain or unresolved ---
+
+@pytest.mark.parametrize("state, unresolved, reason", [
+    ("intended", False, {"code": "operation_pending", "operation": "op1", "state": "intended"}),  # restart, no receipt
+    ("submitted", False, {"code": "operation_pending", "operation": "op1", "state": "submitted"}),
+    ("uncertain", False, {"code": "operation_uncertain", "operation": "op1", "attempt": 1}),  # timeout after the start
+    ("worker_completed", True, {"code": "operation_unresolved", "operation": "op1", "state": "worker_completed"}),
+])
+def test_o06_pending_or_uncertain_operation_abstains(state, unresolved, reason):
+    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state, "unresolved": unresolved}]))
+    assert result["status"] == "abstain" and reason in result["reasons"] and result["steps"] == []
+    assert result["observation"]["facts"]["plugged"] is False  # nothing is inferred of what it did
+
+
+@pytest.mark.parametrize("state", ["committed", "failed", "not_committed", "abandoned"])
+def test_o06_an_ended_operation_does_not_hold_the_plan(state):
+    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state, "unresolved": False}]))
+    assert result["status"] == "plan_found"
+    assert result["observation_basis"]["operations"] == [{"id": "op1", "attempt": 1, "state": state}]
+
+
+# --- O07: an effect of the first step is a prediction for the second, never an observation ---
+
+def test_o07_expected_effect_stays_predicted():
+    result = lamp(told(), goal="inspected")
+    assert [(s["action"], s["predicted_only"]) for s in result["steps"]] == [
+        ("plug", False), ("switch_on", True), ("inspect", True)]
+    assert result["observation"]["facts"]["plugged"] is False and result["observation"]["facts"]["lit"] is False
+    assert result["observation_basis"]["facts"]["lit"] == {"value": False, "sources": ["s"]}
+
+
+# --- O08: the result of an execution is known only with its attempt and the verdict given of it ---
+
+def effect_reading(effect, state="committed", attempt=1):
+    data = told(facts(plugged=True), sources=[dict(SOURCE), {**SOURCE, "id": "journal", "kind": "journal", "revision": "j1"}],
+                operations=[{"id": "op1", "attempt": attempt, "state": state, "unresolved": False}])
+    data["facts"]["plugged"] = [{"value": True, "origin": "effect", "evidence": [{"source": "journal", "revision": "j1"}],
+                                 **({"effect": effect} if effect is not None else {})}]
+    return data
+
+
+def test_o08_proven_effect_of_a_committed_attempt_is_observed():
+    result = lamp(effect_reading({"operation": "op1", "attempt": 1, "verdict": "proven"}))
+    assert result["observation"]["facts"]["plugged"] is True and result["status"] == "plan_found"
+    assert result["steps"][0]["action"] == "switch_on"
+
+
+@pytest.mark.parametrize("effect, state, reason", [
+    (None, "committed", {"code": "effect_unlinked"}),
+    ({"operation": "op2", "attempt": 1, "verdict": "proven"}, "committed", {"code": "effect_unlinked", "operation": "op2", "attempt": 1}),
+    ({"operation": "op1", "attempt": 2, "verdict": "proven"}, "committed", {"code": "effect_unlinked", "operation": "op1", "attempt": 2}),
+    ({"operation": "op1", "attempt": 1, "verdict": "unproven"}, "committed",
+     {"code": "effect_unproven", "operation": "op1", "state": "committed", "verdict": "unproven"}),
+    ({"operation": "op1", "attempt": 1, "verdict": "proven"}, "failed",
+     {"code": "effect_unproven", "operation": "op1", "state": "failed", "verdict": "proven"}),
+])
+def test_o08_without_link_or_verdict_the_effect_is_unknown(effect, state, reason):
+    result = lamp(effect_reading(effect, state))
+    assert result["observation"]["facts"]["plugged"] is None
+    assert result["observation_basis"]["facts"]["plugged"] == {"value": None, "sources": [], "reasons": [reason]}
+    assert "known-true-plugged" not in result["pddl"]["problem"] and "known-false-plugged" not in result["pddl"]["problem"]
+
+
+@pytest.mark.parametrize("change, code", [
+    (lambda c: (c.update(origin="predicted"), c.pop("effect")), "origin"),  # an expected effect is not an observation
+    (lambda c: c.update(origin="observed"), "origin"),  # only the result of an execution names an effect
+])
+def test_o08_an_expected_effect_cannot_fill_the_reading(change, code):
+    data = effect_reading({"operation": "op1", "attempt": 1, "verdict": "proven"})
+    change(data["facts"]["plugged"][0])
+    result = lamp(data)
+    assert result["status"] == "invalid_model" and result["reasons"][0]["code"] == code
+
+
+# --- O09: what holds the snapshot still holds it; nothing is authorized ---
+
+def test_o09_held_prevented_and_unknown_guard_are_kept():
+    held = lamp(told(), held={"plug": ["op1"]}, prevented={"switch_on": ["overlap"]}, goal="inspected")
+    assert held["blocked_at_snapshot"] == {"plug": ["operation_not_accepted"], "switch_on": ["overlap"]}
+    assert held["status"] != "plan_found"
+    guard = lamp(told(facts(conflicting_operation_pending=None)))
+    assert guard["status"] == "abstain" and {"code": "guard_unproven", "fact": "conflicting_operation_pending",
+                                             "expected": False, "observed": None} in guard["reasons"]
+    assert "authorized" not in canonical(held) and "authorization" not in canonical(held)
+
+
+# --- O11: whatever a host hands in, the answer is a diagnosis, never an exception ---
+
+@pytest.mark.parametrize("change, code", [
+    (lambda r: "not a reading", "type"),
+    (lambda r: {**r, "extra": 1}, "unknown_key"),
+    (lambda r: {**r, "sources": {"s": SOURCE}}, "type"),
+    (lambda r: {**r, "sources": [{**SOURCE, "kind": "rumour"}]}, "source_kind"),
+    (lambda r: {**r, "sources": [SOURCE, SOURCE]}, "duplicate_source"),
+    (lambda r: {**r, "facts": {"plugged": {"value": True}}}, "type"),
+    (lambda r: {**r, "facts": {"plugged": []}}, "missing"),
+    (lambda r: {**r, "facts": {"Plugged In": [{"value": None, "origin": "observed", "gap": "x"}]}}, "fact_name"),
+    (lambda r: {**r, "facts": {"plugged": [{"value": "yes", "origin": "observed"}]}}, "type"),
+    (lambda r: {**r, "facts": {"plugged": [{"value": None, "origin": "observed"}]}}, "gap_missing"),
+    (lambda r: {**r, "operations": [{"id": "op1", "attempt": -1, "state": "submitted", "unresolved": False}]}, "type"),
+    (lambda r: {**r, "operations": [{"id": "op1", "attempt": 1, "state": "running", "unresolved": False}]}, "operation_state"),
+    (lambda r: {**r, "snapshot": None}, "missing"),
+    (lambda r: {**r, "coverage": {"complete": "yes"}}, "type"),
+    (lambda r: {**r, "work_unit": ""}, "type"),
+])
+def test_o11_malformed_reading_is_a_structured_diagnosis(change, code):
+    result = lamp(change(told()))
+    assert result["status"] == "invalid_model" and result["reasons"][0]["code"] == code and result["reasons"][0]["path"]
+
+
+@pytest.mark.parametrize("change, code", [
+    (lambda c: c["actions"][0].update(transition=["plug"]), "type"),
+    (lambda c: c["actions"][0].update(capability="unplug"), "capability_mismatch"),
+    (lambda c: c["actions"][0].update(contract="lamp.contract@1"), "unknown_contract"),
+])
+def test_o11_invalid_catalog_stays_invalid_model(change, code):
+    data = lamp_catalog()
+    change(data)
+    result = observed(data, LAMP, told(), PROPOSAL, capabilities=CAPABILITIES, human=HUMAN)
+    assert result["status"] == "invalid_model" and result["reasons"][0]["code"] == code
+
+
+def test_o11_the_reading_is_frozen_and_qualify_is_pure():
+    built = reading(told())
+    with pytest.raises(TypeError):
+        built.facts["plugged"] = ()
+    assert qualify(built) == qualify(built)
+    with pytest.raises(TypeError):  # the snapshot and the coverage come from the reading alone
+        lamp(told(), snapshot="s1")
+
+
+# --- the documents host, through ``sawe plan`` ---
+
+def old_documents(docs, goal):
+    """What the documents host gave F06 before S-1a, over the same files and journal."""
+    from sawe.journal import JournalReading
+    host = demo.DocumentsHost()
+    profile = type("P", (), {"file": docs.path / "profiles/documents.json", "name": "documents",
+                             "config": json.loads((docs.path / "profiles/documents.json").read_text())["config"]})
+    now = host._state(JournalReading(docs.path / "state/journal.db"), profile, "report")
+    known = dict(now["facts"], export_proven=True if now["goal"]["proven"] else False if now["facts"]["exported"] is False else None)
+    return planning.shadow(demo.PLANNING, demo.TRANSITIONS, known, planning.proposal_of(
+        now["transitions"], now["next"], now["next_kind"], now["snapshot"]), capabilities=demo.PRODUCES,
+        contracts={"documents.export@1": "export_document"}, goal=goal, human=demo.HUMAN, held={}, snapshot=now["snapshot"])
+
+
+@pytest.mark.parametrize("goal", ["validated", None])
+def test_o01_o10_documents_same_pddl_deterministic_and_nothing_written(tmp_path, capsys, goal):
+    docs = Documents(tmp_path, capsys)
+    before = files(docs.path)
+    extra = ("--goal", goal) if goal else ()
+    first, second = docs.plan(*extra, "--pddl"), docs.plan(*extra, "--pddl")
+    assert canonical(first) == canonical(second)
+    old = old_documents(docs, goal)
+    assert first["pddl"] == old["pddl"] and first["steps"] == old["steps"] and first["status"] == old["status"]
+    assert files(docs.path) == before and not (docs.path / "state").exists() and docs.calls == []
+    basis = first["observation_basis"]
+    assert basis["work_unit"] == "report" and {s["id"] for s in basis["sources"]} == {
+        "source", "structure", "validation", "export", "journal"}
+    assert basis["facts"]["structure_available"] == {"value": False, "sources": ["source", "structure"]}
+    assert basis["facts"]["findings_open"]["value"] is None
+
+
+def test_o07_documents_validation_is_predicted_and_findings_stay_unknown(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    result = docs.plan("--goal", "validated")
+    assert [(s["action"], s["predicted_only"]) for s in result["steps"]] == [("extract", False), ("validate", True)]
+    assert result["observation"]["facts"]["validated"] is False
+    docs.dispatch("extract_structure")
+    docs.dispatch("validate_structure")
+    validated = docs.plan()
+    # The validation ran and its report is read: now its findings are known, from that report.
+    assert validated["observation_basis"]["facts"]["findings_open"]["sources"] == ["source", "structure", "validation"]
+    assert validated["observation"]["facts"]["findings_open"] is True
+
+
+def test_o05_documents_artifact_changed_during_the_reading_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    docs.dispatch("extract_structure")
+    host = demo.DocumentsHost(docs.tools())
+    original = host._state
+
+    def moved(journal, profile, target):
+        found = original(journal, profile, target)
+        (docs.path / "library/report/validation.json").write_text("{}")
+        return found
+    host._state = moved
+    result = docs.plan("--goal", "validated", host=host)
+    # The validation report appeared after it was read: what was read of it is no longer current.
+    assert result["status"] == "abstain"
+    assert any(r["code"] == "source_stale" and r["source"] == "validation" for r in result["reasons"])
+    assert result["steps"] == []
+
+
+@needs_opa
+def test_o06_documents_reserved_or_uncertain_operation_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    journal = Journal(docs.path / "state/journal.db")
+    reserved = journal.reserve(operation_key="k1", capability="extract_structure", target="report",
+                               resource=ResourceRef(demo.NAMESPACE, "document", "report"), unit=(demo.DOMAIN, "report"))[0]
+    result = docs.plan()
+    assert {"code": "operation_pending", "operation": reserved["operation_id"], "state": "intended"} in result["reasons"]
+    journal.mark(reserved["operation_id"], "uncertain")
+    uncertain = docs.plan()
+    assert uncertain["status"] == "abstain" and "operation_uncertain" in codes(uncertain)
+    assert Journal(docs.path / "state/journal.db").get(reserved["operation_id"])["state"] == "uncertain"
+
+
+@needs_opa
+def test_o08_documents_export_proven_by_its_committed_operation(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    for capability in ("extract_structure", "validate_structure", "correct_structure", "validate_structure"):
+        docs.dispatch(capability)
+    out = docs.run("next", "report", "--profile", "documents")
+    from datetime import datetime, timedelta, timezone
+    (docs.path / "decision.json").write_text(json.dumps({
+        "approved": True, "authority_id": "human-1", "profile": "documents", "target": "report",
+        "capabilities": ["export_document"], "parameters_digest": out["decision"]["parameters_digest"],
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}))
+    done = docs.run("--authorization", str(docs.path / "decision.json"), "dispatch", "report", "--profile", "documents",
+                    "--capability", "export_document", "--live")
+    docs.run("operation", "track", done["receipt"]["execution"], "--profile", "documents")
+    result = docs.plan()
+    assert result["status"] == "goal_satisfied"
+    assert result["observation_basis"]["facts"]["export_proven"] == {
+        "value": True, "sources": ["export", "journal", "source", "structure"]}
+    # The same files without the operation that made them: being there proves no export of this document.
+    other = Documents(tmp_path / "other", capsys)
+    for name in ("structure.json", "validation.json", "export.json"):
+        (other.path / "library/report" / name).write_bytes((docs.path / "library/report" / name).read_bytes())
+    copied = other.plan()
+    assert copied["status"] != "goal_satisfied" and copied["observation"]["facts"]["export_proven"] is not True
+
+
+# --- the software host, through ``sawe plan`` ---
+
+def old_software(software):
+    """What the software host gave F06 before S-1a: the same reading, straight to ``planning.shadow``."""
+    from sawe.journal import JournalReading
+    from sawe_dev import planning as planned
+    from sawe_dev.findings import GUARDS, MERGE_READINESS
+    runtime = software.runtime()
+    journal = JournalReading(software.path / "state/journal.db")
+    read = runtime.read(software.profile, PR, REPO)
+    link = runtime._link(journal, software.profile, REPO, PR, read.pull)
+    result, _, untold = runtime._state(journal, software.profile, PR, read, link, evaluated_with=True)
+    basis, snapshot = result["basis"], {k: result["snapshot"][k] for k in ("head", "base")}
+    return planning.shadow(
+        planned.CATALOG, basis["transitions"], basis["facts"],
+        planning.proposal_of(result["transitions"], result["next"], result["next_kind"], snapshot),
+        capabilities={name for _, name in runtime.capabilities}, guards={k: v for k, v in GUARDS.items() if k in basis["facts"]},
+        human=MERGE_READINESS, waived=basis["waived"], held=basis["held"], prevented=basis["prevented"],
+        holds=planned.HOLDS, snapshot=snapshot, coverage={"complete": not untold, "gaps": sorted(untold.values())})
+
+
+@needs_opa
+def test_o01_o10_software_same_pddl_deterministic_and_nothing_written(tmp_path, capsys):
+    pull, architect = reviewed()
+    pull.head = H2
+    pull.report("correction-report", [proposal()], [responds_to(architect)])
+    software = Software(tmp_path, capsys, pull)
+    first, second = software.plan("--pddl"), software.plan("--pddl")
+    assert canonical(first) == canonical(second)
+    old = old_software(software)
+    assert first["pddl"] == old["pddl"] and first["steps"] == old["steps"] and first["status"] == old["status"] == "plan_found"
+    assert not (tmp_path / "state").exists() and software.orca == []
+    basis = first["observation_basis"]
+    assert [(s["id"], s["kind"], s["current"]) for s in basis["sources"]] == [
+        ("github.pull", "acquisition", True), ("journal", "journal", True)]
+    assert basis["sources"][0]["revision"] == f"{H2}:{first['snapshot']['base']}"
+    assert basis["facts"]["reassessment_required"] == {"value": True, "sources": ["github.pull"]}
+    assert basis["facts"]["correction_in_progress"] == {"value": False, "sources": ["github.pull", "journal"]}
+    # Read from the reports at this HEAD: proven false, not merely untold.
+    assert basis["facts"]["required_reviews_current"] == {"value": False, "sources": ["github.pull"]}
+
+
+@needs_opa
+def test_o05_software_head_moved_after_the_reading_abstains(tmp_path, capsys):
+    pull, architect = reviewed()
+    software = Software(tmp_path, capsys, pull)
+    serve, seen = pull.gh, []
+
+    def gh(args):
+        if args[1:3] == ["pr", "view"]:
+            seen.append(pull.head)
+            if len(seen) == 2:
+                pull.head = H2  # pushed while the reports were being read
+        return serve(args)
+    pull.gh = gh
+    result = software.plan()
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert any(r["code"] == "source_stale" and r["source"] == "github.pull" for r in result["reasons"])
+
+
+@needs_opa
+def test_o06_software_running_correction_abstains_on_the_operation(tmp_path, capsys):
+    pull, _ = reviewed()
+    software = Software(tmp_path, capsys, pull)
+    pull.closing = [595]
+    reserved = Journal(tmp_path / "state/journal.db").reserve(
+        operation_key="w07", capability="dispatch_developer", target=f"{REPO}#595", resource=ResourceRef("n", "k", "a"))[0]
+    before = (tmp_path / "state/journal.db").read_bytes()
+    result = software.plan()
+    assert {"code": "operation_pending", "operation": reserved["operation_id"], "state": "intended"} in result["reasons"]
+    assert result["observation_basis"]["operations"] == [{"id": reserved["operation_id"], "attempt": 0, "state": "intended"}]
+    assert (tmp_path / "state/journal.db").read_bytes() == before
+
+
+def test_the_kernel_module_knows_no_domain():
+    text = (Path(__file__).parents[1] / "src/sawe/planning_basis.py").read_text().lower()
+    for word in ("sawe_dev", "sawe_orca", "github", "orca", "acp", "review", "pull request", "document", "core", "toolbox"):
+        assert word not in text, word
+    assert copy.deepcopy(told()) == told()
+
+
+# --- O12: what the qualified path exports, under a real external planner, when one is given ---
+
+FAST_DOWNWARD = os.environ.get("SAWE_FAST_DOWNWARD")
+
+
+def qualified_case(case, tmp_path, capsys):
+    if case.startswith("documents"):
+        docs = Documents(tmp_path, capsys)
+        return docs.plan(*(("--goal", "validated") if case == "documents-validated" else ()), "--pddl")
+    pull, architect = reviewed()
+    pull.head = H2
+    pull.report("correction-report", [proposal()], [responds_to(architect)])
+    return Software(tmp_path, capsys, pull).plan("--pddl")
+
+
+@pytest.mark.skipif(not FAST_DOWNWARD, reason="SAWE_FAST_DOWNWARD (path to fast-downward.py) is not set; "
+                                              "the export is validated outside the required CI")
+@pytest.mark.parametrize("case", ["documents-validated", "documents-export", "software-reassessment"])
+def test_o12_fast_downward_on_the_qualified_path(tmp_path, capsys, case):
+    if case.startswith("software") and shutil.which("opa") is None:
+        pytest.skip("opa is not installed")
+    result = qualified_case(case, tmp_path, capsys)
+    work = tmp_path / "fd"
+    work.mkdir()
+    (work / "domain.pddl").write_text(result["pddl"]["domain"])
+    (work / "problem.pddl").write_text(result["pddl"]["problem"])
+    python = os.environ.get("SAWE_FAST_DOWNWARD_PYTHON", sys.executable)
+    run = subprocess.run([python, FAST_DOWNWARD, "--plan-file", str(work / "plan"), str(work / "domain.pddl"),
+                          str(work / "problem.pddl"), "--search", "astar(blind())"], capture_output=True, text=True, cwd=work)
+    if result["status"] == "plan_found":
+        assert run.returncode == 0, run.stdout[-2000:]
+        found = [line.strip("() \n").split()[0] for line in (work / "plan").read_text().splitlines() if line.startswith("(")]
+        assert found == [planning.symbol(s["action"]) for s in result["steps"]]
+    else:
+        assert result["status"] == "abstain" and run.returncode in (10, 11, 12), run.stdout[-2000:]

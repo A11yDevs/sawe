@@ -1012,8 +1012,18 @@ class OrcaRuntime:
         read = self.read(profile, pr, repository)
         link = self._link(journal, profile, repository, pr, read.pull)
         result, _, untold = self._state(journal, profile, pr, read, link, evaluated_with=True)
+        records = [row for o in (*result["operations"], *result["settled_operations"])
+                   if (row := journal.get(o["operation_id"])) is not None]
+        # The PR once more, after everything else was read: still at that HEAD and base, or not known.
+        try:
+            again = self._pull(repository, pr)
+            current = (again.get("headRefOid"), again.get("baseRefOid")) == (
+                read.pull.get("headRefOid"), read.pull.get("baseRefOid"))
+        except GitHubError:
+            current = None
         shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
-                                goal=goal, limits=limits)
+                                goal=goal, limits=limits, records=records, current=current,
+                                journal_read=getattr(journal, "available", True))
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
