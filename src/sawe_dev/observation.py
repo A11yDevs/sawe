@@ -200,7 +200,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                 undecided: Sequence[str] = (), awaiting_approval: Sequence[str] = (),
                 unproven_stages: Sequence[str] = (),
                 impact_stages: Sequence[str] = (), held: Mapping[str, Any] | None = None,
-                engaged: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None) -> dict:
+                engaged: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None, basis: bool = False) -> dict:
     """``required_checks`` is None when the requirement itself could not be read.
 
     ``undecided`` are stages whose need depends on an unresolved classification;
@@ -209,7 +209,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     ``awaiting_approval`` are check suites that only start once a human allows it;
     ``held`` maps transitions and stages to the operations whose compliance is not
     accepted for them; ``engaged`` maps transitions to the open operations that do, or
-    may do, the same work (``operations.engaged``).
+    may do, the same work (``operations.engaged``). ``basis`` adds what the transitions
+    were evaluated with, for a shadow plan over the same facts (``sawe_dev.planning``).
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -350,6 +351,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     )
 
     evaluated: list[dict] = []
+    evaluated_with: dict[str, Any] | None = None
     stopped: set[str] = set()
     pending_stage = next((stage for stage in lifecycle if stage not in progress), None)
     next_kind = "terminal" if nxt in ("merged", "closed_unmerged") else None
@@ -365,6 +367,11 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         held = {name: operations for name, operations in (held or {}).items() if operations}
         reasons = {name: sorted({o["status"] for o in operations.values()}) for name, operations in (engaged or {}).items()}
         evaluated = evaluate_transitions(base, transitions, waived, held, reasons)
+        evaluated_with = {"facts": {k: v for k, v in base.items() if v is None or type(v) is bool},
+                          "transitions": [dict(t) for t in transitions], "waived": list(waived),
+                          "held": {name: sorted(operations) for name, operations in held.items()},
+                          "prevented": reasons,
+                          "uncertain": any(t["unmet"] == [OVERLAP_UNKNOWN] for t in evaluated)}
         merge_ready = False
         if nxt not in ("merged", "closed_unmerged", "unknown"):
             decisions_asked = [t for t in evaluated if t["human_only"]]
@@ -385,6 +392,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
                     blocked.append("impact_unknown")
         else:
             evaluated = []  # nothing to advance: no transition applies
+            evaluated_with = None
             next_kind = next_kind or "reconciliation"
 
     return {
@@ -427,4 +435,5 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "invalid_envelopes": invalid_envelopes,
         "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
                             "optional": optional, "awaiting_approval": list(awaiting_approval)},
+        **({"basis": evaluated_with} if basis else {}),
     }

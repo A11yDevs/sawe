@@ -16,7 +16,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from . import context
+from . import context, planning
 from .composition import Composition, CompositionError, Extension, Runtime
 from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
@@ -28,7 +28,7 @@ from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 from .rules import RuleError
 
 # Names no extension may take, also when a composition does not offer the command.
-COMMANDS = ("domain", "profile", "next", "context", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
+COMMANDS = ("domain", "profile", "next", "context", "plan", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
 
 
 class DemoPolicy:
@@ -161,6 +161,17 @@ def _context(ctx: Context) -> Mapping[str, Any]:
     with closing(JournalReading(ctx.journal_path)) as journal:
         result = ctx.ask("context", ctx.args.target, command="context", journal=journal)
     return context.compact(result) if ctx.args.compact else result
+
+
+def _plan(ctx: Context) -> Mapping[str, Any]:
+    """A plan in shadow mode, over a copy of the journal: nothing is created, written or executed."""
+    limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
+    with closing(JournalReading(ctx.journal_path)) as journal:
+        result = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
+                              limits=limits))
+    if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
+        result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
+    return result
 
 
 def _perform(ctx: Context) -> Mapping[str, Any]:
@@ -316,6 +327,14 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
                    target=True, profile=True)
         seen.add_argument("--compact", action="store_true", help="without what only a diagnosis needs")
         extend("context", seen)
+    if composition.offers("plan"):
+        planned = add(sub, "plan", _plan, "shadow plan for one piece of work, compared with next; "
+                      "writes and executes nothing", target=True, profile=True)
+        planned.add_argument("--goal", help="goal of the planning catalog (default: the catalog's)")
+        planned.add_argument("--max-depth", type=int, default=planning.Limits.max_depth)
+        planned.add_argument("--max-states", type=int, default=planning.Limits.max_states)
+        planned.add_argument("--pddl", action="store_true", help="include the domain and problem texts")
+        extend("plan", planned)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
     operations = operation.add_subparsers(dest="operation_cmd", required=True)
