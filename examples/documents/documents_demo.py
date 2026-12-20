@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import closing
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -27,7 +28,7 @@ from sawe.authorization import AuthorizationError, check_binding, parameters_dig
 from sawe.cli import main
 from sawe.contracts import SHOWN, WITNESSES, bind, requirements, witnesses
 from sawe.contracts import evaluate as judge
-from sawe.coordination import attempt, held, operation_key, pending_facts, submit, unresolved
+from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
 from sawe import planning, planning_basis
@@ -144,12 +145,6 @@ def _revision(path: Path) -> str | None:
 
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _journal_revision(records) -> str:
-    """What was read of the journal for this document: each operation as it was, digested."""
-    told = sorted([r["operation_id"], r["state"], r["attempt"], repr(r["updated_at"])] for r in records)
-    return hashlib.sha256(json.dumps(told).encode()).hexdigest()
 
 
 def _revisions(folder: Path) -> dict[str, str | None]:
@@ -334,8 +329,7 @@ class DocumentsHost:
         after, (_, last) = _revisions(folder), _seen(folder)
         unread = sorted(name for name, (found, _, _) in last.items() if found is None)
         reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
-        told = self._reading(folder, target, now, records, journal.settled([target]), (before, first), (after, last),
-                             journal_read=getattr(journal, "available", True))
+        told = self._reading(folder, target, now, journal, (before, first), (after, last))
         told["coverage"] = {"complete": folder.is_dir() and not unread, "gaps": [f"unreadable: {n}" for n in unread]
                             + ([] if folder.is_dir() else ["the document is not there"])}
         result = planning_basis.observed(
@@ -345,10 +339,13 @@ class DocumentsHost:
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod
-    def _reading(folder: Path, target: str, now: Mapping[str, Any], records, settled, first, last, *,
-                 journal_read: bool) -> dict[str, Any]:
-        """What the plan of one document rests on: its files, each read before and after, and the journal."""
+    def _reading(folder: Path, target: str, now: Mapping[str, Any], journal, first, last) -> dict[str, Any]:
+        """What the plan of one document rests on: its files, each read before and after, and the journal,
+        whose file is read again at the end."""
         (before, seen_before), (after, seen_after) = first, last
+        scope = {"targets": [target], "unit": (DOMAIN, target)}
+        rows = planning_basis.journal_rows(journal, **scope)
+        settled = [r for r in rows if r["state"] not in ACTIVE]
 
         def revision(name: str) -> str | None:
             if name == "source":
@@ -361,13 +358,16 @@ class DocumentsHost:
                 return before["source"] == after["source"] == now["snapshot"]["source"]
             return seen_before[name][0] == seen_after[name][0] and seen_before[name][2] == seen_after[name][2]
 
-        rows = [*records, *settled]
         files = ("source", "structure", "validation", "export")
-        revisions = {name: revision(name) for name in files} | {"journal": _journal_revision(rows)}
+        revisions = {name: revision(name) for name in files} | {"journal": planning_basis.journal_revision(journal, **scope)}
         sources = [{"id": name, "kind": "artifact", "revision": revisions[name], "scope": target,
                     "current": current(name)} for name in files]
+        live = None
+        if getattr(journal, "available", False) and getattr(journal, "path", None) is not None:
+            with closing(JournalReading(journal.path)) as again:  # the file itself, read again, and only read
+                live = planning_basis.journal_revision(again, **scope) == revisions["journal"] if again.available else None
         sources.append({"id": "journal", "kind": "journal", "revision": revisions["journal"], "scope": target,
-                        "current": True if journal_read else None})
+                        "current": live})
 
         def claim(value, *cited, origin="observed", effect=None):
             missing = [name for name in cited if revisions[name] is None]
@@ -394,8 +394,7 @@ class DocumentsHost:
         else:
             told["export_proven"] = claim(False if facts["exported"] is False else None, "export", "structure", "source")
         return {"domain": DOMAIN, "work_unit": target, "snapshot": after, "sources": sources, "facts": told,
-                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"],
-                                "unresolved": unresolved(r)} for r in rows]}
+                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in rows]}
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""

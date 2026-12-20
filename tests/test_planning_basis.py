@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import H2, REPO, PR, proposal, responds_to
+from acp_fixtures import H2, PASSED, REPO, PR, finding, proposal, responds_to
 from sawe import planning
 from sawe.journal import Journal
 from sawe.planning_basis import observed, qualify, reading
@@ -114,6 +114,16 @@ def test_o04_the_same_sources_saying_both_is_invalid():
     assert result["reasons"][0] | {"message": None} == {"code": "contradiction", "path": "reading.facts.plugged", "message": None}
 
 
+def test_r77_05_a_source_shared_by_opposite_values_contradicts_itself():
+    data = told(sources=[dict(SOURCE), {**SOURCE, "id": "t", "revision": "r9"}])
+    data["facts"]["plugged"] = [
+        {"value": True, "origin": "observed", "evidence": [{"source": "s", "revision": "r1"}]},
+        {"value": False, "origin": "observed", "evidence": [{"source": "s", "revision": "r1"}, {"source": "t", "revision": "r9"}]}]
+    result = lamp(data)
+    assert result["status"] == "invalid_model" and "pddl" not in result
+    assert (result["reasons"][0]["code"], result["reasons"][0]["path"]) == ("contradiction", "reading.facts.plugged")
+
+
 def test_o04_sources_that_disagree_abstain_for_reconciliation():
     data = told(sources=[dict(SOURCE), {**SOURCE, "id": "t", "revision": "r9"}])
     data["facts"]["plugged"].append({"value": True, "origin": "observed", "evidence": [{"source": "t", "revision": "r9"}]})
@@ -141,23 +151,33 @@ def test_o05_incomplete_stale_or_other_snapshot_abstains(change, reason):
     assert result["comparison"]["result"] == "abstain"
 
 
-# --- O06: an operation that may be running, or whose outcome is uncertain or unresolved ---
+def test_r77_04_complete_with_gaps_is_incoherent():
+    result = lamp(told(coverage={"complete": True, "gaps": ["page 2 not read"]}))
+    assert result["status"] == "invalid_model" and result["steps"] == [] and "pddl" not in result
+    assert (result["reasons"][0]["code"], result["reasons"][0]["path"]) == ("coverage_incoherent", "reading.coverage.gaps")
+    partial = lamp(told(coverage={"complete": False, "gaps": ["page 2 not read"]}))
+    assert partial["status"] == "abstain" and {"code": "observation_incomplete", "gaps": ["page 2 not read"]} in partial["reasons"]
+    assert lamp(told(coverage={"complete": True, "gaps": []}))["status"] == "plan_found"
 
-@pytest.mark.parametrize("state, unresolved, reason", [
-    ("intended", False, {"code": "operation_pending", "operation": "op1", "state": "intended"}),  # restart, no receipt
-    ("submitted", False, {"code": "operation_pending", "operation": "op1", "state": "submitted"}),
-    ("uncertain", False, {"code": "operation_uncertain", "operation": "op1", "attempt": 1}),  # timeout after the start
-    ("worker_completed", True, {"code": "operation_unresolved", "operation": "op1", "state": "worker_completed"}),
+
+# --- O06: an operation that may be running, whose outcome is uncertain, or that has not ended for good ---
+
+@pytest.mark.parametrize("state, reason", [
+    ("intended", {"code": "operation_pending", "operation": "op1", "state": "intended"}),  # restart, no receipt
+    ("submitted", {"code": "operation_pending", "operation": "op1", "state": "submitted"}),
+    ("uncertain", {"code": "operation_uncertain", "operation": "op1", "attempt": 1}),  # timeout after the start
+    # R77-03: the worker ended, and its effect is still not settled.
+    ("worker_completed", {"code": "operation_pending", "operation": "op1", "state": "worker_completed"}),
 ])
-def test_o06_pending_or_uncertain_operation_abstains(state, unresolved, reason):
-    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state, "unresolved": unresolved}]))
+def test_o06_pending_or_uncertain_operation_abstains(state, reason):
+    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state}]))
     assert result["status"] == "abstain" and reason in result["reasons"] and result["steps"] == []
     assert result["observation"]["facts"]["plugged"] is False  # nothing is inferred of what it did
 
 
 @pytest.mark.parametrize("state", ["committed", "failed", "not_committed", "abandoned"])
 def test_o06_an_ended_operation_does_not_hold_the_plan(state):
-    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state, "unresolved": False}]))
+    result = lamp(told(operations=[{"id": "op1", "attempt": 1, "state": state}]))
     assert result["status"] == "plan_found"
     assert result["observation_basis"]["operations"] == [{"id": "op1", "attempt": 1, "state": state}]
 
@@ -176,7 +196,7 @@ def test_o07_expected_effect_stays_predicted():
 
 def effect_reading(effect, state="committed", attempt=1):
     data = told(facts(plugged=True), sources=[dict(SOURCE), {**SOURCE, "id": "journal", "kind": "journal", "revision": "j1"}],
-                operations=[{"id": "op1", "attempt": attempt, "state": state, "unresolved": False}])
+                operations=[{"id": "op1", "attempt": attempt, "state": state}])
     data["facts"]["plugged"] = [{"value": True, "origin": "effect", "evidence": [{"source": "journal", "revision": "j1"}],
                                  **({"effect": effect} if effect is not None else {})}]
     return data
@@ -202,6 +222,21 @@ def test_o08_without_link_or_verdict_the_effect_is_unknown(effect, state, reason
     assert result["observation"]["facts"]["plugged"] is None
     assert result["observation_basis"]["facts"]["plugged"] == {"value": None, "sources": [], "reasons": [reason]}
     assert "known-true-plugged" not in result["pddl"]["problem"] and "known-false-plugged" not in result["pddl"]["problem"]
+
+
+def test_r77_03_worker_completed_with_a_proven_objective_still_abstains():
+    proven = {"operation": "op1", "attempt": 1, "verdict": "proven"}
+    ended = lamp(effect_reading(proven, "worker_completed"))
+    assert ended["status"] == "abstain" and ended["steps"] == []
+    assert {"code": "operation_pending", "operation": "op1", "state": "worker_completed"} in ended["reasons"]
+    # Not committed: the preliminary verdict does not make the effect an observation.
+    assert ended["observation"]["facts"]["plugged"] is None
+    assert ended["observation_basis"]["facts"]["plugged"]["reasons"] == [
+        {"code": "effect_unproven", "operation": "op1", "state": "worker_completed", "verdict": "proven"}]
+    committed = lamp(effect_reading(proven, "committed"))
+    assert committed["status"] == "plan_found" and committed["observation"]["facts"]["plugged"] is True
+    unproven = lamp(effect_reading({**proven, "verdict": "unproven"}, "committed"))
+    assert unproven["observation"]["facts"]["plugged"] is None
 
 
 @pytest.mark.parametrize("change, code", [
@@ -240,8 +275,9 @@ def test_o09_held_prevented_and_unknown_guard_are_kept():
     (lambda r: {**r, "facts": {"Plugged In": [{"value": None, "origin": "observed", "gap": "x"}]}}, "fact_name"),
     (lambda r: {**r, "facts": {"plugged": [{"value": "yes", "origin": "observed"}]}}, "type"),
     (lambda r: {**r, "facts": {"plugged": [{"value": None, "origin": "observed"}]}}, "gap_missing"),
-    (lambda r: {**r, "operations": [{"id": "op1", "attempt": -1, "state": "submitted", "unresolved": False}]}, "type"),
-    (lambda r: {**r, "operations": [{"id": "op1", "attempt": 1, "state": "running", "unresolved": False}]}, "operation_state"),
+    (lambda r: {**r, "operations": [{"id": "op1", "attempt": -1, "state": "submitted"}]}, "type"),
+    (lambda r: {**r, "operations": [{"id": "op1", "attempt": 1, "state": "running"}]}, "operation_state"),
+    (lambda r: {**r, "operations": [{"id": "op1", "attempt": 1, "state": "submitted", "unresolved": False}]}, "unknown_key"),
     (lambda r: {**r, "snapshot": None}, "missing"),
     (lambda r: {**r, "coverage": {"complete": "yes"}}, "type"),
     (lambda r: {**r, "work_unit": ""}, "type"),
@@ -335,6 +371,46 @@ def test_o05_documents_artifact_changed_during_the_reading_abstains(tmp_path, ca
     assert result["steps"] == []
 
 
+def moving(docs, change):
+    """A documents host that runs ``change`` in the middle of the query, after the copy of the journal was read."""
+    host = demo.DocumentsHost(docs.tools())
+    original = host._state
+
+    def state(journal, profile, target):
+        found = original(journal, profile, target)
+        change()
+        return found
+    host._state = state
+    return host
+
+
+@needs_opa
+def test_r77_01_documents_operation_recorded_during_the_query_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    Journal(path).register_unit(demo.DocumentsHost._unit("report", type("P", (), {"name": "documents"})))
+    before = docs.plan("--goal", "validated", "--pddl")
+    assert before["status"] == "plan_found"
+    host = moving(docs, lambda: Journal(path).reserve(
+        operation_key="late", capability="extract_structure", target="report",
+        resource=ResourceRef(demo.NAMESPACE, "document", "report"), unit=(demo.DOMAIN, "report")))
+    result = docs.plan("--goal", "validated", "--pddl", host=host)
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert any(r["code"] == "source_stale" and r["source"] == "journal" for r in result["reasons"])
+    assert result["observation_basis"]["operations"] == []  # the copy did not have it
+    assert result["pddl"] == before["pddl"]  # the files did not change: the same hypothesis, not concluded
+    assert docs.calls == []
+
+
+def test_r77_01_documents_journal_unreadable_when_read_again_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    Journal(path).register_unit(demo.DocumentsHost._unit("report", type("P", (), {"name": "documents"})))
+    result = docs.plan("--goal", "validated", host=moving(docs, lambda: path.write_bytes(b"not a journal")))
+    assert result["status"] == "abstain" and {"code": "freshness_unknown", "source": "journal"} in result["reasons"]
+    assert result["steps"] == []
+
+
 @needs_opa
 def test_o06_documents_reserved_or_uncertain_operation_abstains(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
@@ -396,43 +472,109 @@ def old_software(software):
         holds=planned.HOLDS, snapshot=snapshot, coverage={"complete": not untold, "gaps": sorted(untold.values())})
 
 
-@needs_opa
-def test_o01_o10_software_same_pddl_deterministic_and_nothing_written(tmp_path, capsys):
+def reassessment():
     pull, architect = reviewed()
     pull.head = H2
     pull.report("correction-report", [proposal()], [responds_to(architect)])
-    software = Software(tmp_path, capsys, pull)
-    first, second = software.plan("--pddl"), software.plan("--pddl")
-    assert canonical(first) == canonical(second)
-    old = old_software(software)
-    assert first["pddl"] == old["pddl"] and first["steps"] == old["steps"] and first["status"] == old["status"] == "plan_found"
-    assert not (tmp_path / "state").exists() and software.orca == []
-    basis = first["observation_basis"]
-    assert [(s["id"], s["kind"], s["current"]) for s in basis["sources"]] == [
-        ("github.pull", "acquisition", True), ("journal", "journal", True)]
-    assert basis["sources"][0]["revision"] == f"{H2}:{first['snapshot']['base']}"
-    assert basis["facts"]["reassessment_required"] == {"value": True, "sources": ["github.pull"]}
-    assert basis["facts"]["correction_in_progress"] == {"value": False, "sources": ["github.pull", "journal"]}
-    # Read from the reports at this HEAD: proven false, not merely untold.
-    assert basis["facts"]["required_reviews_current"] == {"value": False, "sources": ["github.pull"]}
+    return pull
 
 
-@needs_opa
-def test_o05_software_head_moved_after_the_reading_abstains(tmp_path, capsys):
-    pull, architect = reviewed()
-    software = Software(tmp_path, capsys, pull)
-    serve, seen = pull.gh, []
+def during_second_reading(pull, change):
+    """Run ``change`` once, when the query starts reading the PR again (its second ``pr view``)."""
+    serve, views = pull.gh, []
 
     def gh(args):
         if args[1:3] == ["pr", "view"]:
-            seen.append(pull.head)
-            if len(seen) == 2:
-                pull.head = H2  # pushed while the reports were being read
+            views.append(1)
+            if len(views) == 2:
+                change()
         return serve(args)
     pull.gh = gh
+    return views
+
+
+@needs_opa
+def test_o01_o10_software_same_pddl_deterministic_and_nothing_written(tmp_path, capsys):
+    pull = reassessment()
+    software = Software(tmp_path, capsys, pull)
+    calls = len(pull.calls)
+    first = software.plan("--pddl")
+    per_query = len(pull.calls) - calls
+    second = software.plan("--pddl")
+    assert canonical(first) == canonical(second)
+    old = old_software(software)
+    acquisition = len(pull.calls) - calls - 2 * per_query
+    # The reading is made twice: every source is compared with itself once everything was read.
+    assert per_query == 2 * acquisition and all(c[:2] == ["pr", "view"] or c[0] == "api" for c in pull.calls[calls:])
+    assert first["pddl"] == old["pddl"] and first["steps"] == old["steps"] and first["status"] == old["status"] == "plan_found"
+    assert first["comparison"] == old["comparison"]
+    assert not (tmp_path / "state").exists() and software.orca == []
+    basis = first["observation_basis"]
+    assert [(s["id"], s["kind"], s["current"]) for s in basis["sources"]] == [
+        ("github.revision", "acquisition", True), ("github.pull", "acquisition", True),
+        ("github.publications", "acquisition", True), ("github.checks", "acquisition", True),
+        ("journal", "journal", True)]  # no journal file, and still none when read again
+    assert basis["sources"][0]["revision"] == f"{H2}:{first['snapshot']['base']}"
+    assert basis["facts"]["reassessment_required"] == {
+        "value": True, "sources": ["github.publications", "github.pull", "github.revision"]}
+    assert basis["facts"]["required_checks_passed"]["sources"] == ["github.checks", "github.revision"]
+
+
+@needs_opa
+def test_r77_stable_software_reading_with_a_journal_plans(tmp_path, capsys):
+    pull = reassessment()
+    software = Software(tmp_path, capsys, pull)
+    Journal(tmp_path / "state/journal.db").register_unit(units_unit(software))
+    before = (tmp_path / "state/journal.db").read_bytes()
+    result = software.plan("--pddl")
+    assert result["status"] == "plan_found" and result["steps"][0]["action"] == "request_reassessment"
+    assert all(s["current"] is True for s in result["observation_basis"]["sources"])
+    assert result["pddl"]["problem_sha256"] == old_software(software)["pddl"]["problem_sha256"]
+    assert (tmp_path / "state/journal.db").read_bytes() == before and software.orca == []
+
+
+def units_unit(software):
+    from sawe_dev import units
+    return units.unit(REPO, pr=PR, profile=software.profile.name)
+
+
+@needs_opa
+@pytest.mark.parametrize("change, source", [
+    # R77-02: at the same HEAD and base, what is published, the checks and what they require can change.
+    (lambda pull: pull.report("technical-review", [finding()]), "github.publications"),
+    (lambda pull: setattr(pull, "checks", [{**PASSED[0], "conclusion": "FAILURE"}]), "github.checks"),
+    (lambda pull: setattr(pull, "ruleset", ["ci", "lint"]), "github.checks"),
+    (lambda pull: setattr(pull, "draft", True), "github.pull"),
+    (lambda pull: setattr(pull, "head", "f" * 40), "github.revision"),
+])
+def test_r77_02_software_source_changed_during_the_query_abstains(tmp_path, capsys, change, source):
+    pull = reassessment()
+    software = Software(tmp_path, capsys, pull)
+    during_second_reading(pull, lambda: change(pull))
     result = software.plan()
     assert result["status"] == "abstain" and result["steps"] == []
-    assert any(r["code"] == "source_stale" and r["source"] == "github.pull" for r in result["reasons"])
+    stale = {r["source"] for r in result["reasons"] if r["code"] == "source_stale"}
+    assert source in stale, result["reasons"]
+    assert result["comparison"]["result"] == "abstain"
+
+
+@needs_opa
+def test_r77_01_software_operation_recorded_during_the_query_abstains(tmp_path, capsys):
+    pull = reassessment()
+    software = Software(tmp_path, capsys, pull)
+    path = tmp_path / "state/journal.db"
+    Journal(path).register_unit(units_unit(software))
+
+    def record():
+        Journal(path).reserve(operation_key="late", capability="dispatch_reviewer", target=f"{REPO}#{PR}",
+                              resource=ResourceRef("n", "k", "late"))
+    during_second_reading(pull, record)
+    result = software.plan()
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert any(r["code"] == "source_stale" and r["source"] == "journal" for r in result["reasons"])
+    # The copy did not have it: nothing of it is in the reading, and the plan only abstains.
+    assert result["observation_basis"]["operations"] == []
+    assert [r["state"] for r in Journal(path).pending()] == ["intended"]  # as it was recorded, by someone else
 
 
 @needs_opa

@@ -10,6 +10,7 @@ change. Bindings are mandatory for real operations.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -17,11 +18,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
-from sawe import planning
+from sawe import planning, planning_basis
 from sawe.authorization import check_binding, valid_at
 from sawe.coordination import held
 from sawe.engine import Capability
@@ -159,6 +161,30 @@ def _integration_branches(config: Mapping[str, Any]) -> frozenset[str]:
 
 # PRs read to trace findings a delivery attributes to another one.
 _MENTIONS_READ = 5
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _fingerprints(read: Reading, result: Mapping[str, Any]) -> dict[str, str | None]:
+    """What one reading of a PR says, by source, as revisions to compare with another reading."""
+    pull = read.pull
+    head, base = pull.get("headRefOid"), pull.get("baseRefOid")
+    return {planned.REVISION: f"{head}:{base}" if head and base else None,
+            planned.PULL: _digest({k: v for k, v in pull.items() if k != "statusCheckRollup"}),
+            planned.PUBLICATIONS: _digest({"artifacts": read.published.artifacts, "coverage": read.published.describe()}),
+            planned.CHECKS: _digest({"rollup": pull.get("statusCheckRollup"), "required": result.get("required_checks")})}
+
+
+def _journal_source(journal: Journal, scope: Mapping[str, Any]) -> tuple[str, bool | None]:
+    """(what the copy says of the work, whether the journal there says the same once everything was read)."""
+    revision = planning_basis.journal_revision(journal, **scope)
+    path = getattr(journal, "path", None)
+    if path is None or not getattr(journal, "available", False):
+        return revision, None
+    with closing(JournalReading(path)) as live:  # the file itself, read again, and only read
+        return revision, (planning_basis.journal_revision(live, **scope) == revision) if live.available else None
 
 
 def _run_id(check: Mapping[str, Any]) -> int | None:
@@ -991,6 +1017,8 @@ class OrcaRuntime:
                                        "unverified" if issue else "none")
         result["work_unit_record"] = units.record(journal, identifier)
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
+        if evaluated_with:  # what a shadow plan reads of the journal for this work, to read it again
+            result["journal_scope"] = sorted(targets)
         untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
             untold["classification"] = "the files of the PR are not fully known"
@@ -1009,21 +1037,27 @@ class OrcaRuntime:
         repository, pr = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
-        read = self.read(profile, pr, repository)
-        link = self._link(journal, profile, repository, pr, read.pull)
-        result, _, untold = self._state(journal, profile, pr, read, link, evaluated_with=True)
-        records = [row for o in (*result["operations"], *result["settled_operations"])
-                   if (row := journal.get(o["operation_id"])) is not None]
-        # The PR once more, after everything else was read: still at that HEAD and base, or not known.
+
+        def acquired() -> tuple[Reading, dict[str, Any], dict[str, Any], dict[str, str]]:
+            read = self.read(profile, pr, repository)
+            link = self._link(journal, profile, repository, pr, read.pull)
+            return (read, link, *self._state(journal, profile, pr, read, link, evaluated_with=True)[::2])
+
+        read, link, result, untold = acquired()
+        first = _fingerprints(read, result)
+        # Everything once more, after everything was read: each source is current only if it says the same.
         try:
-            again = self._pull(repository, pr)
-            current = (again.get("headRefOid"), again.get("baseRefOid")) == (
-                read.pull.get("headRefOid"), read.pull.get("baseRefOid"))
+            again = _fingerprints(*acquired()[::2])
         except GitHubError:
-            current = None
+            again = {}
+        scope = {"targets": result.get("journal_scope", ()), "unit": (DOMAIN, link["unit"]),
+                 "refs": [units.reference(repository, units.PULL_REQUEST, pr)]}
+        sources = {name: (revision, again.get(name) == revision if name in again else None)
+                   for name, revision in first.items()}
+        sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
-                                goal=goal, limits=limits, records=records, current=current,
-                                journal_read=getattr(journal, "available", True))
+                                goal=goal, limits=limits, records=planning_basis.journal_rows(
+                                    journal, targets=scope["targets"], unit=scope["unit"]), sources=sources)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

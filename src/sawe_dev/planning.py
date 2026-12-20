@@ -15,8 +15,6 @@ with ``"planning": "dev.review-cycle@1"``.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any, Iterable, Mapping, Sequence
 
 from sawe import planning, planning_basis
@@ -45,54 +43,51 @@ CATALOG = {
 OFFERED = {f"{CATALOG['id']}@{CATALOG['version']}": CATALOG}
 # What has to hold at the snapshot before anything is planned; no plan changes them.
 HOLDS = {"conflicting_operation_pending": False, "reconciliation_required": False}
+# Where each fact is read from. The HEAD and base say which revision the PR is at; what is published on it,
+# its checks and what they require, and the PR itself (state, draft, mergeability, body) can change at that
+# revision, and are sources of their own.
+REVISION, PULL, PUBLICATIONS, CHECKS, JOURNAL = ("github.revision", "github.pull", "github.publications",
+                                                 "github.checks", "journal")
+SOURCES = {REVISION: "acquisition", PULL: "acquisition", PUBLICATIONS: "acquisition", CHECKS: "acquisition",
+           JOURNAL: "journal"}
 # Facts the journal takes part in: which operations are open on the work, and how the ended ones came out.
 JOURNAL_FACTS = frozenset({"correction_in_progress", "operation_outcome_unproven", "conflicting_operation_pending"})
-PULL, JOURNAL = "github.pull", "journal"
+CITED = {"required_checks_passed": (REVISION, CHECKS), "administrative_ready": (REVISION, PULL),
+         **{fact: (REVISION, PULL, JOURNAL) for fact in JOURNAL_FACTS}}
+READ_FROM_REPORTS = (REVISION, PULL, PUBLICATIONS)
 
 
-def journal_revision(records: Sequence[Mapping[str, Any]]) -> str:
-    """What was read of the journal for this work: each operation as it was, digested."""
-    told = sorted([r["operation_id"], r["state"], r["attempt"], repr(r["updated_at"])] for r in records)
-    return hashlib.sha256(json.dumps(told).encode()).hexdigest()
+def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Sequence[Mapping[str, Any]],
+            sources: Mapping[str, tuple[str | None, bool | None]]) -> dict[str, Any]:
+    """What the shadow plan of one PR rests on, as a qualified reading (``sawe.planning_basis``).
 
-
-def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Sequence[Mapping[str, Any]], *,
-            current: bool | None, journal_read: bool) -> dict[str, Any]:
-    """What the shadow plan of one PR rests on: one reading of the PR, at its HEAD and base, and the journal.
-
-    ``current``: whether the PR was still at that HEAD and base once everything was read (None:
-    not known). ``records``: the operations of the journal on this work, pending and ended, as read.
+    ``sources``: for each of ``SOURCES``, (the revision read, whether it was still that revision when
+    read again at the end; None if that could not be told). ``records``: the operations of the
+    journal on this work, pending and ended, as read.
     """
     unit, snapshot = result["work_unit"], {k: result["snapshot"][k] for k in ("head", "base")}
-    revision = f"{snapshot['head']}:{snapshot['base']}" if None not in snapshot.values() else None
-    unresolved = {o["operation_id"]: bool(o.get("unresolved", o.get("objective") == "unproven"))
-                  for o in result.get("operations") or ()}
     facts = {}
     for fact, value in sorted(result["basis"]["facts"].items()):
-        cited = [PULL] + ([JOURNAL] if fact in JOURNAL_FACTS else [])
-        revisions = {PULL: revision, JOURNAL: journal_revision(records)}
+        cited = CITED.get(fact, READ_FROM_REPORTS)
         facts[fact] = [{"value": value, "origin": "observed",
                         **({"gap": "not established by what was read"} if value is None else
-                           {"evidence": [{"source": s, "revision": revisions[s]} for s in cited]})}]
+                           {"evidence": [{"source": s, "revision": sources[s][0]} for s in cited]})}]
     return {
         "domain": "dev", "work_unit": unit, "snapshot": snapshot,
-        "sources": [{"id": PULL, "kind": "acquisition", "revision": revision, "scope": unit, "current": current},
-                    {"id": JOURNAL, "kind": "journal", "revision": journal_revision(records), "scope": unit,
-                     "current": True if journal_read else None}],
+        "sources": [{"id": name, "kind": kind, "revision": sources[name][0], "scope": unit, "current": sources[name][1]}
+                    for name, kind in SOURCES.items()],
         "facts": facts, "coverage": {"complete": not untold, "gaps": sorted(untold.values())},
-        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"],
-                        "unresolved": unresolved.get(r["operation_id"], False)} for r in records]}
+        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in records]}
 
 
 def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping[str, Any], *,
            capabilities: Iterable[str], goal: str | None = None,
-           limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]] = (),
-           current: bool | None = None, journal_read: bool = False) -> dict[str, Any]:
+           limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]],
+           sources: Mapping[str, tuple[str | None, bool | None]]) -> dict[str, Any]:
     """The plan for the PR of ``result`` (``reconstruct(..., basis=True)``), compared with its ``next``.
 
     ``untold`` is what the reading could not say; then the observation is partial. The facts
-    enter the plan through the qualified ``reading``; by default nothing says the PR is still
-    at that snapshot, nor that the journal was read, and the plan abstains.
+    enter the plan through the qualified ``reading``, with ``sources`` as ``reading`` takes them.
     """
     data = planning.enabled(config, OFFERED)
     snapshot = {k: result["snapshot"][k] for k in ("head", "base")}
@@ -109,7 +104,7 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
     if basis["uncertain"]:
         reasons.append({"code": "overlap_unknown"})
     facts = basis["facts"]
-    told = reading(result, untold, records, current=current, journal_read=journal_read)
+    told = reading(result, untold, records, sources)
     return planning_basis.observed(
         data, basis["transitions"], told, proposal, capabilities=capabilities, goal=goal, limits=limits,
         guards={k: v for k, v in GUARDS.items() if k in facts}, human=MERGE_READINESS, waived=basis["waived"],

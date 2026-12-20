@@ -16,19 +16,28 @@ from the same sources is refused; sources that disagree are not chosen between,
 and the plan abstains. So does it for a source that is no longer current, or
 whose currency is unknown, for an operation that may still be running, whose
 outcome is uncertain or unresolved, and for a recommendation calculated on
-another snapshot.
+another snapshot. An operation that has not ended for good (``worker_completed``
+included) holds the plan too: its effect is not settled.
 
-Nothing here reads, writes or decides what anything means: the host judged it.
+A source is current when, read again at the end of the query, it was still at the
+revision the facts were read at. That holds for the window of the query only, and
+the sources are not one atomic snapshot: whatever runs later has to read them again.
+
+Nothing here writes or decides what anything means: the host judged it.
+``journal_revision`` digests what a journal reading the host passes says of one work.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from . import planning
-from .journal import SLOT_STATES, STATES
+from .journal import ACTIVE, STATES
 from .planning import PlanningError
+from .work_unit import ResourceRef
 
 KINDS = ("journal", "acquisition", "artifact")
 ORIGINS = ("observed", "effect")  # an expected effect is never one of them
@@ -65,7 +74,6 @@ class Operation:
     id: str
     attempt: int
     state: str
-    unresolved: bool  # ended without its outcome being settled, as the host judged it
 
 
 @dataclass(frozen=True)
@@ -129,15 +137,17 @@ def reading(data: Any) -> Reading:
     operations = []
     for i, entry in enumerate(_list(data["operations"], "reading.operations")):
         path = f"reading.operations[{i}]"
-        entry = _keys(entry, ("id", "attempt", "state", "unresolved"), ("id", "attempt", "state", "unresolved"), path)
+        entry = _keys(entry, ("id", "attempt", "state"), ("id", "attempt", "state"), path)
         if entry["state"] not in STATES:
             raise PlanningError("operation_state", f"{path}.state", f"not a state of an operation: {entry['state']!r}")
         operations.append(Operation(_name(entry["id"], f"{path}.id"), _attempt(entry["attempt"], f"{path}.attempt"),
-                                    entry["state"], bool(_flag(entry["unresolved"], f"{path}.unresolved"))))
+                                    entry["state"]))
     coverage = _keys(data["coverage"], ("complete", "gaps"), ("complete",), "reading.coverage")
     gaps = _list(coverage.get("gaps", []), "reading.coverage.gaps")
     for i, gap in enumerate(gaps):
         _name(gap, f"reading.coverage.gaps[{i}]")
+    if coverage["complete"] is True and gaps:
+        raise PlanningError("coverage_incoherent", "reading.coverage.gaps", "a complete reading has no gaps")
     told = data["facts"]
     if not isinstance(told, Mapping):
         raise PlanningError("type", "reading.facts", "must be an object")
@@ -196,11 +206,14 @@ def _claim(data: Any, path: str, sources: Mapping[str, Source], unit: str) -> Cl
 
 
 def _consistent(claims: Iterable[Claim], path: str) -> None:
-    """The same sources cannot say two things of one fact: that reading contradicts itself."""
-    said: dict[tuple, bool] = {}
+    """One source, at one revision, cannot say two things of one fact: that reading contradicts itself."""
+    said: dict[tuple[str, str], bool] = {}
     for claim in claims:
-        if claim.value is not None and said.setdefault(claim.evidence, claim.value) is not claim.value:
-            raise PlanningError("contradiction", path, f"{[s for s, _ in claim.evidence]} say both true and false")
+        if claim.value is None:
+            continue
+        for pair in claim.evidence:
+            if said.setdefault(pair, claim.value) is not claim.value:
+                raise PlanningError("contradiction", path, f"{pair[0]!r} at {pair[1]!r} says both true and false")
 
 
 def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]], dict[str, Any]]:
@@ -215,10 +228,8 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
     for o in read.operations:
         if o.state == "uncertain":
             reasons.append({"code": "operation_uncertain", "operation": o.id, "attempt": o.attempt})
-        elif o.state in SLOT_STATES:
+        elif o.state in ACTIVE:  # a worker that ended has not settled its effect either
             reasons.append({"code": "operation_pending", "operation": o.id, "state": o.state})
-        elif o.unresolved:
-            reasons.append({"code": "operation_unresolved", "operation": o.id, "state": o.state})
     facts: dict[str, bool | None] = {}
     basis: dict[str, Any] = {}
     for fact, claims in sorted(read.facts.items()):
@@ -258,6 +269,23 @@ def _unproven(effect: Effect | None, operations: Mapping[str, Operation]) -> dic
     if found.state != "committed" or effect.verdict != PROVEN:
         return {"code": "effect_unproven", "operation": effect.operation, "state": found.state, "verdict": effect.verdict}
     return None
+
+
+def journal_rows(journal: Any, *, targets: Iterable[str], unit: tuple[str, str]) -> list[dict[str, Any]]:
+    """The operations of one work in a journal: on its targets, or recorded for it; pending or ended."""
+    targets = sorted(set(targets))
+    found = [*journal.pending(), *(journal.settled(targets) if targets else ())]
+    rows = {r["operation_id"]: r for r in found if r["target"] in targets or (r.get("domain"), r.get("unit_id")) == tuple(unit)}
+    return [rows[k] for k in sorted(rows)]
+
+
+def journal_revision(journal: Any, *, targets: Iterable[str], unit: tuple[str, str],
+                     refs: Sequence[ResourceRef] = ()) -> str:
+    """A digest of what a journal says of one work: its operations, its record and references, and the
+    units associated with ``refs``. Two readings with the same digest said the same of it."""
+    told = {"operations": journal_rows(journal, targets=targets, unit=unit), "unit": journal.unit(*unit),
+            "references": journal.references(*unit), "associated": [journal.units_with(unit[0], ref) for ref in refs]}
+    return hashlib.sha256(json.dumps(told, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, proposal: Mapping[str, Any], *,
