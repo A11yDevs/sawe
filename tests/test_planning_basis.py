@@ -591,6 +591,91 @@ def test_o06_software_running_correction_abstains_on_the_operation(tmp_path, cap
     assert (tmp_path / "state/journal.db").read_bytes() == before
 
 
+# --- R77-06: an operation of the Work Unit counts whatever its target, pending or ended ---
+
+def recorded(path, key, *, target, unit, states=("submitted", "committed")):
+    """An operation taken through the journal's own transitions, as a host would record it."""
+    journal = Journal(path)
+    row = journal.reserve(operation_key=key, capability="c", target=target, resource=ResourceRef("n", "k", key), unit=unit)[0]
+    for state in states:
+        row = journal.mark(row["operation_id"], state)
+    return row
+
+
+def test_r77_06_u1_journal_rows_include_the_units_ended_operations_elsewhere(tmp_path):
+    from sawe.journal import JournalReading
+    from sawe.planning_basis import journal_revision, journal_rows
+    path, scope = tmp_path / "journal.db", {"targets": ["repo#42"], "unit": ("dev", "repo#41")}
+    recorded(path, "here", target="repo#42", unit=("dev", "repo#41"))  # on a target, and of the unit: once
+    recorded(path, "alien", target="repo#7", unit=("dev", "repo#7"))  # neither: not of this work
+    before = JournalReading(path)
+    elsewhere = recorded(path, "elsewhere", target="repo#99", unit=("dev", "repo#41"))
+    after = JournalReading(path)
+    rows = journal_rows(after, **scope)
+    assert {r["operation_key"] for r in rows} == {"here", "elsewhere"}
+    assert [r["operation_id"] for r in rows] == sorted(r["operation_id"] for r in rows)
+    assert elsewhere["state"] == "committed" and elsewhere["operation_id"] in {r["operation_id"] for r in rows}
+    assert len(rows) == len({r["operation_id"] for r in rows}) == 2
+    assert journal_revision(before, **scope) != journal_revision(after, **scope)
+    assert journal_rows(after, **scope) == rows  # the same order every time
+
+
+def test_r77_06_u4_an_operation_of_another_unit_elsewhere_changes_nothing(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    Journal(path).register_unit(demo.DocumentsHost._unit("report", type("P", (), {"name": "documents"})))
+    before = docs.plan("--goal", "validated", "--pddl")
+    host = moving(docs, lambda: recorded(path, "alien", target="other", unit=(demo.DOMAIN, "other")))
+    result = docs.plan("--goal", "validated", "--pddl", host=host)
+    assert result["status"] == before["status"] == "plan_found" and result["steps"] == before["steps"]
+    assert result["pddl"] == before["pddl"] and result["comparison"] == before["comparison"]
+    assert all(s["current"] is True for s in result["observation_basis"]["sources"])
+
+
+def test_r77_06_u2_documents_ended_operation_of_the_unit_elsewhere_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    Journal(path).register_unit(demo.DocumentsHost._unit("report", type("P", (), {"name": "documents"})))
+    before = files(docs.path)
+    host = moving(docs, lambda: recorded(path, "late", target="another-document", unit=(demo.DOMAIN, "report")))
+    result = docs.plan("--goal", "validated", host=host)
+    journal = next(s for s in result["observation_basis"]["sources"] if s["id"] == "journal")
+    assert journal["current"] is False and result["status"] == "abstain" and result["steps"] == []
+    assert any(r["code"] == "source_stale" and r["source"] == "journal" for r in result["reasons"])
+    changed = {k for k in set(files(docs.path)) | set(before) if files(docs.path).get(k) != before.get(k)}
+    assert changed <= {"state/journal.db", "state/journal.db-wal", "state/journal.db-shm"} and docs.calls == []
+
+
+def test_r77_06_u5_worker_completed_of_the_unit_elsewhere_abstains(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    ended = recorded(path, "ended", target="another-document", unit=(demo.DOMAIN, "report"),
+                     states=("submitted", "worker_completed"))
+    result = docs.plan("--goal", "validated")
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert {"code": "operation_pending", "operation": ended["operation_id"], "state": "worker_completed"} in result["reasons"]
+    assert result["observation"]["facts"]["validated"] is False  # nothing is inferred of what it did
+
+
+@needs_opa
+def test_r77_06_u3_software_ended_operation_of_the_unit_elsewhere_abstains(tmp_path, capsys):
+    from sawe_dev import DOMAIN, units
+    pull = reassessment()
+    software = Software(tmp_path, capsys, pull)
+    path = tmp_path / "state/journal.db"
+    Journal(path).register_unit(units_unit(software))
+    stable = software.plan("--pddl")
+    assert stable["status"] == "plan_found"
+    during_second_reading(pull, lambda: recorded(path, "late", target=f"{REPO}#999",
+                                                 unit=(DOMAIN, units.unit_id(REPO, pr=PR))))
+    result = software.plan("--pddl")
+    by_id = {s["id"]: s["current"] for s in result["observation_basis"]["sources"]}
+    assert by_id == {"github.revision": True, "github.pull": True, "github.publications": True,
+                     "github.checks": True, "journal": False}
+    assert result["status"] == "abstain" and result["steps"] == []
+    assert result["pddl"] == stable["pddl"] and software.orca == []
+
+
 def test_the_kernel_module_knows_no_domain():
     text = (Path(__file__).parents[1] / "src/sawe/planning_basis.py").read_text().lower()
     for word in ("sawe_dev", "sawe_orca", "github", "orca", "acp", "review", "pull request", "document", "core", "toolbox"):

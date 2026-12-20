@@ -272,9 +272,10 @@ def _unproven(effect: Effect | None, operations: Mapping[str, Operation]) -> dic
 
 
 def journal_rows(journal: Any, *, targets: Iterable[str], unit: tuple[str, str]) -> list[dict[str, Any]]:
-    """The operations of one work in a journal: on its targets, or recorded for it; pending or ended."""
+    """The operations of one work in a journal: on its targets, or recorded for it, whatever their target;
+    pending or ended. Each once, by identifier."""
     targets = sorted(set(targets))
-    found = [*journal.pending(), *(journal.settled(targets) if targets else ())]
+    found = [*journal.pending(), *(journal.settled(targets) if targets else ()), *journal.of_unit(*unit)]
     rows = {r["operation_id"]: r for r in found if r["target"] in targets or (r.get("domain"), r.get("unit_id")) == tuple(unit)}
     return [rows[k] for k in sorted(rows)]
 
