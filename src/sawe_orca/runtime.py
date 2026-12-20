@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
+from sawe import planning
 from sawe.authorization import check_binding, valid_at
 from sawe.coordination import held
 from sawe.engine import Capability
@@ -33,6 +34,7 @@ from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
 from sawe_dev import context as projected
+from sawe_dev import planning as planned
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
@@ -906,7 +908,7 @@ class OrcaRuntime:
                 "body_closing": body_closing}
 
     def _state(self, journal: Journal, profile: ProjectProfile, pr: int, read: Reading,
-               link: Mapping[str, Any]) -> tuple[dict[str, Any], Normalized, dict[str, str]]:
+               link: Mapping[str, Any], evaluated_with: bool = False) -> tuple[dict[str, Any], Normalized, dict[str, str]]:
         """The calculation itself, which writes nothing; what the reports say, and what GitHub did not tell, by what it is about."""
         repository, pull, accepted, rejected = read.repository, read.pull, read.accepted, read.rejected
         identifier, linked, issue, basis = (link[k] for k in ("unit", "issue", "configured", "basis"))
@@ -967,6 +969,7 @@ class OrcaRuntime:
             # A correction that may be running already holds every transition.
             engaged=engaged(profile.config, transitions, [r for r in running if r["capability"] not in CORRECTING], facts,
                             belongs=lambda r: r["target"] == f"{repository}#{pr}" or r["target"] in closing),
+            basis=evaluated_with,
         )
         result["findings"] = facts
         result["work_class"] = {**work, "waived": list(waived)}
@@ -994,6 +997,24 @@ class OrcaRuntime:
         if read.published.missing:
             untold["publications"] = "; ".join(f"not all {kind} of the PR were read: {why}" for kind, why in read.published.missing.items())
         return result, normalized, untold
+
+    def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None = None,
+             limits: planning.Limits = planning.Limits()) -> Mapping[str, Any]:
+        """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
+
+        Nothing is registered, followed, associated, dispatched or published: the Work Unit
+        is not recorded, as ``next`` does, and the journal is a copy.
+        """
+        planning.enabled(profile.config, planned.OFFERED)  # before anything is read
+        repository, pr = units.parse(target)
+        if repository != profile.config.get("repository"):
+            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        read = self.read(profile, pr, repository)
+        link = self._link(journal, profile, repository, pr, read.pull)
+        result, _, untold = self._state(journal, profile, pr, read, link, evaluated_with=True)
+        shadow = planned.shadow(result, untold, profile.config, capabilities={name for _, name in self.capabilities},
+                                goal=goal, limits=limits)
+        return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
                 dispatch: str | None = None) -> Mapping[str, Any]:

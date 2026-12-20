@@ -1,6 +1,6 @@
 # F06 — Planejamento simbólico em modo shadow
 
-**Estado: planejado, desenho ratificado.** Desenho do primeiro recorte da [#73](https://github.com/A11yDevs/sawe/issues/73) (`v0.9.0`, Trilha C). O mantenedor ratificou D1–D6 para este recorte em 19/12/2026, com a precisão sobre a D1 registrada abaixo. Nada desta página está implementado em `main` nem na `v0.8.0`; o que está integrado fica em [current.md](current.md), e o tema no [roadmap](roadmap.md#pddl).
+**Estado: Fase 2 implementada em modo shadow ([#76](https://github.com/A11yDevs/sawe/pull/76)), fora da tag `v0.8.0`.** Desenho do primeiro recorte da [#73](https://github.com/A11yDevs/sawe/issues/73) (`v0.9.0`, Trilha C). O mantenedor ratificou D1–D6 para este recorte em 19/12/2026, com a precisão sobre a D1 registrada abaixo. O que foi comprovado está em [Implementação](#implementacao) e em [current.md](current.md); o tema, no [roadmap](roadmap.md#pddl).
 
 ## Propósito e recorte
 
@@ -119,4 +119,19 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 ## Fases
 
 - **Fase 1 (esta página):** desenho e D1–D6 ratificadas, ligados ao roadmap e ao índice; F06 continua planejado, sem implementação, em `current.md`.
-- **Fase 2:** núcleo, catálogos nos dois domínios, consulta opt-in, exportação PDDL, busca, comparação e a matriz acima, sobre a Fase 1 integrada. `current.md` muda só com o que os testes comprovarem; nenhum bump ou tag.
+- **Fase 2 ([#76](https://github.com/A11yDevs/sawe/pull/76)):** núcleo, catálogos nos dois domínios, consulta opt-in, exportação PDDL, busca, comparação e a matriz acima, sobre a Fase 1 integrada. `current.md` muda só com o que os testes comprovarem; nenhum bump ou tag.
+
+<a id="implementacao"></a>
+## Implementação (Fase 2)
+
+**Núcleo.** `sawe.planning` não conhece domínio: `catalog()` valida o catálogo contra as transições declaradas, as capacidades e os contratos do host (fail-closed, com código e caminho); `plan()` projeta os fatos, renderiza o PDDL e faz a busca em largura, em ordem de catálogo, avaliando em cada estado simulado os `requires` canônicos com `sawe.transitions.evaluate`; `compare()` confronta a primeira ação com `propose` sobre o mesmo snapshot; `shadow()` reúne os três. `held`, `prevented`, as guardas do núcleo e as do domínio (`holds`) ficam presas ao snapshot: um efeito que as toque é `invalid_model`, e um valor diferente do exigido é `abstain`. O PDDL tem `(:requirements :strips)`, predicados `known-true-*`/`known-false-*` e `allowed-*` (este só no `:init`, para as transições não retidas nem impedidas).
+
+**Consulta.** `sawe plan TARGET --profile P [--goal G] [--max-depth N] [--max-states N] [--pddl]` existe onde um runtime oferece `plan`; ela abre o journal com `JournalReading` (cópia em memória; um journal ausente não é criado), devolve JSON em stdout, os digests sempre e os textos PDDL com `--pddl`. O perfil escolhe o catálogo com `"planning": "<id>@<versão>"`; sem isso, a consulta é recusada e nada muda em `next`, `dispatch` ou `context`.
+
+**Software (`dev.review-cycle@1`, `sawe_dev.planning`).** Reaproveita a leitura de `context` (`_state` com `reconstruct(..., basis=True)`, sem registrar a Work Unit como `next`) e os mesmos fatos, guardas, `waived`, `held` e `prevented`. A meta é `owed_reviews_reported`: nenhuma reavaliação, revalidação ou consolidação devida. Cada ação só espera o que seu relatório resolve por si; o que ele conclui (achados, recomendação de merge, checks) fica desconhecido. `request_merge_decision` não está no catálogo: a comparação com `maintainer_review` se abstém (`no_equivalent_action`). Com achados bloqueantes, nenhuma revisão é devida: o plano é `goal_satisfied` e a comparação, `diverge` com `goal_satisfied_but_propose_acts` (a correção não é meta deste catálogo). PR fechado, mesclado ou de snapshot desconhecido, sobreposição desconhecida ou leitura incompleta resultam em abstenção.
+
+**Documentos (`documents.planning@1`, `examples/documents`).** Metas `accessible_export` (padrão: `export_proven`, derivado só para o planejamento: verdadeiro quando a meta do domínio está provada, falso quando `exported` é falso) e `validated`. `validate` deixa `findings_open` desconhecido; `decide_export` é `human_only` e vinculado a `documents.export@1`. O snapshot é lido antes e depois da aquisição; se mudar, a consulta se abstém. O exemplo não importa `sawe_dev` nem `sawe_orca`.
+
+**Validação externa (A15).** Fast Downward 23.06 (`up_fast_downward` 0.4.1, wheel macOS x86_64, sha256 `0edc4908…`), fora da CI obrigatória: `tests/test_planning.py::test_a15_*` roda com `SAWE_FAST_DOWNWARD=<fast-downward.py>` e `--search "astar(blind())"`. Em 5 casos (três passos, desconhecido, `human_only`, `extract → validate` e o export documental com achados desconhecidos), o tradutor aceitou o par de arquivos, o plano encontrado foi o mesmo da busca em Python, e nos dois casos de abstenção por desconhecido o tradutor já detectou a tarefa sem solução relaxada e a busca explorou todo o espaço sem solução (saída 12). Sem prova de `known-*` para o desconhecido, nenhum planejador externo encontra caminho. Isso qualifica a interoperabilidade nesses casos, não em qualquer catálogo; um catálogo novo deve repetir a validação.
+
+**Limites.** Uma Work Unit por consulta; nenhum plano é executado, autorizado ou gravado; a meta de software cobre só as revisões devidas, não o merge; só PDDL STRIPS sem tipos, objetos nem custos.

@@ -30,6 +30,7 @@ from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
+from sawe import planning
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -61,6 +62,21 @@ TRANSITIONS = (
 )
 # What a human has to see proven before deciding on an export.
 HUMAN = {"validated": True, "findings_open": False}
+# Planning in shadow mode (F06), for the profiles that opt in to it with ``"planning": "documents.planning@1"``.
+# Only what is known before anything runs is expected: a new structure makes any validation and export of the
+# old one say nothing of it, and what a validation finds is not known until it is read.
+PLANNING = {
+    "schema_version": 1, "id": "documents.planning", "version": 1, "default_goal": GOAL,
+    "goals": {GOAL: {"export_proven": True}, "validated": {"validated": True}},
+    "actions": [
+        {"transition": "extract", "effects": {"structure_available": True, "validated": False, "findings_open": None,
+                                              "exported": False, "export_proven": False}},
+        {"transition": "validate", "effects": {"validated": True, "findings_open": None}},
+        {"transition": "correct", "effects": {"structure_available": True, "validated": False, "findings_open": None,
+                                              "exported": False, "export_proven": False}},
+        {"transition": "decide_export", "contract": "documents.export@1",
+         "effects": {"exported": True, "export_proven": True}},
+    ]}
 CHECKS = ("executor", "authorization")
 
 
@@ -299,6 +315,29 @@ class DocumentsHost:
 
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
+
+    def plan(self, journal: JournalReading, profile, target: str, *, goal: str | None = None,
+             limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
+        """A shadow plan over what ``next`` would see. It registers, writes and runs nothing."""
+        data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
+        folder = self._folder(profile, target)
+        before = _revisions(folder)
+        now = self._state(journal, profile, target)
+        records = self._records(journal, target)
+        holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
+        after = _revisions(folder)
+        unread = sorted(name for name, (found, _, _) in _seen(folder)[1].items() if found is None)
+        facts = dict(now["facts"])
+        # The goal is the export of this document, proven by its operation: being there is not enough.
+        facts["export_proven"] = True if now["goal"]["proven"] else False if facts["exported"] is False else None
+        reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
+        result = planning.shadow(
+            data, TRANSITIONS, facts, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
+            capabilities=PRODUCES, contracts={f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()},
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, snapshot=after,
+            coverage={"complete": folder.is_dir() and not unread, "gaps": [f"unreadable: {n}" for n in unread]
+                      + ([] if folder.is_dir() else ["the document is not there"])})
+        return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
