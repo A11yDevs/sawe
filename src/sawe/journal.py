@@ -996,5 +996,15 @@ class JournalReading(Journal):
     def _connect(self) -> sqlite3.Connection:
         return self._copy
 
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """A reading of the copy, which is never written: what would write in it is refused (``query_only``)."""
+        connection = self._connect()
+        connection.execute("begin")
+        try:
+            yield connection
+        finally:
+            connection.execute("rollback")
+
     def close(self) -> None:
         sqlite3.Connection.close(self._copy)
