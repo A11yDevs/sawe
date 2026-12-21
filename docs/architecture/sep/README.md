@@ -1,0 +1,23 @@
+# SAWE Enhancement Proposals (SEPs)
+
+Uma SEP registra requisitos e decisões de arquitetura ou de escopo que valem para mais de uma fatia de trabalho. Ela não acompanha progresso: as entregas ficam em issues (uma issue épica, quando houver), e o estado implementado fica no [current.md](../current.md).
+
+| SEP | Título | Estado |
+| --- | --- | --- |
+| [SEP-0001](sep-0001-escopo-1.0.0.md) | Escopo e critérios de conclusão da SAWE 1.0.0 | Aceita; release não concluída |
+| [SEP-0002](sep-0002-extensibilidade.md) | Extensibilidade, pacotes, presets e perfis | Aceita como direção; etapas posteriores à 1.0.0 |
+
+## Regras
+
+- **Numeração.** `SEP-NNNN`, sequencial e nunca reutilizada. O arquivo é `sep-NNNN-<tema>.md`, nesta pasta.
+- **Estados.**
+  - *Rascunho:* fora do repositório.
+  - *Proposta:* em PR, decisões ainda pendentes.
+  - *Aceita:* decisões tomadas pelo mantenedor e registradas no texto.
+  - *Concluída:* o que ela pede está entregue e evidenciado.
+  - *Substituída:* aponta para a que a substitui.
+
+  Aceitar uma SEP de escopo não conclui a release que ela descreve.
+- **Decisões.** Cada SEP tem uma tabela de decisões com id, texto e estado. Uma decisão só se diz ratificada quando o mantenedor a tomou.
+- **Mudança.** Uma SEP aceita muda por PR, quando uma decisão ou um critério muda. Progresso, SHAs, CI e listas de PRs não entram nela.
+- **Links.** Só links relativos a arquivos do repositório ou URLs absolutas; `tests/test_sep_docs.py` confere que os relativos resolvem.
