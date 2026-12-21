@@ -47,6 +47,7 @@ from sawe_dev.published import REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
 from . import publishing
+from . import recovery as recovery_module
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
@@ -197,6 +198,16 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
 # is installed counts. The observer of its executions says its own (``binding``).
 IMPLEMENTATIONS = {(EXECUTOR, "dispatch_developer"): "sawe_orca.dispatch_developer@1",
                    (publishing.ADAPTER, publishing.CAPABILITY): "sawe_orca.publish_review@1"}
+
+
+def recovery_material(operation: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, Any]:
+    """What an authorization ``recover_receipt`` is given for: the operation's target, and what Orca says the named
+    dispatch launched (task, workspace, agent and model)."""
+    repository, _, number = operation["target"].partition("#")
+    preliminary = json.loads(operation["expectation"] or "{}")
+    kind = "pr" if preliminary.get("pr") is not None and str(preliminary.get("pr")) == number else "issue"
+    return {"repository": repository, kind: int(number), "task_id": record["task"], "worktree": f'id:{record["worktree"]}',
+            "agent": record["runtime"]["launched"], "model": record["model"]["launched"]}
 
 
 class OrcaRuntime:
@@ -947,6 +958,30 @@ class OrcaRuntime:
             raise ValueError(f"abandoning needs an authorization with an authority_id for {ABANDON}:"
                              f" {authority.get('reason', authority['status'])}")
         return self._described(journal.abandon(operation["operation_id"], reason, authority=authority, revision=revision))
+
+    def recover(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], dispatch: str | None,
+                reason: str | None, authorization: Mapping[str, Any], *, dry_run: bool = False,
+                reading: JournalReading | None = None) -> Mapping[str, Any]:
+        """The candidates for the receipt of an attempt ``uncertain`` without one, and, only for the one a human names
+        with a reason and an authorization ``recover_receipt``, its recovery (S-1b3). Nothing is chosen here."""
+        if (operation.get("executor") or "") not in ("", EXECUTOR):
+            raise ValueError(f"{operation['operation_id']} is not of Orca")
+        if dispatch is not None and not reason:
+            raise ValueError("naming a dispatch needs a reason")
+
+        def authorize(record: Mapping[str, Any]) -> dict[str, Any] | None:
+            """Covered only by an exact, human authorization with an id: never by a scoped one (``check_binding``)."""
+            if authorization.get("approved") is not True or not authorization.get("authority_id") \
+                    or not valid_at(authorization, time.time()):
+                return None
+            try:
+                self._authorize(recovery_module.RECOVER, profile, authorization, recovery_material(operation, record))
+            except ValueError:
+                return None
+            return {"status": "covered", "id": authorization["authority_id"],
+                    "expires_at": authorization.get("expires_at"), "capability": recovery_module.RECOVER}
+        return recovery_module.recover(journal, self.orca, operation, config=profile.config, authorize=authorize,
+                                       dispatch=dispatch, reason=reason, dry_run=dry_run, reading=reading)
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:

@@ -78,6 +78,11 @@ def worktree_ref(host: str | None, path: str | None) -> ResourceRef:
     return ResourceRef(EXECUTOR, "worktree", f"{quote(host, safe='')}:{path}" if host and path else None)
 
 
+def precall_of(inventory: Any) -> dict[str, Any]:
+    """Every dispatch of a complete inventory, active or not, as an attempt records it before its call (S-1b3)."""
+    return {"executor": EXECUTOR, "dispatch_ids": sorted({w["dispatchId"] for w in inventory.workers}), "complete": True}
+
+
 class OrcaDomain:
     def __init__(self, config, journal: Journal, orca: Orca | None = None,
                  github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None):
@@ -166,6 +171,7 @@ class OrcaDomain:
         if inventory.incomplete:
             raise JournalError(f"orca inventory incomplete: {inventory.incomplete}")
         observed = tuple(w["dispatchId"] for w in inventory.active)
+        precall = precall_of(inventory)
         try:  # without knowing which one it is, nobody can say that it is free
             resource = self._worktree()
         except OrcaError as exc:
@@ -181,7 +187,7 @@ class OrcaDomain:
             profile=self.profile, resource=resource, executor=EXECUTOR,
             expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
             unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
-            capacity_limit=self.worker_limit, observed_dispatch_ids=observed)
+            capacity_limit=self.worker_limit, observed_dispatch_ids=observed, precall=precall)
 
     def reconcile(self) -> list[dict]:
         return reconcile_operations(self.journal, self.orca)
@@ -243,6 +249,23 @@ def launched(receipt: Mapping[str, Any]) -> tuple[str | None, str | None, str | 
         return values[0] if values and all(_text(v) and v == values[0] for v in values) else None
     when = receipt.get("dispatchedAt") if receipt.get("dispatchedAt") is not None else _part(receipt, "dispatch").get("dispatchedAt")
     return run, one("agent"), one("model"), when
+
+
+def bound_expectation(preliminary: Mapping[str, Any], *, run: Any, agent: Any, model: Any, started_at: float,
+                      dispatch: str, contract: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The expectation of one execution: the one recorded at the reservation, bound to what Orca said it launched.
+
+    Pure, and the one place it is made (D-S1b3-5): from the receipt of a start, and from the record of a dispatch
+    whose receipt is recovered (S-1b3). Nothing read of the PR now enters it.
+    """
+    expectation = copy.deepcopy(dict(preliminary))
+    expectation["started_at"] = started_at
+    expectation["execution"].update(run=run, dispatch=dispatch)
+    expectation["execution"]["runtime"]["launched"] = agent
+    expectation["execution"]["model"]["launched"] = model
+    if contract is not None:
+        expectation["contract"] = contract
+    return expectation
 
 
 class PurposedDispatch:
@@ -547,6 +570,7 @@ class PurposedDispatch:
         if inventory.incomplete:
             raise JournalError(f"orca inventory incomplete: {inventory.incomplete}")
         observed = tuple(w["dispatchId"] for w in inventory.active)
+        precall = precall_of(inventory)
         try:  # a reviewer holds no worktree, and still has to be launched in the one that was verified
             worktree = self.orca.worktree_info(self.given["worktree"])
         except OrcaError as exc:
@@ -585,15 +609,11 @@ class PurposedDispatch:
         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""
             run, agent, model, when = launched(receipt)
-            expectation = copy.deepcopy(preliminary)
-            expectation["started_at"] = moment(when) if when is not None and moment(when) is not None else time.time()
-            expectation["execution"].update(run=run, dispatch=dispatch)
-            expectation["execution"]["runtime"]["launched"] = agent
-            expectation["execution"]["model"]["launched"] = model
-            if contracted:
-                expectation["contract"] = self._contract(kind, number, action.target, key=key, unit=unit_id,
-                                                         execution=f"{EXECUTOR}:{dispatch}")
-            return expectation
+            return bound_expectation(
+                preliminary, run=run, agent=agent, model=model, dispatch=dispatch,
+                started_at=moment(when) if when is not None and moment(when) is not None else time.time(),
+                contract=self._contract(kind, number, action.target, key=key, unit=unit_id,
+                                        execution=f"{EXECUTOR}:{dispatch}") if contracted else None)
 
         return coordination.submit(
             self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
@@ -604,7 +624,7 @@ class PurposedDispatch:
             profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
             resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,
             authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
-            observed_dispatch_ids=observed)
+            observed_dispatch_ids=observed, precall=precall)
 
 def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
     """``sawe reconcile`` of Orca: see ``sawe_orca.reconciliation``."""

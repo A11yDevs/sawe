@@ -132,6 +132,18 @@ _SCHEMA = (
 _SCOPE = "(?='' or executor in ('', ?))"
 
 
+def _precall(precall: Any) -> dict[str, Any]:
+    """The inventory listed right before a call, validated: an executor, distinct ids, and complete."""
+    if not isinstance(precall, Mapping) or set(precall) != {"executor", "dispatch_ids", "complete"}:
+        raise JournalError("precall has an executor, its dispatch_ids and complete")
+    ids = precall["dispatch_ids"]
+    if not isinstance(precall["executor"], str) or precall["complete"] is not True:
+        raise JournalError("precall is of an executor, and complete")
+    if not isinstance(ids, (list, tuple)) or not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        raise JournalError("precall dispatch_ids are distinct, non-empty names")
+    return {"executor": precall["executor"], "dispatch_ids": sorted(ids), "complete": True}
+
+
 def occupied_slots(observed_dispatch_ids, rows) -> int:
     """Union of observed dispatch identities and reservations not represented."""
     observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
@@ -761,13 +773,65 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
-    def begin_attempt(self, operation_id: str) -> str:
+    def recover_receipt(self, operation_id: str, attempt_id: str, receipt: Mapping[str, Any], *, dispatch_id: str,
+                        evidence: Mapping[str, Any], authority: Mapping[str, Any], revision: int,
+                        expectation: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Record, for an attempt ``uncertain`` without a receipt, the receipt of the execution a human named (S-1b3).
+
+        The one way from ``uncertain`` to ``submitted``: ``mark`` cannot take it. In one transaction, only if the
+        operation is ``uncertain``, ``attempt_id`` is its last attempt, ``uncertain`` and without a receipt, nothing was
+        recorded of it since ``revision`` (else ``StaleError``), and no other operation of its executor has that
+        ``dispatch_id``. The resource stays held as it was. ``evidence`` and ``authority`` are recorded in the event.
+        """
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            raise JournalError("dispatch_id is required to recover a receipt")
+        if not isinstance(receipt, Mapping) or not isinstance(evidence, Mapping) or not isinstance(authority, Mapping):
+            raise JournalError("receipt, evidence and authority must be objects")
+        encoded = json.dumps(dict(receipt), ensure_ascii=False)
+        bound = None if expectation is None else json.dumps(dict(expectation), ensure_ascii=False)
+        with self.transaction() as connection:
+            operation = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if operation is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            self._unchanged(connection, operation_id, revision)
+            if operation["state"] != "uncertain":
+                raise JournalError(f"operation {operation_id} is {operation['state']}, not uncertain")
+            last = connection.execute("select * from attempts where operation_id=? order by number desc limit 1",
+                                      (operation_id,)).fetchone()
+            if last is None or last["attempt_id"] != attempt_id:
+                raise JournalError(f"{attempt_id} is not the current attempt of {operation_id}")
+            if last["state"] != "uncertain" or last["receipt"] is not None:
+                raise JournalError(f"attempt {attempt_id} is {last['state']} with{'' if last['receipt'] else 'out'} a receipt")
+            other = connection.execute(
+                f"select operation_id from operations where dispatch_id=? and operation_id<>? and {_SCOPE} limit 1",
+                (dispatch_id, operation_id, operation["executor"], operation["executor"])).fetchone()
+            if other is not None:
+                raise JournalError(f"dispatch already bound to {other['operation_id']}")
+            now = time.time()
+            connection.execute("update attempts set state='submitted', receipt=?, updated_at=? where attempt_id=?",
+                               (encoded, now, attempt_id))
+            connection.execute(
+                "update operations set state='submitted', receipt=?, dispatch_id=?, detail=?, updated_at=?,"
+                " expectation=coalesce(?, expectation) where operation_id=?",
+                (encoded, dispatch_id, "receipt_recovered", now, bound, operation_id))
+            self._event(connection, operation_id, "receipt_recovered",
+                        {"attempt_id": attempt_id, "dispatch_id": dispatch_id, "evidence": dict(evidence),
+                         "authority": dict(authority)})
+            return _row(connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone())
+
+    def begin_attempt(self, operation_id: str, *, precall: Mapping[str, Any] | None = None) -> str:
         """Register a new attempt for the same semantic operation.
 
         Refused for terminal, uncertain or already-running operations, and when
         somebody else is known to be acting on its resource: one registered after the
         reservation was not refused, so what the reservation found may be outdated.
+
+        ``precall``: what the executor listed, complete, right before the call (S-1b3): ``{"executor",
+        "dispatch_ids", "complete": True}``. It is recorded in the event of the attempt, its ids sorted: an
+        execution that was there already is not the one this attempt started. One that is not of that form is
+        refused before anything is written.
         """
+        told = None if precall is None else _precall(precall)
         with self.transaction() as connection:
             row = connection.execute(
                 "select state, attempt, resource from operations where operation_id=?", (operation_id,)
@@ -796,7 +860,8 @@ class Journal:
                 "insert into attempts(attempt_id, operation_id, number, state, created_at, updated_at)"
                 " values (?,?,?,?,?,?)", (attempt_id, operation_id, number, "started", now, now),
             )
-            self._event(connection, operation_id, "attempt", {"attempt_id": attempt_id, "number": number})
+            self._event(connection, operation_id, "attempt", {"attempt_id": attempt_id, "number": number,
+                                                              **({"precall": told} if told is not None else {})})
             return attempt_id
 
     def record_failure(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:

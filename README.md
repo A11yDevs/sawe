@@ -99,6 +99,7 @@ sawe profile show demo-a
 | `sawe context TARGET --profile NAME [--compact] [--dispatch ctx_…]` | What is known of one piece of work, from which source, and what is not known | Read-only; SQLite may leave its `-shm` and an empty `-wal` beside the journal |
 | `sawe operation register\|track\|associate\|show` | Follows a dispatch that an orchestrator already made | Never dispatches; only the local journal is written |
 | `sawe operation close` | Gives up an ended operation | **Human only**: needs an authorization with `abandon_operation` |
+| `sawe operation recover` | Lists the dispatches that may be those of an attempt left `uncertain` without a receipt, and records the receipt of the one a human names | **Human only**: never chooses one; needs `--dispatch`, `--reason` and an authorization with `recover_receipt` (`--dry-run` writes nothing) |
 | `sawe status`, `sawe doctor`, `sawe reconcile` | Operations in the journal, installation check, reconcile pending operations with the executor | `reconcile` never turns a finished worker into task success |
 | `sawe check TARGET` | Evaluates whether a capability may run | Does not execute |
 | `sawe dispatch TARGET [--live]` | Evaluates, and observes by default | **`--live` executes and is human only** |

@@ -29,12 +29,13 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
            recheck: Callable[[], Sequence[str]], start: Callable[[str], Mapping[str, Any]],
            identify: Callable[[Mapping[str, Any]], Any],
            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
-           **reservation: Any) -> dict[str, Any]:
+           precall: Mapping[str, Any] | None = None, **reservation: Any) -> dict[str, Any]:
     """Start an operation at most once; returns the receipt of its attempt.
 
     ``recheck`` lists what no longer holds. ``start`` receives the attempt id.
     ``identify`` finds in the receipt the identity the executor gave. ``bind_expectation``, if given, completes
     the expectation of the reservation with the receipt and that identity, in memory: it is recorded with them.
+    ``precall``: what the executor listed right before, recorded with the attempt (``Journal.begin_attempt``).
     """
     record, created = journal.reserve(operation_key=key, capability=capability, target=target,
                                       parameters=parameters, **reservation)
@@ -44,13 +45,14 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
             raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
         raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
     return attempt(journal, operation_id, recheck=recheck, start=start, identify=identify,
-                   bind_expectation=bind_expectation)
+                   bind_expectation=bind_expectation, precall=precall)
 
 
 def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequence[str]],
             start: Callable[[str], Mapping[str, Any]],
             identify: Callable[[Mapping[str, Any]], Any],
-            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None) -> dict[str, Any]:
+            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
+            precall: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One attempt of a reserved, or explicitly reopened, operation.
 
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
@@ -61,7 +63,7 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         journal.mark(operation_id, "not_committed", detail="; ".join(problems)[:500])
         raise JournalError("preconditions failed: " + "; ".join(problems))
     try:
-        attempt_id = journal.begin_attempt(operation_id)
+        attempt_id = journal.begin_attempt(operation_id, **({"precall": precall} if precall is not None else {}))
     except ResourceBusyError as exc:  # nothing was started: it keeps nobody else out
         journal.mark(operation_id, "not_committed", detail=str(exc)[:500])
         raise
