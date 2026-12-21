@@ -114,8 +114,12 @@ class Whole(Software):
         def orca(args):
             raise AssertionError(f"Orca was asked: {args}")
 
-        def observer(row, attempt):
-            raise AssertionError("the observer was asked")
+        class Observer:  # it says its version, and must not be asked
+            binding = "sawe_orca.reconciliation.observer@1"
+
+            def __call__(self, row, attempt):
+                raise AssertionError("the observer was asked")
+        observer = Observer()
 
         class Publisher:
             def __getattr__(self, name):
@@ -337,3 +341,55 @@ def test_b38_the_binding_package_knows_no_domain():
     names = {n.module or "" for n in ast.walk(planned) if isinstance(n, ast.ImportFrom)} | {
         a.name for n in ast.walk(planned) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
     assert not any("planning_binding" in name for name in names)
+
+
+# --- B41, B42 · R81-01: the observer says its own version -------------------------------------------------------------
+
+class Versioned:
+    """An observer of the documents' executions that says its version, and is never asked here (no operation)."""
+
+    def __init__(self, binding):
+        self.binding = binding
+
+    def __call__(self, row, attempt):
+        raise AssertionError("the observer was asked")
+
+
+def _observed(docs, observer):
+    return docs.plan("--bindings", host=demo.DocumentsHost(docs.tools(), execution_observer=observer))
+
+
+def test_b41_an_observer_that_says_no_version_observes_nothing_that_can_be_told(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    silent = lambda row, attempt: []  # noqa: E731
+    plain = docs.plan(host=demo.DocumentsHost(docs.tools(), execution_observer=silent))
+    unsaid, said = _observed(docs, silent), _observed(docs, Versioned("documents.observer@1"))
+    assert {b["observable_row"] for b in unsaid["action_bindings"]} == {"Q03"}
+    assert unsaid["observability_status"] == "partial" and said["observability_status"] == "complete"
+    assert unsaid["bindings_status"] == said["bindings_status"] == "complete"
+    assert bare(unsaid) == bare(said) == plain
+
+
+def test_b42_two_versions_of_the_observer_are_two_digests(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    one, two = (_observed(docs, Versioned(f"documents.observer@{v}")) for v in (1, 2))
+    assert {b["observer"] for b in one["action_bindings"] if b["capability"]} == {"documents.observer@1"}
+    assert one["action_bindings_sha256"] != two["action_bindings_sha256"]
+
+
+def test_b42_a_malformed_version_of_the_observer_is_refused_before_any_reading(tmp_path, capsys, monkeypatch):
+    docs = Documents(tmp_path, capsys)
+
+    def read(*args, **kwargs):
+        raise AssertionError("a file was read")
+    for name in ("_revisions", "_seen"):
+        monkeypatch.setattr(demo, name, read)
+    monkeypatch.setattr(demo.DocumentsHost, "_state", read)
+    result = _observed(docs, Versioned("Observer@01"))
+    assert result["status"] == "invalid_model" and result["reasons"][0]["path"].startswith("bindings.observers[local/")
+    assert docs.calls == []
+
+
+def test_r81_01_the_orca_observer_says_its_version():
+    from sawe_orca.reconciliation import Observer
+    assert Observer.binding == "sawe_orca.reconciliation.observer@1"

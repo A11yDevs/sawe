@@ -66,7 +66,10 @@ class Observer:
     """Reads Orca, by the dispatch the journal identified; never writes, starts or stops anything.
 
     ``told``: by operation, what Orca answered at each call, in the form ``sawe reconcile`` always said it.
+    ``binding``: its version, as ``plan --bindings`` tells it (S-2b).
     """
+
+    binding = "sawe_orca.reconciliation.observer@1"
 
     def __init__(self, orca: Orca):
         self.orca, self.told = orca, {}

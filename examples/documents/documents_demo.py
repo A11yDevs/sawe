@@ -61,9 +61,8 @@ TRANSITIONS = (
     {"name": "correct", "capability": "correct_structure", "requires": {"validated": True, "findings_open": True}},
     {"name": "decide_export", "capability": "export_document", "human_only": True, "requires": {"exported": False}},
 )
-# The version of each tool, and of the observer of its executions, for ``plan --bindings`` (S-2b).
+# The version of each tool, for ``plan --bindings`` (S-2b). The observer of its executions says its own (``binding``).
 IMPLEMENTATIONS = {("local", name): f"documents.{name}@1" for name in PRODUCES}
-OBSERVER = "documents.execution_observer@1"
 # What a human has to see proven before deciding on an export.
 HUMAN = {"validated": True, "findings_open": False}
 # Planning in shadow mode (F06), for the profiles that opt in to it with ``"planning": "documents.planning@1"``.
@@ -278,13 +277,14 @@ class DocumentsHost:
 
     def binding_registries(self) -> dict[str, Any]:
         """What this host declares of its tools to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version of
-        each one installed, whether the installed F03 could judge each contract, and the observer, if there is one."""
-        installed = self.capabilities
+        each one installed, whether the installed F03 could judge each contract, and the observer, by the version it
+        says itself (``binding``), if there is one that says one."""
+        installed, observer = self.capabilities, getattr(self.execution_observer, "binding", None)
         return {"implementations": {pair: v for pair, v in IMPLEMENTATIONS.items() if pair in installed},
                 "verifiers": {f"{c['id']}@{c['version']}": definition_unsupported(
                     {k: c[k] for k in ("id", "version", "requires")}, EFFECTS, rules=RULES.versions)
                     for c in CONTRACTS.values()},
-                "observers": {} if self.execution_observer is None else {pair: OBSERVER for pair in installed}}
+                "observers": {} if observer is None else {pair: observer for pair in installed}}
 
     # What a target means.
 
