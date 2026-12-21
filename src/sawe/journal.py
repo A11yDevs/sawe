@@ -132,6 +132,18 @@ _SCHEMA = (
 _SCOPE = "(?='' or executor in ('', ?))"
 
 
+def _precall(precall: Any) -> dict[str, Any]:
+    """The inventory listed right before a call, validated: an executor, distinct ids, and complete."""
+    if not isinstance(precall, Mapping) or set(precall) != {"executor", "dispatch_ids", "complete"}:
+        raise JournalError("precall has an executor, its dispatch_ids and complete")
+    ids = precall["dispatch_ids"]
+    if not isinstance(precall["executor"], str) or precall["complete"] is not True:
+        raise JournalError("precall is of an executor, and complete")
+    if not isinstance(ids, (list, tuple)) or not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        raise JournalError("precall dispatch_ids are distinct, non-empty names")
+    return {"executor": precall["executor"], "dispatch_ids": sorted(ids), "complete": True}
+
+
 def occupied_slots(observed_dispatch_ids, rows) -> int:
     """Union of observed dispatch identities and reservations not represented."""
     observed = {d for d in observed_dispatch_ids if isinstance(d, str) and d}
@@ -761,13 +773,19 @@ class Journal:
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
 
-    def begin_attempt(self, operation_id: str) -> str:
+    def begin_attempt(self, operation_id: str, *, precall: Mapping[str, Any] | None = None) -> str:
         """Register a new attempt for the same semantic operation.
 
         Refused for terminal, uncertain or already-running operations, and when
         somebody else is known to be acting on its resource: one registered after the
         reservation was not refused, so what the reservation found may be outdated.
+
+        ``precall``: what the executor listed, complete, right before the call (S-1b3): ``{"executor",
+        "dispatch_ids", "complete": True}``. It is recorded in the event of the attempt, its ids sorted: an
+        execution that was there already is not the one this attempt started. One that is not of that form is
+        refused before anything is written.
         """
+        told = None if precall is None else _precall(precall)
         with self.transaction() as connection:
             row = connection.execute(
                 "select state, attempt, resource from operations where operation_id=?", (operation_id,)
@@ -796,7 +814,8 @@ class Journal:
                 "insert into attempts(attempt_id, operation_id, number, state, created_at, updated_at)"
                 " values (?,?,?,?,?,?)", (attempt_id, operation_id, number, "started", now, now),
             )
-            self._event(connection, operation_id, "attempt", {"attempt_id": attempt_id, "number": number})
+            self._event(connection, operation_id, "attempt", {"attempt_id": attempt_id, "number": number,
+                                                              **({"precall": told} if told is not None else {})})
             return attempt_id
 
     def record_failure(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
