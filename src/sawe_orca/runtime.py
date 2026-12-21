@@ -193,6 +193,13 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
+# The version of the implementation of each pair this runtime can install, and of the observer of its executions
+# (S-2b): a fixed table, of which only what is installed counts.
+IMPLEMENTATIONS = {(EXECUTOR, "dispatch_developer"): "sawe_orca.dispatch_developer@1",
+                   (publishing.ADAPTER, publishing.CAPABILITY): "sawe_orca.publish_review@1"}
+OBSERVER = "sawe_orca.reconciliation.observer@1"
+
+
 class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
@@ -274,6 +281,12 @@ class OrcaRuntime:
         self.worker_limit = worker_limit
         # What reads, and only reads, the state of a recorded execution for ``plan``; installed in code, or none.
         self.execution_observer = execution_observer
+
+    def binding_registries(self) -> dict[str, Any]:
+        """What this runtime declares of its pairs to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version
+        of each implementation, and the observer of the executions it reads. Its catalog names no contract."""
+        return {"implementations": dict(IMPLEMENTATIONS), "verifiers": {},
+                "observers": {} if self.execution_observer is None else {(EXECUTOR, "dispatch_developer"): OBSERVER}}
 
     def _effective(self, profile: ProjectProfile, parameters: Mapping[str, Any]) -> dict[str, Any]:
         return {**profile.config, **parameters}
@@ -1080,7 +1093,8 @@ class OrcaRuntime:
         if bindings:
             try:
                 checked = planning_binding.check(data, self._declared_transitions(profile), capabilities=set(declared),
-                                                 contracts=None, declared=declared, installed=set(self.capabilities))
+                                                 contracts=None, declared=declared, installed=set(self.capabilities),
+                                                 **self.binding_registries())
             except planning.PlanningError as exc:
                 return {"domain": DOMAIN, "work_unit": None, "profile": profile.name, "pr": f"{repository}#{pr}",
                         **planning.invalid_model(exc, data, goal=goal)}
