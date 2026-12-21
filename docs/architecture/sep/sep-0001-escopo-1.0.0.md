@@ -38,16 +38,16 @@ O inventário fica no `current.md`. Faltam três coisas:
 
 ### 3.1 Sequência de um passo
 
-1. **Proposta.** A pessoa pede o próximo passo de uma Work Unit. O SAWE faz uma leitura nova, calcula o plano com os vínculos sempre conferidos e, se as guardas do §3.2 valem, apresenta a **proposta**: ação, capacidade, propósito (quando o domínio usa propósito), alvo, parâmetros materiais, identidade do catálogo, digest dos vínculos e um **digest da proposta** sobre tudo isso. Nada é escrito.
+1. **Proposta.** A pessoa pede o próximo passo de uma Work Unit para um objetivo. O SAWE faz uma leitura nova, calcula o plano com os vínculos sempre conferidos e, se as guardas do §3.2 valem, apresenta a **proposta** (§3.2.1) com o seu **digest**. Nada é escrito.
 2. **Confirmação.** A pessoa confirma aquela proposta, citando o seu digest, e fornece a autorização que a política do domínio exige para aquele despacho: exata ou escopada, nas regras que já existem. A confirmação é consentimento ao passo, não autorização. A autorização continua sendo do despacho.
-3. **Reconferência imediatamente antes do efeito.** O SAWE lê de novo, recalcula o plano e confere:
+3. **Reconferência imediatamente antes do efeito.** O SAWE lê de novo, recalcula o plano e a proposta, e confere:
    - as guardas do §3.2;
-   - que a proposta recalculada é a mesma confirmada (mesmo digest);
-   - que a autorização cobre exatamente os parâmetros materiais.
+   - que o digest da proposta recalculada é o confirmado, o que inclui o fundamento observado (§3.2.1);
+   - a política e a autorização do despacho, que cobre exatamente os parâmetros materiais.
 
-   Se algo material mudou (ação, propósito, alvo, parâmetros, vínculo ou revisão), o efeito é **recusado sem tentativa gravada**, e a resposta traz a nova proposta para uma nova confirmação.
+   Se qualquer campo coberto pelo digest mudou, o efeito é **recusado sem tentativa gravada**, e a resposta traz a nova proposta para uma nova confirmação. Isso vale mesmo quando a ação, os parâmetros e o grant continuam iguais. A reconferência reduz a janela, mas não forma transação com o fornecedor externo: a guarda de revisão do journal e a reconferência do host na reserva continuam necessárias.
 4. **Efeito.** O despacho segue pelo caminho existente: `Context.perform`, política, reserva, tentativa e journal. Com ele, o fundamento do passo é gravado (§3.4).
-5. **Observação.** O fim do worker é só `worker_completed`. O efeito é julgado pelo contrato do propósito, por releitura. Sem prova, o SAWE se abstém. Uma resposta incerta fica `uncertain` e só é recuperada por nomeação humana (S-1b3), sem repetição.
+5. **Observação.** O fim do worker é só `worker_completed`. O efeito é julgado, por releitura, pelo contrato de efeito aplicável à capacidade; no domínio de software, pelo contrato do propósito. Sem prova, o SAWE se abstém. Uma resposta incerta fica `uncertain` e só é recuperada por nomeação humana (S-1b3), sem repetição.
 6. **Próximo plano.** Só quando a operação do passo anterior não está mais pendente o plano é recalculado e uma nova proposta pode existir. Enquanto ela está pendente, a resposta é abstenção com a razão (`conflicting_operation_pending` e afins).
 
 Um **bloqueio** é sempre apresentado do mesmo modo: o estado do plano (`abstain`, `invalid_model`, `search_limit`, `unsolvable_in_model` ou `goal_satisfied`), as razões com código e, se houver, a operação pendente que o explica e o comando que a pessoa pode usar (`operation track`, `reconcile`, `operation recover`).
@@ -60,6 +60,37 @@ Todas são lidas da mesma resposta de planejamento e da mesma leitura:
 - a primeira ação concorda com `propose` no mesmo snapshot (`agree`); uma divergência é recusa;
 - a primeira ação é observadamente elegível, isto é, não depende de efeito previsto (`predicted_only`), e não é `human_only`. Uma ação `human_only` nunca é despachada por este caminho.
 
+#### 3.2.1 O que a confirmação identifica
+
+O **digest da proposta** é o SHA-256 do JSON canônico de um objeto versionado (`sawe.guided-proposal@1`, formato fixado em G-1) que contém:
+- a **Work Unit**: domínio e identificador da unidade;
+- o **objetivo** do plano;
+- o **catálogo** (`id@versão`) e `action_bindings_sha256`;
+- a **ação**, a capacidade e, quando o domínio usa propósito, o propósito;
+- o **alvo** e os **parâmetros materiais** que o domínio deriva da ação;
+- o **fundamento observado**: a projeção canônica da leitura qualificada que sustenta o plano.
+
+O fundamento observado contém:
+- cada fato qualificado com seu valor e a evidência que o sustenta (fonte e revisão);
+- cada fonte com identificador, tipo, revisão e escopo;
+- o snapshot.
+
+Ficam de fora campos voláteis que não mudam o significado, como horários. O `current` das fontes também fica de fora, porque uma fonte não corrente já é abstenção pelas guardas.
+
+A projeção é **conservadora**: toda a leitura qualificada da Work Unit entra nela, e não só os fatos que a primeira ação exige. Reduzi-la exige provar, por oráculo, que a parte omitida não muda o passo. Enquanto isso não estiver provado, qualquer mudança de fonte é material.
+
+Três coisas continuam separadas:
+- a **confirmação**, que é o consentimento da pessoa a este passo e se identifica pelo digest;
+- a **autorização**, que é a validade do grant para os parâmetros do despacho, nas regras de hoje;
+- o **frescor**, isto é, as fontes ainda serem as lidas, conferido pelas guardas e pela reserva.
+
+Um grant válido não substitui uma nova confirmação quando o fundamento muda, e uma confirmação válida não substitui o grant.
+
+**Oráculos para G-1 (critérios de aceite, não testes desta SEP):**
+1. A mesma ação e os mesmos parâmetros, mas outro objetivo ou outra Work Unit: recusa antes do efeito, sem tentativa gravada.
+2. A mesma ação e os mesmos parâmetros, mas uma revisão de fonte do fundamento alterada: recusa antes do efeito, sem tentativa gravada.
+3. Todos os campos cobertos iguais: a confirmação continua válida, e o despacho segue para a política e o grant.
+
 ### 3.3 Retomada
 
 O plano não é estado de workflow: ele não é guardado e é recalculado depois de cada passo e de cada retomada, a partir do journal e de novas leituras. A aceitação exercita quatro interrupções:
@@ -70,22 +101,21 @@ O plano não é estado de workflow: ele não é guardado e é recalculado depois
 
 ### 3.4 Fundamento gravado (auditoria)
 
-Com cada operação guiada, na mesma transação da reserva, o SAWE grava o que explica o despacho:
-- identidade e versão do catálogo, e a versão do pacote `sawe-engine`;
-- o **documento IR v1** completo, em JSON canônico, com o seu digest e os digests de domínio e problema;
+Com cada operação guiada, na mesma transação da reserva, o SAWE grava um registro versionado (`sawe.guided-basis@1`, formato e limite de tamanho fixados em G-1) com:
+- a **proposta confirmada** inteira (§3.2.1) e o seu digest. Assim, os valores dos fatos qualificados, as fontes, as revisões e o snapshot usados no passo ficam normalizados ao lado do resto;
+- o **documento IR v1** completo, em JSON canônico, com o seu digest e os digests de domínio e problema. A IR descreve o modelo e não carrega proveniência; a proveniência vem da proposta;
 - a lista de vínculos da ação e `action_bindings_sha256`;
 - as versões e o digest das regras que julgaram a leitura;
-- as referências das leituras (fontes, revisões, escopo, snapshot);
-- o digest da proposta confirmada;
-- a referência da autorização aplicada (`authority_id` e digest).
+- a identidade e a versão do catálogo, e a versão do pacote `sawe-engine`;
+- a referência da autorização aplicada: `authority_id` e o seu digest. O grant em si não é gravado.
 
-**Onde fica recuperável.**
-- *A IR:* no próprio journal, porque ela deriva das leituras e não se reconstrói depois.
-- *Catálogo, regras e código:* na tag e na wheel daquela versão; o journal guarda a versão e os digests que permitem conferi-los.
-- *Leituras:* pelas revisões citadas nas fontes externas (HEAD, base, publicações) ou nos artefatos locais.
-- *Autorização:* o arquivo é do operador e é guardado por ele durante o piloto; o journal guarda o id e o digest.
+**O que isso permite.** Depois, é possível **explicar a decisão**: que fatos, com que valores, de que fontes e revisões, sob que catálogo, vínculos, regras e IR, levaram àquele despacho. Catálogo, regras e código são verificáveis contra a tag e a wheel daquela versão, pelos digests gravados.
 
-Só hashes, sem artefato ou referência verificável, não bastam.
+**O que isso não permite.** Não é possível obter de novo os **bytes originais** das fontes. HEAD, base, publicações e comentários no fornecedor, e os arquivos locais de um domínio, podem mudar ou desaparecer. Uma revisão gravada é uma referência, não uma cópia. Quando uma auditoria precisar consultar a origem, ela depende do fornecedor ou do arquivo: se estes não estiverem disponíveis, a auditoria fica com a explicação normalizada e diz que a origem não pôde ser consultada.
+
+**O que não é gravado.** Documentos, respostas brutas do fornecedor, transcrições e credenciais não entram no journal. Um replay integral exigiria retenção própria, com contrato de segurança de dados, volume e prazo, e isso não é requisito da 1.0.0.
+
+O arquivo de autorização é do operador e é guardado por ele durante o piloto.
 
 ### 3.5 Invariantes
 
@@ -117,8 +147,8 @@ As metas têm duas dimensões:
 | --- | --- | --- | --- | --- |
 | V1-01 | Superfície pública declarada (§6.1) | Implementação | Obrigatória | Lista explícita na documentação e teste que falha se um comando, código de saída ou campo declarado sumir ou mudar de sentido; instalação da wheel em ambiente limpo. |
 | V1-02 | Identidade, proveniência, frescor, revisão e desconhecido preservados | Implementação (qualificação no caminho guiado) | Obrigatória | Matriz adversarial (execução de outra tentativa, fonte obsoleta, concorrência, resposta incerta) contra o passo guiado, sem escrita indevida. |
-| V1-03 | Efeitos julgados por contrato; `worker_completed` não é entrega | Implementação no caminho guiado; demonstração nos dois domínios | Obrigatória | Cada passo guiado julgado pelo contrato do seu propósito; negativos e recuperação preservam a incerteza. |
-| V1-04 | Consumo supervisionado da próxima ação (§3) | Implementação | Obrigatória | G-1 e G-2 aceitos em fixtures, com as guardas do §3.2 negadas uma a uma sem tentativa e as quatro retomadas do §3.3. |
+| V1-03 | Efeitos julgados por contrato; `worker_completed` não é entrega | Implementação no caminho guiado; demonstração nos dois domínios | Obrigatória | Cada passo guiado é julgado pelo contrato de efeito aplicável à capacidade (no documental, o único efeito de cada capacidade, e o contrato `documents.export@1` na exportação; no software, o contrato do propósito); `worker_completed` nunca equivale a entrega; negativos e recuperação preservam a incerteza. |
+| V1-04 | Consumo supervisionado da próxima ação (§3) | Implementação | Obrigatória | G-1 e G-2 aceitos em fixtures, com as guardas do §3.2 negadas uma a uma sem tentativa, os três oráculos do §3.2.1 e as quatro retomadas do §3.3. |
 | V1-05 | Piloto do §4 | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7, sobre a wheel de um commit integrado. |
 | V1-06 | Instalação, compatibilidade, upgrade e rollback (§6.2) | Implementação (matriz e testes); demonstração (upgrade) | Obrigatória, inclusive o ensaio de upgrade | Testes da matriz com a wheel candidata e as da 0.9.0; ensaio de upgrade sobre cópia de journal real; entrada "1.0.0" em "Moving between versions". |
 
@@ -183,7 +213,7 @@ Estável na 1.0.0, e só isto:
 | V1-D3 | Software em `A11yDevs/acessilia-toolbox`, por host confiável; documentos em CI, sem implantação; `A11yDevs/acessilia` fora da release. |
 | V1-D4 | A matriz do §6.2. Nenhuma promessa de que uma versão antiga leia dados futuros além do que a matriz diz. |
 | V1-D5 | A classificação do §5, em duas dimensões; V1-05 e o upgrade de V1-06 são demonstrações obrigatórias. |
-| V1-D6 | O fundamento do §3.4 é gravado com cada operação guiada, com conteúdo recuperável. O plano não é persistido como estado. |
+| V1-D6 | O fundamento do §3.4 é gravado com cada operação guiada: a explicação normalizada fica no journal, e as fontes externas e os arquivos locais ficam só por referência. O plano não é persistido como estado. |
 | V1-D7 | Catálogo `dev.review-cycle@2`. O lugar canônico do vínculo ação → capacidade → propósito é a **declaração da transição** no domínio, onde a capacidade já vive hoje (`request_correction`, transições documentais). O catálogo continua referindo transições por nome e acrescenta só efeitos esperados e metas, sem precondições. As transições vinculadas do `@2` valem só para perfis que optam por ele, e o `@1` mantém leitura, semântica e digests. `human_only` não é despachado. |
 | V1-D8 | Distribuição: a 0.9.0 é qualificada e publicada pelos seus próprios critérios antes da 1.0.0. A 1.0.0 é distribuída por tag e wheel, e PyPI não é requisito. Integrar código, criar tag ou instalar a wheel não declara a release pronta. |
 

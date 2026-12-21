@@ -40,8 +40,8 @@ Esses invariantes evoluem por mudança versionada com prova de compatibilidade, 
 
 O passo guiado da SEP-0001 fixa três fronteiras, e esta SEP as trata como adotadas:
 1. **O vínculo ação → capacidade → propósito é declarado pelo domínio**, na declaração da transição, e conferido contra o que o host instalou (SEP-0001, V1-D7).
-2. **O fundamento de uma operação guiada é gravado com digests separáveis e conteúdo recuperável** (SEP-0001 §3.4). Uma configuração efetiva futura se compõe deles, sem mecanismo paralelo.
-3. **A autorização continua sendo do despacho** (SEP-0001 §3.1). Nada nela depende de preset ou de perfil derivado.
+2. **O fundamento de uma operação guiada é gravado com digests separáveis** (SEP-0001 §3.4): a explicação normalizada fica no journal, e as fontes externas e os arquivos locais ficam só por referência. Uma configuração efetiva futura se compõe deles, sem mecanismo paralelo.
+3. **A autorização continua sendo do despacho, separada da confirmação do passo** (SEP-0001 §3.1 e §3.2.1). Nada nela depende de preset ou de perfil derivado.
 
 Essa lista é o que a 1.0.0 exige hoje, não um limite definitivo. Outras fronteiras podem ser adotadas por SEP ou decisão registrada, quando houver caso. Presets, carregamento genérico de plugins, distribuições separadas e um motor de metodologia longa continuam posteriores e não são pré-requisitos da 1.0.0.
 
