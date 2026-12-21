@@ -145,6 +145,21 @@ def read_candidates(journal: Journal, orca: Orca, row: Mapping[str, Any], attemp
     return facts, {"records": records, "window": bounds, "precall": before}, known
 
 
+def contract_decision(row: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Where the decision to bind a contract comes from: the reservation does not record it, so the profile at the
+    recovery decides (R82-01), and says so. None for an operation dispatched without a purpose."""
+    preliminary = json.loads(row["expectation"] or "{}")
+    if "purpose" not in preliminary:
+        return None
+    contracts = (config.get("operations") or {}).get("contracts", [])
+    try:
+        asked = contracted_effects.contracted(config, preliminary)
+    except ValueError:
+        asked = None
+    return {"decided_by": "profile_at_recovery", "asked": asked,
+            "contracts": list(contracts) if isinstance(contracts, list) else contracts}
+
+
 def recovered_expectation(row: Mapping[str, Any], record: Mapping[str, Any], config: Mapping[str, Any]
                           ) -> tuple[str, dict[str, Any] | None]:
     """(the ``expectation`` fact of table K, the expectation to record): from the reservation and the record alone."""
@@ -195,6 +210,9 @@ def recover(journal: Journal, orca: Orca, row: Mapping[str, Any], *, config: Map
     expectation_fact, expectation = ("not_needed", None)
     if record is not None:
         expectation_fact, expectation = recovered_expectation(current, record, config)
+    decision = contract_decision(current, config)
+    if state == "uncertain_no_receipt":  # whoever authorizes sees it before anything is written
+        answer["expectation"] = {"contract": decision, **({"status": expectation_fact} if record is not None else {})}
     authority = authorize(record) if record is not None and not dry_run else None
     named = recovery.named(judged, dispatch) if known else "not_candidate"
     decided, trace_k = recovery.decide({
@@ -212,7 +230,7 @@ def recover(journal: Journal, orca: Orca, row: Mapping[str, Any], *, config: Map
         "precall": "unknown" if seen["precall"] is None else "recorded", "window": list(seen["window"] or ()),
         "readings": [{"sha256": digest(readings["first"])}, {"sha256": digest(readings["second"])}],
         "record": dict(readings["first"]), "rules": {**trace_c["rules"], "digest": trace_c["digest"]},
-        "reason": reason}
+        "contract": decision, "reason": reason}
     try:
         journal.recover_receipt(op, attempt["attempt_id"], dict(record), dispatch_id=dispatch, evidence=evidence,
                                 authority=authority, revision=revision, expectation=expectation)

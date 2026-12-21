@@ -107,6 +107,16 @@ def verdicts(answer):
     return {c["dispatch"]: (c["row"], c.get("code")) for c in answer["candidates"]}
 
 
+def refuted(journal, fake, op, dispatch, row, code):
+    """Refuted by its row, and naming it, with a valid authorization, writes nothing (K06), as R02 does."""
+    [found] = [c for c in recover(journal, fake, op)["candidates"] if c["dispatch"] == dispatch]
+    assert (found["row"], found["verdict"], found.get("code")) == (row, "refuted", code)
+    before = (journal.get(op), journal.events(op))
+    named = recover(journal, fake, op, dispatch, authorization=grant(journal, op, observed(fake, dispatch)))
+    assert (named["row"], named["code"]) == ("K06", "dispatch_not_candidate")
+    assert (journal.get(op), journal.events(op)) == before
+
+
 # --- S1B3-01 · Part 0 -----------------------------------------------------------------------------------------------
 
 def test_s1b3_01_the_s2b_is_in_main_and_its_decisions_ratified():
@@ -285,7 +295,7 @@ def test_r02_a_dispatch_listed_before_the_call_is_refuted(tmp_path):
 def test_r03_the_same_task_in_another_workspace_is_refuted(tmp_path):
     journal, fake = Journal(tmp_path / "j.db"), Fake(d9=full("d9", directory="/w/other"))
     op = uncertain(journal)
-    assert verdicts(recover(journal, fake, op))["d9"] == ("C03", "execution_differs")
+    refuted(journal, fake, op, "d9", "C03", "execution_differs")
 
 
 def test_r04_a_dispatch_of_another_operation_is_refuted(tmp_path):
@@ -293,19 +303,19 @@ def test_r04_a_dispatch_of_another_operation_is_refuted(tmp_path):
     op = uncertain(journal)
     journal.adopt(operation_key="r", capability="c", target="demo/repo#3", dispatch_id="d9", expectation={},
                   executor="orca")
-    assert verdicts(recover(journal, fake, op))["d9"] == ("C02", "dispatch_bound_elsewhere")
+    refuted(journal, fake, op, "d9", "C02", "dispatch_bound_elsewhere")
 
 
 def test_r05_a_start_long_after_the_attempt_is_refuted(tmp_path):
     journal, fake = Journal(tmp_path / "j.db"), Fake(d9=full("d9", started=600))
     op = uncertain(journal)
-    assert verdicts(recover(journal, fake, op))["d9"] == ("C06", "started_after_window")
+    refuted(journal, fake, op, "d9", "C06", "started_after_window")
 
 
 def test_r05_a_start_before_the_attempt_is_refuted(tmp_path):
     journal, fake = Journal(tmp_path / "j.db"), Fake(d9=full("d9", started=-600))
     op = uncertain(journal)
-    assert verdicts(recover(journal, fake, op))["d9"] == ("C05", "started_before_attempt")
+    refuted(journal, fake, op, "d9", "C05", "started_before_attempt")
 
 
 def test_r06_an_incomplete_inventory_makes_every_candidate_unverifiable(tmp_path):
@@ -375,6 +385,7 @@ def test_r12_dry_run_would_recover_and_the_file_is_unchanged(tmp_path):
     with _copy(path) as copy:
         answer = recover(journal, fake, op, "d9", dry_run=True, reading=copy)
     assert (answer["row"], answer["kind"]) == ("K08", "would_recover") and path.read_bytes() == before
+    assert answer["expectation"]["contract"] is None  # R82-01: a legacy operation has no contract to decide
 
 
 def _copy(path):
@@ -503,3 +514,33 @@ def test_s1b3_14_the_core_knows_no_executor():
     import re
     code = re.sub(r";[^\n]*", "", (package / "rules/recovery.clp").read_text())
     assert not re.search(r"\b(orca|github|task|worktree)\b", code, re.I)
+
+
+# --- R82-01 · the decision to bind a contract is said, and where it comes from ------------------------------------------
+
+@needs_opa
+def test_r82_01_the_decision_to_bind_a_contract_is_the_profile_s_at_the_recovery_and_is_said(tmp_path, capsys):
+    """The reservation records no contract: only ``bind`` adds one. So the profile at the recovery decides, and says so.
+
+    (A reviewer is never reserved without a contract: the pilot's policy refuses it, CONTRACT_UNSUPPORTED.)"""
+    yard, row, dispatch = _lost(tmp_path, capsys)
+    op = row["operation_id"]
+    assert "contract" not in json.loads(row["expectation"])
+    config = json.loads((yard.path / "profiles/p.json").read_text())["config"]
+    asked_for = config["operations"]["contracts"]
+    yard.with_config(operations={**config["operations"], "contracts": []})  # the profile no longer asks for it
+    dry = yard.run("operation", "recover", op, "--profile", "p", "--dispatch", dispatch, "--reason", "mine", "--dry-run")
+    assert dry["expectation"]["contract"] == {"decided_by": "profile_at_recovery", "asked": False, "contracts": []}
+    yard.with_config(operations={**config["operations"], "contracts": asked_for})  # and then it does
+    asked = {"decided_by": "profile_at_recovery", "asked": True, "contracts": asked_for}
+    dry = yard.run("operation", "recover", op, "--profile", "p", "--dispatch", dispatch, "--reason", "mine", "--dry-run")
+    assert (dry["row"], dry["expectation"]["contract"]) == ("K08", asked)
+    listed = yard.run("operation", "recover", op, "--profile", "p")
+    assert (listed["row"], listed["expectation"]["contract"]) == ("K05", asked)
+    path = yard.path / "host/recover.json"
+    path.write_text(json.dumps(grant(yard.journal, op, Orca(runner=yard.orca).worker(dispatch))))
+    done = yard.run("operation", "recover", op, "--profile", "p", "--dispatch", dispatch, "--reason", "mine",
+                    "--authorization", str(path))
+    assert done["kind"] == "recover"
+    assert json.loads(yard.journal.events(op)[-1]["detail"])["evidence"]["contract"] == asked
+    assert "contract" in json.loads(yard.journal.get(op)["expectation"])  # bound, from what the reservation recorded
