@@ -1,0 +1,577 @@
+{
+ "version": 1,
+ "source": {
+  "dimensions": {
+   "identity": [
+    "match",
+    "conflict",
+    "unknown"
+   ],
+   "complete": [
+    "true",
+    "false"
+   ],
+   "current": [
+    "true",
+    "false",
+    "unknown"
+   ],
+   "worker": [
+    "queued",
+    "running",
+    "ended",
+    "unknown"
+   ]
+  },
+  "rows": [
+   {
+    "id": "S01",
+    "when": {
+     "identity": [
+      "conflict"
+     ]
+    },
+    "verdict": "reason",
+    "code": "execution_identity_conflict"
+   },
+   {
+    "id": "S02",
+    "when": {
+     "identity": [
+      "unknown"
+     ]
+    },
+    "verdict": "reason",
+    "code": "execution_identity_unknown"
+   },
+   {
+    "id": "S03",
+    "when": {
+     "identity": [
+      "match"
+     ],
+     "complete": [
+      "false"
+     ],
+     "current": [
+      "unknown"
+     ]
+    },
+    "verdict": "reason",
+    "code": "execution_incomplete"
+   },
+   {
+    "id": "S04",
+    "when": {
+     "identity": [
+      "match"
+     ],
+     "complete": [
+      "false"
+     ],
+     "current": [
+      "true",
+      "false"
+     ]
+    },
+    "verdict": "impossible",
+    "code": "current is computed only of a complete reading"
+   },
+   {
+    "id": "S05",
+    "when": {
+     "identity": [
+      "match"
+     ],
+     "complete": [
+      "true"
+     ],
+     "current": [
+      "unknown"
+     ]
+    },
+    "verdict": "reason",
+    "code": "freshness_unknown"
+   },
+   {
+    "id": "S06",
+    "when": {
+     "identity": [
+      "match"
+     ],
+     "complete": [
+      "true"
+     ],
+     "current": [
+      "false"
+     ]
+    },
+    "verdict": "reason",
+    "code": "source_stale"
+   },
+   {
+    "id": "S07",
+    "when": {
+     "identity": [
+      "match"
+     ],
+     "complete": [
+      "true"
+     ],
+     "current": [
+      "true"
+     ]
+    },
+    "verdict": "attributed",
+    "code": null
+   }
+  ]
+ },
+ "operation": {
+  "dimensions": {
+   "state": [
+    "intended",
+    "submitted",
+    "uncertain",
+    "worker_completed",
+    "terminal"
+   ],
+   "identity": [
+    "attempt_receipt",
+    "registered",
+    "none"
+   ],
+   "revision_changed": [
+    "false",
+    "true"
+   ],
+   "observer": [
+    "readings",
+    "unobserved",
+    "invalid"
+   ],
+   "reasons": [
+    "false",
+    "true"
+   ],
+   "said": [
+    "none",
+    "queued",
+    "running",
+    "ended",
+    "unknown",
+    "mixed"
+   ],
+   "host_override": [
+    "none",
+    "failed"
+   ]
+  },
+  "rows": [
+   {
+    "id": "O01",
+    "when": {
+     "state": [
+      "terminal"
+     ]
+    },
+    "outcome": "not_active",
+    "code": null,
+    "writes": null
+   },
+   {
+    "id": "O02",
+    "when": {
+     "state": [
+      "intended"
+     ]
+    },
+    "outcome": "identity_unknown",
+    "code": "execution_identity_unknown",
+    "writes": null
+   },
+   {
+    "id": "O03",
+    "when": {
+     "state": [
+      "worker_completed"
+     ]
+    },
+    "outcome": "already_ended",
+    "code": null,
+    "writes": null
+   },
+   {
+    "id": "O04",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "none"
+     ]
+    },
+    "outcome": "identity_unknown",
+    "code": "execution_identity_unknown",
+    "writes": null
+   },
+   {
+    "id": "O05",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "true"
+     ]
+    },
+    "outcome": "journal_changed",
+    "code": "journal_changed",
+    "writes": null
+   },
+   {
+    "id": "O06",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "unobserved"
+     ]
+    },
+    "outcome": "abstain",
+    "code": "execution_unobserved",
+    "writes": null
+   },
+   {
+    "id": "O07",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "invalid"
+     ]
+    },
+    "outcome": "abstain",
+    "code": "invalid_reading",
+    "writes": null
+   },
+   {
+    "id": "O08",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "true"
+     ]
+    },
+    "outcome": "abstain",
+    "code": "source_reasons",
+    "writes": null
+   },
+   {
+    "id": "O09",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "none"
+     ]
+    },
+    "outcome": "impossible",
+    "code": "readings without a reason have an attributed source",
+    "writes": null
+   },
+   {
+    "id": "O10",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "mixed"
+     ]
+    },
+    "outcome": "abstain",
+    "code": "executions_disagree",
+    "writes": null
+   },
+   {
+    "id": "O11",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "queued",
+      "running"
+     ]
+    },
+    "outcome": "wait",
+    "code": "execution_running",
+    "writes": null
+   },
+   {
+    "id": "O12",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "unknown"
+     ]
+    },
+    "outcome": "abstain",
+    "code": "execution_unknown",
+    "writes": null
+   },
+   {
+    "id": "O13",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "ended"
+     ],
+     "host_override": [
+      "none"
+     ]
+    },
+    "outcome": "end_observed",
+    "code": null,
+    "writes": "worker_completed"
+   },
+   {
+    "id": "O14",
+    "when": {
+     "state": [
+      "submitted",
+      "uncertain"
+     ],
+     "identity": [
+      "attempt_receipt",
+      "registered"
+     ],
+     "revision_changed": [
+      "false"
+     ],
+     "observer": [
+      "readings"
+     ],
+     "reasons": [
+      "false"
+     ],
+     "said": [
+      "ended"
+     ],
+     "host_override": [
+      "failed"
+     ]
+    },
+    "outcome": "end_observed",
+    "code": "host_override",
+    "writes": "failed"
+   }
+  ]
+ },
+ "host": {
+  "module": "sawe_orca",
+  "dimensions": {
+   "followed": [
+    "true",
+    "false"
+   ],
+   "claim": [
+    "succeeded",
+    "failed",
+    "cancelled",
+    "other"
+   ]
+  },
+  "rows": [
+   {
+    "id": "H01",
+    "when": {
+     "followed": [
+      "true"
+     ]
+    },
+    "override": "none"
+   },
+   {
+    "id": "H02",
+    "when": {
+     "followed": [
+      "false"
+     ],
+     "claim": [
+      "succeeded",
+      "other"
+     ]
+    },
+    "override": "none"
+   },
+   {
+    "id": "H03",
+    "when": {
+     "followed": [
+      "false"
+     ],
+     "claim": [
+      "failed",
+      "cancelled"
+     ]
+    },
+    "override": "failed"
+   }
+  ]
+ },
+ "coverage": {
+  "host": {
+   "combinations": 8,
+   "by_row": {
+    "H01": 4,
+    "H02": 2,
+    "H03": 2
+   }
+  },
+  "source": {
+   "combinations": 72,
+   "by_row": {
+    "S01": 24,
+    "S02": 24,
+    "S03": 4,
+    "S04": 8,
+    "S05": 4,
+    "S06": 4,
+    "S07": 4
+   }
+  },
+  "operation": {
+   "combinations": 2160,
+   "by_row": {
+    "O01": 432,
+    "O02": 432,
+    "O03": 432,
+    "O04": 288,
+    "O05": 288,
+    "O06": 96,
+    "O07": 96,
+    "O08": 48,
+    "O09": 8,
+    "O10": 8,
+    "O11": 16,
+    "O12": 8,
+    "O13": 4,
+    "O14": 4
+   }
+  }
+ }
+}
