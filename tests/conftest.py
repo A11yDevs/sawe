@@ -70,3 +70,24 @@ def _pddl_is_main_s(request, monkeypatch):
     monkeypatch.setattr(planning_ir, "render_domain", rendered_domain)
     monkeypatch.setattr(planning_ir, "render_problem", rendered_problem)
     yield
+
+
+# The golden of the planning (S-3a) are written only by their script: a guard by content, beside the textual one of
+# S3A-08, which a path built in parts gets round. It fails the session if any file of them changed, went or came.
+_GOLDEN = Path(__file__).parent / "fixtures" / "planning" / "golden"
+
+
+def _golden_state() -> dict[str, str]:
+    import hashlib
+    return {str(f.relative_to(_GOLDEN)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(_GOLDEN.rglob("*")) if f.is_file() and "__pycache__" not in f.parts}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _golden_unchanged():
+    before = _golden_state()
+    yield
+    after = _golden_state()
+    changed = sorted(n for n in before.keys() & after.keys() if before[n] != after[n])
+    gone, came = sorted(before.keys() - after.keys()), sorted(after.keys() - before.keys())
+    assert not (changed or gone or came), f"the golden were written by a test: changed {changed}, gone {gone}, new {came}"
