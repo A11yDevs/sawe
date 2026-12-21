@@ -139,6 +139,29 @@ def bind(definition: Mapping[str, Any], catalog: Catalog, binding: Mapping[str, 
     return {**contract, "digest": digest(contract)}
 
 
+def definition_unsupported(definition: Any, catalog: Catalog, rules: Mapping[str, int] | None = None) -> str | None:
+    """Why a contract that is not bound yet could not be judged by what is installed; None if it could.
+
+    In the words of ``unsupported``, which still judges the contract bound to an operation:
+    ``contract_form_not_supported`` (not an id, a positive version and what it requires),
+    ``effect_not_supported`` (an effect, version or parameter the catalog does not know) or
+    ``rules_not_supported`` (rules of the kernel that the domain gives a version of its own).
+    """
+    if not isinstance(definition, Mapping) or set(definition) != {"id", "version", "requires"}:
+        return "contract_form_not_supported"
+    if not isinstance(definition["id"], str) or not definition["id"] or not _version(definition["version"]):
+        return "contract_form_not_supported"
+    try:
+        expression = _expression(definition["requires"], catalog, ())
+    except (ContractError, KeyError, TypeError, AttributeError, RecursionError):
+        return "effect_not_supported"
+    if len(requirements(expression)) > LEAVES:
+        return "effect_not_supported"
+    if _taken(rules):
+        return "rules_not_supported"
+    return None
+
+
 def _taken(rules: Mapping[str, int] | None) -> list[str]:
     """Names of rules of the kernel that a domain uses for something else than what the kernel has by that name."""
     return sorted(name for name, version in (rules or {}).items() if name in RULES.versions
