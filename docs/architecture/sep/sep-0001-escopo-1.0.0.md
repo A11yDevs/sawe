@@ -7,7 +7,7 @@
 - [current.md](../current.md): estado implementado;
 - [roadmap.md](../roadmap.md): sequência;
 - [f06-planning-shadow.md](../f06-planning-shadow.md): decisões ratificadas do modo *shadow*;
-- issue épica: as entregas ([§10](#10-rastreamento)).
+- issue épica [#88](https://github.com/A11yDevs/sawe/issues/88): as entregas ([§10](#10-rastreamento)).
 
 ## 1. Propósito
 
@@ -196,6 +196,13 @@ Estável na 1.0.0, e só isto:
 
 ## 10. Rastreamento
 
-A issue épica e as subissues G-1 (passo guiado e prova documental), G-2 (catálogo `@2`, host de software e publicação separada), G-3 (piloto), superfície pública (V1-01) e compatibilidade e rollback (V1-06) acompanham as entregas. A [#73](https://github.com/A11yDevs/sawe/issues/73) continua ligada à 0.9.0.
+A issue épica [#88](https://github.com/A11yDevs/sawe/issues/88) acompanha as entregas, com as subissues, em ordem de dependência:
+- [#89](https://github.com/A11yDevs/sawe/issues/89) G-1, passo guiado e prova documental;
+- [#90](https://github.com/A11yDevs/sawe/issues/90) G-2, catálogo `@2`, host de software e publicação separada;
+- [#91](https://github.com/A11yDevs/sawe/issues/91) superfície pública (V1-01);
+- [#92](https://github.com/A11yDevs/sawe/issues/92) compatibilidade e rollback (V1-06);
+- [#93](https://github.com/A11yDevs/sawe/issues/93) G-3, piloto (V1-05).
+
+A [#73](https://github.com/A11yDevs/sawe/issues/73) continua ligada à 0.9.0.
 
 **Regra editorial:** esta SEP muda por decisão de escopo ou de critério. Progresso, SHAs, CI e listas de PRs ficam na issue épica e no `current.md`.
