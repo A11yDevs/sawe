@@ -17,6 +17,9 @@ twice in the window of the query, and reads the journal file again at the end
 A reading is attributed to the operation only when its identity is the one recorded:
 the same operation, attempt (identifier and number), executor, external execution id
 (the ``dispatch_id`` recorded with the receipt of the current attempt) and Work Unit.
+An operation registered from an execution somebody else started (``adopt``) has no
+attempt: its identity is the external id it was registered with, and a reading names no
+attempt of it (S-1b2, D-R2).
 Without a recorded identity, an id the operation kept from an earlier attempt included,
 the observer is not asked: there is nothing to look up by, and nothing is chosen by
 time or by capability. A reading that names another identity is a conflict. A reading
@@ -99,13 +102,26 @@ def execution(data: Any, path: str) -> Execution:
         evidence_refs=tuple(_text(r, f"{path}.evidence_refs[{i}]", unknown=False) for i, r in enumerate(refs)))
 
 
+# What stands for the attempt of an operation registered from an execution started elsewhere: it has none.
+REGISTERED = MappingProxyType({"attempt_id": None, "number": None, "receipt": None})
+
+
+def registered(row: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether ``row`` is an operation registered from an execution somebody else started (``adopt``)."""
+    return not attempts and row.get("attempt") == 0 and row.get("origin") == "external"
+
+
 def identity(row: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, list[str]]:
     """(the current attempt, if the journal identified its execution; what is missing, if it did not).
 
     The external id of an operation is that of its current attempt only once that attempt has its own
     receipt: the journal records both in one transaction, and a later attempt starts without either.
     The operation keeps the id of an earlier attempt until then, and that id says nothing of this one.
+    An operation registered from an execution started elsewhere is identified by the external id it was
+    registered with; its attempt is ``REGISTERED``, which names none.
     """
+    if registered(row, attempts) and row["state"] != "intended":
+        return (REGISTERED, []) if row.get("dispatch_id") else (None, ["external_execution_id"])
     attempt = next((a for a in attempts if a["number"] == row["attempt"]), None)
     later = any(a["number"] > row["attempt"] for a in attempts)
     missing = []
@@ -116,6 +132,65 @@ def identity(row: Mapping[str, Any], attempts: Sequence[Mapping[str, Any]]) -> t
     if not row.get("dispatch_id"):
         missing.append("external_execution_id")
     return (attempt, []) if not missing else (None, missing)
+
+
+def expected(row: Mapping[str, Any], attempt: Mapping[str, Any], unit: Any) -> dict[str, Any]:
+    """The identity a reading of ``row`` has to have; None where the journal names nothing (a registered one)."""
+    return {"operation_id": row["operation_id"], "attempt_id": attempt["attempt_id"], "attempt_number": attempt["number"],
+            "executor": row.get("executor") or "", "external_execution_id": row["dispatch_id"], "scope": unit}
+
+
+@dataclass(frozen=True)
+class Qualified:
+    """One source of the readings of an operation, as the journal and its second reading qualify it."""
+    source: str
+    revision: str | None
+    complete: bool
+    current: bool | None  # None: no revision, not complete, or not read again
+    identity: str  # match | conflict | unknown
+    fields: tuple[str, ...]  # those in conflict, or those unknown
+    worker_status: str
+    result_status: str
+    evidence_refs: tuple[str, ...]
+
+
+def qualify(op: str, wanted: Mapping[str, Any], first: Any, second: Any) -> list[Qualified]:
+    """Each source of ``first``, by name, with its identity against ``wanted`` and its currency in ``second``.
+
+    A null of ``wanted`` asks nothing: there a null is the identity, and a value is a conflict. Raises
+    ``PlanningError`` for a reading that is refused (type, contradiction, duplicate source).
+    """
+    before = _readings(first, f"execution.{op}.first")
+    after = None if second is None else _readings(second, f"execution.{op}.second")
+    found = []
+    for name, e in sorted(before.items()):
+        again = None if after is None else after.get(name)
+        if again is not None and again.revision == e.revision and again.told() != e.told():
+            raise PlanningError("contradiction", f"execution.{op}.second",
+                                f"{name!r} at {e.revision!r} says two things of one execution")
+        conflict = tuple(sorted(k for k, v in wanted.items() if getattr(e, k) is not None and getattr(e, k) != v))
+        unknown = tuple(sorted(k for k, v in wanted.items() if getattr(e, k) is None and v is not None))
+        current = None if e.revision is None or not e.complete or again is None else (
+            again.revision == e.revision and again.complete)
+        found.append(Qualified(name, e.revision, e.complete, current,
+                               "conflict" if conflict else "unknown" if unknown else "match", conflict or unknown,
+                               e.worker_status, e.result_status, e.evidence_refs))
+    return found
+
+
+def source_reason(e: Qualified) -> dict[str, Any] | None:
+    """Why a source is not attributed to its operation, in the order of table S of the S-1b2; None if it is."""
+    if e.identity == "conflict":
+        return {"code": "execution_identity_conflict", "source": e.source, "fields": list(e.fields)}
+    if e.identity == "unknown":
+        return {"code": "execution_identity_unknown", "source": e.source, "missing": list(e.fields)}
+    if not e.complete:
+        return {"code": "execution_incomplete", "source": e.source}
+    if e.current is None:
+        return {"code": "freshness_unknown", "source": e.source}
+    if e.current is False:
+        return {"code": "source_stale", "source": e.source, "revision": e.revision}
+    return None
 
 
 def observe(journal: Any, rows: Iterable[Mapping[str, Any]], observer: Observer) -> dict[str, Any]:
@@ -175,42 +250,24 @@ def assess(journal: Any, rows: Iterable[Mapping[str, Any]], first: Mapping[str, 
                             "missing": missing})
             summary["status"] = "identity_unknown"
             continue
-        expected = {"operation_id": op, "attempt_id": attempt["attempt_id"], "attempt_number": attempt["number"],
-                    "executor": row.get("executor") or "", "external_execution_id": row["dispatch_id"], "scope": unit}
         if first.get(op) is None:
             reasons.append({"code": "execution_unobserved", "operation": op})
             continue
-        before = _readings(first[op], f"execution.{op}.first")
-        after = None if second.get(op) is None else _readings(second[op], f"execution.{op}.second")
-        if not before:
+        sources = qualify(op, expected(row, attempt, unit), first[op], second.get(op))
+        if not sources:
             reasons.append({"code": "execution_unobserved", "operation": op})
             continue
         attributed = []
-        for name, e in sorted(before.items()):
-            again = None if after is None else after.get(name)
-            if again is not None and again.revision == e.revision and again.told() != e.told():
-                raise PlanningError("contradiction", f"execution.{op}.second",
-                                    f"{name!r} at {e.revision!r} says two things of one execution")
-            conflict = sorted(k for k, v in expected.items() if getattr(e, k) is not None and getattr(e, k) != v)
-            unknown = sorted(k for k in expected if getattr(e, k) is None)
-            current = None if e.revision is None or not e.complete or again is None else (
-                again.revision == e.revision and again.complete)
-            summary["sources"].append({"id": name, "revision": e.revision, "complete": e.complete, "current": current,
-                                       "worker_status": e.worker_status, "result_status": e.result_status})
-            if conflict:
-                reasons.append({"code": "execution_identity_conflict", "operation": op, "source": name,
-                                "fields": conflict})
-            elif unknown:
-                reasons.append({"code": "execution_identity_unknown", "operation": op, "source": name,
-                                "missing": unknown})
-            elif not e.complete:
-                reasons.append({"code": "execution_incomplete", "operation": op, "source": name})
-            elif current is None:
-                reasons.append({"code": "freshness_unknown", "operation": op, "source": name})
-            elif current is False:
-                reasons.append({"code": "source_stale", "operation": op, "source": name, "revision": e.revision})
-            else:
+        for e in sources:
+            summary["sources"].append({"id": e.source, "revision": e.revision, "complete": e.complete,
+                                       "current": e.current, "worker_status": e.worker_status,
+                                       "result_status": e.result_status})
+            reason = source_reason(e)
+            if reason is None:
                 attributed.append(e)
+            else:
+                code, *rest = reason.items()
+                reasons.append({code[0]: code[1], "operation": op, **dict(rest)})
         if not attributed:
             continue
         said = {e.worker_status for e in attributed}
