@@ -21,7 +21,7 @@ def _slice_line() -> str:
 def test_fc_the_docs_say_what_main_has(check):
     if check == "FC-01":
         section = _section("s3b")
-        assert "Em `main` desde [#84](https://github.com/A11yDevs/sawe/pull/84), fora da tag `v0.8.0`." in section
+        assert "Em `main` desde [#84](https://github.com/A11yDevs/sawe/pull/84), na tag `v0.9.0`." in section
         assert "pendente de ratificação" not in section
         assert section.count("ratificada pelo mantenedor no merge da #84 (21/12/2026)") == 5
         assert "em `main` desde [#84]" in _slice_line() and "em revisão" not in _slice_line()
@@ -37,7 +37,7 @@ def test_fc_the_docs_say_what_main_has(check):
         current = (ROOT / "docs/architecture/current.md").read_text()
         assert "`sawe model verify` verifica um modelo emitido (S-3b" in current
         assert "a forma conferida e `sawe model verify` (S-3b)" in current
-        assert current.count("as fatias S-1b2 a S-3b estão em `main`, fora da tag `v0.8.0`") == 1
+        assert current.count("as fatias S-1b2 a S-3b estão em `main`, na tag `v0.9.0`") == 1
     elif check == "FC-04":
         readme = (ROOT / "README.md").read_text()
         assert "| `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir] [--bindings]` |" in readme
