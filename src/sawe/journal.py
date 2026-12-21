@@ -683,7 +683,14 @@ class Journal:
         return _row(rows[0]) if rows else None
 
     def mark(self, operation_id: str, state: str, *, receipt: Mapping[str, Any] | None = None,
-             detail: str | None = None) -> dict[str, Any]:
+             detail: str | None = None, revision: int | None = None,
+             evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Move an operation to ``state``.
+
+        ``revision``: the one it was read at (``current``); if anything was recorded of it since, nothing is
+        written and ``StaleError`` is raised, in the same transaction. ``evidence``: what the move rests on,
+        recorded with it in its event, as ``{"detail": detail, "evidence": evidence}``.
+        """
         if state not in STATES:
             raise JournalError(f"unknown state: {state}")
         with self.transaction() as connection:
@@ -692,6 +699,7 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            self._unchanged(connection, operation_id, revision)
             if state != row["state"] and state not in _TRANSITIONS[row["state"]]:
                 raise JournalError(f"invalid transition {row['state']} -> {state} for {operation_id}")
             connection.execute(
@@ -700,7 +708,8 @@ class Journal:
                 (state, None if receipt is None else json.dumps(receipt, ensure_ascii=False),
                  detail, time.time(), operation_id),
             )
-            self._event(connection, operation_id, state, detail)
+            self._event(connection, operation_id, state,
+                        detail if evidence is None else {"detail": detail, "evidence": dict(evidence)})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
