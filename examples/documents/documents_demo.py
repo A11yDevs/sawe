@@ -30,7 +30,7 @@ from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requi
 from sawe.contracts import evaluate as judge
 from sawe.coordination import attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
-from sawe.journal import ACTIVE, Journal, JournalReading, StaleError
+from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
@@ -268,6 +268,8 @@ class DocumentsHost:
     domain = DOMAIN
     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
     supports_bindings = True
+    # ``step`` proposes and, with human confirmation, dispatches the first planned action (G-1).
+    supports_guided = True
 
     def __init__(self, tools: Mapping[str, Tool] = TOOLS, execution_observer: Any = None):
         self.tools = dict(tools)
@@ -380,6 +382,16 @@ class DocumentsHost:
             goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
             **({} if checked is None else {"checked": checked}))
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
+
+    def guided_parameters(self, step: Mapping[str, Any], answer: Mapping[str, Any], profile,
+                          target: str) -> tuple[str, dict[str, Any]]:
+        """Translate a planned step into ``(capability, parameters)`` for ``sawe step`` (D-G1-4)."""
+        action, capability = step.get("action"), step.get("capability")
+        expected = next((t["capability"] for t in TRANSITIONS if t["name"] == action), None)
+        if (not isinstance(capability, str) or expected is None or capability != expected
+                or ("local", capability) not in self.capabilities):
+            raise ValueError(f"capability {capability!r} does not match step {action!r}")
+        return capability, {"snapshot": dict(answer["snapshot"])}
 
     @staticmethod
     def _reading(folder: Path, target: str, now: Mapping[str, Any], journal, first, last) -> dict[str, Any]:
@@ -523,8 +535,10 @@ class DocumentsHost:
 
         def execute(action: Action) -> dict[str, Any]:
             target, folder = action.target, self._folder(profile, action.target)
-            journal.register_unit(self._unit(target, profile))
             start = _revisions(folder)
+            if "snapshot" in action.parameters and start != action.parameters["snapshot"]:
+                raise JournalError("another revision")
+            journal.register_unit(self._unit(target, profile))
             key = operation_key(name, target, {"domain": DOMAIN, **start})
             return submit(journal, key=key, capability=name, target=target, parameters={"snapshot": start},
                           recheck=lambda: self._recheck(journal, profile, journal.by_key(key), authorization),
@@ -532,7 +546,7 @@ class DocumentsHost:
                           identify=lambda receipt: receipt.get("execution"), profile=profile.name, executor=EXECUTOR,
                           resource=ResourceRef(NAMESPACE, "document", target), unit=(DOMAIN, target),
                           authority_id=authorization.get("authority_id") if name == "export_document" else None,
-                          expectation=self._expected(name, target, profile, start))
+                          expectation=self._expected(name, target, profile, start), basis=action.basis)
         return Capability(observe, execute)
 
     @staticmethod

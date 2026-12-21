@@ -104,6 +104,7 @@ sawe profile show demo-a
 | `sawe check TARGET` | Evaluates whether a capability may run | Does not execute |
 | `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir] [--bindings]` | A plan in shadow mode, compared with `next` ([planning](docs/architecture/f06-planning-shadow.md)); only in compositions that offer `plan` | Writes and executes nothing; works on a copy of the journal |
 | `sawe model verify FILE` | Verifies a saved answer of `sawe plan --ir`: a well-formed model, with the digests and PDDL it says ([S-3b](docs/architecture/f06-planning-shadow.md#s3b)) | Reads only the file; needs no profile, opens no journal and writes nothing; exits 0 only for `verified` |
+| `sawe step TARGET --profile NAME [--goal G] [--confirm SHA256 --live]` | One guided step from the shadow plan, checked by fixed guards and proposal digest ([guided step](docs/architecture/current.md#passo-guiado-g1)); only on runtimes with `supports_guided` (in `main`, proved in `examples/documents`; outside `v0.9.0`) | Without `--live`, proposes on a copy of the journal and writes nothing; **`--live` requires `--confirm` and is human only**, recording `guided_basis` in the reservation transaction |
 | `sawe dispatch TARGET [--live]` | Evaluates, and observes by default | **`--live` executes and is human only** |
 | `sawe demo FILE` | Local demonstration, in memory | No journal, Orca or OPA |
 

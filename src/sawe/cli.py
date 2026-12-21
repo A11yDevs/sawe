@@ -16,19 +16,19 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from . import context, planning, planning_binding, planning_ir
+from . import context, guided, planning, planning_binding, planning_ir
 from .composition import Composition, CompositionError, Extension, Runtime
 from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
 from .engine import Action, Capability, Decision, Engine
-from .journal import VERSION, Journal, JournalReading
+from .journal import VERSION, Journal, JournalReading, OperationExistsError
 from .layout import ConfigLayout, default_state_root
 from .opa import OPA
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 from .rules import RuleError
 
 # Names no extension may take, also when a composition does not offer the command.
-COMMANDS = ("domain", "profile", "next", "context", "plan", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo",
+COMMANDS = ("domain", "profile", "next", "context", "plan", "step", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo",
             "model")
 
 
@@ -103,7 +103,7 @@ class Context:
         return runtime.record(row) if hasattr(runtime, "record") else dict(row)
 
     def perform(self, capability: str | None, target: str, parameters: Mapping[str, Any] | None = None, *,
-                live: bool = False) -> dict[str, Any]:
+                live: bool = False, basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Evaluate one capability under the policy of its domain and, only if ``live``, execute it.
 
         It is the one way from a command to an effect.
@@ -116,7 +116,7 @@ class Context:
         registered = runtime.capability(spec["adapter"], requested, spec, profile=profile, parameters=parameters,
                                         authorization=self.authorization, journal=self.journal)
         engine = Engine(OPA(domain.policy.file, domain.policy.query), {requested: registered})
-        return engine.run(Action(requested, target, parameters), execute=live)
+        return engine.run(Action(requested, target, parameters, basis=basis), execute=live)
 
 
 # --- the commands every composition may have ---
@@ -183,6 +183,70 @@ def _plan(ctx: Context) -> Mapping[str, Any]:
     if not ctx.args.ir and isinstance(result.get("model"), Mapping):  # the model's digests always; its parts when asked
         result["model"] = {k: v for k, v in result["model"].items() if k not in ("domain", "problem")}
     return result
+
+
+def _step(ctx: Context) -> Mapping[str, Any]:
+    """One guided step (G-1): propose without writing, or with ``--confirm`` and ``--live`` recheck and perform."""
+    live, confirm = bool(getattr(ctx.args, "live", False)), getattr(ctx.args, "confirm", None)
+    if live and not confirm:
+        raise ValueError("--live requires --confirm SHA256")
+    if confirm and not live:
+        raise ValueError("--confirm requires --live")
+    profile, domain, runtime = ctx._resolved
+    if getattr(runtime, "supports_guided", False) is not True or not callable(getattr(runtime, "guided_parameters", None)):
+        raise ValueError(f"{runtime.domain} does not support step")
+    if getattr(runtime, "supports_bindings", False) is not True:
+        raise ValueError(f"{runtime.domain} does not support --bindings")
+    limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
+    with closing(JournalReading(ctx.journal_path)) as journal:
+        answer = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
+                              limits=limits, declared=planning_binding.declared_of(domain), bindings=True))
+    if answer.get("status") == "goal_satisfied":
+        goal = answer.get("goal")
+        return {
+            "guided": True,
+            "status": "goal_satisfied",
+            "work_unit": {"domain": answer.get("domain"), "id": answer.get("work_unit")},
+            "goal": goal["name"] if isinstance(goal, Mapping) else goal,
+            "reasons": [],
+        }
+    failed = guided.guards(answer)
+    if failed:
+        return {
+            "guided": True,
+            "status": "refused" if live else "blocked",
+            "reasons": failed,
+            "proposal": None,
+            "proposal_sha256": None,
+            **({"plan_status": answer.get("status")} if "status" in answer else {}),
+        }
+    first = answer["steps"][0]
+    capability, params = runtime.guided_parameters(first, answer, profile, ctx.args.target)
+    prop = guided.proposal(answer, capability, params, target=ctx.args.target)
+    digest = guided.proposal_sha256(prop)
+    if not live:
+        return {"guided": True, "status": "proposed", "proposal": prop, "proposal_sha256": digest, "reasons": []}
+    mismatch = guided.guards(answer, confirm=confirm, proposal_digest=digest)
+    if mismatch:
+        return {"guided": True, "status": "refused", "reasons": mismatch, "proposal": prop, "proposal_sha256": digest}
+    recorded_basis = guided.basis(prop=prop, answer=answer, proposal_digest=digest, authorization=ctx.authorization)
+    try:
+        performed = ctx.perform(capability, ctx.args.target, params, live=True, basis=recorded_basis)
+    except OperationExistsError as exc:
+        return {
+            "guided": True,
+            "status": "refused",
+            "reasons": [{"code": "operation_exists", "operation_id": exc.operation_id, "state": exc.state}],
+            "proposal": prop,
+            "proposal_sha256": digest,
+        }
+    if performed.get("status") == "denied":
+        return {"guided": True, "status": "denied", "reasons": list(performed.get("reasons") or ()),
+                "proposal": prop, "proposal_sha256": digest}
+    op_id = (performed.get("operation_id")
+             or (performed.get("receipt") or {}).get("operation_id")
+             or ctx.journal.by_guided_proposal(digest))
+    return {"guided": True, **performed, "operation_id": op_id, "proposal": prop, "proposal_sha256": digest}
 
 
 def _perform(ctx: Context) -> Mapping[str, Any]:
@@ -392,6 +456,14 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         planned.add_argument("--bindings", action="store_true",
                              help="diagnostic (S-2a): what each action is bound to, declared and installed; changes no plan")
         extend("plan", planned)
+        step = add(sub, "step", _step, "guided next step for one piece of work; without --live, proposes and writes nothing",
+                   target=True, profile=True)
+        step.add_argument("--goal", help="goal of the planning catalog (default: the catalog's)")
+        step.add_argument("--max-depth", type=int, default=planning.Limits.max_depth)
+        step.add_argument("--max-states", type=int, default=planning.Limits.max_states)
+        step.add_argument("--confirm", help="proposal_sha256 confirmed by a human (required with --live)")
+        step.add_argument("--live", action="store_true", help="operator-only; default is propose without writing")
+        extend("step", step)
     operation = sub.add_parser("operation", parents=[common],
                                help="follow operations dispatched outside SAWE; never dispatches")
     operations = operation.add_subparsers(dest="operation_cmd", required=True)
@@ -497,7 +569,7 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
             raise CompositionError(f"{args.cmd}: the command has no handler")
         result = args.handler(Context(args, composition))
         print(_json(result))
-        if isinstance(result, dict) and result.get("status") == "denied":
+        if isinstance(result, dict) and result.get("status") in ("denied", "refused"):
             return 2
         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
             return 1
