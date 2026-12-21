@@ -1,0 +1,408 @@
+{
+ "table": "M",
+ "version": 1,
+ "dims": {
+  "model": [
+   "present",
+   "absent"
+  ],
+  "form": [
+   "ok",
+   "refused"
+  ],
+  "ir_digests": [
+   "equal",
+   "differ",
+   "absent"
+  ],
+  "pddl": [
+   "equal",
+   "differ",
+   "absent"
+  ]
+ },
+ "rows": [
+  {
+   "id": "M01",
+   "when": {
+    "model": [
+     "absent"
+    ]
+   },
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "id": "M02",
+   "when": {
+    "form": [
+     "refused"
+    ]
+   },
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "id": "M03",
+   "when": {
+    "ir_digests": [
+     "differ"
+    ]
+   },
+   "status": "mismatch",
+   "code": "ir_digest"
+  },
+  {
+   "id": "M04",
+   "when": {
+    "pddl": [
+     "differ"
+    ]
+   },
+   "status": "mismatch",
+   "code": "pddl"
+  },
+  {
+   "id": "M05",
+   "when": {
+    "ir_digests": [
+     "absent"
+    ]
+   },
+   "status": "incomplete",
+   "code": "ir_digest_absent"
+  },
+  {
+   "id": "M06",
+   "when": {},
+   "status": "verified",
+   "code": null
+  }
+ ],
+ "combinations": [
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "equal",
+   "row": "M06",
+   "status": "verified",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "differ",
+   "row": "M04",
+   "status": "mismatch",
+   "code": "pddl"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "absent",
+   "row": "M06",
+   "status": "verified",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "equal",
+   "row": "M03",
+   "status": "mismatch",
+   "code": "ir_digest"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "differ",
+   "row": "M03",
+   "status": "mismatch",
+   "code": "ir_digest"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "absent",
+   "row": "M03",
+   "status": "mismatch",
+   "code": "ir_digest"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "equal",
+   "row": "M05",
+   "status": "incomplete",
+   "code": "ir_digest_absent"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "differ",
+   "row": "M04",
+   "status": "mismatch",
+   "code": "pddl"
+  },
+  {
+   "model": "present",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "absent",
+   "row": "M05",
+   "status": "incomplete",
+   "code": "ir_digest_absent"
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "equal",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "differ",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "absent",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "equal",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "differ",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "absent",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "equal",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "differ",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "present",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "absent",
+   "row": "M02",
+   "status": "invalid",
+   "code": null
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "equal",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "differ",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "ok",
+   "ir_digests": "absent",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "equal",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "differ",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "equal",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "differ",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  },
+  {
+   "model": "absent",
+   "form": "refused",
+   "ir_digests": "absent",
+   "pddl": "absent",
+   "row": "M01",
+   "status": "invalid",
+   "code": "model_missing"
+  }
+ ]
+}
