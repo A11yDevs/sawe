@@ -1,17 +1,32 @@
 {
  "documents-export": {
+  "ir": {
+   "domain_sha256": "1d58fe6bd3e9e4b80141f2933ff2e19a65f1e864160e2941568587fc363b40f0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "849a403397a864f9204bab4c3014298342f6b8ce51347b550b850c0f782eca97"
+  },
   "pddl": {
    "domain_sha256": "721209acbdce45a9c50517f2db3f285aa2e68f7ce5190d30e7e33b8c7f5ce5b5",
    "problem_sha256": "6bc8b1daa82fa74c5ff4f56a4463892a30299e788031b566ee9febaf2e25f6da"
   }
  },
  "documents-validated": {
+  "ir": {
+   "domain_sha256": "1d58fe6bd3e9e4b80141f2933ff2e19a65f1e864160e2941568587fc363b40f0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "fc04c24f38d6abb43b67c71607b9000d5984b3174d8c184e4cdaf94a21849a93"
+  },
   "pddl": {
    "domain_sha256": "721209acbdce45a9c50517f2db3f285aa2e68f7ce5190d30e7e33b8c7f5ce5b5",
    "problem_sha256": "6ad1464c7300a708cd1b1ca47ad26aa95dda02794f05d703195b36b047dfb54f"
   }
  },
  "software-reassessment": {
+  "ir": {
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
   "pddl": {
    "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
    "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"

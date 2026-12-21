@@ -179,6 +179,8 @@ def _plan(ctx: Context) -> Mapping[str, Any]:
                               limits=limits, **bound))
     if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
         result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
+    if not ctx.args.ir and isinstance(result.get("model"), Mapping):  # the model's digests always; its parts when asked
+        result["model"] = {k: v for k, v in result["model"].items() if k not in ("domain", "problem")}
     return result
 
 
@@ -362,6 +364,7 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         planned.add_argument("--max-depth", type=int, default=planning.Limits.max_depth)
         planned.add_argument("--max-states", type=int, default=planning.Limits.max_states)
         planned.add_argument("--pddl", action="store_true", help="include the domain and problem texts")
+        planned.add_argument("--ir", action="store_true", help="include the domain and problem of the planning IR (S-3a)")
         planned.add_argument("--bindings", action="store_true",
                              help="diagnostic (S-2a): what each action is bound to, declared and installed; changes no plan")
         extend("plan", planned)
