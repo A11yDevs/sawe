@@ -6,4 +6,4 @@
 - Do not infer execution success or retry an uncertain side effect.
 - Keep the pilot default read-only; never launch live workers from tests or CI.
 - Run `python -m pytest -q`, `opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies`, and `opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v` before submitting changes.
-- Plan-guided execution (beyond the shadow `sawe plan`), persistent workflow state, bot dispatch and authorization enforcement are future increments. No automatic merge or cleanup.
+- Supervised single-step guided execution (`sawe step`, G-1, proved in `examples/documents`) is in `main`; software guided dispatch (G-2), persistent workflow state, bot dispatch and authorization enforcement are future increments. No automatic merge or cleanup.

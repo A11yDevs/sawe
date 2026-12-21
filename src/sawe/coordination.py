@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .journal import SLOT_STATES, Journal, JournalError, ResourceBusyError
+from .journal import SLOT_STATES, Journal, JournalError, OperationExistsError, ResourceBusyError
 from .managed import PROVEN, UNKNOWN, unaccepted
 
 
@@ -29,21 +29,29 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
            recheck: Callable[[], Sequence[str]], start: Callable[[str], Mapping[str, Any]],
            identify: Callable[[Mapping[str, Any]], Any],
            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
-           precall: Mapping[str, Any] | None = None, **reservation: Any) -> dict[str, Any]:
+           precall: Mapping[str, Any] | None = None, basis: Mapping[str, Any] | None = None,
+           **reservation: Any) -> dict[str, Any]:
     """Start an operation at most once; returns the receipt of its attempt.
 
     ``recheck`` lists what no longer holds. ``start`` receives the attempt id.
     ``identify`` finds in the receipt the identity the executor gave. ``bind_expectation``, if given, completes
     the expectation of the reservation with the receipt and that identity, in memory: it is recorded with them.
     ``precall``: what the executor listed right before, recorded with the attempt (``Journal.begin_attempt``).
+    ``basis``: if given, the guided basis recorded with the reservation in the same transaction.
     """
     record, created = journal.reserve(operation_key=key, capability=capability, target=target,
-                                      parameters=parameters, **reservation)
+                                      parameters=parameters, basis=basis, **reservation)
     operation_id = record["operation_id"]
     if not created:
         if record["state"] in ("failed", "not_committed"):
-            raise JournalError(f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying")
-        raise JournalError(f"operation already recorded: {operation_id} ({record['state']})")
+            raise OperationExistsError(
+                f"operation {operation_id} is {record['state']}; reopen it explicitly before retrying",
+                operation_id=operation_id, state=record["state"],
+            )
+        raise OperationExistsError(
+            f"operation already recorded: {operation_id} ({record['state']})",
+            operation_id=operation_id, state=record["state"],
+        )
     return attempt(journal, operation_id, recheck=recheck, start=start, identify=identify,
                    bind_expectation=bind_expectation, precall=precall)
 

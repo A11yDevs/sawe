@@ -45,5 +45,6 @@ def test_fc_the_docs_say_what_main_has(check):
         assert readme.count("docs/architecture/f06-planning-shadow.md") >= 2
     else:
         agents = (ROOT / "AGENTS.md").read_text()
-        assert "Plan-guided execution (beyond the shadow `sawe plan`), persistent workflow state" in agents
+        assert "Supervised single-step guided execution (`sawe step`, G-1, proved in `examples/documents`) is in `main`" in agents
+        assert "Plan-guided execution (beyond the shadow `sawe plan`), persistent workflow state" not in agents
         assert "PDDL planning, persistent workflow state" not in agents

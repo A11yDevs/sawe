@@ -8,9 +8,12 @@ class Action:
     name: str
     target: str
     parameters: Mapping[str, Any] = field(default_factory=dict)
+    basis: Mapping[str, Any] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "parameters", MappingProxyType(dict(self.parameters)))
+        if self.basis is not None:
+            object.__setattr__(self, "basis", MappingProxyType(dict(self.basis)))
 
 
 @dataclass(frozen=True)
