@@ -338,7 +338,7 @@ class DocumentsHost:
 
     def plan(self, journal: JournalReading, profile, target: str, *, declared: Mapping[str, str],
              goal: str | None = None, limits: planning.Limits = planning.Limits(),
-             bindings: bool = False) -> dict[str, Any]:
+             bindings: bool = False, include_qualified: bool = False) -> dict[str, Any]:
         """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
 
         ``declared``: the adapter the domain declares for each capability (``planning_binding.declared_of``).
@@ -380,6 +380,7 @@ class DocumentsHost:
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=set(declared), contracts=contracts,
             goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
+            include_qualified=include_qualified,
             **({} if checked is None else {"checked": checked}))
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 

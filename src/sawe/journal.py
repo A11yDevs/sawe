@@ -355,8 +355,19 @@ class Journal:
         if basis is not None:
             if not isinstance(basis, Mapping):
                 raise JournalError("basis must be an object")
+            basis_copy = dict(basis)
+            # Reconcile basis.authorization with the authority_id actually applied by the host (R95-01).
+            if authority_id is None:
+                if "authorization" in basis_copy:
+                    basis_copy["authorization"] = None
+            else:
+                auth = basis_copy.get("authorization")
+                if not isinstance(auth, Mapping) or auth.get("authority_id") != authority_id:
+                    raise JournalError(
+                        f"guided basis authorization does not match reserved authority_id {authority_id!r}"
+                    )
             try:
-                encoded_basis = _canonical_basis(dict(basis))
+                encoded_basis = _canonical_basis(basis_copy)
             except (TypeError, ValueError) as exc:
                 raise JournalError(f"invalid guided basis: {exc}") from None
             if len(encoded_basis.encode("utf-8")) > MAX_BASIS_BYTES:

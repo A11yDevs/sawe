@@ -178,6 +178,7 @@ def _plan(ctx: Context) -> Mapping[str, Any]:
     with closing(JournalReading(ctx.journal_path)) as journal:
         result = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
                               limits=limits, **bound))
+    result.pop("qualified_reading", None)
     if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
         result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
     if not ctx.args.ir and isinstance(result.get("model"), Mapping):  # the model's digests always; its parts when asked
@@ -198,9 +199,17 @@ def _step(ctx: Context) -> Mapping[str, Any]:
     if getattr(runtime, "supports_bindings", False) is not True:
         raise ValueError(f"{runtime.domain} does not support --bindings")
     limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
+    offered = {"operation show"}
+    if ctx.composition.offers("track") and hasattr(runtime, "track"):
+        offered.add("operation track")
+    if ctx.composition.offers("reconcile") and hasattr(runtime, "reconcile"):
+        offered.add("reconcile")
+    if ctx.composition.offers("recover") and hasattr(runtime, "recover"):
+        offered.add("operation recover")
     with closing(JournalReading(ctx.journal_path)) as journal:
         answer = dict(ctx.ask("plan", ctx.args.target, command="plan", journal=journal, goal=ctx.args.goal,
-                              limits=limits, declared=planning_binding.declared_of(domain), bindings=True))
+                              limits=limits, declared=planning_binding.declared_of(domain), bindings=True,
+                              include_qualified=True))
     if answer.get("status") == "goal_satisfied":
         goal = answer.get("goal")
         return {
@@ -212,6 +221,7 @@ def _step(ctx: Context) -> Mapping[str, Any]:
         }
     failed = guided.guards(answer)
     if failed:
+        ops = guided.pending_operations(answer, offered=offered)
         return {
             "guided": True,
             "status": "refused" if live else "blocked",
@@ -219,6 +229,7 @@ def _step(ctx: Context) -> Mapping[str, Any]:
             "proposal": None,
             "proposal_sha256": None,
             **({"plan_status": answer.get("status")} if "status" in answer else {}),
+            **({"operations": ops} if ops else {}),
         }
     first = answer["steps"][0]
     capability, params = runtime.guided_parameters(first, answer, profile, ctx.args.target)
@@ -239,6 +250,7 @@ def _step(ctx: Context) -> Mapping[str, Any]:
             "reasons": [{"code": "operation_exists", "operation_id": exc.operation_id, "state": exc.state}],
             "proposal": prop,
             "proposal_sha256": digest,
+            "operations": [{"operation_id": exc.operation_id, "state": exc.state, "commands": ["operation show"]}],
         }
     if performed.get("status") == "denied":
         return {"guided": True, "status": "denied", "reasons": list(performed.get("reasons") or ()),

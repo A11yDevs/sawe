@@ -340,7 +340,6 @@ def test_g1_06_pending_operation_abstains_and_reserves_nothing(tmp_path, capsys)
 def test_g1_07_recovery_1_interrupted_between_reserve_and_call(tmp_path, capsys):
     gd = GuidedDocs(tmp_path, capsys)
     journal = Journal(gd.db_path)
-    journal.register_unit(demo.DocumentsHost._unit("report", demo.DocumentsHost)) if False else None
     start = demo._revisions(gd.folder)
     key = operation_key("extract_structure", "report", {"domain": demo.DOMAIN, **start})
     row, created = journal.reserve(
@@ -494,6 +493,7 @@ def test_g1_11_reserve_existing_operation_refuses_operation_exists_with_no_new_e
     _, refused = gd.step("--confirm", prop["proposal_sha256"], "--live", code=2)
     assert refused["status"] == "refused"
     assert refused["reasons"] == [{"code": "operation_exists", "operation_id": existing["operation_id"], "state": "not_committed"}]
+    assert refused["operations"] == [{"operation_id": existing["operation_id"], "state": "not_committed", "commands": ["operation show"]}]
     # No event was attached to the existing operation
     events_after = journal.events(existing["operation_id"])
     assert events_after == events_before
@@ -599,6 +599,10 @@ def test_g1_14_kernel_independence_and_synthetic_domain():
             "operations": [],
             "facts": {"plugged": {"value": False, "sources": ["sensor"]}},
         },
+        "qualified_reading": {
+            "sources": [{"id": "sensor", "kind": "acquisition", "revision": "r1", "scope": "lamp-1"}],
+            "facts": {"plugged": [{"value": False, "origin": "observed", "evidence": [{"source": "sensor", "revision": "r1"}]}]},
+        },
         "model": {"ir": "sawe.planning-ir@1", "domain_sha256": "1" * 64, "problem_sha256": "2" * 64,
                   "domain": {"x": 1}, "problem": {"y": 2}},
     }
@@ -616,11 +620,12 @@ def test_g1_14_kernel_independence_and_synthetic_domain():
 
 def test_g1_15_plan_response_unchanged(tmp_path, capsys):
     gd = GuidedDocs(tmp_path, capsys)
-    _, planned = gd.run("plan", "report", "--profile", "documents", "--goal", "validated", "--bindings")
-    assert planned["shadow"] is True
-    assert planned["status"] == "plan_found"
-    assert planned["bindings_status"] == "complete"
-    assert "guided" not in planned and "proposal" not in planned and "proposal_sha256" not in planned
+    for extra in ((), ("--bindings",), ("--ir",), ("--pddl",)):
+        _, planned = gd.run("plan", "report", "--profile", "documents", "--goal", "validated", *extra)
+        assert planned["shadow"] is True
+        assert planned["status"] == "plan_found"
+        assert "guided" not in planned and "proposal" not in planned and "proposal_sha256" not in planned
+        assert "qualified_reading" not in planned
 
 
 # --- G1-16 · Compatibility prepared for #92 (C-2) & 256 KiB basis limit ------------------------------------------
@@ -696,7 +701,7 @@ def test_g1_17_oracle_1_different_goal_or_work_unit_refuses_proposal_changed(tmp
     assert _counts(gd.db_path) == (0, 0)
 
 
-# --- G1-18 · Oracle 2: same action & parameters, source revision in basis changed ---------------------------------
+# --- G1-18 · Oracle 2: same action & parameters, source revision in basis changed (even with valid grant) --------
 
 def test_g1_18_oracle_2_basis_source_revision_changed_refuses_proposal_changed(tmp_path, capsys):
     needs_opa()
@@ -705,27 +710,39 @@ def test_g1_18_oracle_2_basis_source_revision_changed_refuses_proposal_changed(t
     assert prop["proposal"]["action"] == "extract"
     snapshot_before = prop["proposal"]["parameters"]["snapshot"]
 
+    # Valid human grant covering the exact material parameters (remains valid when validation.json changes)
+    grant_file = tmp_path / "valid_grant.json"
+    grant_file.write_text(json.dumps({
+        "approved": True, "authority_id": "human-1", "expires_at": "2999-01-01T00:00:00Z",
+        "profile": "documents", "target": "report", "capabilities": ["extract_structure"],
+        "parameters_digest": parameters_digest(demo.DocumentsHost._material(gd.folder, "report")),
+    }))
+
     # Add a stale/extra validation.json file: snapshot (source, structure) is UNCHANGED, action & parameters UNCHANGED,
-    # but the "validation" source revision in observation_basis changes!
+    # grant is STILL VALID, but the "validation" source revision in qualified_reading changes!
     (gd.folder / "validation.json").write_text(json.dumps({
         "producer": "other", "of": {"source": "old", "structure": "old"}, "findings": [],
     }))
     assert demo._revisions(gd.folder) == snapshot_before
+    host_check = demo.DocumentsHost(demo.TOOLS)
+    assert host_check._authorized(load_profile(gd.path / "profiles/documents.json"), "report",
+                                  "extract_structure", json.loads(grant_file.read_text())) is True
 
-    _, refused = gd.step("--confirm", prop["proposal_sha256"], "--live", goal="validated", code=2)
+    _, refused = gd.step("--confirm", prop["proposal_sha256"], "--live", goal="validated", code=2,
+                         authorization=grant_file)
     assert refused["status"] == "refused" and refused["reasons"][0]["code"] == "proposal_changed"
     assert refused["proposal"]["action"] == "extract"
     assert refused["proposal"]["parameters"]["snapshot"] == snapshot_before
     assert refused["proposal_sha256"] != prop["proposal_sha256"]
     assert _counts(gd.db_path) == (0, 0)
 
-    # Also test journal source revision change (settled operation recorded for the unit) with same snapshot
+    # Also test journal source revision change (unit registered) with same snapshot and valid grant
     _, prop2 = gd.step(goal="validated")
     j = Journal(gd.db_path)
-    j.register_unit(demo.DocumentsHost._unit("report", demo.DocumentsHost) if False else
-                    demo.WorkUnit(demo.DOMAIN, "report", demo.ResourceRef(demo.NAMESPACE, "document", "report"),
+    j.register_unit(demo.WorkUnit(demo.DOMAIN, "report", demo.ResourceRef(demo.NAMESPACE, "document", "report"),
                                   demo.GOAL, "documents"))
-    _, refused_j = gd.step("--confirm", prop2["proposal_sha256"], "--live", goal="validated", code=2)
+    _, refused_j = gd.step("--confirm", prop2["proposal_sha256"], "--live", goal="validated", code=2,
+                           authorization=grant_file)
     assert refused_j["status"] == "refused" and refused_j["reasons"][0]["code"] == "proposal_changed"
     assert refused_j["proposal"]["parameters"]["snapshot"] == snapshot_before
     assert _counts(gd.db_path) == (0, 0)
@@ -784,16 +801,20 @@ def test_mutations_1_to_8_caught(tmp_path, capsys):
     p_basis = copy.deepcopy(p0); p_basis["basis"]["sources"][0]["revision"] = "changed"
     assert len({d0, guided.proposal_sha256(p_wu), guided.proposal_sha256(p_goal), guided.proposal_sha256(p_basis)}) == 4
 
-    # Mutation 3: guided_basis is written inside the reservation transaction (atomic rollback on failure)
-    j = Journal(tmp_path / "m3/journal.db")
-    j.reserve(operation_key="hold-key", capability="extract_structure", target="report",
-              resource=demo.ResourceRef(demo.NAMESPACE, "document", "report"))
-    with pytest.raises(JournalError):
-        j.reserve(operation_key="second-key", capability="extract_structure", target="report",
-                  resource=demo.ResourceRef(demo.NAMESPACE, "document", "report"),
-                  basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "1" * 64})
-    with sqlite3.connect(tmp_path / "m3/journal.db") as con:
-        assert con.execute("select count(*) from events where kind='guided_basis'").fetchone()[0] == 0
+    # Mutation 3 (R95-02): guided_basis insert fails via trigger -> entire reservation rolls back (0 operations, 0 events)
+    m3_db = tmp_path / "m3/journal.db"
+    j = Journal(m3_db)
+    with sqlite3.connect(m3_db) as con:
+        con.execute(
+            "create trigger t before insert on events when new.kind='guided_basis' "
+            "begin select raise(abort,'boom'); end"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="boom"):
+        j.reserve(operation_key="atomic-key", capability="extract_structure", target="report",
+                  basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "1" * 64, "authorization": None})
+    with sqlite3.connect(m3_db) as con:
+        assert con.execute("select count(*) from operations").fetchone()[0] == 0
+        assert con.execute("select count(*) from events").fetchone()[0] == 0
 
     # Mutation 4: host execute refuses mismatched snapshot
     host = demo.DocumentsHost(demo.TOOLS)
@@ -847,3 +868,387 @@ def test_mutations_1_to_8_caught(tmp_path, capsys):
     assert err_a["status"] == "error" and "--confirm" in err_a["message"]
     _, err_b = gd8.step("--confirm", prop8["proposal_sha256"], code=1)
     assert err_b["status"] == "error" and "--live" in err_b["message"]
+
+
+# --- R95-01 · Recorded authorization agrees with applied authority_id ---------------------------------------------
+
+def test_r95_01_unapplied_authorization_is_null_even_with_pilot_json_or_flag(tmp_path, capsys):
+    needs_opa()
+    # Case A: stale/unapproved <config-dir>/pilot.json loaded by default -> extract applies no grant -> null
+    gd1 = GuidedDocs(tmp_path / "pilot", capsys)
+    (gd1.path / "pilot.json").write_text(json.dumps({
+        "approved": False, "authority_id": "antigo", "expires_at": "2000-01-01T00:00:00Z",
+        "parameters_digest": "f" * 64,
+    }))
+    _, prop1 = gd1.step()
+    _, sub1 = gd1.step("--confirm", prop1["proposal_sha256"], "--live")
+    assert sub1["status"] == "submitted"
+    j1 = Journal(gd1.db_path)
+    op1 = j1.get(sub1["operation_id"])
+    assert op1["authority_id"] is None
+    basis1 = json.loads(next(e["detail"] for e in j1.events(sub1["operation_id"]) if e["kind"] == "guided_basis"))
+    assert basis1["authorization"] is None
+
+    # Case B: explicit --authorization passed for extract (which applies no grant) -> still null
+    gd2 = GuidedDocs(tmp_path / "explicit", capsys)
+    explicit = tmp_path / "explicit_auth.json"
+    explicit.write_text(json.dumps({
+        "approved": True, "authority_id": "human-unused", "expires_at": "2999-01-01T00:00:00Z",
+        "parameters_digest": "a" * 64,
+    }))
+    _, prop2 = gd2.step()
+    _, sub2 = gd2.step("--confirm", prop2["proposal_sha256"], "--live", authorization=explicit)
+    assert sub2["status"] == "submitted"
+    j2 = Journal(gd2.db_path)
+    assert j2.get(sub2["operation_id"])["authority_id"] is None
+    basis2 = json.loads(next(e["detail"] for e in j2.events(sub2["operation_id"]) if e["kind"] == "guided_basis"))
+    assert basis2["authorization"] is None
+
+
+def test_r95_01_journal_and_coordination_authorization_reconciliation(tmp_path):
+    db = tmp_path / "auth.db"
+    j = Journal(db)
+
+    # 1. No authority_id on reserve -> basis.authorization forced to null
+    row_no_auth, created = j.reserve(
+        operation_key="k1", capability="extract_structure", target="report", authority_id=None,
+        basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "1" * 64,
+               "authorization": {"authority_id": "stale", "parameters_digest": "f" * 64}},
+    )
+    assert created and row_no_auth["authority_id"] is None
+    ev1 = json.loads(next(e["detail"] for e in j.events(row_no_auth["operation_id"]) if e["kind"] == "guided_basis"))
+    assert ev1["authorization"] is None
+
+    # 2a. Matching authority_id with exact grant (parameters_digest) -> preserved
+    exact_ref = {"authority_id": "human-exact", "parameters_digest": "e" * 64}
+    row_exact, created = j.reserve(
+        operation_key="k2", capability="export_document", target="report", authority_id="human-exact",
+        basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "2" * 64, "authorization": exact_ref},
+    )
+    assert created and row_exact["authority_id"] == "human-exact"
+    ev2 = json.loads(next(e["detail"] for e in j.events(row_exact["operation_id"]) if e["kind"] == "guided_basis"))
+    assert ev2["authorization"] == exact_ref
+
+    # 2b. Matching authority_id with scoped grant (scope_digest) -> preserved
+    scoped_ref = {"authority_id": "human-scoped", "scope_digest": "s" * 64}
+    row_scoped, created = j.reserve(
+        operation_key="k3", capability="export_document", target="report", authority_id="human-scoped",
+        basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "3" * 64, "authorization": scoped_ref},
+    )
+    assert created and row_scoped["authority_id"] == "human-scoped"
+    ev3 = json.loads(next(e["detail"] for e in j.events(row_scoped["operation_id"]) if e["kind"] == "guided_basis"))
+    assert ev3["authorization"] == scoped_ref
+
+    # 3a. Mismatched authority_id -> refused BEFORE reserving (0 new operations/events)
+    before = _counts(db)
+    with pytest.raises(JournalError, match="authorization does not match"):
+        j.reserve(
+            operation_key="k4", capability="export_document", target="report", authority_id="human-other",
+            basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "4" * 64, "authorization": exact_ref},
+        )
+    assert _counts(db) == before
+
+    # 3b. authority_id applied but basis.authorization is None -> refused BEFORE reserving
+    with pytest.raises(JournalError, match="authorization does not match"):
+        j.reserve(
+            operation_key="k5", capability="export_document", target="report", authority_id="human-exact",
+            basis={"schema": "sawe.guided-basis@1", "proposal_sha256": "5" * 64, "authorization": None},
+        )
+    assert _counts(db) == before
+
+
+def test_r95_01_cli_passes_authorization_to_guided_basis(tmp_path, capsys):
+    needs_opa()
+
+    class AuthorizedDocumentsHost(demo.DocumentsHost):
+        """Guided host that applies authorization.authority_id on extract_structure (proves CLI passes ctx.authorization)."""
+
+        def capability(self, adapter, name, spec, *, profile, authorization, parameters, journal):
+            base_cap = super().capability(adapter, name, spec, profile=profile, authorization=authorization,
+                                          parameters=parameters, journal=journal)
+
+            def execute(action):
+                target, folder = action.target, self._folder(profile, action.target)
+                start = demo._revisions(folder)
+                if "snapshot" in action.parameters and start != action.parameters["snapshot"]:
+                    raise JournalError("another revision")
+                journal.register_unit(self._unit(target, profile))
+                key = operation_key(name, target, {"domain": demo.DOMAIN, **start})
+                return demo.submit(
+                    journal, key=key, capability=name, target=target, parameters={"snapshot": start},
+                    recheck=lambda: self._recheck(journal, profile, journal.by_key(key), authorization),
+                    start=lambda attempt_id: self._run(name, folder, attempt_id),
+                    identify=lambda receipt: receipt.get("execution"), profile=profile.name, executor=demo.EXECUTOR,
+                    resource=demo.ResourceRef(demo.NAMESPACE, "document", target), unit=(demo.DOMAIN, target),
+                    authority_id=authorization.get("authority_id"),
+                    expectation=self._expected(name, target, profile, start), basis=action.basis,
+                )
+
+            return demo.Capability(base_cap.observe, execute)
+
+    for digest_key, digest_val in (("parameters_digest", "a" * 64), ("scope_digest", "b" * 64)):
+        gd = GuidedDocs(tmp_path / digest_key, capsys)
+        auth_file = tmp_path / f"{digest_key}.json"
+        auth_file.write_text(json.dumps({
+            "approved": True, "authority_id": "human-cli", "expires_at": "2999-01-01T00:00:00Z",
+            digest_key: digest_val,
+        }))
+        host = AuthorizedDocumentsHost(demo.TOOLS)
+        _, prop = gd.step(host=host)
+        _, sub = gd.step("--confirm", prop["proposal_sha256"], "--live", authorization=auth_file, host=host)
+        assert sub["status"] == "submitted", sub
+        j = Journal(gd.db_path)
+        assert j.get(sub["operation_id"])["authority_id"] == "human-cli"
+        ev = json.loads(next(e["detail"] for e in j.events(sub["operation_id"]) if e["kind"] == "guided_basis"))
+        assert ev["authorization"] == {"authority_id": "human-cli", digest_key: digest_val}
+
+
+# --- R95-03 · Qualified reading carries exact origin, scope, multi-claims, and null for unproven effects ----------
+
+def test_r95_03_qualified_reading_preserves_effect_scope_multi_claims_and_unproven():
+    from sawe import planning_basis
+    from test_planning import HUMAN, LAMP, lamp_catalog
+
+    proposal_next = {"label": "switch_on", "kind": "action", "transition": "switch_on", "stage": "switch_on",
+                     "capability": "switch", "snapshot": {"rev": "r1"}}
+    told = {
+        "domain": "synthetic-lamp",
+        "work_unit": "lamp-1",
+        "snapshot": {"rev": "r1"},
+        "coverage": {"complete": True, "gaps": []},
+        "sources": [
+            {"id": "s1", "kind": "acquisition", "revision": "r1", "scope": "lamp-1", "current": True},
+            {"id": "s2", "kind": "journal", "revision": "j1", "scope": "lamp-1", "current": True},
+            {"id": "other_src", "kind": "artifact", "revision": "o1", "scope": "OUTRA", "current": True},
+        ],
+        "operations": [
+            {"id": "op_done", "attempt": 1, "state": "committed"},
+            {"id": "op_unproven", "attempt": 1, "state": "committed"},
+        ],
+        "facts": {
+            # Two claims from different sources (one observed, one proven effect)
+            "plugged": [
+                {"value": True, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]},
+                {"value": True, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}],
+                 "effect": {"operation": "op_done", "attempt": 1, "verdict": "proven"}},
+            ],
+            # Single proven effect claim
+            "inspected": [
+                {"value": True, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}],
+                 "effect": {"operation": "op_done", "attempt": 1, "verdict": "proven"}},
+            ],
+            "broken": [
+                {"value": False, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]},
+            ],
+            # Unproven effect claim: value must enter qualified_reading as None, never True
+            "lit": [
+                {"value": True, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}],
+                 "effect": {"operation": "op_unproven", "attempt": 1, "verdict": "unproven"}},
+                {"value": False, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]},
+            ],
+            "conflicting_operation_pending": [
+                {"value": False, "origin": "observed", "evidence": [{"source": "s2", "revision": "j1"}]},
+            ],
+            "operation_outcome_unproven": [
+                {"value": False, "origin": "observed", "evidence": [{"source": "s2", "revision": "j1"}]},
+            ],
+        },
+    }
+
+    caps = {"plug_in", "switch", "look", "replace"}
+    # Default observed() omits qualified_reading (G1-15)
+    plain = planning_basis.observed(lamp_catalog(), LAMP, told, proposal_next, capabilities=caps, human=HUMAN, goal="lit")
+    assert plain["status"] == "plan_found" and "qualified_reading" not in plain
+
+    # Opt-in include_qualified=True carries exact qualified reading
+    with_q = planning_basis.observed(lamp_catalog(), LAMP, told, proposal_next, capabilities=caps, human=HUMAN,
+                                     goal="lit", include_qualified=True)
+    assert with_q["status"] == "plan_found"
+    with_q["domain"], with_q["work_unit"] = "synthetic-lamp", "lamp-1"
+    with_q["action_bindings_sha256"] = "c" * 64
+    prop = guided.proposal(with_q, "switch", {"snapshot": {"rev": "r1"}})
+    basis = prop["basis"]
+
+    # Source with scope "OUTRA" preserved verbatim (not overwritten with work_unit)
+    by_src = {s["id"]: s for s in basis["sources"]}
+    assert by_src["other_src"] == {"id": "other_src", "kind": "artifact", "revision": "o1", "scope": "OUTRA"}
+    assert by_src["s1"]["scope"] == "lamp-1"
+
+    # Fact with origin="effect" preserved as "effect"
+    assert basis["facts"]["inspected"] == [
+        {"value": True, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}]}
+    ]
+
+    # Fact with two claims from different sources keeps both claims unmerged
+    assert basis["facts"]["plugged"] == [
+        {"value": True, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]},
+        {"value": True, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}]},
+    ]
+
+    # Unproven effect enters with value: None (never True), while the observed claim keeps False
+    assert basis["facts"]["lit"] == [
+        {"value": None, "origin": "effect", "evidence": [{"source": "s2", "revision": "j1"}]},
+        {"value": False, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]},
+    ]
+
+
+def test_r95_03_guided_refuses_missing_origin_scope_or_unknown_source():
+    base_answer = {
+        "domain": "d", "work_unit": "u", "catalog": {"id": "c", "version": 1}, "goal": {"name": "g"},
+        "action_bindings_sha256": "a" * 64, "snapshot": {"rev": "r1"},
+        "steps": [{"action": "a", "capability": "cap"}],
+        "qualified_reading": {
+            "sources": [{"id": "s1", "kind": "artifact", "revision": "r1", "scope": "u"}],
+            "facts": {"f": [{"value": True, "origin": "observed", "evidence": [{"source": "s1", "revision": "r1"}]}]},
+        },
+    }
+    assert guided.proposal(base_answer, "cap", {})["basis"]["sources"][0]["scope"] == "u"
+
+    # Missing qualified_reading altogether (even if observation_basis exists) -> ValueError
+    no_q = {k: v for k, v in base_answer.items() if k != "qualified_reading"}
+    no_q["observation_basis"] = {"sources": [], "facts": {}}
+    with pytest.raises(ValueError, match="qualified_reading"):
+        guided.proposal(no_q, "cap", {})
+
+    # Missing scope on source -> ValueError
+    no_scope = copy.deepcopy(base_answer)
+    del no_scope["qualified_reading"]["sources"][0]["scope"]
+    with pytest.raises(ValueError, match="scope"):
+        guided.proposal(no_scope, "cap", {})
+
+    # Missing origin on claim -> ValueError
+    no_origin = copy.deepcopy(base_answer)
+    del no_origin["qualified_reading"]["facts"]["f"][0]["origin"]
+    with pytest.raises(ValueError, match="origin"):
+        guided.proposal(no_origin, "cap", {})
+
+    # Evidence citing an unknown source -> ValueError (never silently dropped)
+    bad_src = copy.deepcopy(base_answer)
+    bad_src["qualified_reading"]["facts"]["f"][0]["evidence"] = [{"source": "ghost", "revision": "r1"}]
+    with pytest.raises(ValueError, match="unknown source"):
+        guided.proposal(bad_src, "cap", {})
+
+    # Evidence citing a mismatched revision -> ValueError
+    bad_rev = copy.deepcopy(base_answer)
+    bad_rev["qualified_reading"]["facts"]["f"][0]["evidence"] = [{"source": "s1", "revision": "wrong"}]
+    with pytest.raises(ValueError, match="revision mismatch"):
+        guided.proposal(bad_rev, "cap", {})
+
+
+# --- R95-04 · Blocked/refused responses include operations and offered commands -----------------------------------
+
+def test_r95_04_blocked_and_refused_report_operations_and_offered_commands(tmp_path, capsys):
+    needs_opa()
+    # 1. Documents domain (offers operation track; does NOT offer reconcile or operation recover)
+    gd = GuidedDocs(tmp_path / "docs_sub", capsys)
+    _, prop = gd.step()
+    _, sub = gd.step("--confirm", prop["proposal_sha256"], "--live")
+    op_sub = sub["operation_id"]
+
+    _, blk_sub = gd.step(code=0)
+    assert blk_sub["status"] == "blocked"
+    assert blk_sub["operations"] == [{"operation_id": op_sub, "state": "submitted", "commands": ["operation track"]}]
+    _, ref_sub = gd.step("--confirm", prop["proposal_sha256"], "--live", code=2)
+    assert ref_sub["status"] == "refused"
+    assert ref_sub["operations"] == [{"operation_id": op_sub, "state": "submitted", "commands": ["operation track"]}]
+
+    # Mark operation uncertain in documents -> still NO operation recover (not offered by DocumentsHost)
+    Journal(gd.db_path).mark(op_sub, "uncertain", detail="lost receipt")
+    _, blk_unc = gd.step(code=0)
+    assert blk_unc["status"] == "blocked"
+    assert blk_unc["operations"] == [{"operation_id": op_sub, "state": "uncertain", "commands": ["operation track"]}]
+    assert "operation recover" not in blk_unc["operations"][0]["commands"]
+
+    # 2. Composition offering track, reconcile and recover -> recover appears ONLY for uncertain
+    class RecoverableDocsHost(demo.DocumentsHost):
+        def reconcile(self, journal):
+            return []
+
+        def recover(self, journal, profile, record, dispatch, reason, authorization, **kw):
+            return {}
+
+    gd_rec = GuidedDocs(tmp_path / "docs_rec", capsys)
+    rec_host = RecoverableDocsHost(demo.TOOLS)
+    _, prop_r = gd_rec.step(host=rec_host)
+    _, sub_r = gd_rec.step("--confirm", prop_r["proposal_sha256"], "--live", host=rec_host)
+    op_r = sub_r["operation_id"]
+
+    _, blk_r_sub = gd_rec.step(code=0, host=rec_host)
+    assert blk_r_sub["operations"] == [
+        {"operation_id": op_r, "state": "submitted", "commands": ["operation track", "reconcile"]}
+    ]
+
+    Journal(gd_rec.db_path).mark(op_r, "uncertain", detail="lost receipt")
+    _, blk_r_unc = gd_rec.step(code=0, host=rec_host)
+    assert blk_r_unc["operations"] == [
+        {"operation_id": op_r, "state": "uncertain", "commands": ["operation track", "reconcile", "operation recover"]}
+    ]
+
+
+# --- R95-05 · Every proposal field affects proposal_sha256 & 256 KiB enforced in both guided.basis and reserve ----
+
+def test_r95_05_every_proposal_field_changes_digest_and_both_256k_checks(tmp_path, capsys):
+    gd = GuidedDocs(tmp_path, capsys)
+    _, res = gd.step()
+    p0 = res["proposal"]
+    d0 = res["proposal_sha256"]
+
+    # Mutate every single top-level and nested field of proposal, one at a time
+    variants = []
+    for label, mutate in (
+        ("schema", lambda p: p.__setitem__("schema", "sawe.guided-proposal@999")),
+        ("work_unit.domain", lambda p: p["work_unit"].__setitem__("domain", "other-domain")),
+        ("work_unit.id", lambda p: p["work_unit"].__setitem__("id", "other-unit")),
+        ("goal", lambda p: p.__setitem__("goal", "other-goal")),
+        ("catalog", lambda p: p.__setitem__("catalog", "documents.planning@99")),
+        ("action_bindings_sha256", lambda p: p.__setitem__("action_bindings_sha256", "0" * 64)),
+        ("action", lambda p: p.__setitem__("action", "other_action")),
+        ("capability", lambda p: p.__setitem__("capability", "other_capability")),
+        ("purpose", lambda p: p.__setitem__("purpose", "some_purpose")),
+        ("target", lambda p: p.__setitem__("target", "other-target")),
+        ("parameters", lambda p: p["parameters"]["snapshot"].__setitem__("source", "other-rev")),
+        ("basis.facts", lambda p: p["basis"]["facts"]["source_available"][0].__setitem__("value", False)),
+        ("basis.sources", lambda p: p["basis"]["sources"][0].__setitem__("revision", "other-rev")),
+        ("basis.snapshot", lambda p: p["basis"]["snapshot"].__setitem__("source", "other-rev")),
+    ):
+        copy_p = copy.deepcopy(p0)
+        mutate(copy_p)
+        d = guided.proposal_sha256(copy_p)
+        assert d != d0, f"mutating {label} did not change proposal_sha256"
+        variants.append(d)
+    assert len(set(variants)) == len(variants)
+
+    # Also verify guided.proposal itself forwards catalog and action_bindings_sha256 from answer into the digest
+    ans = {
+        "domain": "d", "work_unit": "u", "catalog": {"id": "cat", "version": 1}, "goal": {"name": "g"},
+        "action_bindings_sha256": "a" * 64, "snapshot": {"r": "1"},
+        "steps": [{"action": "a", "capability": "c"}],
+        "qualified_reading": {
+            "sources": [{"id": "s", "kind": "artifact", "revision": "1", "scope": "u"}],
+            "facts": {"f": [{"value": True, "origin": "observed", "evidence": [{"source": "s", "revision": "1"}]}]},
+        },
+        "model": {"ir": "sawe.planning-ir@1", "domain_sha256": "1" * 64, "problem_sha256": "2" * 64,
+                  "domain": {}, "problem": {}},
+        "action_bindings": [], "binding_rules": {"rules": {"sawe.binding": 1}, "digest": "d" * 64},
+    }
+    base_prop = guided.proposal(ans, "c", {"snapshot": {"r": "1"}})
+    base_dig = guided.proposal_sha256(base_prop)
+    ans_cat = copy.deepcopy(ans); ans_cat["catalog"]["version"] = 2
+    ans_bind = copy.deepcopy(ans); ans_bind["action_bindings_sha256"] = "b" * 64
+    assert guided.proposal_sha256(guided.proposal(ans_cat, "c", {"snapshot": {"r": "1"}})) != base_dig
+    assert guided.proposal_sha256(guided.proposal(ans_bind, "c", {"snapshot": {"r": "1"}})) != base_dig
+
+    # 256 KiB limit enforced in guided.basis() directly (not only in Journal.reserve)
+    big_ans = copy.deepcopy(ans)
+    big_ans["model"]["domain"] = {"pad": "x" * (guided.MAX_BASIS_BYTES + 1024)}
+    with pytest.raises(ValueError, match="exceeds"):
+        guided.basis(prop=base_prop, answer=big_ans, proposal_digest=base_dig)
+
+    # And also enforced in Journal.reserve() directly before reserving
+    db = tmp_path / "limit.db"
+    with pytest.raises(JournalError, match="exceeds"):
+        Journal(db).reserve(
+            operation_key="too-big", capability="c", target="u",
+            basis={"schema": "sawe.guided-basis@1", "blob": "x" * (guided.MAX_BASIS_BYTES + 1024), "authorization": None},
+        )
+    assert _counts(db) == (0, 0)

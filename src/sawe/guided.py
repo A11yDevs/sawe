@@ -7,12 +7,14 @@ from __future__ import annotations
 import hashlib
 import json
 from importlib import metadata
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping
 
 PROPOSAL_SCHEMA = "sawe.guided-proposal@1"
 BASIS_SCHEMA = "sawe.guided-basis@1"
 BASIS_EVENT = "guided_basis"
 MAX_BASIS_BYTES = 256 * 1024  # 256 KiB
+_VALID_ORIGINS = frozenset({"observed", "effect"})
+_PENDING_STATES = frozenset({"intended", "submitted", "worker_completed", "uncertain"})
 
 
 def canonical(data: Any) -> str:
@@ -67,45 +69,106 @@ def decide(answer: Mapping[str, Any], *, confirm: str | None = None,
     return "proposed" if confirm is None else "dispatch"
 
 
-def _basis_projection(answer: Mapping[str, Any]) -> dict[str, Any]:
-    """Conservative projection of the qualified reading from ``observation_basis``, without ``current`` or timestamps."""
+def operation_commands(state: str, *, offered: Collection[str]) -> list[str]:
+    """Commands a human can run for a pending/uncertain operation, limited to what the composition offers (R95-04)."""
+    available = set(offered)
+    commands: list[str] = []
+    for cmd in ("operation track", "reconcile"):
+        if cmd in available:
+            commands.append(cmd)
+    if state == "uncertain" and "operation recover" in available:
+        commands.append("operation recover")
+    return commands
+
+
+def pending_operations(answer: Mapping[str, Any], *, offered: Collection[str]) -> list[dict[str, Any]]:
+    """Pending or uncertain operations explaining a blocked/refused step, with applicable offered commands (R95-04)."""
+    seen: dict[str, str] = {}
+    for reason in answer.get("reasons") or ():
+        if not isinstance(reason, Mapping):
+            continue
+        code = reason.get("code")
+        op_id = reason.get("operation")
+        if not isinstance(op_id, str) or not op_id:
+            continue
+        if code == "operation_uncertain":
+            seen.setdefault(op_id, "uncertain")
+        elif code == "operation_pending":
+            state = reason.get("state")
+            if isinstance(state, str) and state:
+                seen.setdefault(op_id, state)
     observed = answer.get("observation_basis")
-    if not isinstance(observed, Mapping):
-        raise ValueError("planning answer has no observation_basis")
-    raw_sources = observed.get("sources")
-    raw_facts = observed.get("facts")
+    if isinstance(observed, Mapping):
+        for op in observed.get("operations") or ():
+            if isinstance(op, Mapping) and op.get("state") in _PENDING_STATES and isinstance(op.get("id"), str):
+                seen.setdefault(op["id"], op["state"])
+    return [
+        {"operation_id": op_id, "state": state, "commands": operation_commands(state, offered=offered)}
+        for op_id, state in seen.items()
+    ]
+
+
+def _basis_projection(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """Conservative projection of the qualified reading, without inventing ``origin`` or ``scope`` (D-G1-2, R95-03)."""
+    qualified = answer.get("qualified_reading")
+    if not isinstance(qualified, Mapping):
+        raise ValueError("planning answer has no qualified_reading")
+    raw_sources = qualified.get("sources")
+    raw_facts = qualified.get("facts")
     if not isinstance(raw_sources, list) or not isinstance(raw_facts, Mapping):
-        raise ValueError("observation_basis must carry sources and facts")
-    unit = observed.get("work_unit", answer.get("work_unit"))
-    by_id = {s["id"]: s for s in raw_sources}
+        raise ValueError("qualified_reading must carry sources and facts")
+    by_id: dict[str, Mapping[str, Any]] = {}
+    for s in raw_sources:
+        if not isinstance(s, Mapping):
+            raise ValueError("qualified_reading source must be an object")
+        sid, kind, scope = s.get("id"), s.get("kind"), s.get("scope")
+        if not isinstance(sid, str) or not sid:
+            raise ValueError("qualified_reading source missing id")
+        if not isinstance(kind, str) or not kind:
+            raise ValueError(f"qualified_reading source {sid!r} missing kind")
+        if not isinstance(scope, str) or not scope:
+            raise ValueError(f"qualified_reading source {sid!r} missing scope")
+        if "revision" not in s or (s["revision"] is not None and not isinstance(s["revision"], str)):
+            raise ValueError(f"qualified_reading source {sid!r} has invalid revision")
+        if sid in by_id:
+            raise ValueError(f"duplicate source in qualified_reading: {sid!r}")
+        by_id[sid] = s
     sources = [
-        {"id": s["id"], "kind": s["kind"], "revision": s.get("revision"), "scope": s.get("scope", unit)}
-        for s in sorted(raw_sources, key=lambda item: item["id"])
+        {"id": s["id"], "kind": s["kind"], "revision": s["revision"], "scope": s["scope"]}
+        for s in sorted(by_id.values(), key=lambda item: item["id"])
     ]
     facts: dict[str, list[dict[str, Any]]] = {}
-    for name, entry in sorted(raw_facts.items()):
-        if isinstance(entry, list):
-            facts[name] = [
-                {
-                    "value": item.get("value"),
-                    "origin": item.get("origin", "observed"),
-                    "evidence": sorted(
-                        [{"source": ev["source"], "revision": ev.get("revision")} for ev in item.get("evidence", ())],
-                        key=lambda ev: (ev["source"], "" if ev.get("revision") is None else str(ev["revision"])),
-                    ),
-                }
-                for item in entry
-            ]
-        elif isinstance(entry, Mapping):
-            cited = entry.get("sources") or ()
-            facts[name] = [{
-                "value": entry.get("value"),
-                "origin": entry.get("origin", "observed"),
-                "evidence": [{"source": sid, "revision": by_id[sid].get("revision")}
-                             for sid in sorted(cited) if sid in by_id],
-            }]
-        else:
-            raise ValueError(f"malformed observation_basis fact: {name}")
+    for name, entries in sorted(raw_facts.items()):
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"qualified_reading fact {name!r} must be a non-empty list of claims")
+        claims: list[dict[str, Any]] = []
+        for item in entries:
+            if not isinstance(item, Mapping):
+                raise ValueError(f"malformed claim in qualified_reading fact {name!r}")
+            if "value" not in item or (item["value"] is not None and type(item["value"]) is not bool):
+                raise ValueError(f"claim in fact {name!r} missing boolean/null value")
+            origin = item.get("origin")
+            if origin not in _VALID_ORIGINS:
+                raise ValueError(f"claim in fact {name!r} missing valid origin")
+            raw_ev = item.get("evidence")
+            if not isinstance(raw_ev, list):
+                raise ValueError(f"claim in fact {name!r} missing evidence list")
+            evidence: list[dict[str, Any]] = []
+            for ev in raw_ev:
+                if not isinstance(ev, Mapping) or "source" not in ev or "revision" not in ev:
+                    raise ValueError(f"malformed evidence in fact {name!r}")
+                src_id = ev["source"]
+                if not isinstance(src_id, str) or src_id not in by_id:
+                    raise ValueError(f"evidence in fact {name!r} cites unknown source {src_id!r}")
+                if ev["revision"] != by_id[src_id]["revision"]:
+                    raise ValueError(
+                        f"evidence in fact {name!r} revision mismatch for source {src_id!r}: "
+                        f"{ev['revision']!r} != {by_id[src_id]['revision']!r}"
+                    )
+                evidence.append({"source": src_id, "revision": ev["revision"]})
+            evidence.sort(key=lambda ev: (ev["source"], "" if ev["revision"] is None else str(ev["revision"])))
+            claims.append({"value": item["value"], "origin": origin, "evidence": evidence})
+        facts[name] = claims
     return {"facts": facts, "sources": sources, "snapshot": answer.get("snapshot")}
 
 

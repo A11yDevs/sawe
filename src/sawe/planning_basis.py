@@ -259,6 +259,43 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
     return facts, reasons, summary
 
 
+def qualified_projection(read: Reading) -> dict[str, Any]:
+    """The qualified reading for guided proposals (D-G1-2, R95-03): each claim with value, origin and
+    evidence, and each source with its scope, without ``current`` or timestamps.
+
+    Any claim that ``qualify`` does not accept as known (unknown value, unproven/unlinked effect,
+    or a fact whose sources disagree) enters with ``value: None``, never with the refused value.
+    """
+    operations = {o.id: o for o in read.operations}
+    sources = [
+        {"id": s.id, "kind": s.kind, "revision": s.revision, "scope": s.scope}
+        for s in sorted(read.sources, key=lambda item: item.id)
+    ]
+    facts: dict[str, list[dict[str, Any]]] = {}
+    for fact, claims in sorted(read.facts.items()):
+        accepted_values: set[bool] = set()
+        per_claim: list[tuple[bool | None, Claim]] = []
+        for claim in claims:
+            if claim.value is None:
+                per_claim.append((None, claim))
+                continue
+            if claim.origin == "effect" and _unproven(claim.effect, operations) is not None:
+                per_claim.append((None, claim))
+                continue
+            accepted_values.add(claim.value)
+            per_claim.append((claim.value, claim))
+        disagree = len(accepted_values) > 1
+        facts[fact] = [
+            {
+                "value": None if disagree else val,
+                "origin": claim.origin,
+                "evidence": [{"source": s, "revision": r} for s, r in claim.evidence],
+            }
+            for val, claim in per_claim
+        ]
+    return {"sources": sources, "facts": facts}
+
+
 def _unproven(effect: Effect | None, operations: Mapping[str, Operation]) -> dict[str, Any] | None:
     """Why a value said to be the result of an execution does not stand, if it does not."""
     if effect is None:
@@ -296,11 +333,13 @@ def journal_revision(journal: Any, *, targets: Iterable[str], unit: tuple[str, s
 def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, proposal: Mapping[str, Any], *,
              capabilities: Iterable[str] | None = None, contracts: Mapping[str, str | None] | None = None,
              executions: Callable[[], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None = None,
-             **how: Any) -> dict[str, Any]:
+             include_qualified: bool = False, **how: Any) -> dict[str, Any]:
     """``planning.shadow`` over a qualified reading: the facts, snapshot and coverage come from it alone.
 
     ``executions``, when the host observes them (``sawe.stateful_observation.assess``): what was observed of
     the operations of the work, and its reasons to abstain; never a fact. Its answer is ``execution_observation``.
+    ``include_qualified``: when True, attaches ``qualified_reading`` (sources with scope and per-claim value,
+    origin and evidence) for guided step proposals; omitted by default so ``sawe plan`` stays unchanged.
     """
     for key in ("snapshot", "coverage"):
         if key in how:
@@ -319,6 +358,8 @@ def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, pro
                              abstain=abstain, snapshot=read.snapshot,
                              coverage={"complete": read.coverage["complete"], "gaps": list(read.coverage["gaps"])}, **how)
     result["observation_basis"] = summary
+    if include_qualified:
+        result["qualified_reading"] = qualified_projection(read)
     if observed_executions is not None:
         result["execution_observation"] = observed_executions[0]
     return result
