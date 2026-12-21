@@ -10,6 +10,8 @@ import hashlib
 import inspect
 import itertools
 import json
+import random
+import re
 import textwrap
 from pathlib import Path
 
@@ -84,6 +86,64 @@ def test_s3b_02_each_malformation_is_refused_with_its_code_and_path(label):
     with pytest.raises(planning_ir.IRError) as refused:
         planning_ir.validate(domain, problem)
     assert (refused.value.code, refused.value.path) == (code, path)
+
+
+# R84-01: the names and ids of the form, against the patterns of the specification. ``re`` is for the tests only:
+# planning_ir itself may not import it (S3A-10).
+NAME_PATTERN, ID_PATTERN = re.compile(r"[a-z][a-z0-9-]*"), re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+
+
+def _with_fact_id(found):
+    domain, problem = pair()
+    domain["facts"][0].update(id=found, symbol=planning_ir.symbol(found) if isinstance(found, str) else found)
+    return domain, problem
+
+
+def _with_name(found):
+    domain, problem = pair()
+    domain["name"], problem["domain"] = found, found
+    problem["name"] = f"{found}-{planning_ir.symbol(problem['goal']['id'])}"
+    return domain, problem
+
+
+def _formed(domain, problem):
+    try:
+        planning_ir.check_form(domain, problem)
+    except planning_ir.IRError as refused:
+        return refused.code, refused.path
+    return None
+
+
+def test_s3b_02_names_are_those_of_the_patterns():
+    # Edges, for an id (a fact renamed, with its symbol) and for a name (of the domain, and so of the problem).
+    accepted_ids = ["a" * 64, "a.b-c_1", "a_b", "x"]
+    refused = ["", "_x", "-x", "1x", "Xa", "a\n", "aé"]
+    for found in accepted_ids:
+        assert _formed(*_with_fact_id(found)) is None, found
+    for found in ["a" * 65, *refused]:
+        assert _formed(*_with_fact_id(found)) == ("ir_form", "domain.facts[0].id"), found
+    for found in ["a" * 65, "a-b", "ab1-c"]:
+        assert _formed(*_with_name(found)) is None, found
+    for found in ["a_b", "a.b", *refused]:
+        assert _formed(*_with_name(found)) == ("ir_form", "domain.name"), found
+    # The patterns themselves, on thousands of texts whose alphabet and lengths are of the edges.
+    alphabet = "abcxyzAZ0129_.-\né "
+    rng, tried = random.Random(84), 0
+    for _ in range(4000):
+        size = rng.choice((0, 1, 2, 3, 8, 63, 64, 65, 66))
+        text = "".join(rng.choice(alphabet if rng.random() < 0.3 else "abz09_.-") for _ in range(size))
+        if text and rng.random() < 0.5:
+            text = rng.choice("abz") + text[1:]
+        for pattern, form in ((NAME_PATTERN, planning_ir._NAME), (ID_PATTERN, planning_ir._ID)):
+            try:
+                planning_ir._text(text, "x", form)
+                got = True
+            except planning_ir.IRError as exc:
+                assert (exc.code, exc.path) == ("ir_form", "x")
+                got = False
+            assert got is bool(pattern.fullmatch(text)), (pattern.pattern, text)
+            tried += 1
+    assert tried == 8000
 
 
 # --- S3B-03 · fail closed, everywhere -------------------------------------------------------------------------------
