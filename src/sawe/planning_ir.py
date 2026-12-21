@@ -215,3 +215,69 @@ def validate(domain: Mapping[str, Any], problem: Mapping[str, Any]) -> None:
     for g in problem["goal"]["facts"]:
         if g["fact"] not in known or type(g["value"]) is not bool:
             raise IRError("undeclared_fact", "problem.goal", g["fact"])
+
+
+# Table M (S-3b, D-S3b-5): what a verification of a saved model concludes. The rows are in order of precedence.
+M_DIMS = {"model": ("present", "absent"), "form": ("ok", "refused"), "ir_digests": ("equal", "differ", "absent"),
+          "pddl": ("equal", "differ", "absent")}
+M_ROWS = (
+    ("M01", {"model": ("absent",)}, "invalid", "model_missing"),
+    ("M02", {"form": ("refused",)}, "invalid", None),  # the code of the IRError, with its path
+    ("M03", {"ir_digests": ("differ",)}, "mismatch", "ir_digest"),
+    ("M04", {"pddl": ("differ",)}, "mismatch", "pddl"),
+    ("M05", {"ir_digests": ("absent",)}, "incomplete", "ir_digest_absent"),
+    ("M06", {}, "verified", None),
+)
+
+
+def row_of(facts: Mapping[str, str]) -> tuple[str, str, str | None]:
+    """(row, status, code) of table M for these facts: the first row that matches."""
+    found = next(r for r in M_ROWS if all(facts[k] in v for k, v in r[1].items()))
+    return found[0], found[2], found[3]
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def verify(saved: Any) -> dict[str, Any]:
+    """Whether ``saved``, an answer of ``sawe plan --ir`` (with ``--pddl`` or without), is a model well formed and the
+    one its digests and PDDL say (S-3b, D-S3b-3). Pure: it never plans, never reads a catalog, a profile or a journal,
+    and never trusts a digest it was given without computing it again. It answers no part of the IR or of the PDDL."""
+    model = saved.get("model") if isinstance(saved, dict) else None
+    facts = {"model": "absent", "form": "ok", "ir_digests": "absent", "pddl": "absent"}
+    detail: dict[str, Any] = {}
+    if isinstance(model, dict) and "domain" in model and "problem" in model:
+        facts["model"] = "present"
+        try:
+            if model.get("ir") != REF:
+                raise IRError("ir_version", "model.ir", f"not {REF}")
+            validate(model["domain"], model["problem"])
+        except IRError as exc:
+            facts["form"], detail = "refused", {"code": exc.code, "path": exc.path}
+        if facts["form"] == "ok":
+            now = {"domain_sha256": digest(model["domain"]), "problem_sha256": digest(model["problem"])}
+            told = {k: model.get(k) for k in now}
+            if all(isinstance(v, str) and v for v in told.values()):
+                facts["ir_digests"] = "equal" if told == now else "differ"
+            texts = {"domain": render_domain(model["domain"]), "problem": render_problem(model["problem"], model["domain"])}
+            pddl = saved.get("pddl") if isinstance(saved.get("pddl"), dict) else {}
+            compared = []
+            for part, text in texts.items():
+                if part in pddl:
+                    compared.append(pddl[part] == text)
+                if f"{part}_sha256" in pddl:
+                    compared.append(pddl[f"{part}_sha256"] == _sha256(text))
+            if compared:
+                facts["pddl"] = "equal" if all(compared) else "differ"
+            detail = {"computed": {"model": now, "pddl": {f"{k}_sha256": _sha256(t) for k, t in texts.items()}}}
+    row, status, code = row_of(facts)
+    if row == "M02":
+        code = detail.get("code")
+    answer = {"status": status, "row": row, **({"code": code} if code else {})}
+    if row == "M02":
+        answer["path"] = detail["path"]
+    if "computed" in detail:
+        answer["computed"] = detail["computed"]
+    answer["facts"] = facts
+    return answer
