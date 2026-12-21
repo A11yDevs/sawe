@@ -220,6 +220,19 @@ def _followed(method: str, *given: str):
     return handler
 
 
+def _recover(ctx: Context) -> Mapping[str, Any]:
+    """S-1b3: candidates are listed; a receipt is recovered only for the one named, with a human authorization."""
+    record = _record(ctx)
+    if record["domain"] != ctx.runtime.domain or record["profile"] != ctx.profile.name:
+        raise ProfileError(f"{record['operation_id']} is not of profile {ctx.profile.name}")
+    dispatch, reason = ctx.args.dispatch, ctx.args.reason
+    if not ctx.args.dry_run:
+        return ctx.ask("recover", record, dispatch, reason, ctx.authorization, command="operation recover")
+    with closing(JournalReading(ctx.journal_path)) as copy:
+        return ctx.ask("recover", record, dispatch, reason, ctx.authorization, command="operation recover",
+                       dry_run=True, reading=copy)
+
+
 def _status(ctx: Context) -> Mapping[str, Any]:
     states = {r.domain: r.status(ctx.journal) for r in ctx.composition.runtimes if hasattr(r, "status")}
     several = len(ctx.composition.runtimes) > 1
@@ -368,6 +381,12 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         extend("operation associate", add(operations, "associate", _followed("associate"),
                                           "tell what resource came out of an operation", operation=True, profile=True))
     add(operations, "show", _show, "recorded operation and its events", operation=True)
+    if composition.offers("recover"):
+        recovering = add(operations, "recover", _recover, "list the candidates for the receipt of an uncertain attempt;"
+                         " record the one a human names, with an authorization", operation=True, profile=True)
+        recovering.add_argument("--dispatch", help="the dispatch a human names (never chosen by SAWE)")
+        recovering.add_argument("--reason", help="why this dispatch, required with --dispatch")
+        recovering.add_argument("--dry-run", action="store_true", help="decide on a copy of the journal; write nothing")
     if composition.offers("close"):
         close = add(operations, "close", _followed("close", "reason", "authorization"),
                     "give up an ended operation; needs a human authorization", operation=True, profile=True)
@@ -449,6 +468,8 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
         if isinstance(result, dict) and result.get("status") == "denied":
             return 2
         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
+            return 1
+        if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in ("list", "would_recover", "recover"):
             return 1
         return 0
     except Exception as exc:

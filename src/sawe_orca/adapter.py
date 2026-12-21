@@ -251,6 +251,23 @@ def launched(receipt: Mapping[str, Any]) -> tuple[str | None, str | None, str | 
     return run, one("agent"), one("model"), when
 
 
+def bound_expectation(preliminary: Mapping[str, Any], *, run: Any, agent: Any, model: Any, started_at: float,
+                      dispatch: str, contract: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The expectation of one execution: the one recorded at the reservation, bound to what Orca said it launched.
+
+    Pure, and the one place it is made (D-S1b3-5): from the receipt of a start, and from the record of a dispatch
+    whose receipt is recovered (S-1b3). Nothing read of the PR now enters it.
+    """
+    expectation = copy.deepcopy(dict(preliminary))
+    expectation["started_at"] = started_at
+    expectation["execution"].update(run=run, dispatch=dispatch)
+    expectation["execution"]["runtime"]["launched"] = agent
+    expectation["execution"]["model"]["launched"] = model
+    if contract is not None:
+        expectation["contract"] = contract
+    return expectation
+
+
 class PurposedDispatch:
     """One dispatch of a developer, a reviewer or an architect with the purpose it is for, on one repository.
 
@@ -592,15 +609,11 @@ class PurposedDispatch:
         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""
             run, agent, model, when = launched(receipt)
-            expectation = copy.deepcopy(preliminary)
-            expectation["started_at"] = moment(when) if when is not None and moment(when) is not None else time.time()
-            expectation["execution"].update(run=run, dispatch=dispatch)
-            expectation["execution"]["runtime"]["launched"] = agent
-            expectation["execution"]["model"]["launched"] = model
-            if contracted:
-                expectation["contract"] = self._contract(kind, number, action.target, key=key, unit=unit_id,
-                                                         execution=f"{EXECUTOR}:{dispatch}")
-            return expectation
+            return bound_expectation(
+                preliminary, run=run, agent=agent, model=model, dispatch=dispatch,
+                started_at=moment(when) if when is not None and moment(when) is not None else time.time(),
+                contract=self._contract(kind, number, action.target, key=key, unit=unit_id,
+                                        execution=f"{EXECUTOR}:{dispatch}") if contracted else None)
 
         return coordination.submit(
             self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
