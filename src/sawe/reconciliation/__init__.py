@@ -23,6 +23,7 @@ executor, a provider or a host is.
 """
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -220,7 +221,7 @@ def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observa
             if p.observer == "readings":
                 host_facts.extend(host.facts(row, first))
             projected.append(p)
-        except (JournalError, PlanningError, KeyError, TypeError, ValueError) as exc:
+        except (JournalError, PlanningError, sqlite3.Error, KeyError, TypeError, ValueError) as exc:
             results[op].update(outcome="error", reasons=[{"code": "error", "detail": f"{type(exc).__name__}: {exc}"}])
     try:
         verdicts = judge(projected, host_facts, rules=rules)
@@ -236,7 +237,7 @@ def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observa
         except StaleError:  # X01: recorded since it was read; not tried again
             result.update(outcome="journal_changed", reasons=[{"code": "journal_changed"}])
             continue
-        except (JournalError, RuleError) as exc:
+        except (JournalError, RuleError, sqlite3.Error) as exc:
             result.update(outcome="error", reasons=[{"code": "error", "detail": f"{type(exc).__name__}: {exc}"}])
             continue
         if done is not None:

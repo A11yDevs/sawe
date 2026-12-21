@@ -11,7 +11,6 @@ import pytest
 
 from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, define_domain, finding, proposal,
                           responds_to)
-from orca_fixtures import listing
 from sawe.authorization import parameters_digest
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
@@ -705,10 +704,9 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     with pytest.raises(ResourceBusyError):
         journal.reserve(operation_key='k', capability='dispatch_developer', target='o/r#1',
                         resource=worktree_ref('local', TREE))
-    # The task of the execution it was registered with: Orca's word of another task is not of this one (S-1b2).
-    task = json.loads(journal.get(record['operation_id'])['expectation'])['execution']['task']
-    inventory = {'dispatchId': dispatch, 'taskId': task, 'state': 'failed', 'liveness': 'exited'}
-    reconcile_operations(journal, Orca(runner=listing([inventory])))
+    # Its execution was registered with its run and task: Orca's whole record of it is read (S-1b2, R80-01).
+    desk.host.finish(dispatch, 'failed')
+    reconcile_operations(journal, Orca(runner=desk.host.orca))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
     operation = desk.next()['operations'][0]
     assert (operation['objective'], operation['compliance'], operation['unresolved']) == ('unproven', 'unknown', True)

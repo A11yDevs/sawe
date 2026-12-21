@@ -38,9 +38,11 @@ WRITERS = ("begin_attempt", "reopen", "record_receipt", "record_call", "record_f
 
 # --- fixtures ------------------------------------------------------------------------------------------------------
 
-def orca_op(journal, key="k1", dispatch="d1", *, followed=True, target=TARGET, resource=None, task=None):
-    """An operation dispatched through Orca, with an attempt and its receipt. ``followed``: with a purpose."""
-    expectation = ({"purpose": "technical_review", "execution": {"task": task, "dispatch": dispatch if task else None}}
+def orca_op(journal, key="k1", dispatch="d1", *, followed=True, target=TARGET, resource=None, task=None, run=None):
+    """An operation dispatched through Orca, with an attempt and its receipt. ``followed``: with a purpose.
+
+    ``task``: the receipt bound its execution (dispatch, run and task), as a dispatch with a contract does."""
+    expectation = ({"purpose": "technical_review", "execution": {"task": task, "run": run, "dispatch": dispatch if task else None}}
                    if followed else {"execution": {"task": "task_abc"}})
     row, _ = journal.reserve(operation_key=key, capability="dispatch_developer", target=target, executor="orca",
                              expectation=expectation, resource=resource, unit=("dev", f"unit-{key}"))
@@ -350,11 +352,31 @@ def test_s1b2_13_c11_another_dispatch_is_a_conflict_and_orca_says_so_as_before(t
     assert "another dispatch" in seen["detail"] and seen["reasons"][0]["code"] == "execution_identity_conflict"
 
 
-def test_s1b2_13_another_task_under_the_dispatch_the_receipt_bound_is_a_conflict(tmp_path):
+def whole(dispatch="d1", run="run_1", task="task_abc", state="succeeded", liveness="exited"):
+    """What ``worker-show --full`` answers of a dispatch, run and task."""
+    return {"ok": True, "result": {
+        "dispatch": {"id": dispatch, "runId": run, "taskId": task, "hostScope": {"hostId": "local"},
+                     "dispatchedAt": "2026-12-20T00:00:00Z"},
+        "worker": {"state": state, "worktreeId": "repo::/w/abc",
+                   "startOptions": {"launch": {"requested": {"agent": "a", "model": "m"},
+                                               "effective": {"agent": "a", "model": "m"}}}},
+        "projection": {"liveness": {"verdict": liveness}}}}
+
+
+@pytest.mark.parametrize("told, row, state", [
+    (whole(), "O13", "worker_completed"),                       # the execution the receipt bound
+    (whole(run="run_2"), "O08", "submitted"),                   # C23: another run under the dispatch bound
+    (whole(task="task_other"), "O08", "submitted"),             # another task under it
+])
+def test_s1b2_13_c23_of_an_execution_the_receipt_bound_dispatch_run_and_task_are_checked(tmp_path, told, row, state):
     journal = Journal(tmp_path / "j.db")
-    op = orca_op(journal, task="task_abc")
-    [seen] = reconcile_operations(journal, orca([worker("d1", task="task_other")]))
-    assert (seen["row"], journal.get(op)["state"]) == ("O08", "submitted")
+    op = orca_op(journal, task="task_abc", run="run_1")
+    asked = []
+    [seen] = reconcile_operations(journal, Orca(runner=lambda args: (asked.append(args), told)[1]))
+    assert (seen["row"], journal.get(op)["state"]) == (row, state)
+    assert all("--full" in args for args in asked) and len(asked) == 2  # the same two readings, of the whole record
+    if row == "O08":
+        assert seen["reasons"][0]["code"] == "execution_identity_conflict" and "not of run_1 and task_abc" in seen["detail"]
 
 
 @pytest.mark.parametrize("answer, orca_said", [
@@ -741,3 +763,85 @@ def test_s1b2_27_a_host_that_asks_what_is_not_admitted_writes_nothing(tmp_path):
     seen = core(journal, Observer("ended"), host=host)[op]
     assert (seen["outcome"], seen["written"], journal.get(op)["state"]) == ("impossible", False, "submitted")
     assert "worker_completed" not in kinds(journal, op)
+
+
+def test_s1b2_32_a_locked_journal_in_one_operation_does_not_stop_the_others(tmp_path, monkeypatch):
+    journal = Journal(tmp_path / "j.db")
+    first, _ = submitted(tmp_path / "j.db")
+    second, _ = submitted(tmp_path / "j.db", key="validate", capability="validate_structure", job="job-2")
+    current = Journal.current
+
+    def locked(self, op):
+        if op == first:
+            raise sqlite3.OperationalError("database is locked")
+        return current(self, op)
+    monkeypatch.setattr(Journal, "current", locked)
+    seen = core(journal, Observer("ended"))
+    assert seen[first]["outcome"] == "error" and "database is locked" in seen[first]["reasons"][0]["detail"]
+    assert seen[second]["row"] == "O13" and journal.get(second)["state"] == "worker_completed"
+
+
+def test_s1b2_32_a_locked_journal_at_the_writing_is_an_error_of_that_operation(tmp_path, monkeypatch):
+    journal = Journal(tmp_path / "j.db")
+    op, _ = submitted(tmp_path / "j.db")
+    monkeypatch.setattr(Journal, "mark", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    seen = core(journal, Observer("ended"))[op]
+    assert (seen["outcome"], seen["written"]) == ("error", False) and journal.get(op)["state"] == "submitted"
+
+
+# --- S1B2-29 to S1B2-34 · R80-01 to R80-05 ------------------------------------------------------------------------------
+
+@pytest.mark.usefixtures("needs_opa_or_skip")
+def test_s1b2_29_c23_another_run_under_the_bound_dispatch_is_not_its_end_for_reconcile_nor_track(yard):
+    dispatch = yard.reviewed()
+    bound = json.loads(yard.record(dispatch)["expectation"])["execution"]
+    yard.host.workers[dispatch]["dispatch"]["runId"] = "run_other"  # Orca tells of another run under this dispatch
+    yard.host.finish(dispatch, "succeeded")
+    [seen] = [o for o in reconcile_operations(yard.journal, Orca(runner=yard.orca)) if o["dispatch_id"] == dispatch]
+    assert (seen["row"], seen["written"], yard.record(dispatch)["state"]) == ("O08", False, "submitted")
+    assert seen["orca"] == {"state": "succeeded", "liveness": "exited"} and "run_other" in seen["detail"]
+    assert seen["reasons"][0]["code"] == "execution_identity_conflict" and bound["run"] != "run_other"
+    tracked = yard.track(dispatch)
+    assert tracked["observation"]["worker"]["identity"] == "another_execution"  # the two agree
+
+
+def test_s1b2_30_c24_a_legacy_operation_is_still_reconciled_by_its_summary(tmp_path):
+    journal = Journal(tmp_path / "j.db")
+    op = orca_op(journal, followed=False)
+    asked, answer = [], listing([worker("d1")])
+    [seen] = reconcile_operations(journal, Orca(runner=lambda args: (asked.append(args), answer(args))[1]))
+    assert (seen["row"], journal.get(op)["state"]) == ("O13", "worker_completed")
+    assert len(asked) == 2 and not any("--full" in args for args in asked)
+
+
+def test_s1b2_31_the_revision_covers_the_run():
+    one = {"dispatchId": "d1", "taskId": "t1", "run": "r1", "state": "succeeded", "liveness": "exited"}
+    assert orca_reconciliation.revision(one) != orca_reconciliation.revision({**one, "run": "r2"})
+
+
+@pytest.mark.usefixtures("needs_opa_or_skip")
+def test_s1b2_33_without_identity_track_records_nothing_proven(yard):
+    from test_dispatch_contracts_and_pilot import written
+    dispatch = yard.reviewed()
+    code, out = yard.publish(dispatch, written())  # attempt 1 published its review
+    assert code == 0 and out["receipt"]["outcome"] == "answered"
+    op = yard.record(dispatch)["operation_id"]
+    journal = yard.journal
+    journal.mark(op, "failed", detail="attempt 1 failed")
+    journal.reopen(op, "again")
+    journal.record_failure(op, journal.begin_attempt(op), "timeout after the start")
+    yard.host.finish(dispatch, "succeeded")
+    objective = yard.track(dispatch)["observation"]["objective"]
+    assert objective["status"] == "unproven" and objective["attribution"] == "execution_unidentified"
+    assert journal.get(op)["state"] == "uncertain"
+
+
+def test_s1b2_34_after_reconcile_the_plan_still_says_the_effect_awaits_its_verdict(tmp_path, capsys):
+    docs = Documents(tmp_path, capsys)
+    path = docs.path / "state/journal.db"
+    op, _ = submitted(path)
+    core(Journal(path), Observer("ended"))
+    assert Journal(path).get(op)["state"] == "worker_completed"
+    result = docs.plan("--goal", "validated", host=demo.DocumentsHost(docs.tools(), execution_observer=Observer("ended")))
+    assert any(r["code"] == "reconciliation_required" and r["operation"] == op for r in result["reasons"])
+    assert result["execution_observation"][0]["state"] == "worker_completed"  # the end is recorded

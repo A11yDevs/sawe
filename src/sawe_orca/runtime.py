@@ -30,7 +30,7 @@ from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, admitted, assess, compatibility,
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN, admitted, assess, compatibility,
                           comply, next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
@@ -717,6 +717,8 @@ class OrcaRuntime:
         assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs", "lapsed") if produced[k] or k == "evidence"})
         if identity:
             assessment["worker"]["identity"] = identity
+        if missing:  # what was proven of an execution the journal did not identify is not proven of this one (R80-04)
+            assessment["objective"].update(status=UNPROVEN, attribution="execution_unidentified")
         if produced.get("integrity"):
             notes.append(produced["integrity"])
         divergences = managed.divergences(execution, seen, compatibility)
