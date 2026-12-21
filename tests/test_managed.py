@@ -705,7 +705,9 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     with pytest.raises(ResourceBusyError):
         journal.reserve(operation_key='k', capability='dispatch_developer', target='o/r#1',
                         resource=worktree_ref('local', TREE))
-    inventory = {'dispatchId': dispatch, 'taskId': 't', 'state': 'failed', 'liveness': 'exited'}
+    # The task of the execution it was registered with: Orca's word of another task is not of this one (S-1b2).
+    task = json.loads(journal.get(record['operation_id'])['expectation'])['execution']['task']
+    inventory = {'dispatchId': dispatch, 'taskId': task, 'state': 'failed', 'liveness': 'exited'}
     reconcile_operations(journal, Orca(runner=listing([inventory])))
     assert journal.get(record['operation_id'])['state'] == 'worker_completed'  # its effects are still to be read
     operation = desk.next()['operations'][0]

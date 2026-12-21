@@ -33,7 +33,10 @@ class OrcaError(RuntimeError):
 
 
 class OrcaMismatch(OrcaError):
-    """Orca answered of another dispatch, or in no form a record of one has: nothing of it is of the one asked."""
+    """Orca answered of another dispatch, or in no form a record of one has: nothing of it is of the one asked.
+
+    ``answered``: the dispatch it named instead, when it named one."""
+    answered: Any = None
 
 
 class OrcaUnreachable(OrcaError):
@@ -143,7 +146,9 @@ def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, An
     if not isinstance(found, Mapping):
         raise OrcaMismatch(f"invalid worker record for {dispatch}")
     if found.get(key) != dispatch:
-        raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
+        mismatch = OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
+        mismatch.answered = found.get(key)  # the one it named, which is an identity of its own
+        raise mismatch
     return dict(found)
 
 
