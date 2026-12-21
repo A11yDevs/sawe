@@ -193,6 +193,12 @@ def _run_id(check: Mapping[str, Any]) -> int | None:
     return int(match[1]) if match else None
 
 
+# The version of the implementation of each pair this runtime can install (S-2b): a fixed table, of which only what
+# is installed counts. The observer of its executions says its own (``binding``).
+IMPLEMENTATIONS = {(EXECUTOR, "dispatch_developer"): "sawe_orca.dispatch_developer@1",
+                   (publishing.ADAPTER, publishing.CAPABILITY): "sawe_orca.publish_review@1"}
+
+
 class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
@@ -274,6 +280,14 @@ class OrcaRuntime:
         self.worker_limit = worker_limit
         # What reads, and only reads, the state of a recorded execution for ``plan``; installed in code, or none.
         self.execution_observer = execution_observer
+
+    def binding_registries(self) -> dict[str, Any]:
+        """What this runtime declares of its pairs to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version
+        of each implementation, and the observer of the executions it reads, by the version the observer itself says
+        (``binding``); one that says none observes nothing that can be told. Its catalog names no contract."""
+        observer = getattr(self.execution_observer, "binding", None)
+        return {"implementations": dict(IMPLEMENTATIONS), "verifiers": {},
+                "observers": {} if observer is None else {(EXECUTOR, "dispatch_developer"): observer}}
 
     def _effective(self, profile: ProjectProfile, parameters: Mapping[str, Any]) -> dict[str, Any]:
         return {**profile.config, **parameters}
@@ -741,23 +755,30 @@ class OrcaRuntime:
         return self._described(journal.record_observation(operation["operation_id"], observation, states=path, revision=revision))
 
     @staticmethod
-    def _declared_transitions(profile: ProjectProfile) -> list[dict[str, Any]]:
-        """The transitions as the profile declares them, before anything is read: the stages of the default ones
-        may be named by the reading, their names, capabilities and requirements are not."""
-        transitions = profile.config.get("transitions")
-        if transitions is None:
-            config = profile.config
-            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
-        return [dict(t) for t in validate_transitions(transitions)]
+    def _default_transitions(profile: ProjectProfile, **reading: Any) -> list[dict[str, Any]]:
+        """The transitions of the profile, validated: those it declares, or the default ones of the lifecycle.
 
-    @staticmethod
-    def _names(profile: ProjectProfile) -> list[str]:
-        """Transitions and stages a compliance rule may name."""
+        ``reading``: what the reading of a PR tells of the default ones (``consolidated_before``,
+        ``reviewer_concludes``), which may name their stages otherwise; their names, capabilities and requirements
+        do not change with it. The one place they are made (R79-10).
+        """
         config = profile.config
         transitions = config.get("transitions")
         if transitions is None:
-            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {})
-        return [t["name"] for t in validate_transitions(transitions)] + list(config.get("lifecycle") or ())
+            transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {},
+                                                        **reading)
+        return [dict(t) for t in validate_transitions(transitions)]
+
+    @classmethod
+    def _declared_transitions(cls, profile: ProjectProfile) -> list[dict[str, Any]]:
+        """The transitions as the profile declares them, before anything is read: the stages of the default ones
+        may be named by the reading, their names, capabilities and requirements are not."""
+        return cls._default_transitions(profile)
+
+    @classmethod
+    def _names(cls, profile: ProjectProfile) -> list[str]:
+        """Transitions and stages a compliance rule may name."""
+        return [t["name"] for t in cls._default_transitions(profile)] + list(profile.config.get("lifecycle") or ())
 
     def _compatibility(self, expectation: Mapping[str, Any], before: Mapping[str, Any],
                        seen: Mapping[str, Any] | None, notes: list[str]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -1006,12 +1027,9 @@ class OrcaRuntime:
         types = {r["report_id"]: r["report_type"] for r in accepted}
         conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
         pull, required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
-        transitions = profile.config.get("transitions")
-        if transitions is None:
-            transitions = lifecycle.default_transitions(
-                report_stages, decision_map,
-                consolidated_before=reviewer_concludes or bool(conclusions),
-                reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
+        transitions = self._default_transitions(
+            profile, consolidated_before=reviewer_concludes or bool(conclusions),
+            reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         closing = {f"{repository}#{n}" for n in numbers - ({pr} | ({linked} if linked else set()))} | (
             {f"{repository}#{linked}"} if units.VERIFIED.get(basis) else set())
         result = reconstruct(
@@ -1076,7 +1094,8 @@ class OrcaRuntime:
         if bindings:
             try:
                 checked = planning_binding.check(data, self._declared_transitions(profile), capabilities=set(declared),
-                                                 contracts=None, declared=declared, installed=set(self.capabilities))
+                                                 contracts=None, declared=declared, installed=set(self.capabilities),
+                                                 **self.binding_registries())
             except planning.PlanningError as exc:
                 return {"domain": DOMAIN, "work_unit": None, "profile": profile.name, "pr": f"{repository}#{pr}",
                         **planning.invalid_model(exc, data, goal=goal)}

@@ -1,0 +1,2834 @@
+{
+ "cases": [
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "supported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "installed",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "none",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": null,
+   "observable_row": "Q01",
+   "observer": "absent",
+   "row": "V01",
+   "status": "no_direct_capability",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "supported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "undeclared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V02",
+   "status": "capability_undeclared",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V09",
+   "status": "bound",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V08",
+   "status": "bound",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V08",
+   "status": "bound",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V07",
+   "status": "contract_not_supported",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V07",
+   "status": "contract_not_supported",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V06",
+   "status": "contract_verifier_missing",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V06",
+   "status": "contract_verifier_missing",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "exact",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V05",
+   "status": "implementation_unversioned",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "other_adapter",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V04",
+   "status": "adapter_mismatch",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "versioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "none",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "supported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "unsupported"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": true,
+   "observable_row": "Q02",
+   "observer": "installed",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  },
+  {
+   "capability": "declared",
+   "contract": "named",
+   "implementation": "unversioned",
+   "installed": "absent",
+   "observable": false,
+   "observable_row": "Q03",
+   "observer": "absent",
+   "row": "V03",
+   "status": "capability_not_installed",
+   "verifier": "absent"
+  }
+ ],
+ "dims": {
+  "capability": [
+   "none",
+   "undeclared",
+   "declared"
+  ],
+  "contract": [
+   "none",
+   "named"
+  ],
+  "implementation": [
+   "versioned",
+   "unversioned"
+  ],
+  "installed": [
+   "exact",
+   "other_adapter",
+   "absent"
+  ],
+  "observer": [
+   "installed",
+   "absent"
+  ],
+  "verifier": [
+   "supported",
+   "unsupported",
+   "absent"
+  ]
+ },
+ "q_rows": [
+  [
+   "Q01",
+   {
+    "capability": [
+     "none"
+    ]
+   },
+   null
+  ],
+  [
+   "Q02",
+   {
+    "capability": [
+     "undeclared",
+     "declared"
+    ],
+    "observer": [
+     "installed"
+    ]
+   },
+   true
+  ],
+  [
+   "Q03",
+   {
+    "capability": [
+     "undeclared",
+     "declared"
+    ],
+    "observer": [
+     "absent"
+    ]
+   },
+   false
+  ]
+ ],
+ "rows": [
+  [
+   "V01",
+   {
+    "capability": [
+     "none"
+    ]
+   },
+   "no_direct_capability",
+   []
+  ],
+  [
+   "V02",
+   {
+    "capability": [
+     "undeclared"
+    ]
+   },
+   "capability_undeclared",
+   [
+    "expected",
+    "found"
+   ]
+  ],
+  [
+   "V03",
+   {
+    "capability": [
+     "declared"
+    ],
+    "installed": [
+     "absent"
+    ]
+   },
+   "capability_not_installed",
+   [
+    "expected",
+    "found"
+   ]
+  ],
+  [
+   "V04",
+   {
+    "capability": [
+     "declared"
+    ],
+    "installed": [
+     "other_adapter"
+    ]
+   },
+   "adapter_mismatch",
+   [
+    "expected",
+    "found"
+   ]
+  ],
+  [
+   "V05",
+   {
+    "capability": [
+     "declared"
+    ],
+    "implementation": [
+     "unversioned"
+    ],
+    "installed": [
+     "exact"
+    ]
+   },
+   "implementation_unversioned",
+   [
+    "expected"
+   ]
+  ],
+  [
+   "V06",
+   {
+    "capability": [
+     "declared"
+    ],
+    "contract": [
+     "named"
+    ],
+    "implementation": [
+     "versioned"
+    ],
+    "installed": [
+     "exact"
+    ],
+    "verifier": [
+     "absent"
+    ]
+   },
+   "contract_verifier_missing",
+   [
+    "implementation",
+    "contract"
+   ]
+  ],
+  [
+   "V07",
+   {
+    "capability": [
+     "declared"
+    ],
+    "contract": [
+     "named"
+    ],
+    "implementation": [
+     "versioned"
+    ],
+    "installed": [
+     "exact"
+    ],
+    "verifier": [
+     "unsupported"
+    ]
+   },
+   "contract_not_supported",
+   [
+    "implementation",
+    "contract",
+    "why"
+   ]
+  ],
+  [
+   "V08",
+   {
+    "capability": [
+     "declared"
+    ],
+    "contract": [
+     "named"
+    ],
+    "implementation": [
+     "versioned"
+    ],
+    "installed": [
+     "exact"
+    ],
+    "verifier": [
+     "supported"
+    ]
+   },
+   "bound",
+   [
+    "implementation",
+    "contract"
+   ]
+  ],
+  [
+   "V09",
+   {
+    "capability": [
+     "declared"
+    ],
+    "contract": [
+     "none"
+    ],
+    "implementation": [
+     "versioned"
+    ],
+    "installed": [
+     "exact"
+    ]
+   },
+   "bound",
+   [
+    "implementation"
+   ]
+  ]
+ ]
+}

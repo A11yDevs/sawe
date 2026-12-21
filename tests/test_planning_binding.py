@@ -26,6 +26,8 @@ from test_planning_basis import PROPOSAL, CAPABILITIES, reassessment
 
 DECLARED = {"plug_in": "hands", "switch": "hands", "look": "eyes", "replace": "shop"}
 INSTALLED = {(adapter, capability) for capability, adapter in DECLARED.items()}
+# S-2b: every installed pair of the lamp has a versioned implementation, so table V is the S-2a's (B40).
+VERSIONS = {pair: f"lamp.{pair[1]}@1" for pair in INSTALLED}
 FORBIDDEN = ("authorized", "authorization", "ready_to_execute", "executable", "allowed")
 
 
@@ -36,7 +38,10 @@ def shadow(observed=None, *, data=None, transitions=LAMP, bindings=None, contrac
     if bindings is not None:
         try:
             checked = planning_binding.check(data, transitions, capabilities=CAPABILITIES, contracts=contracts,
-                                             declared=bindings.get("declared"), installed=bindings.get("installed"))
+                                             declared=bindings.get("declared"), installed=bindings.get("installed"),
+                                             implementations=bindings.get("implementations", VERSIONS),
+                                             verifiers=bindings.get("verifiers", {}),
+                                             observers=bindings.get("observers", {}))
         except planning.PlanningError as exc:
             return planning.invalid_model(exc, data, PROPOSAL, goal=how.get("goal"))
     return planning.shadow(data, transitions, facts() if observed is None else observed, PROPOSAL,
@@ -44,12 +49,13 @@ def shadow(observed=None, *, data=None, transitions=LAMP, bindings=None, contrac
                            coverage={"complete": True, "gaps": []}, checked=checked, **how)
 
 
-def bound(declared=DECLARED, installed=INSTALLED):
-    return {"declared": dict(declared), "installed": set(installed)}
+def bound(declared=DECLARED, installed=INSTALLED, **registries):
+    return {"declared": dict(declared), "installed": set(installed), **registries}
 
 
 def bare(result):
-    return {k: v for k, v in result.items() if not k.startswith(("action_bindings", "bindings_status"))}
+    return {k: v for k, v in result.items()
+            if not k.startswith(("action_bindings", "bindings_status", "observability_status", "binding_rules"))}
 
 
 def diverged(result, plain, action, status):
@@ -290,7 +296,7 @@ def test_b12_the_kernel_knows_no_domain():
     tree = ast.parse(Path(planning_binding.__file__).read_text())
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
         a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert imported <= {"__future__", "dataclasses", "hashlib", "json", "typing", "planning", None}
+    assert imported <= {"__future__", "dataclasses", "hashlib", "json", "pathlib", "re", "typing", "planning", "rules", None}
     tree.body = tree.body[1:]
     code = ast.unparse(tree).lower()
     for name in ("orca", "github", "document", "local", "toolbox", "opa", "export"):
@@ -301,7 +307,8 @@ def test_b12_the_answer_carries_no_raw_object():
     result = shadow(bindings=bound())
     json.dumps(result)  # plain data only
     assert set(result["action_bindings"][0]) == {"action", "stage", "capability", "human_only", "contract",
-                                                 "definition", "adapter", "status"}
+                                                 "definition", "adapter", "status", "row", "implementation",
+                                                 "verification", "observable", "observer", "observable_row"}
 
 
 # --- B13: bindings are checked before anything is read, and said whatever the status ---
@@ -496,7 +503,8 @@ def test_b20_one_builder_answers_invalid_model(tmp_path, capsys, monkeypatch):
 def test_b20_the_transitions_read_have_to_bind_as_those_checked():
     """What was checked before reading is what is planned with: a transition read otherwise is refused."""
     checked = planning_binding.check(lamp_catalog(), LAMP, capabilities=CAPABILITIES, contracts=None,
-                                     declared=DECLARED, installed=INSTALLED)
+                                     declared=DECLARED, installed=INSTALLED, implementations=VERSIONS, verifiers={},
+                                     observers={})
     read = tuple({**t, "capability": "look"} if t["name"] == "switch_on" else t for t in LAMP)
     result = planning.shadow(lamp_catalog(), read, facts(), PROPOSAL, capabilities=CAPABILITIES, human=HUMAN,
                              snapshot="s1", coverage={"complete": True, "gaps": []}, checked=checked)
