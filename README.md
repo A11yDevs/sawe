@@ -102,6 +102,8 @@ sawe profile show demo-a
 | `sawe operation recover` | Lists the dispatches that may be those of an attempt left `uncertain` without a receipt, and records the receipt of the one a human names | **Human only**: never chooses one; needs `--dispatch`, `--reason` and an authorization with `recover_receipt` (`--dry-run` writes nothing) |
 | `sawe status`, `sawe doctor`, `sawe reconcile` | Operations in the journal, installation check, reconcile pending operations with the executor | `reconcile` never turns a finished worker into task success |
 | `sawe check TARGET` | Evaluates whether a capability may run | Does not execute |
+| `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir] [--bindings]` | A plan in shadow mode, compared with `next` ([planning](docs/architecture/f06-planning-shadow.md)); only in compositions that offer `plan` | Writes and executes nothing; works on a copy of the journal |
+| `sawe model verify FILE` | Verifies a saved answer of `sawe plan --ir`: a well-formed model, with the digests and PDDL it says ([S-3b](docs/architecture/f06-planning-shadow.md#s3b)) | Reads only the file; needs no profile, opens no journal and writes nothing; exits 0 only for `verified` |
 | `sawe dispatch TARGET [--live]` | Evaluates, and observes by default | **`--live` executes and is human only** |
 | `sawe demo FILE` | Local demonstration, in memory | No journal, Orca or OPA |
 
