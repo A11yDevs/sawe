@@ -67,9 +67,16 @@ def invalid_model(exc: PlanningError, data: Any, proposal: Mapping[str, Any] | N
     return _joined(result, checked)
 
 
+def binding_key(action: Any, transition: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a binding of ``action`` is: its name, capability, ``human_only``, contract and the ``requires`` of its
+    transition, as sorted pairs. Not its stage: the reading may name the stage of a default transition otherwise."""
+    return (action.name, action.capability, action.human_only, action.contract,
+            tuple(sorted((transition.get("requires") or {}).items())))
+
+
 def _bound(built: Catalog) -> list[tuple[Any, ...]]:
-    """What a binding is checked on, by action: not its stage, which the reading may name."""
-    return [(a.name, a.capability, a.human_only, a.contract) for a in built.actions]
+    """What a binding is checked on, by action (``binding_key``)."""
+    return [binding_key(a, t) for a, t in zip(built.actions, built.transitions)]
 
 
 def _joined(result: dict[str, Any], checked: Any) -> dict[str, Any]:

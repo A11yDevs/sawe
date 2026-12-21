@@ -81,9 +81,9 @@ def _installed(data: Any) -> set[tuple[str, str]]:
     return pairs
 
 
-def _definition(transition: Mapping[str, Any]) -> str:
-    told = {k: transition.get(k) for k in ("name", "stage", "capability", "human_only", "requires")}
-    return hashlib.sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()
+def _definition(action: Any, transition: Mapping[str, Any]) -> str:
+    """The digest of what a binding is (``planning.binding_key``): the declared stage is not in it."""
+    return hashlib.sha256(json.dumps(planning.binding_key(action, transition), sort_keys=True).encode()).hexdigest()
 
 
 def bindings(built: Catalog, *, declared: Any, installed: Any) -> list[dict[str, Any]]:
@@ -93,7 +93,7 @@ def bindings(built: Catalog, *, declared: Any, installed: Any) -> list[dict[str,
     for action, transition in zip(built.actions, built.transitions):
         entry: dict[str, Any] = {"action": action.name, "stage": action.stage, "capability": action.capability,
                                  "human_only": action.human_only, "contract": action.contract,
-                                 "definition": {"transition": transition["name"], "sha256": _definition(transition)}}
+                                 "definition": {"transition": transition["name"], "sha256": _definition(action, transition)}}
         if action.capability is None:
             told.append({**entry, "adapter": None, "status": NO_DIRECT})
             continue
