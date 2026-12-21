@@ -577,11 +577,15 @@ def test_P2_a_summary_that_lacks_something_settles_nothing(hall, change, good):
     class Short(Orca):
         def seen(self, asked):
             return told
+
+        def worker(self, asked):  # the whole record of a registered execution, with what the summary lacks
+            whole = {k: v for k, v in Orca.worker(self, asked).items() if k not in ('state', 'liveness')}
+            return observed({**whole, **{k: told[k] for k in ('state', 'liveness') if k in told}} if told else {}, asked)
     hall.transports = lambda: {'orca': Short(runner=hall.orca), 'github': GitHub(runner=hall.gh)}
     seen = hall.context()
     assert (seen['sources']['orca']['status'], seen['sources']['github']['status']) == ('read' if good else 'partial', 'read')  # its worktree was told
     assert seen['now']['next'] and ('exited' in json.dumps(seen['operations'])) is good
-    found, = reconcile_operations(Journal(hall.path / 'state/journal.db'), Short())
+    found, = reconcile_operations(Journal(hall.path / 'state/journal.db'), Short(runner=hall.orca))
     assert (found.get('reconciled'), found['orca'] == 'unavailable') == (('worker_completed', False) if good else (None, True))
     assert hall.run('operation', 'show', dispatch)['state'] == ('worker_completed' if good else 'submitted')
 

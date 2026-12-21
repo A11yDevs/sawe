@@ -228,8 +228,15 @@ def _status(ctx: Context) -> Mapping[str, Any]:
 
 
 def _reconcile(ctx: Context) -> Mapping[str, Any]:
-    return {"observations": [seen for r in ctx.composition.runtimes if hasattr(r, "reconcile")
-                             for seen in r.reconcile(ctx.journal)]}
+    runtimes = [r for r in ctx.composition.runtimes if hasattr(r, "reconcile")]
+    if not getattr(ctx.args, "dry_run", False):
+        return {"observations": [seen for r in runtimes for seen in r.reconcile(ctx.journal)]}
+    # The same decisions, on a copy of the journal: nothing is written, and what would be is said (S-1b2, D-R4).
+    refused = [r.domain for r in runtimes if getattr(r, "supports_dry_run", False) is not True]
+    if refused:
+        raise ValueError(f"{', '.join(refused)} does not support --dry-run")
+    with closing(JournalReading(ctx.journal_path)) as journal:
+        return {"dry_run": True, "observations": [seen for r in runtimes for seen in r.reconcile(journal, dry_run=True)]}
 
 
 def _doctor(ctx: Context) -> Mapping[str, Any]:
@@ -368,7 +375,9 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
     add(sub, "status", _status, "operations in the journal")
     add(sub, "doctor", _doctor, "check installation, configuration and dependencies")
     if composition.offers("reconcile"):
-        add(sub, "reconcile", _reconcile, "reconcile pending operations with the environment")
+        reconciling = add(sub, "reconcile", _reconcile, "reconcile pending operations with the environment")
+        reconciling.add_argument("--dry-run", action="store_true",
+                                 help="decide on a copy of the journal and write nothing; say what would be written")
     if composition.offers("capability"):
         for name, text in (("check", "evaluate whether a capability may be executed"),
                            ("dispatch", "evaluate a capability and, with --live, execute it")):

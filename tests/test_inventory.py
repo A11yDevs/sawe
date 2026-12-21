@@ -146,7 +146,7 @@ def test_what_is_known_is_asked_by_its_id(tmp_path):
     workers = [*MANY, worker('x')]
     workers[2] = worker('d2', 'succeeded', 'unverifiable')
     seen = {o['dispatch_id']: o for o in reconcile_operations(journal, Orca(runner=listing(workers, calls)))}
-    assert calls == ['worker-show'] * 3
+    assert calls == ['worker-show'] * 6  # twice each, at the start and at the end of the window (S-1b2)
     assert seen['d1']['reconciled'] == 'worker_completed' and seen['gone']['orca'] == 'not_found'
     assert {d: journal.get(o)['state'] for d, o in ids.items()} == {
         'd1': 'worker_completed', 'gone': 'submitted', 'd2': 'submitted'}

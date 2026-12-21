@@ -21,11 +21,12 @@ from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.work_unit import ResourceRef
 from sawe_dev import DOMAIN, effects as contracted_effects, units
-from sawe_dev.operations import is_followed, moment
+from sawe_dev.operations import moment
 from sawe_dev.operations import purpose as purpose_of
 
 from .github import GitHub, GitHubError
-from .orca import Orca, OrcaError, summarized
+from .orca import Orca, OrcaError
+from .reconciliation import reconcile_operations as reconciled
 
 
 def validate_config(cfg):
@@ -605,39 +606,6 @@ class PurposedDispatch:
             authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
             observed_dispatch_ids=observed)
 
-def reconcile_operations(journal: Journal, orca: Orca) -> list[dict]:
-    """Compare pending records with Orca, asking for each dispatch by its id.
-
-    A worker completing is not proof of the task result: success becomes
-    ``worker_completed``, never ``committed``. What Orca does not know, or could not
-    answer, is reported and left untouched.
-    """
-    observations = []
-    for record in journal.pending():
-        if record["executor"] not in ("", EXECUTOR):
-            continue  # somebody else's: Orca knows nothing about it
-        dispatch = record["dispatch_id"]
-        observation = {"operation_id": record["operation_id"], "state": record["state"],
-                       "dispatch_id": dispatch or None, "orca": "not_found"}
-        if dispatch:
-            try:
-                worker = summarized(orca.seen(dispatch), dispatch)
-            except OrcaError as exc:
-                worker, observation["orca"], observation["detail"] = None, "unavailable", str(exc)
-            if worker:
-                observation["orca"] = {"state": worker.get("state"), "liveness": worker.get("liveness")}
-                if worker.get("state") == "succeeded" and worker.get("liveness") == "exited":
-                    # Worker ended: release computational resources. Success of the
-                    # worker is not proof of the task result or delivery.
-                    journal.mark(record["operation_id"], "worker_completed",
-                                 detail="worker exited; task result not proven")
-                    observation["reconciled"] = "worker_completed"
-                elif worker.get("state") == "succeeded":
-                    observation["liveness"] = worker.get("liveness")
-                elif worker.get("state") in ("failed", "cancelled") and worker.get("liveness") == "exited":
-                    # A followed operation has effects to check before it is settled.
-                    settled = "worker_completed" if is_followed(record) else "failed"
-                    journal.mark(record["operation_id"], settled, detail=f"orca reported {worker.get('state')}")
-                    observation["reconciled"] = settled
-        observations.append(observation)
-    return observations
+def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
+    """``sawe reconcile`` of Orca: see ``sawe_orca.reconciliation``."""
+    return reconciled(journal, orca, dry_run=dry_run)

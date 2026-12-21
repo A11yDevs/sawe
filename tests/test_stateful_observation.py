@@ -496,3 +496,21 @@ def test_s1b_kernel_malformed_observer_output_is_invalid_model(docs):
     assert result["status"] == "invalid_model" and result["steps"] == []
     assert (result["reasons"][0]["code"], result["reasons"][0]["path"]) == ("type", "execution.%s.first[0].attempt_number" % (
         JournalReading(journal_of(docs)).pending()[0]["operation_id"]))
+
+
+# --- S1B2-07 (S-1b2, D-R2): a registered operation is observed by the external id it was registered with ---
+
+def test_s1b2_07_a_registered_operation_is_observed_in_the_plan(docs):
+    journal = Journal(journal_of(docs))
+    op = journal.adopt(operation_key="registered", capability="extract_structure", target="report", dispatch_id="job-7",
+                       expectation={}, executor=demo.EXECUTOR, unit=UNIT)[0]["operation_id"]
+    observer = Observer("running")
+    result = observed_plan(docs, observer)
+    [summary] = result["execution_observation"]
+    # Before D-R2 it was ``identity_unknown`` (no attempt), and nobody was asked.
+    assert summary["status"] == "wait" and summary["external_execution_id"] == "job-7" and summary["attempt"] == 0
+    assert observer.calls == [(op, None)] * 2
+    assert not [r for r in result["reasons"] if r["code"] == "execution_identity_unknown"]
+    assert result["status"] == "abstain" and result["steps"] == []
+    named = observed_plan(docs, Observer("running", shape=lambda r, n: [{**r, "attempt_id": "at_x"}]))
+    assert {"code": "execution_identity_conflict", "operation": op, "source": "jobs", "fields": ["attempt_id"]} in named["reasons"]

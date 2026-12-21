@@ -30,7 +30,7 @@ from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
 from sawe.profile import ProjectProfile
-from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, admitted, assess, compatibility,
+from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN, admitted, assess, compatibility,
                           comply, next_state, unaccepted)
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
@@ -622,17 +622,10 @@ class OrcaRuntime:
         except StaleError:
             return self._track(journal, profile, operation)
 
-    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
-               prepared: bool = False) -> Mapping[str, Any]:
-        expectation = self.followed(profile, operation)
-        # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
-        contracted = "contract" in expectation
-        operation, revision = journal.current(operation["operation_id"])
-        before = json.loads(operation["observation"] or "{}")
-        repository = operation["target"].partition("#")[0]
-        if operation["state"] not in OPEN_STATES:
-            return self._described(operation)  # settled: what was proven then is not judged again
-        execution, notes, identity = expectation["execution"], [], None
+    def _worker_end(self, operation: Mapping[str, Any], execution: Mapping[str, Any], before: Mapping[str, Any],
+                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None]:
+        """(identity, ended, claimed) of the worker of the identified execution, as Orca tells it."""
+        identity = None
         try:
             worker = self.worker(operation["dispatch_id"])
             ended = is_over(worker["liveness"])
@@ -654,6 +647,28 @@ class OrcaRuntime:
                 notes.append(f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')},"
                              f" not of {execution['run']} and {execution['task']}")
                 identity, ended, claimed = "another_execution", None, None
+        return identity, ended, claimed
+
+    def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
+               prepared: bool = False) -> Mapping[str, Any]:
+        expectation = self.followed(profile, operation)
+        # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
+        contracted = "contract" in expectation
+        operation, revision = journal.current(operation["operation_id"])
+        before = json.loads(operation["observation"] or "{}")
+        repository = operation["target"].partition("#")[0]
+        if operation["state"] not in OPEN_STATES:
+            return self._described(operation)  # settled: what was proven then is not judged again
+        execution, notes, identity = expectation["execution"], [], None
+        # Only the execution the journal identified is asked of: the dispatch an earlier attempt kept says nothing of
+        # the current one until it has a receipt of its own (S-1b2, the gate of ``sawe reconcile``).
+        _, missing = stateful_observation.identity(operation, journal.attempts(operation["operation_id"]))
+        if missing:
+            notes.append(f"the execution of attempt {operation['attempt']} is not identified ({', '.join(missing)}):"
+                         " no end of a worker is of it")
+            identity, ended, claimed = "unknown", None, None
+        else:
+            identity, ended, claimed = self._worker_end(operation, execution, before, contracted, notes)
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -702,6 +717,8 @@ class OrcaRuntime:
         assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs", "lapsed") if produced[k] or k == "evidence"})
         if identity:
             assessment["worker"]["identity"] = identity
+        if missing:  # what was proven of an execution the journal did not identify is not proven of this one (R80-04)
+            assessment["objective"].update(status=UNPROVEN, attribution="execution_unidentified")
         if produced.get("integrity"):
             notes.append(produced["integrity"])
         divergences = managed.divergences(execution, seen, compatibility)
@@ -1303,8 +1320,11 @@ class OrcaRuntime:
             result["workers"] = {"error": str(exc)}
         return result
 
-    def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]:
-        return reconcile_operations(journal, self.orca)
+    # ``reconcile`` decides the same on a copy of the journal, and writes nothing there (S-1b2, D-R4).
+    supports_dry_run = True
+
+    def reconcile(self, journal: Journal, *, dry_run: bool = False) -> list[Mapping[str, Any]]:
+        return reconcile_operations(journal, self.orca, dry_run=dry_run)
 
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]:
         checks: list[dict[str, Any]] = []
