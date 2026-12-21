@@ -33,3 +33,8 @@ Os quatro documentos que existiam aqui foram consolidados nas páginas acima. Os
 Merges relevantes: [#13](https://github.com/A11yDevs/sawe/pull/13) `696c125`, [#14](https://github.com/A11yDevs/sawe/pull/14) `89c8f6d`, [#15](https://github.com/A11yDevs/sawe/pull/15) `ef20671`, [#16](https://github.com/A11yDevs/sawe/pull/16) `372f5da`, [#18](https://github.com/A11yDevs/sawe/pull/18) `5c67a07`, [#19](https://github.com/A11yDevs/sawe/pull/19) `e0cd222`. O README anterior à consolidação, com os procedimentos "Moving to 0.2.0/0.2.1" e o bootstrap de repositório, também está em [`e0cd222`](https://github.com/A11yDevs/sawe/blob/e0cd222a05f7c480c8ace213e577c43e6e7c07be/README.md).
 
 O perfil de referência do Acessília ([`integration/profiles/acessilia-observe.json`](../../integration/profiles/acessilia-observe.json)) classifica `docs/architecture/*` para a revisão arquitetural; manter esses caminhos é intencional.
+
+<a id="seps"></a>
+## Propostas de evolução (SEPs)
+
+Requisitos e decisões que valem para mais de uma fatia ficam em [SEPs](sep/README.md): a [SEP-0001](sep/sep-0001-escopo-1.0.0.md) define o escopo e os critérios de conclusão da 1.0.0, e a [SEP-0002](sep/sep-0002-extensibilidade.md), as fronteiras de extensão e o horizonte posterior. Uma SEP aceita não descreve o estado implementado, que continua em [current.md](current.md).
