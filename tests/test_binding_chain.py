@@ -337,4 +337,3 @@ def test_b38_the_binding_package_knows_no_domain():
     names = {n.module or "" for n in ast.walk(planned) if isinstance(n, ast.ImportFrom)} | {
         a.name for n in ast.walk(planned) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
     assert not any("planning_binding" in name for name in names)
-
