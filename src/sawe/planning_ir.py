@@ -100,11 +100,91 @@ def render_problem(ir: Mapping[str, Any], domain: Mapping[str, Any]) -> str:
         ")"]) + "\n"
 
 
-def validate(domain: Mapping[str, Any], problem: Mapping[str, Any]) -> None:
-    """Refuse what would make the PDDL unsound or not the one of this IR. The codes and paths are stable."""
+# The form of IR v1 (S-3b, R83-01): what ``check_form`` requires before anything of its content is read.
+_LOWER, _DIGITS = "abcdefghijklmnopqrstuvwxyz", "0123456789"
+# ``[a-z][a-z0-9-]*`` and ``[a-z][a-z0-9_.-]{0,63}``: the first character, then the others and how many may follow.
+_NAME = (frozenset(_LOWER + _DIGITS + "-"), None)
+_ID = (frozenset(_LOWER + _DIGITS + "_.-"), 63)
+_PARTS = {"domain": {"ir", "version", "part", "name", "catalog", "requirements", "facts", "actions"},
+          "problem": {"ir", "version", "part", "domain", "name", "goal", "init", "allowed"}}
+_ACTION = {"id", "symbol", "parameters", "requires", "effects"}
+
+
+def _keys(found: Any, keys: set[str], path: str) -> None:
+    if not isinstance(found, dict) or set(found) != keys:
+        raise IRError("ir_form", path, f"an object with exactly: {', '.join(sorted(keys))}")
+
+
+def _list(found: Any, path: str) -> list[Any]:
+    if not isinstance(found, list):
+        raise IRError("ir_form", path, "a list")
+    return found
+
+
+def _text(found: Any, path: str, pattern: tuple[frozenset[str], int | None] = _ID) -> None:
+    rest, most = pattern
+    if (not isinstance(found, str) or not found or found[0] not in _LOWER or not set(found[1:]) <= rest
+            or (most is not None and len(found) - 1 > most)):
+        raise IRError("ir_form", path, "a name of the form the IR gives")
+
+
+def _pairs(items: Any, path: str, values: tuple[Any, ...]) -> None:
+    for i, item in enumerate(_list(items, path)):
+        _keys(item, {"fact", "value"}, f"{path}[{i}]")
+        _text(item["fact"], f"{path}[{i}].fact")
+        if not any(item["value"] is v for v in values):  # by identity: 1 and 0 are no booleans
+            raise IRError("effect_value" if None in values else "fact_value", f"{path}[{i}].value",
+                          "true, false or null" if None in values else "true or false")
+
+
+def check_form(domain: Any, problem: Any) -> None:
+    """Refuse, with ``IRError``, whatever is not the shape of IR v1: first its version, then exactly its keys and
+    the type of each value. Nothing malformed reaches the content checks as a ``KeyError`` or a ``TypeError``."""
     for part, ir in (("domain", domain), ("problem", problem)):
+        if not isinstance(ir, dict):
+            raise IRError("ir_form", part, "an object")
         if ir.get("ir") != NAME or ir.get("version") != VERSION or ir.get("part") != part:
-            raise IRError("ir_version", part, f"not {REF} {part}")
+            raise IRError("ir_version", part, f"not {REF} {part}")  # a known version first, then its form
+        _keys(ir, _PARTS[part], part)
+    _text(domain["name"], "domain.name", _NAME)
+    _keys(domain["catalog"], {"id", "version"}, "domain.catalog")
+    _text(domain["catalog"]["id"], "domain.catalog.id")
+    if type(domain["catalog"]["version"]) is not int or domain["catalog"]["version"] < 1:
+        raise IRError("ir_form", "domain.catalog.version", "a positive integer")
+    if domain["requirements"] != [":strips"]:
+        raise IRError("ir_form", "domain.requirements", f"{REF} requires only :strips")
+    for i, fact in enumerate(_list(domain["facts"], "domain.facts")):
+        _keys(fact, {"id", "symbol"}, f"domain.facts[{i}]")
+        _text(fact["id"], f"domain.facts[{i}].id")
+        if fact["symbol"] != symbol(fact["id"]):
+            raise IRError("symbol_mismatch", f"domain.facts[{i}].symbol", "not the PDDL name of its id")
+    for i, action in enumerate(_list(domain["actions"], "domain.actions")):
+        path = f"domain.actions[{i}]"
+        _keys(action, _ACTION, path)
+        _text(action["id"], f"{path}.id")
+        if action["symbol"] != symbol(action["id"]):
+            raise IRError("symbol_mismatch", f"{path}.symbol", "not the PDDL name of its id")
+        _list(action["parameters"], f"{path}.parameters")
+        _pairs(action["requires"], f"{path}.requires", (True, False))
+        _pairs(action["effects"], f"{path}.effects", (True, False, None))
+    _text(problem["domain"], "problem.domain", _NAME)
+    _text(problem["name"], "problem.name", _NAME)
+    _keys(problem["goal"], {"id", "facts"}, "problem.goal")
+    _text(problem["goal"]["id"], "problem.goal.id")
+    # Of the domain part, not of problem.domain: a problem of another domain stays domain_mismatch, not a form error.
+    if problem["name"] != f"{domain['name']}-{symbol(problem['goal']['id'])}":
+        raise IRError("ir_form", "problem.name", "not the name of its domain and goal")
+    _pairs(problem["goal"]["facts"], "problem.goal.facts", (True, False))
+    _pairs(problem["init"], "problem.init", (True, False))
+    for i, allowed in enumerate(_list(problem["allowed"], "problem.allowed")):
+        _text(allowed, f"problem.allowed[{i}]")
+
+
+def validate(domain: Mapping[str, Any], problem: Mapping[str, Any]) -> None:
+    """Refuse what would make the PDDL unsound or not the one of this IR. The codes and paths are stable.
+
+    Its form first (``check_form``, S-3b), then its content, as in the S-3a."""
+    check_form(domain, problem)
     ids, syms = [f["id"] for f in domain["facts"]], [f["symbol"] for f in domain["facts"]]
     if len(set(ids)) != len(ids) or len(set(syms)) != len(syms):
         raise IRError("symbol_not_bijective", "domain.facts", "two facts, or two symbols, are one")
@@ -135,3 +215,69 @@ def validate(domain: Mapping[str, Any], problem: Mapping[str, Any]) -> None:
     for g in problem["goal"]["facts"]:
         if g["fact"] not in known or type(g["value"]) is not bool:
             raise IRError("undeclared_fact", "problem.goal", g["fact"])
+
+
+# Table M (S-3b, D-S3b-5): what a verification of a saved model concludes. The rows are in order of precedence.
+M_DIMS = {"model": ("present", "absent"), "form": ("ok", "refused"), "ir_digests": ("equal", "differ", "absent"),
+          "pddl": ("equal", "differ", "absent")}
+M_ROWS = (
+    ("M01", {"model": ("absent",)}, "invalid", "model_missing"),
+    ("M02", {"form": ("refused",)}, "invalid", None),  # the code of the IRError, with its path
+    ("M03", {"ir_digests": ("differ",)}, "mismatch", "ir_digest"),
+    ("M04", {"pddl": ("differ",)}, "mismatch", "pddl"),
+    ("M05", {"ir_digests": ("absent",)}, "incomplete", "ir_digest_absent"),
+    ("M06", {}, "verified", None),
+)
+
+
+def row_of(facts: Mapping[str, str]) -> tuple[str, str, str | None]:
+    """(row, status, code) of table M for these facts: the first row that matches."""
+    found = next(r for r in M_ROWS if all(facts[k] in v for k, v in r[1].items()))
+    return found[0], found[2], found[3]
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def verify(saved: Any) -> dict[str, Any]:
+    """Whether ``saved``, an answer of ``sawe plan --ir`` (with ``--pddl`` or without), is a model well formed and the
+    one its digests and PDDL say (S-3b, D-S3b-3). Pure: it never plans, never reads a catalog, a profile or a journal,
+    and never trusts a digest it was given without computing it again. It answers no part of the IR or of the PDDL."""
+    model = saved.get("model") if isinstance(saved, dict) else None
+    facts = {"model": "absent", "form": "ok", "ir_digests": "absent", "pddl": "absent"}
+    detail: dict[str, Any] = {}
+    if isinstance(model, dict) and "domain" in model and "problem" in model:
+        facts["model"] = "present"
+        try:
+            if model.get("ir") != REF:
+                raise IRError("ir_version", "model.ir", f"not {REF}")
+            validate(model["domain"], model["problem"])
+        except IRError as exc:
+            facts["form"], detail = "refused", {"code": exc.code, "path": exc.path}
+        if facts["form"] == "ok":
+            now = {"domain_sha256": digest(model["domain"]), "problem_sha256": digest(model["problem"])}
+            told = {k: model.get(k) for k in now}
+            if all(isinstance(v, str) and v for v in told.values()):
+                facts["ir_digests"] = "equal" if told == now else "differ"
+            texts = {"domain": render_domain(model["domain"]), "problem": render_problem(model["problem"], model["domain"])}
+            pddl = saved.get("pddl") if isinstance(saved.get("pddl"), dict) else {}
+            compared = []
+            for part, text in texts.items():
+                if part in pddl:
+                    compared.append(pddl[part] == text)
+                if f"{part}_sha256" in pddl:
+                    compared.append(pddl[f"{part}_sha256"] == _sha256(text))
+            if compared:
+                facts["pddl"] = "equal" if all(compared) else "differ"
+            detail = {"computed": {"model": now, "pddl": {f"{k}_sha256": _sha256(t) for k, t in texts.items()}}}
+    row, status, code = row_of(facts)
+    if row == "M02":
+        code = detail.get("code")
+    answer = {"status": status, "row": row, **({"code": code} if code else {})}
+    if row == "M02":
+        answer["path"] = detail["path"]
+    if "computed" in detail:
+        answer["computed"] = detail["computed"]
+    answer["facts"] = facts
+    return answer

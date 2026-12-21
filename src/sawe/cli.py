@@ -16,7 +16,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from . import context, planning, planning_binding
+from . import context, planning, planning_binding, planning_ir
 from .composition import Composition, CompositionError, Extension, Runtime
 from .contracts import RULES, semantics
 from .domain import Domain, DomainError, load_domain
@@ -28,7 +28,8 @@ from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 from .rules import RuleError
 
 # Names no extension may take, also when a composition does not offer the command.
-COMMANDS = ("domain", "profile", "next", "context", "plan", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo")
+COMMANDS = ("domain", "profile", "next", "context", "plan", "operation", "status", "doctor", "reconcile", "check", "dispatch", "demo",
+            "model")
 
 
 class DemoPolicy:
@@ -235,6 +236,29 @@ def _recover(ctx: Context) -> Mapping[str, Any]:
                        dry_run=True, reading=copy)
 
 
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a number of JSON")
+
+
+def _verify_model(ctx: Context) -> Mapping[str, Any]:
+    """S-3b: whether a saved answer of ``sawe plan --ir`` is a well-formed model and the one its digests and PDDL say.
+
+    It reads the file and nothing else: no journal, no profile, no authorization, no runtime, and it writes nothing.
+    A file that cannot be read as a JSON object is an error, told without its content."""
+    path = Path(ctx.args.file).expanduser()
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not text in UTF-8") from None
+    try:
+        saved = json.loads(text, parse_constant=_refuse_constant)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not JSON: line {exc.lineno}, column {exc.colno}") from None
+    if not isinstance(saved, dict):
+        raise ValueError(f"{path} is not a JSON object: a model is verified from an answer of sawe plan --ir")
+    return planning_ir.verify(saved)
+
+
 def _status(ctx: Context) -> Mapping[str, Any]:
     states = {r.domain: r.status(ctx.journal) for r in ctx.composition.runtimes if hasattr(r, "status")}
     several = len(ctx.composition.runtimes) > 1
@@ -394,6 +418,11 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
         close = add(operations, "close", _followed("close", "reason", "authorization"),
                     "give up an ended operation; needs a human authorization", operation=True, profile=True)
         close.add_argument("--reason", required=True)
+    model = sub.add_parser("model", parents=[common], help="verify a planning model that sawe plan --ir emitted")
+    models = model.add_subparsers(dest="model_cmd", required=True)
+    verifying = add(models, "verify", _verify_model, "whether a saved answer of sawe plan --ir is a well-formed model,"
+                    " with the digests and PDDL it says; reads the file only")
+    verifying.add_argument("file", help="the answer of sawe plan --ir, with or without --pddl")
     add(sub, "status", _status, "operations in the journal")
     add(sub, "doctor", _doctor, "check installation, configuration and dependencies")
     if composition.offers("reconcile"):
@@ -473,6 +502,8 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
             return 1
         if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in ("list", "would_recover", "recover"):
+            return 1
+        if args.cmd == "model" and result.get("status") != "verified":
             return 1
         return 0
     except Exception as exc:
