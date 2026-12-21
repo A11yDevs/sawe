@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import planning_ir
 from .transitions import GUARDS, NOT_ACCEPTED, evaluate, validate_transitions
 
 SCHEMA_VERSION = 1
@@ -153,9 +154,8 @@ def _fact(name: Any, path: str) -> str:
     return name
 
 
-def symbol(name: str) -> str:
-    """The PDDL name of a fact or an action: lower case, hyphens for underscores."""
-    return name.replace("_", "-")
+# The PDDL name of a fact or an action; the PDDL itself is rendered from the IR (``planning_ir``) alone.
+symbol = planning_ir.symbol
 
 
 def catalog(data: Any, transitions: Iterable[Mapping[str, Any]], *, capabilities: Iterable[str] | None = None,
@@ -265,41 +265,6 @@ def _requirements(transition: Mapping[str, Any], guards: Mapping[str, bool], hum
     return requires
 
 
-def _proof(fact: str, value: bool) -> str:
-    return f"(known-{'true' if value else 'false'}-{symbol(fact)})"
-
-
-def _render_domain(catalog: Catalog, requirements: Mapping[str, Mapping[str, bool]], vocabulary: Sequence[str]) -> str:
-    lines = [f"(define (domain {symbol(catalog.id.replace('.', '-'))}-v{catalog.version})",
-             "  (:requirements :strips)", "  (:predicates"]
-    lines += [f"    (known-true-{symbol(f)}) (known-false-{symbol(f)})" for f in vocabulary]
-    lines += [f"    (allowed-{symbol(a.name)})" for a in catalog.actions]
-    lines.append("  )")
-    for action in catalog.actions:
-        pre = [f"(allowed-{symbol(action.name)})"] + [_proof(f, v) for f, v in sorted(requirements[action.name].items())]
-        eff = []
-        for f, v in action.effects:
-            s = symbol(f)
-            eff += ([f"(known-true-{s})", f"(not (known-false-{s}))"] if v is True else
-                    [f"(known-false-{s})", f"(not (known-true-{s}))"] if v is False else
-                    [f"(not (known-true-{s}))", f"(not (known-false-{s}))"])
-        lines += [f"  (:action {symbol(action.name)}", "    :parameters ()",
-                  f"    :precondition (and {' '.join(pre)})", f"    :effect (and {' '.join(eff)}))"]
-    lines.append(")")
-    return "\n".join(lines) + "\n"
-
-
-def _render_problem(catalog: Catalog, goal: Goal, state: Mapping[str, Any], allowed: Sequence[str]) -> str:
-    init = [_proof(f, state[f]) for f in sorted(state) if state[f] is not None]
-    init += [f"(allowed-{symbol(a)})" for a in allowed]
-    domain = f"{symbol(catalog.id.replace('.', '-'))}-v{catalog.version}"
-    return "\n".join([
-        f"(define (problem {domain}-{symbol(goal.name)})", f"  (:domain {domain})",
-        "  (:init", *(f"    {atom}" for atom in init), "  )",
-        f"  (:goal (and {' '.join(_proof(f, v) for f, v in goal.facts)}))",
-        ")"]) + "\n"
-
-
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -376,10 +341,18 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
     blocked = {name: ([NOT_ACCEPTED] if (held or {}).get(name) else []) + list((prevented or {}).get(name, ()))
                for name in requirements}
     allowed = [a.name for a in catalog.actions if not blocked[a.name]]
-    domain_text = _render_domain(catalog, requirements, vocabulary)
-    problem_text = _render_problem(catalog, chosen, state, allowed)
+    # The model, versioned and checked before anything is rendered of it; the PDDL is rendered from it alone (S-3a).
+    domain = planning_ir.domain_ir(catalog, requirements, vocabulary)
+    problem = planning_ir.problem_ir(catalog, chosen, state, allowed)
+    try:
+        planning_ir.validate(domain, problem)
+    except planning_ir.IRError as exc:
+        return {**result, "status": "invalid_model", "reasons": [_reason(exc.code, path=exc.path, message=str(exc))]}
+    domain_text, problem_text = planning_ir.render_domain(domain), planning_ir.render_problem(problem, domain)
     result["pddl"] = {"domain": domain_text, "problem": problem_text,
                       "domain_sha256": _digest(domain_text), "problem_sha256": _digest(problem_text)}
+    result["model"] = {"ir": planning_ir.REF, "domain_sha256": planning_ir.digest(domain),
+                       "problem_sha256": planning_ir.digest(problem), "domain": domain, "problem": problem}
     result["observation"] = {"facts": dict(sorted(state.items()))}
     result["blocked_at_snapshot"] = {name: reasons for name, reasons in sorted(blocked.items()) if reasons}
 

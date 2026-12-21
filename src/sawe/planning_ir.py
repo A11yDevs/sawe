@@ -1,0 +1,137 @@
+"""The intermediate representation of what the shadow planner plans with, versioned (S-3a): ``sawe.planning-ir`` 1.
+
+Two parts, ``domain`` and ``problem``, each plain data: ``{"ir": "sawe.planning-ir", "version": 1, "part": ...}``.
+Its canonical form (JSON with sorted keys, no spaces, UTF-8, no NaN) is what its SHA-256 is of. The PDDL is
+rendered from it alone, by one renderer; the search does not read it.
+
+IR v1 is propositional: an action has no parameters. ``validate`` runs before every rendering and refuses, with a
+stable code and path, what would make the PDDL unsound or not the one of this IR (D-S3a-3).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Mapping, Sequence
+
+NAME, VERSION = "sawe.planning-ir", 1
+REF = f"{NAME}@{VERSION}"
+
+
+class IRError(ValueError):
+    """An IR that does not render a sound PDDL, said with a stable code and where."""
+
+    def __init__(self, code: str, path: str, message: str):
+        super().__init__(message)
+        self.code, self.path = code, path
+
+
+def symbol(name: str) -> str:
+    """The PDDL name of a fact or an action: lower case, hyphens for underscores."""
+    return name.replace("_", "-")
+
+
+def canonical(ir: Mapping[str, Any]) -> str:
+    return json.dumps(ir, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def digest(ir: Mapping[str, Any]) -> str:
+    return hashlib.sha256(canonical(ir).encode("utf-8")).hexdigest()
+
+
+def _domain_name(catalog: Any) -> str:
+    return f"{symbol(catalog.id.replace('.', '-'))}-v{catalog.version}"
+
+
+def domain_ir(catalog: Any, requirements: Mapping[str, Mapping[str, bool]], vocabulary: Sequence[str]) -> dict[str, Any]:
+    """The domain: facts in the order of the vocabulary, actions in that of the catalog, requirements by fact, and
+    effects in the order of the catalog (``value: null``: it makes the fact unknown)."""
+    return {
+        "ir": NAME, "version": VERSION, "part": "domain", "name": _domain_name(catalog),
+        "catalog": {"id": catalog.id, "version": catalog.version}, "requirements": [":strips"],
+        "facts": [{"id": f, "symbol": symbol(f)} for f in vocabulary],
+        "actions": [{"id": a.name, "symbol": symbol(a.name), "parameters": [],
+                     "requires": [{"fact": f, "value": v} for f, v in sorted(requirements[a.name].items())],
+                     "effects": [{"fact": f, "value": v} for f, v in a.effects]} for a in catalog.actions]}
+
+
+def problem_ir(catalog: Any, goal: Any, state: Mapping[str, Any], allowed: Sequence[str]) -> dict[str, Any]:
+    """The problem: only the facts that are proven at the start, sorted, and the actions allowed at the snapshot."""
+    return {
+        "ir": NAME, "version": VERSION, "part": "problem", "domain": _domain_name(catalog),
+        "name": f"{_domain_name(catalog)}-{symbol(goal.name)}",
+        "goal": {"id": goal.name, "facts": [{"fact": f, "value": v} for f, v in goal.facts]},
+        "init": [{"fact": f, "value": state[f]} for f in sorted(state) if state[f] is not None],
+        "allowed": list(allowed)}
+
+
+def _proof(symbols: Mapping[str, str], fact: str, value: bool) -> str:
+    return f"(known-{'true' if value else 'false'}-{symbols[fact]})"
+
+
+def render_domain(ir: Mapping[str, Any]) -> str:
+    symbols = {f["id"]: f["symbol"] for f in ir["facts"]}
+    lines = [f"(define (domain {ir['name']})", "  (:requirements " + " ".join(ir["requirements"]) + ")", "  (:predicates"]
+    lines += [f"    (known-true-{f['symbol']}) (known-false-{f['symbol']})" for f in ir["facts"]]
+    lines += [f"    (allowed-{a['symbol']})" for a in ir["actions"]]
+    lines.append("  )")
+    for a in ir["actions"]:
+        pre = [f"(allowed-{a['symbol']})"] + [_proof(symbols, r["fact"], r["value"]) for r in a["requires"]]
+        eff = []
+        for e in a["effects"]:
+            s, v = symbols[e["fact"]], e["value"]
+            eff += ([f"(known-true-{s})", f"(not (known-false-{s}))"] if v is True else
+                    [f"(known-false-{s})", f"(not (known-true-{s}))"] if v is False else
+                    [f"(not (known-true-{s}))", f"(not (known-false-{s}))"])
+        lines += [f"  (:action {a['symbol']}", "    :parameters ()",
+                  f"    :precondition (and {' '.join(pre)})", f"    :effect (and {' '.join(eff)}))"]
+    lines.append(")")
+    return "\n".join(lines) + "\n"
+
+
+def render_problem(ir: Mapping[str, Any], domain: Mapping[str, Any]) -> str:
+    symbols = {f["id"]: f["symbol"] for f in domain["facts"]}
+    actions = {a["id"]: a["symbol"] for a in domain["actions"]}
+    init = [_proof(symbols, i["fact"], i["value"]) for i in ir["init"]]
+    init += [f"(allowed-{actions[a]})" for a in ir["allowed"]]
+    return "\n".join([
+        f"(define (problem {ir['name']})", f"  (:domain {ir['domain']})",
+        "  (:init", *(f"    {atom}" for atom in init), "  )",
+        f"  (:goal (and {' '.join(_proof(symbols, g['fact'], g['value']) for g in ir['goal']['facts'])}))",
+        ")"]) + "\n"
+
+
+def validate(domain: Mapping[str, Any], problem: Mapping[str, Any]) -> None:
+    """Refuse what would make the PDDL unsound or not the one of this IR. The codes and paths are stable."""
+    for part, ir in (("domain", domain), ("problem", problem)):
+        if ir.get("ir") != NAME or ir.get("version") != VERSION or ir.get("part") != part:
+            raise IRError("ir_version", part, f"not {REF} {part}")
+    ids, syms = [f["id"] for f in domain["facts"]], [f["symbol"] for f in domain["facts"]]
+    if len(set(ids)) != len(ids) or len(set(syms)) != len(syms):
+        raise IRError("symbol_not_bijective", "domain.facts", "two facts, or two symbols, are one")
+    acts = [a["id"] for a in domain["actions"]]
+    if len(set(acts)) != len(acts) or len({a["symbol"] for a in domain["actions"]}) != len(acts):
+        raise IRError("symbol_not_bijective", "domain.actions", "two actions, or two symbols, are one")
+    known = set(ids)
+    for a in domain["actions"]:
+        if a["parameters"]:
+            raise IRError("parameters_unsupported", f"domain.actions.{a['id']}", f"{REF} is propositional")
+        for key in ("requires", "effects"):
+            for r in a[key]:
+                if r["fact"] not in known:
+                    raise IRError("undeclared_fact", f"domain.actions.{a['id']}.{key}", r["fact"])
+                if key == "requires" and type(r["value"]) is not bool:
+                    raise IRError("fact_value", f"domain.actions.{a['id']}.requires", r["fact"])
+    if problem["domain"] != domain["name"]:
+        raise IRError("domain_mismatch", "problem.domain", "of another domain")
+    seen = set()
+    for i in problem["init"]:
+        if i["fact"] not in known:
+            raise IRError("undeclared_fact", "problem.init", i["fact"])
+        if type(i["value"]) is not bool or i["fact"] in seen:  # known-true and known-false are never together
+            raise IRError("init_not_exclusive", "problem.init", i["fact"])
+        seen.add(i["fact"])
+    if not set(problem["allowed"]) <= set(acts):
+        raise IRError("undeclared_action", "problem.allowed", "an action the domain does not have")
+    for g in problem["goal"]["facts"]:
+        if g["fact"] not in known or type(g["value"]) is not bool:
+            raise IRError("undeclared_fact", "problem.goal", g["fact"])

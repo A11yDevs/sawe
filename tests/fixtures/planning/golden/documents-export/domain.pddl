@@ -1,0 +1,33 @@
+(define (domain documents-planning-v1)
+  (:requirements :strips)
+  (:predicates
+    (known-true-conflicting-operation-pending) (known-false-conflicting-operation-pending)
+    (known-true-export-proven) (known-false-export-proven)
+    (known-true-exported) (known-false-exported)
+    (known-true-findings-open) (known-false-findings-open)
+    (known-true-operation-outcome-unproven) (known-false-operation-outcome-unproven)
+    (known-true-source-available) (known-false-source-available)
+    (known-true-structure-available) (known-false-structure-available)
+    (known-true-validated) (known-false-validated)
+    (allowed-extract)
+    (allowed-validate)
+    (allowed-correct)
+    (allowed-decide-export)
+  )
+  (:action extract
+    :parameters ()
+    :precondition (and (allowed-extract) (known-false-conflicting-operation-pending) (known-false-operation-outcome-unproven) (known-true-source-available) (known-false-structure-available))
+    :effect (and (known-false-export-proven) (not (known-true-export-proven)) (known-false-exported) (not (known-true-exported)) (not (known-true-findings-open)) (not (known-false-findings-open)) (known-true-structure-available) (not (known-false-structure-available)) (known-false-validated) (not (known-true-validated))))
+  (:action validate
+    :parameters ()
+    :precondition (and (allowed-validate) (known-false-conflicting-operation-pending) (known-false-operation-outcome-unproven) (known-true-structure-available) (known-false-validated))
+    :effect (and (not (known-true-findings-open)) (not (known-false-findings-open)) (known-true-validated) (not (known-false-validated))))
+  (:action correct
+    :parameters ()
+    :precondition (and (allowed-correct) (known-false-conflicting-operation-pending) (known-true-findings-open) (known-false-operation-outcome-unproven) (known-true-validated))
+    :effect (and (known-false-export-proven) (not (known-true-export-proven)) (known-false-exported) (not (known-true-exported)) (not (known-true-findings-open)) (not (known-false-findings-open)) (known-true-structure-available) (not (known-false-structure-available)) (known-false-validated) (not (known-true-validated))))
+  (:action decide-export
+    :parameters ()
+    :precondition (and (allowed-decide-export) (known-false-conflicting-operation-pending) (known-false-exported) (known-false-findings-open) (known-false-operation-outcome-unproven) (known-true-validated))
+    :effect (and (known-true-export-proven) (not (known-false-export-proven)) (known-true-exported) (not (known-false-exported))))
+)
