@@ -18,7 +18,6 @@ from typing import Any, Mapping
 
 import pytest
 
-import documents_demo as demo
 import public_surface as S
 from acp_fixtures import H1, H2, PR, REPO, considers, finding, proposal, responds_to, supersedes
 from sawe import cli, guided, journal, managed, planning, planning_ir
@@ -34,7 +33,7 @@ from sawe_orca.orca import OrcaError
 from sawe_orca.pi import Pi
 from sawe_orca.runtime import OrcaRuntime, recovery_material
 from test_dispatch_contracts_and_pilot import AGENT, SELECTOR, TARGET, TASK, architect, material
-from test_documents import needs_opa
+from test_documents import demo, needs_opa
 from test_managed import ISSUE, MODEL
 from test_software_guided_step import CORRECT, GuidedYard, blocking, corrected, verdict
 
