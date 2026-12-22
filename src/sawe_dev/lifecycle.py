@@ -71,7 +71,8 @@ def evidential(config: Mapping[str, Any], lifecycle: Sequence[str], report_stage
 
 
 def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[str, str], *,
-                        consolidated_before: bool = True, reviewer_concludes: bool = False) -> list[dict[str, Any]]:
+                        consolidated_before: bool = True, reviewer_concludes: bool = False,
+                        bound: bool = False) -> list[dict[str, Any]]:
     """Correction cycle of a reviewed change, in order of precedence.
 
     Stage labels follow the profile vocabulary. These are recommendations: the
@@ -85,11 +86,13 @@ def default_transitions(report_stages: Mapping[str, str], decision_map: Mapping[
     idle = {"correction_in_progress": False}
     # A finished operation without a delivery is reconciled, not dispatched again.
     settled = {**idle, "operation_outcome_unproven": False}
+    correction = {"purpose": "correction"} if bound else {}
+    reassessed = {"capability": "dispatch_architect", "purpose": "reassessment"} if bound else {}
     return [
         {"name": "request_correction", "stage": decision_map.get("MERGE_NOT_RECOMMENDED", "corrections"),
-         "capability": "dispatch_developer",
+         "capability": "dispatch_developer", **correction,
          "requires": {"correctable_blocking_findings_present": True, "reassessment_required": False, **settled}},
-        {"name": "request_reassessment", "stage": reassessment,
+        {"name": "request_reassessment", "stage": reassessment, **reassessed,
          "requires": {"reassessment_required": True, **idle}},
         {"name": "request_revalidation", "stage": renewal,
          "requires": {"revalidation_required": True, **idle}},

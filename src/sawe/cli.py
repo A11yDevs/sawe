@@ -218,10 +218,14 @@ def _step(ctx: Context) -> Mapping[str, Any]:
             "work_unit": {"domain": answer.get("domain"), "id": answer.get("work_unit")},
             "goal": goal["name"] if isinstance(goal, Mapping) else goal,
             "reasons": [],
+            "comparison": answer.get("comparison"),
         }
     failed = guided.guards(answer)
     if failed:
         ops = guided.pending_operations(answer, offered=offered)
+        if ops and callable(getattr(runtime, "guided_operations", None)):
+            with closing(JournalReading(ctx.journal_path)) as journal:
+                ops = runtime.guided_operations(journal, ops)
         return {
             "guided": True,
             "status": "refused" if live else "blocked",
@@ -232,7 +236,11 @@ def _step(ctx: Context) -> Mapping[str, Any]:
             **({"operations": ops} if ops else {}),
         }
     first = answer["steps"][0]
-    capability, params = runtime.guided_parameters(first, answer, profile, ctx.args.target)
+    try:
+        capability, params = runtime.guided_parameters(first, answer, profile, ctx.args.target, **ctx.parameters("step"))
+    except guided.Blocked as exc:
+        return {"guided": True, "status": "refused" if live else "blocked", "reasons": [exc.reason], "proposal": None,
+                "proposal_sha256": None, "plan_status": answer.get("status")}
     prop = guided.proposal(answer, capability, params, target=ctx.args.target)
     digest = guided.proposal_sha256(prop)
     if not live:

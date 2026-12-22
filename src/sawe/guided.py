@@ -17,6 +17,14 @@ _VALID_ORIGINS = frozenset({"observed", "effect"})
 _PENDING_STATES = frozenset({"intended", "submitted", "worker_completed", "uncertain"})
 
 
+class Blocked(Exception):
+    """The domain cannot translate the first step into a dispatch: said as a reason, with its code (D-G2-4)."""
+
+    def __init__(self, code: str, **detail: Any):
+        super().__init__(code)
+        self.reason = {"code": code, **detail}
+
+
 def canonical(data: Any) -> str:
     """Canonical JSON used for digests and recorded basis."""
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)

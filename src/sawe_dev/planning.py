@@ -40,7 +40,10 @@ CATALOG = {
         {"transition": "request_additional_review",
          "effects": {**_CONCLUDED, "additional_review_required": False, "consolidation_required": True}},
     ]}
-OFFERED = {f"{CATALOG['id']}@{CATALOG['version']}": CATALOG}
+CATALOG_2 = {**CATALOG, "version": 2, "goals": {
+    **CATALOG["goals"], "correction_awaiting_reassessment": {"reassessment_required": True}}}
+OFFERED = {f"{c['id']}@{c['version']}": c for c in (CATALOG, CATALOG_2)}
+BOUND = frozenset({"dev.review-cycle@2"})
 # What has to hold at the snapshot before anything is planned; no plan changes them.
 HOLDS = {"conflicting_operation_pending": False, "reconciliation_required": False}
 # Where each fact is read from. The HEAD and base say which revision the PR is at; what is published on it,
@@ -84,7 +87,7 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
            capabilities: Iterable[str], goal: str | None = None,
            limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]],
            sources: Mapping[str, tuple[str | None, bool | None]], executions: Any = None,
-           checked: Any = None) -> dict[str, Any]:
+           checked: Any = None, include_qualified: bool = False) -> dict[str, Any]:
     """The plan for the PR of ``result`` (``reconstruct(..., basis=True)``), compared with its ``next``.
 
     ``untold`` is what the reading could not say; then the observation is partial. The facts
@@ -112,6 +115,6 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
     return planning_basis.observed(
         data, basis["transitions"], told, proposal, capabilities=capabilities, goal=goal, limits=limits,
         guards={k: v for k, v in GUARDS.items() if k in facts}, human=MERGE_READINESS, waived=basis["waived"],
-        held=basis["held"], prevented=basis["prevented"], holds=HOLDS, abstain=reasons, executions=executions,
-        **({} if checked is None else {"checked": checked}))
+        include_qualified=include_qualified, held=basis["held"], prevented=basis["prevented"], holds=HOLDS,
+        abstain=reasons, executions=executions, **({} if checked is None else {"checked": checked}))
 

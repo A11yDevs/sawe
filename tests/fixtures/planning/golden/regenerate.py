@@ -21,7 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "examples" / "documents")]
 
-CASES = ("documents-validated", "documents-export", "software-reassessment")
+CASES = ("documents-validated", "documents-export", "software-reassessment",
+         "software-v2-reassessment", "software-v2-correction")
 
 
 class _Out:

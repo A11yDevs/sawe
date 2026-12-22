@@ -549,9 +549,9 @@ def test_a14_the_kernel_module_knows_no_domain():
 class Software:
     """``sawe plan`` over the real runtime, with GitHub as fixtures and an Orca that must not be asked."""
 
-    def __init__(self, path, capsys, pull, planning_ref="dev.review-cycle@1"):
+    def __init__(self, path, capsys, pull, planning_ref="dev.review-cycle@1", capabilities=None):
         self.path, self.capsys, self.pull, self.orca = path, capsys, pull, []
-        define_domain(path)
+        define_domain(path, **({"capabilities": capabilities} if capabilities is not None else {}))
         (path / "profiles").mkdir()
         config = {**PROFILE, **({"planning": planning_ref} if planning_ref else {})}
         (path / "profiles/p.json").write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "d",

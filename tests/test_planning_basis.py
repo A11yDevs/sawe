@@ -692,15 +692,23 @@ def qualified_case(case, tmp_path, capsys):
     if case.startswith("documents"):
         docs = Documents(tmp_path, capsys)
         return docs.plan(*(("--goal", "validated") if case == "documents-validated" else ()), "--pddl")
+    v2_caps = (("orca", "dispatch_developer"), ("orca", "dispatch_architect"))
+    if case == "software-v2-correction":
+        pull, _ = reviewed()
+        return Software(tmp_path, capsys, pull, planning_ref="dev.review-cycle@2", capabilities=v2_caps).plan(
+            "--goal", "correction_awaiting_reassessment", "--pddl")
     pull, architect = reviewed()
     pull.head = H2
     pull.report("correction-report", [proposal()], [responds_to(architect)])
+    if case == "software-v2-reassessment":
+        return Software(tmp_path, capsys, pull, planning_ref="dev.review-cycle@2", capabilities=v2_caps).plan("--pddl")
     return Software(tmp_path, capsys, pull).plan("--pddl")
 
 
 @pytest.mark.skipif(not FAST_DOWNWARD, reason="SAWE_FAST_DOWNWARD (path to fast-downward.py) is not set; "
                                               "the export is validated outside the required CI")
-@pytest.mark.parametrize("case", ["documents-validated", "documents-export", "software-reassessment"])
+@pytest.mark.parametrize("case", ["documents-validated", "documents-export", "software-reassessment",
+                                  "software-v2-reassessment", "software-v2-correction"])
 def test_o12_fast_downward_on_the_qualified_path(tmp_path, capsys, case):
     if case.startswith("software") and shutil.which("opa") is None:
         pytest.skip("opa is not installed")
