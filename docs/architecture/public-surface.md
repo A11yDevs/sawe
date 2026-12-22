@@ -2,7 +2,7 @@
 
 **Válida a partir da 1.0.0** (a 1.0.0 ainda não foi lançada). Define a superfície pública estável exigida pela [SEP-0001 §6.1](sep/sep-0001-escopo-1.0.0.md#61-superfície-pública-v1-d1) ([#91](https://github.com/A11yDevs/sawe/issues/91), épico [#88](https://github.com/A11yDevs/sawe/issues/88), meta V1-01).
 
-A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página e contra invocações reais por `tests/test_public_surface.py` e contra a wheel instalada por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). As decisões D-SP-1 a D-SP-8 abaixo estão **propostas** até ratificação no merge pelo mantenedor.
+A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página e contra invocações reais por `tests/test_public_surface.py` e contra a wheel instalada por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). A decisão D-SP-2 foi **decidida pelo mantenedor em 22/12/2026**; as demais (D-SP-1 e D-SP-3 a D-SP-8) estão **propostas** até ratificação no merge pelo mantenedor.
 
 ## O que "estável" significa na 1.x (D-SP-3)
 
@@ -231,15 +231,15 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 
 `Journal`, `JournalReading`, `Limits` e `ConfigLayout` chegam ao runtime como argumentos, mas os métodos deles não são estáveis. Um domínio completo como `examples/documents` usa também módulos experimentais (`sawe.coordination`, `sawe.planning`, `sawe.managed` e outros) e pode precisar de ajuste numa 1.x.
 
-## Decisões (propostas até ratificação no merge)
+## Decisões (D-SP-2 decidida pelo mantenedor em 22/12/2026; demais propostas até ratificação no merge)
 
-| ID | Decisão (proposta) |
-| --- | --- |
-| **D-SP-1** | Fonte única em `tests/fixtures/public_surface/surface-1.json`; as tabelas desta página são geradas dela e verificadas em teste. Nada fora desta página é estável. |
-| **D-SP-2** | Erro de uso sai com código `1` (nos dois parsers: `_parser` e `_chosen`), escrevendo `{"status": "error", "type": "UsageError", "message", "note"}` no stdout e ajuda/mensagem no stderr; `2` fica exclusivo para negado ou recusado. |
-| **D-SP-3** | Definição de estabilidade na 1.x descrita na primeira seção desta página. |
-| **D-SP-4** | As opções enumeradas fazem parte do comando; opções de software em coluna própria; opções acrescentadas pelo host piloto ao `step` permanecem experimentais. |
-| **D-SP-5** | Campos escolhidos para decidir o próximo passo, acompanhar operação e auditar; em `plan`, digests estáveis são os de `model` (IR versionada), não os de `pddl`. |
-| **D-SP-6** | `step` é estável em composições que o servem; os hosts piloto continuam experimentais; a CLI padrão lista `step` no `--help` e responde erro (`1`). |
-| **D-SP-7** | Contrato mínimo de composição em Python listado acima, com `Protocol` `Runtime` declarando tudo o que `cli.py` e `composition.py` pedem. |
-| **D-SP-8** | Conteúdo de domínio (`receipt`, `facts`, `expectation`, interior de `proposal`) segue seus próprios identificadores versionados ou fica fora desta página. |
+| ID | Estado | Decisão |
+| --- | --- | --- |
+| **D-SP-1** | proposta | Fonte única em `tests/fixtures/public_surface/surface-1.json`; as tabelas desta página são geradas dela e verificadas em teste. Nada fora desta página é estável. |
+| **D-SP-2** | **decidida pelo mantenedor em 22/12/2026** | Erro de uso sai com código `1` (nos dois parsers: `_parser` e `_chosen`), escrevendo `{"status": "error", "type": "UsageError", "message", "note"}` no stdout e ajuda/mensagem no stderr; `2` fica exclusivo para negado ou recusado. |
+| **D-SP-3** | proposta | Definição de estabilidade na 1.x descrita na primeira seção desta página. |
+| **D-SP-4** | proposta | As opções enumeradas fazem parte do comando; opções de software em coluna própria; opções acrescentadas pelo host piloto ao `step` permanecem experimentais. |
+| **D-SP-5** | proposta | Campos escolhidos para decidir o próximo passo, acompanhar operação e auditar; em `plan`, digests estáveis são os de `model` (IR versionada), não os de `pddl`. |
+| **D-SP-6** | proposta | `step` é estável em composições que o servem; os hosts piloto continuam experimentais; a CLI padrão lista `step` no `--help` e responde erro (`1`). |
+| **D-SP-7** | proposta | Contrato mínimo de composição em Python listado acima, com `Protocol` `Runtime` declarando tudo o que `cli.py` e `composition.py` pedem. |
+| **D-SP-8** | proposta | Conteúdo de domínio (`receipt`, `facts`, `expectation`, interior de `proposal`) segue seus próprios identificadores versionados ou fica fora desta página. |

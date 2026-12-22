@@ -317,6 +317,6 @@ def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
     assert "## Compatibilidade 1.0.0 ↔ 0.9.0" in current
     assert current.index("## Compatibilidade 1.0.0 ↔ 0.9.0") < current.index("## Política e regras")
     section = current.split("## Compatibilidade 1.0.0 ↔ 0.9.0", 1)[1].split("## Política e regras", 1)[0]
-    for token in ("C-1", "C-2", "C-3", "C-4", "C-5", "D-CP-1", "D-CP-5", "propostas", "P-b", "P-e", "Parte B"):
+    for token in ("C-1", "C-2", "C-3", "C-4", "C-5", "D-CP-1", "D-CP-5", "ratificadas pelo mantenedor no merge da #98 (22/12/2026)", "P-b", "P-e", "Parte B"):
         assert token in section, token
     assert "V1-06 cumprida" not in section and "1.0.0 foi lançada" not in section

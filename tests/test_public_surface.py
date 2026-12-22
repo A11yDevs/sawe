@@ -155,6 +155,7 @@ def test_sp01_page_tables_match_json():
     page = PAGE_PATH.read_text(encoding="utf-8")
     assert "Válida a partir da 1.0.0" in page
     assert "a 1.0.0 ainda não foi lançada" in page
+    assert "decidida pelo mantenedor em 22/12/2026" in page
     assert "propostas" in page
     for d in ("D-SP-1", "D-SP-2", "D-SP-3", "D-SP-4", "D-SP-5", "D-SP-6", "D-SP-7", "D-SP-8"):
         assert d in page
