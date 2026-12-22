@@ -26,6 +26,8 @@ from sawe_dev.operations import purpose as purpose_of
 
 from . import publishing
 from .adapter import EXECUTOR, PURPOSES
+from .orca import OrcaError, same_execution
+from .reconciliation import ENDED
 from .runtime import OrcaRuntime
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -103,16 +105,35 @@ class GuidedRuntime(OrcaRuntime):
         return {"task_id": args.task, "worktree": args.worktree, "agent": args.agent, "model": args.model,
                 **({"supersedes": args.supersedes} if args.supersedes else {})}
 
-    @staticmethod
-    def guided_operations(journal, operations):
-        """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8)."""
+    def _worker_told(self, record: Mapping[str, Any], expected: Mapping[str, Any]) -> str:
+        """What Orca says now of the worker of this very execution, read only: running, how it ended, or unknown (D-G3-1)."""
+        dispatch_id = record.get("dispatch_id")
+        if not dispatch_id:
+            return "unknown"
+        try:
+            worker = self.worker(dispatch_id)
+        except OrcaError:
+            return "unknown"
+        if not same_execution(worker, expected.get("execution") or {}):
+            return "unknown"
+        if worker["liveness"] in ("live", "running"):
+            return "running"
+        return worker["state"] if worker["liveness"] == "exited" and worker["state"] in ENDED else "unknown"
+
+    def guided_operations(self, journal, operations):
+        """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8),
+        unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1)."""
         told = []
         for op in operations:
             record = journal.get(op["operation_id"])
             expected = json.loads(record["expectation"] or "{}") if record else {}
             if record and expected.get("writes") is False and expected.get("contract") and not journal.calls(op["operation_id"]):
                 if op["state"] == "submitted":
-                    op = {**op, "commands": [], "awaits": "publication"}
+                    worker = self._worker_told(record, expected)
+                    if worker in ("failed", "cancelled"):
+                        op = {**op, "worker": worker}
+                    else:
+                        op = {**op, "commands": [], "awaits": "publication", "worker": worker}
                 elif op["state"] == "worker_completed":
                     op = {**op, "commands": ["operation close"], "awaits": "another_attempt"}
             told.append(op)
