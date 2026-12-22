@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -255,7 +256,8 @@ def test_cp11_identifiers_of_0_9_0_mean_the_same_in_candidate(compat_env):
     old, new = (json.loads(_run(py, tree, v, "ids.py")) for v in ("0.9.0", "nova"))
     assert {k: new.get(k) for k in old} == old
     assert any(k.startswith("rules sawe_dev.") for k in old) and "catalog dev.review-cycle@1" in old
-    assert set(new) - set(old) == {"catalog dev.review-cycle@2"}
+    # 1.x may add identifiers; the ones of 0.9.0 never change meaning.
+    assert "catalog dev.review-cycle@2" in set(new) - set(old)
 
 
 # --- CP-15 -----------------------------------------------------------------------------------------------------
@@ -298,7 +300,9 @@ def test_cp17_packages_come_from_site_packages_and_match_expected_versions(compa
         for pkg, path in info["files"].items():
             assert "site-packages" in path, (pkg, path)
             assert str(ROOT / "src") not in path, (pkg, path)
+    declared = tomllib.loads((Path(tree["nova"]) / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     assert old["version"] == "0.9.0" and old["has_guided"] is False
+    assert new["version"] == declared != old["version"]
     assert new["has_guided"] is True
 
 
@@ -309,7 +313,7 @@ def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
     moving = readme.split("### Moving between versions", 1)[1].split("\n## ", 1)[0]
     assert "- 1.0.0 (" in moving
     line = next(l for l in moving.splitlines() if l.startswith("- 1.0.0 ("))
-    assert "not released yet" in line
+    assert "not released yet" in line and "`1.0.0rc1`" in line
     assert "does not need to be restored" in line
     assert ".backup" in line and "dev.review-cycle@2" in line and "tests/test_compatibility.py" in line
 
