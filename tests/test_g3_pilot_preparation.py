@@ -317,7 +317,8 @@ def test_g3_10_docs_ratify_g2_and_record_fast_downward_and_g3_a():
     assert "D-G2-1 a D-G2-9 estão **propostas**" not in current
     assert "D-G2-1 a D-G2-9 **propostas**" not in current
     assert current.count("D-G2-1 a D-G2-9 **ratificadas pelo mantenedor no merge da #96 (22/12/2026)**") == 2
-    assert "D-G3-1 (proposta)" in current
+    assert current.count("D-G3-1 **ratificada pelo mantenedor no merge da #97 (22/12/2026)**") == 2
+    assert "D-G3-1 (proposta)" not in current
     assert "bindings_incomplete" in current and "`dispatch_developer` e `dispatch_architect`" in current
 
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")

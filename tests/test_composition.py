@@ -75,7 +75,7 @@ def test_a_profile_position_does_not_matter_and_an_abbreviation_is_refused(both)
     assert both.run('next', *DOCUMENTS, 'report')['next'] == both.run('next', '--profile=documents', 'report')['next']
     with pytest.raises(SystemExit) as refused:
         both.run('next', 'report', '--prof', 'documents')
-    assert refused.value.code == 2
+    assert refused.value.code == 1
 
 
 @needs_opa
@@ -103,7 +103,7 @@ def test_an_operation_is_only_followed_by_its_own_domain(both, capsys):
 def test_options_are_those_of_the_domain_of_the_profile(both, capsys):
     with pytest.raises(SystemExit) as refused:
         both.run('check', 'report', *DOCUMENTS, '--issue', '1')
-    assert refused.value.code == 2 and '--issue' in capsys.readouterr().err
+    assert refused.value.code == 1 and '--issue' in capsys.readouterr().err
 
 
 def test_what_no_domain_here_serves_is_refused_without_a_default(both):
@@ -301,7 +301,7 @@ def test_an_abbreviation_is_refused_before_anything_happens(both, capsys, argv):
         composed['extensions'] = [*composed['extensions'], Loose(handler=used.used)]
         with pytest.raises(SystemExit) as refused:
             main(['--config-dir', str(both.path), '--state-dir', str(both.path / 'state'), *argv], **composed)
-        assert refused.value.code == 2
+        assert refused.value.code == 1
     assert not (both.path / 'state').exists() and not (both.path / 'x').exists()
 
 

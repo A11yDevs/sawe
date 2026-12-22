@@ -440,7 +440,7 @@ def test_T6_the_default_composition_and_command_line_are_unchanged(capsys):
     assert list(OrcaRuntime().capabilities.keys()) == [('orca', 'dispatch_developer')]
     with pytest.raises(SystemExit) as exited:
         default_cli.main(['worker', 'dispatch', TARGET, '--profile', 'p'])
-    assert exited.value.code == 2 and 'invalid choice' in capsys.readouterr().err
+    assert exited.value.code == 1 and 'invalid choice' in capsys.readouterr().err
     source = Path(default_cli.__file__).read_text()
     assert not any(name in source for name in ('dispatch_reviewer', 'dispatch_architect', 'publish_review', 'dispatch_pilot',
                                                'review_pilot'))

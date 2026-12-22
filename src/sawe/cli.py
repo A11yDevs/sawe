@@ -14,7 +14,7 @@ import sys
 from contextlib import closing
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, NoReturn
 
 from . import context, guided, planning, planning_binding, planning_ir
 from .composition import Composition, CompositionError, Extension, Runtime
@@ -390,6 +390,17 @@ def _doctor(ctx: Context) -> Mapping[str, Any]:
     return {"checks": checks}
 
 
+class _Parser(argparse.ArgumentParser):
+    """A command line that cannot be read is an error (1), never a denial (2). Its subcommands are of this class too."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        print(_json({"status": "error", "type": "UsageError", "message": f"{self.prog}: {message}",
+                     "note": "Nothing was evaluated."}))
+        self.exit(1)
+
+
 def _exact(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Options only by their whole name, in every command, whoever made its parser.
 
@@ -418,7 +429,7 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
                         help="authorization file (default: <config-dir>/pilot.json)")
     common.add_argument("--config", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-    parser = argparse.ArgumentParser(prog="sawe")
+    parser = _Parser(prog="sawe")
     parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     parser.add_argument("--state-dir", type=Path, default=default_state_root())
     parser.add_argument("--authorization", type=Path)
@@ -543,7 +554,7 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
 
 def _chosen(argv: list[str]) -> argparse.Namespace:
     """Profile and configuration of an invocation, before knowing which options its domain adds."""
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser = _Parser(prog="sawe", add_help=False, allow_abbrev=False)
     parser.add_argument("--profile")
     parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     return parser.parse_known_args(argv)[0]
