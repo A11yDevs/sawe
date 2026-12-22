@@ -1,0 +1,39 @@
+name: Compatibility
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs of the same branch or pull request.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: '1.23.2'
+      - name: Record effective tool versions
+        run: |
+          python --version
+          python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"
+          opa version
+      - name: Build v0.9.0 and candidate wheels
+        run: |
+          sh tests/compat/build_env.sh "$PWD" HEAD "$RUNNER_TEMP/compat" > "$RUNNER_TEMP/compat.env"
+      - name: Run compatibility matrix (CP-01 to CP-18)
+        run: |
+          . "$RUNNER_TEMP/compat.env"
+          SAWE_REQUIRE_COMPAT=1 "$SAWE_COMPAT_CANDIDATE_PYTHON" -m pytest -q -p no:cacheprovider tests/test_compatibility.py
