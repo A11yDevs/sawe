@@ -435,6 +435,35 @@ Aplica o mecanismo de G-1 ao domínio de software em fixtures ([SEP-0001 §3, §
      Na dúvida (`unknown`), nunca sugere `track`, para não fechar a janela de publicação. Em `worker_completed` sem chamada gravada, mantém `commands: ["operation close"], awaits: "another_attempt"` sem consultar o Orca (recuperação: `operation close` com `abandon_operation` + novo passo com `--supersedes <op>`). Depois da publicação gravada (`journal.calls`), o Orca não é lido, `worker` não aparece, `operation track` volta aos comandos, julga `dev.reassessment@1` como `committed`/`proven`, e o passo seguinte responde `goal_satisfied`. Em correções (`writes: true`), a orientação de G-1 continua igual, sem `worker` e sem `worker-show`.
 - **Limites conhecidos (D-G2-9):** como a projeção do fundamento é conservadora (SEP-0001 §3.2.1), executar `sawe next` entre a proposta e a confirmação (o que atualiza `units.updated_at` no journal) ou `mergeable` transitar por `UNKNOWN` no GitHub altera o `proposal_sha256` e exige nova confirmação.
 
+<a id="compatibilidade-1-0-0"></a>
+## Compatibilidade 1.0.0 ↔ 0.9.0
+
+Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a candidata a `1.0.0` ([SEP-0001 §6.2](sep/sep-0001-escopo-1.0.0.md#62-matriz-de-leitura-migração-e-rollback-v1-d4), [#92](https://github.com/A11yDevs/sawe/issues/92), épico [#88](https://github.com/A11yDevs/sawe/issues/88)). A `1.0.0` ainda não foi lançada e a meta V1-06 **ainda não está concluída**: esta seção cobre a Parte A (testes em fixtures com as duas wheels em `tests/test_compatibility.py` e no workflow `.github/workflows/compatibility.yml`); falta a **Parte B** (ensaio do operador sobre cópia de journal real na wheel `1.0.0rc1`, script fora do repositório).
+
+**Verificações C-1 a C-5 (Parte A, com a wheel da `v0.9.0` em `27c7ec2` e a wheel candidata, instaladas em `site-packages` de venvs separados):**
+
+| Verificação | Resultado em fixtures (`tests/test_compatibility.py`) |
+| --- | --- |
+| **C-1** | 11 journals escritos pela `v0.9.0` (externo, `submitted`, falha não acompanhada, `failed`, `worker_completed`, `abandoned`, `committed`, `uncertain`, e reavaliação por publicar, publicada e `committed`) são lidos e continuados pela candidata com respostas idênticas e sem escrita nas leituras. |
+| **C-2** | 12 journals guiados escritos pela candidata são abertos pela `v0.9.0` sem alterar bytes ao ler; a `v0.9.0` exibe `guided_basis` sem interpretá-lo, valida a IR v1 gravada (`model verify` → `verified`) e continua o fluxo (publicar/acompanhar, encerrar/substituir, recuperar/acompanhar, acompanhar falha/substituir, provar correção) sem exigir restauração do journal; o domínio documental também atravessa as duas versões nos dois sentidos até `goal_satisfied`. |
+| **C-3** | Grants escritos pela `v0.9.0` (`dispatch_developer`, `dispatch_architect` exato e escopado, `publish_review`, `abandon_operation`, `recover_receipt`) são aceitos pela candidata; grant de outra revisão é negado (`denied`, `UNAUTHORIZED_TARGET`, nada gravado) tanto no despacho quanto em `sawe step --live`. |
+| **C-4** | Com perfil `dev.review-cycle@1`, `plan --bindings --ir --pddl`, `next`, `next --compact` e `context` dão respostas idênticas nas duas versões; catálogo `@1`, transições padrão, contratos de review, SHAs dos `.clp`, schema do journal (`user_version=1`) e `sawe.planning-ir@1` permanecem idênticos. |
+| **C-5** | `plan` da `v0.9.0` com `dev.review-cycle@2` é recusado com código `1` (`PlanningError`, `'dev.review-cycle@2' is not offered here`), sem alterar o journal. |
+
+**Comportamentos observados e limites:**
+- **P-b (`@2` na `v0.9.0`):** com perfil em `dev.review-cycle@2`, a `v0.9.0` recusa `plan` (C-5) e, em `next` e `context`, responde igualmente fora a `capability` de `request_reassessment` (`null` na `v0.9.0`, `dispatch_architect` na candidata); voltando o perfil a `@1`, tudo coincide.
+- **P-c (ativação do passo guiado):** subir para a candidata com perfil em `@1` não ativa o passo guiado de software (`sawe step` responde `blocked` com `no_direct_capability`); é preciso mudar o perfil para `dev.review-cycle@2`.
+- **P-d (cópia do journal antes do upgrade):** copiar apenas `journal.db` pode perder escritas ainda presentes em `journal.db-wal`; a cópia preventiva deve ser feita com `.backup` do SQLite.
+- **P-e (perfil com `purpose` malformado):** exceção à linha "Perfil: sem mudança" da SEP-0001 §6.2 — um perfil com `transitions` próprias que traga `purpose` malformado ou sem `capability` era aceito pela `v0.9.0` (que ignorava a chave) e é recusado pela candidata nomeando a transição; nenhum perfil do repositório usa isso.
+- **P-f (ordem no rollback):** a `v0.9.0` não exibe `awaits: "publication"`, de modo que voltar com uma reavaliação aberta facilita fechar a janela de publicação; por isso mantém-se a regra de publicar, acompanhar ou encerrar operações guiadas abertas com a `1.0.0` antes de voltar.
+
+**Decisões da #92 (propostas até ratificação no merge da Parte A):**
+- **D-CP-1 (proposta):** rollback `1.0.0 → 0.9.0` sem restauração do journal (a cópia prévia via `.backup` segue obrigatória como precaução, não como etapa de rollback).
+- **D-CP-2 (proposta):** a compatibilidade compara as wheels instaladas (cada ato no Python do venv da sua versão; base construída de `27c7ec2`).
+- **D-CP-3 (proposta):** obrigatório na CI (`SAWE_REQUIRE_COMPAT=1` em `.github/workflows/compatibility.yml`), opcional localmente (pulado quando as variáveis das duas wheels não estão definidas).
+- **D-CP-4 (proposta):** o ensaio sobre journal real (Parte B) é conduzido pelo operador sobre a wheel candidata, com script fora do repositório.
+- **D-CP-5 (proposta):** P-e é documentada e testada, não flexibilizada em `src/`.
+
 <a id="politica-e-regras"></a>
 ## Política e regras
 

@@ -1,0 +1,322 @@
+"""Compatibility and rollback matrix between v0.9.0 and the 1.0.0 candidate wheels (CP-01 to CP-18, #92 / V1-06).
+
+Every cross-version act runs in a fresh subprocess with the venv Python of its own wheel
+and a clean environment (never inheriting PYTHONPATH=src). Without the four SAWE_COMPAT_*
+environment variables, wheel tests are skipped locally; with SAWE_REQUIRE_COMPAT=1 (CI),
+missing wheel configuration fails the suite.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent / "compat"
+VOLATILE = {"at", "until", "observed_at", "updated_at", "time", "first_seen", "last_seen", "created_at"}
+GUIDED = (
+    "dev-submitted",
+    "dev-failed-untracked",
+    "dev-ended-undelivered",
+    "dev-worker_completed",
+    "dev-delivered-untracked",
+    "dev-committed",
+    "dev-uncertain",
+    "arch-submitted",
+    "arch-ended-unpublished",
+    "arch-to-publish",
+    "arch-published-untracked",
+    "arch-committed",
+)
+PLAIN = (
+    "ext-submitted",
+    "dev-submitted",
+    "dev-failed-untracked",
+    "dev-failed",
+    "dev-worker_completed",
+    "dev-abandoned",
+    "dev-committed",
+    "dev-uncertain",
+    "arch-to-publish",
+    "arch-published-untracked",
+    "arch-committed",
+)
+
+
+def _compat_config() -> tuple[dict[str, str], dict[str, str]]:
+    py = {
+        "0.9.0": os.environ.get("SAWE_COMPAT_BASE_PYTHON", ""),
+        "nova": os.environ.get("SAWE_COMPAT_CANDIDATE_PYTHON", ""),
+    }
+    tree = {
+        "0.9.0": os.environ.get("SAWE_COMPAT_BASE_TREE", ""),
+        "nova": os.environ.get("SAWE_COMPAT_CANDIDATE_TREE", ""),
+    }
+    if not all((*py.values(), *tree.values())):
+        msg = "compatibility wheels not configured; set SAWE_COMPAT_* or run tests/compat/build_env.sh"
+        if os.environ.get("SAWE_REQUIRE_COMPAT") == "1":
+            pytest.fail(f"SAWE_REQUIRE_COMPAT=1: {msg}")
+        pytest.skip(msg)
+    return py, tree
+
+
+def _run(py: dict[str, str], tree: dict[str, str], version: str, script: str, *args, **extra_env) -> str:
+    # Build the subprocess env from scratch so PYTHONPATH=src never leaks in.
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": "/nonexistent",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": str(HERE),
+        "SAWE_COMPAT_TESTS": f"{tree['nova']}/tests",
+        "DOCS": f"{tree[version]}/examples/documents",
+        **extra_env,
+    }
+    got = subprocess.run(
+        [py[version], str(HERE / script), *map(str, args)],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd="/",
+    )
+    assert got.returncode == 0, got.stderr[-3000:]
+    return got.stdout
+
+
+class Worlds:
+    """Write each set of journals once per session, lazily, so a failure in one does not hide the other."""
+
+    def __init__(self, root: Path, py: dict[str, str], tree: dict[str, str]):
+        self.root, self.py, self.tree, self.made = root, py, tree, set()
+
+    def __call__(self, kind: str, name: str) -> Path:
+        if kind not in self.made:
+            shutil.rmtree(self.root / kind, ignore_errors=True)
+            (self.root / kind).mkdir()
+            version, script = {"guided": ("nova", "write_guided.py"), "plain": ("0.9.0", "write_plain.py")}[kind]
+            _run(self.py, self.tree, version, script, self.root / kind)
+            self.made.add(kind)
+        return self.root / kind / name
+
+
+@pytest.fixture(scope="session")
+def compat_env():
+    return _compat_config()
+
+
+@pytest.fixture(scope="session")
+def worlds(tmp_path_factory, compat_env):
+    py, tree = compat_env
+    return Worlds(tmp_path_factory.mktemp("compat-worlds"), py, tree)
+
+
+def calm(v):
+    if isinstance(v, dict):
+        return {k: calm(x) for k, x in v.items() if k not in VOLATILE}
+    if isinstance(v, list):
+        return [calm(x) for x in v]
+    if isinstance(v, str):
+        if v[:1] in ("{", "["):
+            try:
+                return calm(json.loads(v))
+            except ValueError:
+                pass
+        return re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|\+00:00)?", "T", v)
+    return v
+
+
+def told(py: dict[str, str], tree: dict[str, str], world: Path, tmp_path: Path):
+    def one(version: str):
+        copy = tmp_path / version
+        shutil.copytree(world, copy)
+        return calm(json.loads(_run(py, tree, version, "read.py", copy)))
+
+    with ThreadPoolExecutor(2) as pool:
+        return pool.map(one, ("0.9.0", "nova"))
+
+
+def _mask_reassessment_capability(transitions: list[dict], expected_cap: str | None) -> list[dict]:
+    """Strip only request_reassessment's capability, asserting its exact expected value."""
+    masked = []
+    for t in transitions:
+        if t.get("name") == "request_reassessment":
+            assert t.get("capability") == expected_cap, t
+            masked.append({k: v for k, v in t.items() if k != "capability"})
+        else:
+            masked.append(t)
+    return masked
+
+
+def _mask_context_at_2(answer, expected_cap: str | None):
+    code, body = answer
+    transitions = _mask_reassessment_capability(body["now"]["detail"]["transitions"], expected_cap)
+    return code, {**body, "now": {**body["now"], "detail": {**body["now"]["detail"], "transitions": transitions}}}
+
+
+def _mask_next_at_2(answer, expected_cap: str | None):
+    code, body = answer
+    if "transitions" in body:
+        return code, {**body, "transitions": _mask_reassessment_capability(body["transitions"], expected_cap)}
+    return code, body
+
+
+# --- CP-01, CP-02, CP-03, CP-10, CP-12, CP-13 ------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind, name", [*(("guided", n) for n in GUIDED), *(("plain", n) for n in PLAIN)])
+def test_cp01_cp02_cp03_cp10_cp12_cp13_both_versions_match_on_every_journal(compat_env, worlds, tmp_path, kind, name):
+    py, tree = compat_env
+    old, new = told(py, tree, worlds(kind, name), tmp_path)
+
+    # CP-03: all read-only queries leave journal bytes and SQLite dump identical in both versions
+    assert old["read_only"] is new["read_only"] is True
+
+    # CP-12 (C-5): plan with @2 is refused by 0.9.0 with exit 1, PlanningError, nothing written
+    code, refused = old.pop("plan@2")
+    assert new.pop("plan@2")[0] == 0
+    assert (code, refused["type"]) == (1, "PlanningError") and "'dev.review-cycle@2' is not offered here" in refused["message"]
+
+    # CP-13: context and next with @2 match except for request_reassessment's capability (None vs dispatch_architect)
+    assert _mask_context_at_2(old.pop("context@2"), None) == _mask_context_at_2(new.pop("context@2"), "dispatch_architect")
+    assert _mask_next_at_2(old.pop("next@2"), None) == _mask_next_at_2(new.pop("next@2"), "dispatch_architect")
+    assert _mask_next_at_2(old.pop("compact@2"), None) == _mask_next_at_2(new.pop("compact@2"), "dispatch_architect")
+
+    # CP-01 (C-1), CP-02 (C-2), CP-10 (C-4): full responses equal on @1, status, show, recover, track, reconcile
+    assert old == new
+    assert old["plan@1"][0] == 0 and all(
+        v[0] == 0 for k, v in old.items() if re.match(r"show|after|status|next|compact|verify", k)
+    )
+    bases = [e for k, v in old.items() if k.startswith("show") for e in v[1]["events"] if e["kind"] == "guided_basis"]
+    assert len(bases) == (len([k for k in old if k.startswith("show")]) if kind == "guided" else 0)
+    assert all(v[1]["status"] == "verified" for k, v in old.items() if k.startswith("verify"))
+
+
+# --- CP-04, CP-05, CP-06, CP-07, CP-08, CP-09, CP-14 -----------------------------------------------------------
+
+ROWS = {
+    # Every authorization is written by 0.9.0 (CP-08 / C-3).
+    "volta-publica": ("guided", "arch-to-publish", ["0.9.0 publish 0 submitted", "0.9.0 track 0 committed", "nova step 0 goal_satisfied"]),
+    "volta-fecha": ("guided", "dev-worker_completed", ["0.9.0 close 0 abandoned", "0.9.0 correct 2 denied", "0.9.0 supersede 0 submitted"]),
+    "volta-recupera": ("guided", "dev-uncertain", ["0.9.0 correct 2 denied", "0.9.0 recover 0 submitted", "0.9.0 track 0 submitted", "nova step 0 blocked"]),
+    "volta-falha": ("guided", "dev-failed-untracked", ["0.9.0 track 0 failed", "0.9.0 correct 2 denied", "0.9.0 supersede 0 submitted"]),
+    "volta-segue": ("guided", "dev-committed", ["0.9.0 reassess 0 submitted", "nova step 0 blocked"]),
+    "volta-prova": ("guided", "dev-delivered-untracked", ["0.9.0 track 0 committed", "nova step 0 proposed"]),
+    "sobe-publica": ("plain", "arch-to-publish", ["nova publish 0 submitted", "nova track 0 committed", "nova p2 - -", "nova step 0 goal_satisfied"]),
+    "sobe-fecha": ("plain", "dev-worker_completed", ["nova close 0 abandoned", "nova correct 2 denied", "nova supersede 0 submitted"]),
+    "sobe-recupera": ("plain", "dev-uncertain", ["nova recover 0 submitted", "nova track 0 submitted"]),
+    "sobe-escopada": ("plain", "dev-committed", ["nova scoped 0 submitted"]),
+    "sobe-guiado": (
+        "plain",
+        "dev-committed",
+        [
+            "nova step 0 blocked:no_direct_capability",
+            "nova p2 - -",
+            "nova step 0 proposed",
+            "nova wrong 2 denied:UNAUTHORIZED_TARGET",
+            "nova step-wrong 2 denied:UNAUTHORIZED_TARGET",
+            "nova step-reassess 0 submitted",
+            "0.9.0 track 0 submitted",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("row", ROWS)
+def test_cp04_to_cp09_cp14_cross_version_continuation_and_grants(compat_env, worlds, tmp_path, row):
+    py, tree = compat_env
+    kind, name, acts = ROWS[row]
+    world = tmp_path / "w"
+    shutil.copytree(worlds(kind, name), world)
+    for act in acts:
+        version, what, code, expected = act.split()
+        status, _, reason = expected.partition(":")
+        if what not in ("track", "step", "p2"):
+            _run(py, tree, "0.9.0", "act.py", world, "grant", what)
+        got = json.loads(_run(py, tree, version, "act.py", world, "do", what))
+        if code == "-":
+            continue
+        assert (got["code"], got["status"] or got["operation"]) == (int(code), status), (act, got)
+        if reason:
+            reasons = got.get("reasons") or []
+            codes = [r["code"] if isinstance(r, dict) else r for r in reasons]
+            assert reason in codes, (act, got)
+        if status in ("denied", "blocked", "proposed", "goal_satisfied"):
+            assert got["wrote"] is False, (act, got)
+
+
+# --- CP-11 (C-4) -----------------------------------------------------------------------------------------------
+
+def test_cp11_identifiers_of_0_9_0_mean_the_same_in_candidate(compat_env):
+    py, tree = compat_env
+    old, new = (json.loads(_run(py, tree, v, "ids.py")) for v in ("0.9.0", "nova"))
+    assert {k: new.get(k) for k in old} == old
+    assert any(k.startswith("rules sawe_dev.") for k in old) and "catalog dev.review-cycle@1" in old
+    assert set(new) - set(old) == {"catalog dev.review-cycle@2"}
+
+
+# --- CP-15 -----------------------------------------------------------------------------------------------------
+
+def test_cp15_documents_domain_both_ways(compat_env, tmp_path):
+    py, tree = compat_env
+    says = lambda v, d, *acts: [json.loads(x) for x in _run(py, tree, v, "docs.py", d, *acts).splitlines()]  # noqa: E731
+    for first, then in (("nova", "0.9.0"), ("0.9.0", "nova")):
+        d = tmp_path / first
+        d.mkdir()
+        says(first, d, "init")
+        begun = says(first, d, "guided" if first == "nova" else "extract_structure", "show")
+        assert ("guided_basis" in begun[1]["kinds"]) is (first == "nova")
+        on = says(then, d, "show", "next", "track", "validate_structure" if then == "0.9.0" else "guided", "track", "plan")
+        assert on[0]["kinds"] == begun[1]["kinds"] and on[1]["next"] == "await_operation"
+        assert [x["status"] for x in on[2:]] == ["committed", "submitted", "committed", "goal_satisfied"]
+        assert says(first, d, "plan")[0]["status"] == "goal_satisfied"
+
+
+# --- CP-16 (P-e) -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("case", ["bad_type", "no_capability"])
+def test_cp16_profile_with_malformed_purpose_accepted_in_0_9_0_refused_in_candidate(compat_env, tmp_path, case):
+    py, tree = compat_env
+    old = json.loads(_run(py, tree, "0.9.0", "probe.py", "malformed-purpose", tmp_path / "old", case))
+    new = json.loads(_run(py, tree, "nova", "probe.py", "malformed-purpose", tmp_path / "new", case))
+    assert old["code"] == 0, old
+    assert new["code"] == 1, new
+    message = new["body"]["message"] if isinstance(new["body"], dict) else str(new["body"])
+    assert new["transition"] in message and "purpose" in message, new
+
+
+# --- CP-17 -----------------------------------------------------------------------------------------------------
+
+def test_cp17_packages_come_from_site_packages_and_match_expected_versions(compat_env):
+    py, tree = compat_env
+    old = json.loads(_run(py, tree, "0.9.0", "probe.py", "packages"))
+    new = json.loads(_run(py, tree, "nova", "probe.py", "packages"))
+    for info in (old, new):
+        for pkg, path in info["files"].items():
+            assert "site-packages" in path, (pkg, path)
+            assert str(ROOT / "src") not in path, (pkg, path)
+    assert old["version"] == "0.9.0" and old["has_guided"] is False
+    assert new["has_guided"] is True
+
+
+# --- CP-18 -----------------------------------------------------------------------------------------------------
+
+def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    moving = readme.split("### Moving between versions", 1)[1].split("\n## ", 1)[0]
+    assert "- 1.0.0 (" in moving
+    line = next(l for l in moving.splitlines() if l.startswith("- 1.0.0 ("))
+    assert "not released yet" in line
+    assert "does not need to be restored" in line
+    assert ".backup" in line and "dev.review-cycle@2" in line and "tests/test_compatibility.py" in line
+
+    current = (ROOT / "docs/architecture/current.md").read_text(encoding="utf-8")
+    assert "## Compatibilidade 1.0.0 ↔ 0.9.0" in current
+    assert current.index("## Compatibilidade 1.0.0 ↔ 0.9.0") < current.index("## Política e regras")
+    section = current.split("## Compatibilidade 1.0.0 ↔ 0.9.0", 1)[1].split("## Política e regras", 1)[0]
+    for token in ("C-1", "C-2", "C-3", "C-4", "C-5", "D-CP-1", "D-CP-5", "propostas", "P-b", "P-e", "Parte B"):
+        assert token in section, token
+    assert "V1-06 cumprida" not in section and "1.0.0 foi lançada" not in section

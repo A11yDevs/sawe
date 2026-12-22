@@ -1,0 +1,39 @@
+#!/bin/sh
+# build_env.sh REPO COMMIT_CANDIDATO SAIDA_NOVA
+# Builds the v0.9.0 base wheel (27c7ec2) and the candidate wheel, each installed
+# in its own clean venv with pytest. Stdout prints only shell export lines;
+# stderr logs build output, setuptools version and the SHA-256 of both wheels.
+# umask 022 and tar --no-same-permissions keep file modes deterministic.
+set -eu
+umask 022
+
+repo=$1
+candidate=$2
+out=$3
+py=${PYTHON:-python3}
+
+mkdir "$out"
+"$py" -m venv "$out/build"
+"$out/build/bin/pip" -q install build >&2
+
+one() {
+  name=$1
+  rev=$2
+  mkdir "$out/$name"
+  git -C "$repo" archive -o "$out/$name.tar" "$rev"
+  tar --no-same-permissions -xf "$out/$name.tar" -C "$out/$name"
+  (
+    cd "$out/$name"
+    SOURCE_DATE_EPOCH=$(git -C "$repo" log -1 --format=%ct "$rev") \
+      "$out/build/bin/python" -m build -q --wheel -o "$out/$name-dist" >&2
+  )
+  "$py" -m venv "$out/$name-venv"
+  "$out/$name-venv/bin/pip" -q install "$out/$name-dist"/*.whl pytest >&2
+  "$py" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), sys.argv[1])' "$out/$name-dist"/*.whl >&2
+}
+
+one base 27c7ec24a68c409512c40f3db9b70baf032e422d
+one candidate "$candidate"
+
+echo "export SAWE_COMPAT_BASE_PYTHON=$out/base-venv/bin/python SAWE_COMPAT_BASE_TREE=$out/base"
+echo "export SAWE_COMPAT_CANDIDATE_PYTHON=$out/candidate-venv/bin/python SAWE_COMPAT_CANDIDATE_TREE=$out/candidate"
