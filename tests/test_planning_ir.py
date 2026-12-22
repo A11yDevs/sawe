@@ -25,9 +25,12 @@ from test_planning_basis import CAPABILITIES, qualified_case
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = Path(__file__).parent / "fixtures/planning/golden"
-CASES = ("documents-validated", "documents-export", "software-reassessment")
+CASES = ("documents-validated", "documents-export", "software-reassessment",
+         "software-v2-reassessment", "software-v2-correction")
 STABLE = {"documents-validated": ("721209acbdce", "6ad1464c7300"), "documents-export": ("721209acbdce", "6bc8b1daa82f"),
-          "software-reassessment": ("675d50fd2bb0", "a022d696cffd")}
+          "software-reassessment": ("675d50fd2bb0", "a022d696cffd"),
+          "software-v2-reassessment": ("d6cd6ed7d53e", "04702f8b7515"),
+          "software-v2-correction": ("d6cd6ed7d53e", "e8828873c8df")}
 
 
 def lamp(**how):

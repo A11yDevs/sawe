@@ -1,0 +1,2910 @@
+{
+ "check": {
+  "message": "authorization not bound to profile p",
+  "note": "Inspect the journal and the executor before retrying.",
+  "status": "error",
+  "type": "AuthorizationError"
+ },
+ "next": {
+  "acp_validation": {
+   "detail": null,
+   "status": "available"
+  },
+  "assessment": {
+   "blocking": false,
+   "conflicting": [],
+   "decisions": {},
+   "primary": null
+  },
+  "blocked": [
+   "findings_unresolved",
+   "reassessment_required",
+   "consolidation_required",
+   "reviews_not_current",
+   "stages_missing",
+   "merge_not_recommended"
+  ],
+  "cited_evidence": [],
+  "completed_stages": [],
+  "delivered": true,
+  "engaged": {},
+  "findings": {
+   "additional_review_required": null,
+   "all_required_findings_resolved": false,
+   "assessments": [
+    "00000000-0000-0000-0000-000000000002",
+    "00000000-0000-0000-0000-000000000003"
+   ],
+   "awaiting_reassessment_findings": [
+    "A11yDevs/acessilia:pr999999:00000000-0000-0000-0000-000000000002:RV-01"
+   ],
+   "blocking_open_findings": [],
+   "conclusions": [],
+   "consolidation_required": true,
+   "correctable_blocking_findings_present": null,
+   "correction_delivery_verified": true,
+   "correction_in_progress": false,
+   "correction_operations": [],
+   "corrections": [
+    "00000000-0000-0000-0000-000000000001",
+    "00000000-0000-0000-0000-000000000004"
+   ],
+   "gaps": [],
+   "items": [
+    {
+     "corrections": [
+      "00000000-0000-0000-0000-000000000004"
+     ],
+     "history": [
+      "00000000-0000-0000-0000-000000000002"
+     ],
+     "key": "A11yDevs/acessilia:pr999999:00000000-0000-0000-0000-000000000002:RV-01",
+     "observations": [
+      {
+       "blocking": true,
+       "evidence_ids": [
+        "E-01"
+       ],
+       "local_id": "RV-01",
+       "report": "00000000-0000-0000-0000-000000000003",
+       "resolved": false,
+       "severity": {
+        "assessed": "P1",
+        "original": "P1"
+       },
+       "snapshot": {
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       },
+       "status": "OPEN"
+      }
+     ],
+     "outstanding": true,
+     "reason": "correction_not_assessed",
+     "state": "awaiting_reassessment"
+    }
+   ],
+   "merge_recommended": null,
+   "operation_outcome_unproven": false,
+   "reassessment_required": true,
+   "reconciliation_required": false,
+   "required_reviews_current": false,
+   "resolved_findings": [],
+   "revalidation_findings": [],
+   "revalidation_required": false,
+   "snapshot": {
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "known": true
+   },
+   "unknown_findings": []
+  },
+  "gates": {
+   "ci": "passed",
+   "closed_unmerged": false,
+   "draft": false,
+   "mergeable": "mergeable",
+   "merged": false,
+   "snapshot": "known"
+  },
+  "historical_stages": [
+   "implementation",
+   "architectural_review",
+   "technical_review"
+  ],
+  "impediments": {
+   "consolidation_required": "report",
+   "findings_unresolved": "correction",
+   "merge_not_recommended": "report",
+   "reassessment_required": "report",
+   "reviews_not_current": "report",
+   "stages_missing": "report"
+  },
+  "invalid_envelopes": 0,
+  "issue_association": "none",
+  "merge_ready": false,
+  "merged": false,
+  "next": "reassessment",
+  "next_kind": "action",
+  "operations": [],
+  "pending_operations": [],
+  "pending_stage": "reassessment",
+  "pr": 999999,
+  "pr_ref": "A11yDevs/acessilia#pr999999",
+  "profile": "p",
+  "publication": [
+   {
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "channel": "comment",
+    "head": "cccccccccccccccccccccccccccccccccccccccc",
+    "role": "developer",
+    "stage": null,
+    "type": "correction-report",
+    "url": "https://github.com/A11yDevs/acessilia/pull/999999#issuecomment-104",
+    "verified": true
+   }
+  ],
+  "publications": {
+   "coverage": {
+    "comments": {
+     "complete": true,
+     "read": 3,
+     "total": 3
+    },
+    "reviews": {
+     "complete": true,
+     "read": 1,
+     "total": 1
+    }
+   }
+  },
+  "pull_request": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "branch": null,
+   "head": "cccccccccccccccccccccccccccccccccccccccc",
+   "head_repository": "A11yDevs/acessilia",
+   "number": 999999,
+   "repository": "A11yDevs/acessilia"
+  },
+  "rejected_reports": [],
+  "repository": "A11yDevs/acessilia",
+  "required_checks": {
+   "awaiting_approval": [],
+   "configured": [
+    {
+     "app": null,
+     "name": "tests"
+    }
+   ],
+   "detail": null,
+   "optional": {},
+   "states": {
+    "tests": "passed"
+   },
+   "status": "passed",
+   "unproven": []
+  },
+  "requires_revalidation": true,
+  "resource_conflicts": {},
+  "selected_transition": "request_reassessment",
+  "settled_operations": [],
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base_ref": "develop",
+   "head": "cccccccccccccccccccccccccccccccccccccccc",
+   "known": true
+  },
+  "stale_reports": 3,
+  "state": "OPEN",
+  "transitions": [
+   {
+    "capability": "dispatch_developer",
+    "eligible": false,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections",
+    "unmet": [
+     "correctable_blocking_findings_present",
+     "reassessment_required"
+    ]
+   },
+   {
+    "capability": null,
+    "eligible": true,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment",
+    "unmet": []
+   },
+   {
+    "capability": null,
+    "eligible": false,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment",
+    "unmet": [
+     "revalidation_required"
+    ]
+   },
+   {
+    "capability": null,
+    "eligible": true,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment",
+    "unmet": []
+   },
+   {
+    "capability": null,
+    "eligible": false,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review",
+    "unmet": [
+     "additional_review_required",
+     "required_reviews_current"
+    ]
+   },
+   {
+    "capability": null,
+    "eligible": false,
+    "human_only": true,
+    "name": "request_merge_decision",
+    "stage": "maintainer_review",
+    "unmet": [
+     "all_required_findings_resolved",
+     "correctable_blocking_findings_present",
+     "reassessment_required",
+     "consolidation_required",
+     "required_reviews_current",
+     "additional_review_required",
+     "required_stages_reported",
+     "merge_recommended"
+    ]
+   }
+  ],
+  "unverifiable_reports": 0,
+  "work_class": {
+   "conditions": [],
+   "impact": null,
+   "lifecycle": [
+    "implementation",
+    "technical_review",
+    "architectural_review",
+    "reassessment",
+    "merge"
+   ],
+   "name": null,
+   "omitted": [],
+   "reason": null,
+   "status": "not_configured",
+   "undecided": [],
+   "waived": []
+  },
+  "work_unit": "A11yDevs/acessilia#pr999999",
+  "work_unit_record": {
+   "issue": null,
+   "pr": 999999,
+   "pr_basis": null,
+   "profile": "p",
+   "refs": "[\"https://github.com/A11yDevs/acessilia/pull/999999\"]",
+   "repository": "A11yDevs/acessilia",
+   "unit_id": "A11yDevs/acessilia#pr999999",
+   "updated_at": 1797898783.2816598
+  }
+ },
+ "plan": {
+  "actions": [
+   {
+    "capability": "dispatch_developer",
+    "contract": null,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review"
+   }
+  ],
+  "blocked_at_snapshot": {},
+  "catalog": {
+   "id": "dev.review-cycle",
+   "version": 1
+  },
+  "comparison": {
+   "first": "request_reassessment",
+   "propose": {
+    "kind": "action",
+    "label": "reassessment",
+    "transition": "request_reassessment"
+   },
+   "reasons": [],
+   "result": "agree"
+  },
+  "coverage": {
+   "complete": true,
+   "gaps": []
+  },
+  "domain": "software-development",
+  "goal": {
+   "facts": {
+    "consolidation_required": false,
+    "reassessment_required": false,
+    "revalidation_required": false
+   },
+   "name": "owed_reviews_reported"
+  },
+  "limits": {
+   "max_depth": 8,
+   "max_states": 1000
+  },
+  "model": {
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
+  "observation": {
+   "facts": {
+    "additional_review_required": null,
+    "all_required_findings_resolved": false,
+    "conflicting_operation_pending": false,
+    "consolidation_required": true,
+    "correctable_blocking_findings_present": null,
+    "correction_in_progress": false,
+    "merge_recommended": null,
+    "operation_outcome_unproven": false,
+    "reassessment_required": true,
+    "reconciliation_required": false,
+    "required_checks_passed": true,
+    "required_reviews_current": false,
+    "revalidation_required": false
+   }
+  },
+  "observation_basis": {
+   "domain": "dev",
+   "facts": {
+    "additional_review_required": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "administrative_ready": {
+     "sources": [
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "all_required_findings_resolved": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "conflicting_operation_pending": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "consolidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correctable_blocking_findings_present": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "correction_delivery_verified": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correction_in_progress": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "merge_recommended": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "operation_outcome_unproven": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "reassessment_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "reconciliation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_checks_passed": {
+     "sources": [
+      "github.checks",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "required_reviews_current": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_stages_reported": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "revalidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    }
+   },
+   "operations": [],
+   "sources": [
+    {
+     "current": true,
+     "id": "github.revision",
+     "kind": "acquisition",
+     "revision": "cccccccccccccccccccccccccccccccccccccccc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "current": true,
+     "id": "github.pull",
+     "kind": "acquisition",
+     "revision": "3899fad9af22bac4707668b9cd95b702478fd71200cd20fb56e1a69171a8796c"
+    },
+    {
+     "current": true,
+     "id": "github.publications",
+     "kind": "acquisition",
+     "revision": "0d91c43aea2bbfdb26abe444001b0cf7cabf67bdbff570d332997b141bc2d71e"
+    },
+    {
+     "current": true,
+     "id": "github.checks",
+     "kind": "acquisition",
+     "revision": "4b39b7e7b00ea11c5aa06f88a205564e7d0a2e017ab673c6235c95e590fa2004"
+    },
+    {
+     "current": true,
+     "id": "journal",
+     "kind": "journal",
+     "revision": "64cf5ec4b83e2933b607331313f81ea0ed6e3e76e53d060345724b87d872ece8"
+    }
+   ],
+   "work_unit": "A11yDevs/acessilia#pr999999"
+  },
+  "pddl": {
+   "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
+   "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
+  },
+  "pr": "A11yDevs/acessilia#999999",
+  "profile": "p",
+  "reasons": [],
+  "search": {
+   "exhausted": false,
+   "states": 4
+  },
+  "shadow": true,
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "head": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "status": "plan_found",
+  "steps": [
+   {
+    "action": "request_reassessment",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "reassessment_required": false,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false,
+     "reassessment_required": true
+    },
+    "stage": "reassessment"
+   },
+   {
+    "action": "request_consolidation",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "consolidation_required": false,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "consolidation_required": true,
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false
+    },
+    "stage": "reassessment"
+   }
+  ],
+  "work_unit": "A11yDevs/acessilia#pr999999"
+ },
+ "plan_all": {
+  "action_bindings": [
+   {
+    "action": "request_additional_review",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "ee9a98a1ed1cab79d9e8de93515e0dda4482607b6d0e19b953c6911c31aa561e",
+     "transition": "request_additional_review"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "technical_review",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_consolidation",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "783ae4315253c5b349f45944588db3b39c85a55638dae9dbf88e86651d218d5e",
+     "transition": "request_consolidation"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_correction",
+    "adapter": "orca",
+    "capability": "dispatch_developer",
+    "contract": null,
+    "definition": {
+     "sha256": "97b9356dd9669ec50502f36ec968e80eef86bd7c5fbd7da16327b64b264ac926",
+     "transition": "request_correction"
+    },
+    "human_only": false,
+    "implementation": "sawe_orca.dispatch_developer@1",
+    "observable": false,
+    "observable_row": "Q03",
+    "observer": null,
+    "row": "V09",
+    "stage": "corrections",
+    "status": "bound",
+    "verification": null
+   },
+   {
+    "action": "request_reassessment",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "50ada06ca61a300e31301ac0e88a6f48f8df8c3e9ff1e10b4786bc9ae9fd328d",
+     "transition": "request_reassessment"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_revalidation",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "29d832e18f61a250bc93c17759d91391d17fc838c44243a44a67ad34ae97a051",
+     "transition": "request_revalidation"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   }
+  ],
+  "action_bindings_sha256": "a0c1973d926f42254ea0f42ad642f212fb190ae00a9a2a1973c4ca7c33786b21",
+  "actions": [
+   {
+    "capability": "dispatch_developer",
+    "contract": null,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review"
+   }
+  ],
+  "binding_rules": {
+   "digest": "b58549dc2b61114551c24bb8a20e733a39fa159b763e5333efe4668a42118ba8",
+   "rules": {
+    "sawe.binding": 1
+   }
+  },
+  "bindings_status": "complete",
+  "blocked_at_snapshot": {},
+  "catalog": {
+   "id": "dev.review-cycle",
+   "version": 1
+  },
+  "comparison": {
+   "first": "request_reassessment",
+   "propose": {
+    "kind": "action",
+    "label": "reassessment",
+    "transition": "request_reassessment"
+   },
+   "reasons": [],
+   "result": "agree"
+  },
+  "coverage": {
+   "complete": true,
+   "gaps": []
+  },
+  "domain": "software-development",
+  "goal": {
+   "facts": {
+    "consolidation_required": false,
+    "reassessment_required": false,
+    "revalidation_required": false
+   },
+   "name": "owed_reviews_reported"
+  },
+  "limits": {
+   "max_depth": 8,
+   "max_states": 1000
+  },
+  "model": {
+   "domain": {
+    "actions": [
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "reassessment_required",
+        "value": true
+       },
+       {
+        "fact": "required_checks_passed",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_correction",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "reassessment_required",
+        "value": false
+       }
+      ],
+      "symbol": "request-correction"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "reassessment_required",
+        "value": false
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_reassessment",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "reassessment_required",
+        "value": true
+       }
+      ],
+      "symbol": "request-reassessment"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       },
+       {
+        "fact": "revalidation_required",
+        "value": false
+       }
+      ],
+      "id": "request_revalidation",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "revalidation_required",
+        "value": true
+       }
+      ],
+      "symbol": "request-revalidation"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "consolidation_required",
+        "value": false
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_consolidation",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "consolidation_required",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       }
+      ],
+      "symbol": "request-consolidation"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": false
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "consolidation_required",
+        "value": true
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_additional_review",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "additional_review_required",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": true
+       }
+      ],
+      "symbol": "request-additional-review"
+     }
+    ],
+    "catalog": {
+     "id": "dev.review-cycle",
+     "version": 1
+    },
+    "facts": [
+     {
+      "id": "additional_review_required",
+      "symbol": "additional-review-required"
+     },
+     {
+      "id": "all_required_findings_resolved",
+      "symbol": "all-required-findings-resolved"
+     },
+     {
+      "id": "conflicting_operation_pending",
+      "symbol": "conflicting-operation-pending"
+     },
+     {
+      "id": "consolidation_required",
+      "symbol": "consolidation-required"
+     },
+     {
+      "id": "correctable_blocking_findings_present",
+      "symbol": "correctable-blocking-findings-present"
+     },
+     {
+      "id": "correction_in_progress",
+      "symbol": "correction-in-progress"
+     },
+     {
+      "id": "merge_recommended",
+      "symbol": "merge-recommended"
+     },
+     {
+      "id": "operation_outcome_unproven",
+      "symbol": "operation-outcome-unproven"
+     },
+     {
+      "id": "reassessment_required",
+      "symbol": "reassessment-required"
+     },
+     {
+      "id": "reconciliation_required",
+      "symbol": "reconciliation-required"
+     },
+     {
+      "id": "required_checks_passed",
+      "symbol": "required-checks-passed"
+     },
+     {
+      "id": "required_reviews_current",
+      "symbol": "required-reviews-current"
+     },
+     {
+      "id": "revalidation_required",
+      "symbol": "revalidation-required"
+     }
+    ],
+    "ir": "sawe.planning-ir",
+    "name": "dev-review-cycle-v1",
+    "part": "domain",
+    "requirements": [
+     ":strips"
+    ],
+    "version": 1
+   },
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem": {
+    "allowed": [
+     "request_correction",
+     "request_reassessment",
+     "request_revalidation",
+     "request_consolidation",
+     "request_additional_review"
+    ],
+    "domain": "dev-review-cycle-v1",
+    "goal": {
+     "facts": [
+      {
+       "fact": "consolidation_required",
+       "value": false
+      },
+      {
+       "fact": "reassessment_required",
+       "value": false
+      },
+      {
+       "fact": "revalidation_required",
+       "value": false
+      }
+     ],
+     "id": "owed_reviews_reported"
+    },
+    "init": [
+     {
+      "fact": "all_required_findings_resolved",
+      "value": false
+     },
+     {
+      "fact": "conflicting_operation_pending",
+      "value": false
+     },
+     {
+      "fact": "consolidation_required",
+      "value": true
+     },
+     {
+      "fact": "correction_in_progress",
+      "value": false
+     },
+     {
+      "fact": "operation_outcome_unproven",
+      "value": false
+     },
+     {
+      "fact": "reassessment_required",
+      "value": true
+     },
+     {
+      "fact": "reconciliation_required",
+      "value": false
+     },
+     {
+      "fact": "required_checks_passed",
+      "value": true
+     },
+     {
+      "fact": "required_reviews_current",
+      "value": false
+     },
+     {
+      "fact": "revalidation_required",
+      "value": false
+     }
+    ],
+    "ir": "sawe.planning-ir",
+    "name": "dev-review-cycle-v1-owed-reviews-reported",
+    "part": "problem",
+    "version": 1
+   },
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
+  "observability_status": "partial",
+  "observation": {
+   "facts": {
+    "additional_review_required": null,
+    "all_required_findings_resolved": false,
+    "conflicting_operation_pending": false,
+    "consolidation_required": true,
+    "correctable_blocking_findings_present": null,
+    "correction_in_progress": false,
+    "merge_recommended": null,
+    "operation_outcome_unproven": false,
+    "reassessment_required": true,
+    "reconciliation_required": false,
+    "required_checks_passed": true,
+    "required_reviews_current": false,
+    "revalidation_required": false
+   }
+  },
+  "observation_basis": {
+   "domain": "dev",
+   "facts": {
+    "additional_review_required": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "administrative_ready": {
+     "sources": [
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "all_required_findings_resolved": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "conflicting_operation_pending": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "consolidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correctable_blocking_findings_present": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "correction_delivery_verified": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correction_in_progress": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "merge_recommended": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "operation_outcome_unproven": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "reassessment_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "reconciliation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_checks_passed": {
+     "sources": [
+      "github.checks",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "required_reviews_current": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_stages_reported": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "revalidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    }
+   },
+   "operations": [],
+   "sources": [
+    {
+     "current": true,
+     "id": "github.revision",
+     "kind": "acquisition",
+     "revision": "cccccccccccccccccccccccccccccccccccccccc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "current": true,
+     "id": "github.pull",
+     "kind": "acquisition",
+     "revision": "3899fad9af22bac4707668b9cd95b702478fd71200cd20fb56e1a69171a8796c"
+    },
+    {
+     "current": true,
+     "id": "github.publications",
+     "kind": "acquisition",
+     "revision": "0d91c43aea2bbfdb26abe444001b0cf7cabf67bdbff570d332997b141bc2d71e"
+    },
+    {
+     "current": true,
+     "id": "github.checks",
+     "kind": "acquisition",
+     "revision": "4b39b7e7b00ea11c5aa06f88a205564e7d0a2e017ab673c6235c95e590fa2004"
+    },
+    {
+     "current": true,
+     "id": "journal",
+     "kind": "journal",
+     "revision": "64cf5ec4b83e2933b607331313f81ea0ed6e3e76e53d060345724b87d872ece8"
+    }
+   ],
+   "work_unit": "A11yDevs/acessilia#pr999999"
+  },
+  "pddl": {
+   "domain": "(define (domain dev-review-cycle-v1)\n  (:requirements :strips)\n  (:predicates\n    (known-true-additional-review-required) (known-false-additional-review-required)\n    (known-true-all-required-findings-resolved) (known-false-all-required-findings-resolved)\n    (known-true-conflicting-operation-pending) (known-false-conflicting-operation-pending)\n    (known-true-consolidation-required) (known-false-consolidation-required)\n    (known-true-correctable-blocking-findings-present) (known-false-correctable-blocking-findings-present)\n    (known-true-correction-in-progress) (known-false-correction-in-progress)\n    (known-true-merge-recommended) (known-false-merge-recommended)\n    (known-true-operation-outcome-unproven) (known-false-operation-outcome-unproven)\n    (known-true-reassessment-required) (known-false-reassessment-required)\n    (known-true-reconciliation-required) (known-false-reconciliation-required)\n    (known-true-required-checks-passed) (known-false-required-checks-passed)\n    (known-true-required-reviews-current) (known-false-required-reviews-current)\n    (known-true-revalidation-required) (known-false-revalidation-required)\n    (allowed-request-correction)\n    (allowed-request-reassessment)\n    (allowed-request-revalidation)\n    (allowed-request-consolidation)\n    (allowed-request-additional-review)\n  )\n  (:action request-correction\n    :parameters ()\n    :precondition (and (allowed-request-correction) (known-true-correctable-blocking-findings-present) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-false-reassessment-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (known-true-reassessment-required) (not (known-false-reassessment-required)) (not (known-true-required-checks-passed)) (not (known-false-required-checks-passed)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-reassessment\n    :parameters ()\n    :precondition (and (allowed-request-reassessment) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-reassessment-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (known-false-reassessment-required) (not (known-true-reassessment-required)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-revalidation\n    :parameters ()\n    :precondition (and (allowed-request-revalidation) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-revalidation-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current)) (known-false-revalidation-required) (not (known-true-revalidation-required))))\n  (:action request-consolidation\n    :parameters ()\n    :precondition (and (allowed-request-consolidation) (known-true-consolidation-required) (known-false-correction-in-progress) (known-false-operation-outcome-unproven))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (known-false-consolidation-required) (not (known-true-consolidation-required)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-additional-review\n    :parameters ()\n    :precondition (and (allowed-request-additional-review) (known-true-additional-review-required) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-required-reviews-current))\n    :effect (and (known-false-additional-review-required) (not (known-true-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (known-true-consolidation-required) (not (known-false-consolidation-required)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n)\n",
+   "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
+   "problem": "(define (problem dev-review-cycle-v1-owed-reviews-reported)\n  (:domain dev-review-cycle-v1)\n  (:init\n    (known-false-all-required-findings-resolved)\n    (known-false-conflicting-operation-pending)\n    (known-true-consolidation-required)\n    (known-false-correction-in-progress)\n    (known-false-operation-outcome-unproven)\n    (known-true-reassessment-required)\n    (known-false-reconciliation-required)\n    (known-true-required-checks-passed)\n    (known-false-required-reviews-current)\n    (known-false-revalidation-required)\n    (allowed-request-correction)\n    (allowed-request-reassessment)\n    (allowed-request-revalidation)\n    (allowed-request-consolidation)\n    (allowed-request-additional-review)\n  )\n  (:goal (and (known-false-consolidation-required) (known-false-reassessment-required) (known-false-revalidation-required)))\n)\n",
+   "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
+  },
+  "pr": "A11yDevs/acessilia#999999",
+  "profile": "p",
+  "reasons": [],
+  "search": {
+   "exhausted": false,
+   "states": 4
+  },
+  "shadow": true,
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "head": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "status": "plan_found",
+  "steps": [
+   {
+    "action": "request_reassessment",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "reassessment_required": false,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false,
+     "reassessment_required": true
+    },
+    "stage": "reassessment"
+   },
+   {
+    "action": "request_consolidation",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "consolidation_required": false,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "consolidation_required": true,
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false
+    },
+    "stage": "reassessment"
+   }
+  ],
+  "work_unit": "A11yDevs/acessilia#pr999999"
+ },
+ "plan_bindings": {
+  "action_bindings": [
+   {
+    "action": "request_additional_review",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "ee9a98a1ed1cab79d9e8de93515e0dda4482607b6d0e19b953c6911c31aa561e",
+     "transition": "request_additional_review"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "technical_review",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_consolidation",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "783ae4315253c5b349f45944588db3b39c85a55638dae9dbf88e86651d218d5e",
+     "transition": "request_consolidation"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_correction",
+    "adapter": "orca",
+    "capability": "dispatch_developer",
+    "contract": null,
+    "definition": {
+     "sha256": "97b9356dd9669ec50502f36ec968e80eef86bd7c5fbd7da16327b64b264ac926",
+     "transition": "request_correction"
+    },
+    "human_only": false,
+    "implementation": "sawe_orca.dispatch_developer@1",
+    "observable": false,
+    "observable_row": "Q03",
+    "observer": null,
+    "row": "V09",
+    "stage": "corrections",
+    "status": "bound",
+    "verification": null
+   },
+   {
+    "action": "request_reassessment",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "50ada06ca61a300e31301ac0e88a6f48f8df8c3e9ff1e10b4786bc9ae9fd328d",
+     "transition": "request_reassessment"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   },
+   {
+    "action": "request_revalidation",
+    "adapter": null,
+    "capability": null,
+    "contract": null,
+    "definition": {
+     "sha256": "29d832e18f61a250bc93c17759d91391d17fc838c44243a44a67ad34ae97a051",
+     "transition": "request_revalidation"
+    },
+    "human_only": false,
+    "implementation": null,
+    "observable": null,
+    "observable_row": "Q01",
+    "observer": null,
+    "row": "V01",
+    "stage": "reassessment",
+    "status": "no_direct_capability",
+    "verification": null
+   }
+  ],
+  "action_bindings_sha256": "a0c1973d926f42254ea0f42ad642f212fb190ae00a9a2a1973c4ca7c33786b21",
+  "actions": [
+   {
+    "capability": "dispatch_developer",
+    "contract": null,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review"
+   }
+  ],
+  "binding_rules": {
+   "digest": "b58549dc2b61114551c24bb8a20e733a39fa159b763e5333efe4668a42118ba8",
+   "rules": {
+    "sawe.binding": 1
+   }
+  },
+  "bindings_status": "complete",
+  "blocked_at_snapshot": {},
+  "catalog": {
+   "id": "dev.review-cycle",
+   "version": 1
+  },
+  "comparison": {
+   "first": "request_reassessment",
+   "propose": {
+    "kind": "action",
+    "label": "reassessment",
+    "transition": "request_reassessment"
+   },
+   "reasons": [],
+   "result": "agree"
+  },
+  "coverage": {
+   "complete": true,
+   "gaps": []
+  },
+  "domain": "software-development",
+  "goal": {
+   "facts": {
+    "consolidation_required": false,
+    "reassessment_required": false,
+    "revalidation_required": false
+   },
+   "name": "owed_reviews_reported"
+  },
+  "limits": {
+   "max_depth": 8,
+   "max_states": 1000
+  },
+  "model": {
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
+  "observability_status": "partial",
+  "observation": {
+   "facts": {
+    "additional_review_required": null,
+    "all_required_findings_resolved": false,
+    "conflicting_operation_pending": false,
+    "consolidation_required": true,
+    "correctable_blocking_findings_present": null,
+    "correction_in_progress": false,
+    "merge_recommended": null,
+    "operation_outcome_unproven": false,
+    "reassessment_required": true,
+    "reconciliation_required": false,
+    "required_checks_passed": true,
+    "required_reviews_current": false,
+    "revalidation_required": false
+   }
+  },
+  "observation_basis": {
+   "domain": "dev",
+   "facts": {
+    "additional_review_required": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "administrative_ready": {
+     "sources": [
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "all_required_findings_resolved": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "conflicting_operation_pending": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "consolidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correctable_blocking_findings_present": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "correction_delivery_verified": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correction_in_progress": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "merge_recommended": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "operation_outcome_unproven": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "reassessment_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "reconciliation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_checks_passed": {
+     "sources": [
+      "github.checks",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "required_reviews_current": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_stages_reported": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "revalidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    }
+   },
+   "operations": [],
+   "sources": [
+    {
+     "current": true,
+     "id": "github.revision",
+     "kind": "acquisition",
+     "revision": "cccccccccccccccccccccccccccccccccccccccc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "current": true,
+     "id": "github.pull",
+     "kind": "acquisition",
+     "revision": "3899fad9af22bac4707668b9cd95b702478fd71200cd20fb56e1a69171a8796c"
+    },
+    {
+     "current": true,
+     "id": "github.publications",
+     "kind": "acquisition",
+     "revision": "0d91c43aea2bbfdb26abe444001b0cf7cabf67bdbff570d332997b141bc2d71e"
+    },
+    {
+     "current": true,
+     "id": "github.checks",
+     "kind": "acquisition",
+     "revision": "4b39b7e7b00ea11c5aa06f88a205564e7d0a2e017ab673c6235c95e590fa2004"
+    },
+    {
+     "current": true,
+     "id": "journal",
+     "kind": "journal",
+     "revision": "64cf5ec4b83e2933b607331313f81ea0ed6e3e76e53d060345724b87d872ece8"
+    }
+   ],
+   "work_unit": "A11yDevs/acessilia#pr999999"
+  },
+  "pddl": {
+   "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
+   "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
+  },
+  "pr": "A11yDevs/acessilia#999999",
+  "profile": "p",
+  "reasons": [],
+  "search": {
+   "exhausted": false,
+   "states": 4
+  },
+  "shadow": true,
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "head": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "status": "plan_found",
+  "steps": [
+   {
+    "action": "request_reassessment",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "reassessment_required": false,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false,
+     "reassessment_required": true
+    },
+    "stage": "reassessment"
+   },
+   {
+    "action": "request_consolidation",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "consolidation_required": false,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "consolidation_required": true,
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false
+    },
+    "stage": "reassessment"
+   }
+  ],
+  "work_unit": "A11yDevs/acessilia#pr999999"
+ },
+ "plan_ir": {
+  "actions": [
+   {
+    "capability": "dispatch_developer",
+    "contract": null,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review"
+   }
+  ],
+  "blocked_at_snapshot": {},
+  "catalog": {
+   "id": "dev.review-cycle",
+   "version": 1
+  },
+  "comparison": {
+   "first": "request_reassessment",
+   "propose": {
+    "kind": "action",
+    "label": "reassessment",
+    "transition": "request_reassessment"
+   },
+   "reasons": [],
+   "result": "agree"
+  },
+  "coverage": {
+   "complete": true,
+   "gaps": []
+  },
+  "domain": "software-development",
+  "goal": {
+   "facts": {
+    "consolidation_required": false,
+    "reassessment_required": false,
+    "revalidation_required": false
+   },
+   "name": "owed_reviews_reported"
+  },
+  "limits": {
+   "max_depth": 8,
+   "max_states": 1000
+  },
+  "model": {
+   "domain": {
+    "actions": [
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "reassessment_required",
+        "value": true
+       },
+       {
+        "fact": "required_checks_passed",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_correction",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "reassessment_required",
+        "value": false
+       }
+      ],
+      "symbol": "request-correction"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "reassessment_required",
+        "value": false
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_reassessment",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "reassessment_required",
+        "value": true
+       }
+      ],
+      "symbol": "request-reassessment"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       },
+       {
+        "fact": "revalidation_required",
+        "value": false
+       }
+      ],
+      "id": "request_revalidation",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "revalidation_required",
+        "value": true
+       }
+      ],
+      "symbol": "request-revalidation"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": null
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "consolidation_required",
+        "value": false
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_consolidation",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "consolidation_required",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       }
+      ],
+      "symbol": "request-consolidation"
+     },
+     {
+      "effects": [
+       {
+        "fact": "additional_review_required",
+        "value": false
+       },
+       {
+        "fact": "all_required_findings_resolved",
+        "value": null
+       },
+       {
+        "fact": "consolidation_required",
+        "value": true
+       },
+       {
+        "fact": "correctable_blocking_findings_present",
+        "value": null
+       },
+       {
+        "fact": "merge_recommended",
+        "value": null
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": null
+       }
+      ],
+      "id": "request_additional_review",
+      "parameters": [],
+      "requires": [
+       {
+        "fact": "additional_review_required",
+        "value": true
+       },
+       {
+        "fact": "correction_in_progress",
+        "value": false
+       },
+       {
+        "fact": "operation_outcome_unproven",
+        "value": false
+       },
+       {
+        "fact": "required_reviews_current",
+        "value": true
+       }
+      ],
+      "symbol": "request-additional-review"
+     }
+    ],
+    "catalog": {
+     "id": "dev.review-cycle",
+     "version": 1
+    },
+    "facts": [
+     {
+      "id": "additional_review_required",
+      "symbol": "additional-review-required"
+     },
+     {
+      "id": "all_required_findings_resolved",
+      "symbol": "all-required-findings-resolved"
+     },
+     {
+      "id": "conflicting_operation_pending",
+      "symbol": "conflicting-operation-pending"
+     },
+     {
+      "id": "consolidation_required",
+      "symbol": "consolidation-required"
+     },
+     {
+      "id": "correctable_blocking_findings_present",
+      "symbol": "correctable-blocking-findings-present"
+     },
+     {
+      "id": "correction_in_progress",
+      "symbol": "correction-in-progress"
+     },
+     {
+      "id": "merge_recommended",
+      "symbol": "merge-recommended"
+     },
+     {
+      "id": "operation_outcome_unproven",
+      "symbol": "operation-outcome-unproven"
+     },
+     {
+      "id": "reassessment_required",
+      "symbol": "reassessment-required"
+     },
+     {
+      "id": "reconciliation_required",
+      "symbol": "reconciliation-required"
+     },
+     {
+      "id": "required_checks_passed",
+      "symbol": "required-checks-passed"
+     },
+     {
+      "id": "required_reviews_current",
+      "symbol": "required-reviews-current"
+     },
+     {
+      "id": "revalidation_required",
+      "symbol": "revalidation-required"
+     }
+    ],
+    "ir": "sawe.planning-ir",
+    "name": "dev-review-cycle-v1",
+    "part": "domain",
+    "requirements": [
+     ":strips"
+    ],
+    "version": 1
+   },
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem": {
+    "allowed": [
+     "request_correction",
+     "request_reassessment",
+     "request_revalidation",
+     "request_consolidation",
+     "request_additional_review"
+    ],
+    "domain": "dev-review-cycle-v1",
+    "goal": {
+     "facts": [
+      {
+       "fact": "consolidation_required",
+       "value": false
+      },
+      {
+       "fact": "reassessment_required",
+       "value": false
+      },
+      {
+       "fact": "revalidation_required",
+       "value": false
+      }
+     ],
+     "id": "owed_reviews_reported"
+    },
+    "init": [
+     {
+      "fact": "all_required_findings_resolved",
+      "value": false
+     },
+     {
+      "fact": "conflicting_operation_pending",
+      "value": false
+     },
+     {
+      "fact": "consolidation_required",
+      "value": true
+     },
+     {
+      "fact": "correction_in_progress",
+      "value": false
+     },
+     {
+      "fact": "operation_outcome_unproven",
+      "value": false
+     },
+     {
+      "fact": "reassessment_required",
+      "value": true
+     },
+     {
+      "fact": "reconciliation_required",
+      "value": false
+     },
+     {
+      "fact": "required_checks_passed",
+      "value": true
+     },
+     {
+      "fact": "required_reviews_current",
+      "value": false
+     },
+     {
+      "fact": "revalidation_required",
+      "value": false
+     }
+    ],
+    "ir": "sawe.planning-ir",
+    "name": "dev-review-cycle-v1-owed-reviews-reported",
+    "part": "problem",
+    "version": 1
+   },
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
+  "observation": {
+   "facts": {
+    "additional_review_required": null,
+    "all_required_findings_resolved": false,
+    "conflicting_operation_pending": false,
+    "consolidation_required": true,
+    "correctable_blocking_findings_present": null,
+    "correction_in_progress": false,
+    "merge_recommended": null,
+    "operation_outcome_unproven": false,
+    "reassessment_required": true,
+    "reconciliation_required": false,
+    "required_checks_passed": true,
+    "required_reviews_current": false,
+    "revalidation_required": false
+   }
+  },
+  "observation_basis": {
+   "domain": "dev",
+   "facts": {
+    "additional_review_required": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "administrative_ready": {
+     "sources": [
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "all_required_findings_resolved": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "conflicting_operation_pending": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "consolidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correctable_blocking_findings_present": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "correction_delivery_verified": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correction_in_progress": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "merge_recommended": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "operation_outcome_unproven": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "reassessment_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "reconciliation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_checks_passed": {
+     "sources": [
+      "github.checks",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "required_reviews_current": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_stages_reported": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "revalidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    }
+   },
+   "operations": [],
+   "sources": [
+    {
+     "current": true,
+     "id": "github.revision",
+     "kind": "acquisition",
+     "revision": "cccccccccccccccccccccccccccccccccccccccc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "current": true,
+     "id": "github.pull",
+     "kind": "acquisition",
+     "revision": "3899fad9af22bac4707668b9cd95b702478fd71200cd20fb56e1a69171a8796c"
+    },
+    {
+     "current": true,
+     "id": "github.publications",
+     "kind": "acquisition",
+     "revision": "0d91c43aea2bbfdb26abe444001b0cf7cabf67bdbff570d332997b141bc2d71e"
+    },
+    {
+     "current": true,
+     "id": "github.checks",
+     "kind": "acquisition",
+     "revision": "4b39b7e7b00ea11c5aa06f88a205564e7d0a2e017ab673c6235c95e590fa2004"
+    },
+    {
+     "current": true,
+     "id": "journal",
+     "kind": "journal",
+     "revision": "64cf5ec4b83e2933b607331313f81ea0ed6e3e76e53d060345724b87d872ece8"
+    }
+   ],
+   "work_unit": "A11yDevs/acessilia#pr999999"
+  },
+  "pddl": {
+   "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
+   "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
+  },
+  "pr": "A11yDevs/acessilia#999999",
+  "profile": "p",
+  "reasons": [],
+  "search": {
+   "exhausted": false,
+   "states": 4
+  },
+  "shadow": true,
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "head": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "status": "plan_found",
+  "steps": [
+   {
+    "action": "request_reassessment",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "reassessment_required": false,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false,
+     "reassessment_required": true
+    },
+    "stage": "reassessment"
+   },
+   {
+    "action": "request_consolidation",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "consolidation_required": false,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "consolidation_required": true,
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false
+    },
+    "stage": "reassessment"
+   }
+  ],
+  "work_unit": "A11yDevs/acessilia#pr999999"
+ },
+ "plan_pddl": {
+  "actions": [
+   {
+    "capability": "dispatch_developer",
+    "contract": null,
+    "human_only": false,
+    "name": "request_correction",
+    "stage": "corrections"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_reassessment",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_revalidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_consolidation",
+    "stage": "reassessment"
+   },
+   {
+    "capability": null,
+    "contract": null,
+    "human_only": false,
+    "name": "request_additional_review",
+    "stage": "technical_review"
+   }
+  ],
+  "blocked_at_snapshot": {},
+  "catalog": {
+   "id": "dev.review-cycle",
+   "version": 1
+  },
+  "comparison": {
+   "first": "request_reassessment",
+   "propose": {
+    "kind": "action",
+    "label": "reassessment",
+    "transition": "request_reassessment"
+   },
+   "reasons": [],
+   "result": "agree"
+  },
+  "coverage": {
+   "complete": true,
+   "gaps": []
+  },
+  "domain": "software-development",
+  "goal": {
+   "facts": {
+    "consolidation_required": false,
+    "reassessment_required": false,
+    "revalidation_required": false
+   },
+   "name": "owed_reviews_reported"
+  },
+  "limits": {
+   "max_depth": 8,
+   "max_states": 1000
+  },
+  "model": {
+   "domain_sha256": "19d91ea165e2fa6ea57622166c70f6b081874b8d2502653a8a35d4ec769a53c0",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "4cb2facdd6105177bfdd42689b34d1166301390a613c232ea1ef4f8e3c92bf59"
+  },
+  "observation": {
+   "facts": {
+    "additional_review_required": null,
+    "all_required_findings_resolved": false,
+    "conflicting_operation_pending": false,
+    "consolidation_required": true,
+    "correctable_blocking_findings_present": null,
+    "correction_in_progress": false,
+    "merge_recommended": null,
+    "operation_outcome_unproven": false,
+    "reassessment_required": true,
+    "reconciliation_required": false,
+    "required_checks_passed": true,
+    "required_reviews_current": false,
+    "revalidation_required": false
+   }
+  },
+  "observation_basis": {
+   "domain": "dev",
+   "facts": {
+    "additional_review_required": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "administrative_ready": {
+     "sources": [
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "all_required_findings_resolved": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "conflicting_operation_pending": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "consolidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correctable_blocking_findings_present": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "correction_delivery_verified": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "correction_in_progress": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "merge_recommended": {
+     "reasons": [
+      {
+       "code": "unknown",
+       "gap": "not established by what was read"
+      }
+     ],
+     "sources": [],
+     "value": null
+    },
+    "operation_outcome_unproven": {
+     "sources": [
+      "github.pull",
+      "github.revision",
+      "journal"
+     ],
+     "value": false
+    },
+    "reassessment_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "reconciliation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_checks_passed": {
+     "sources": [
+      "github.checks",
+      "github.revision"
+     ],
+     "value": true
+    },
+    "required_reviews_current": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "required_stages_reported": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    },
+    "revalidation_required": {
+     "sources": [
+      "github.publications",
+      "github.pull",
+      "github.revision"
+     ],
+     "value": false
+    }
+   },
+   "operations": [],
+   "sources": [
+    {
+     "current": true,
+     "id": "github.revision",
+     "kind": "acquisition",
+     "revision": "cccccccccccccccccccccccccccccccccccccccc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "current": true,
+     "id": "github.pull",
+     "kind": "acquisition",
+     "revision": "3899fad9af22bac4707668b9cd95b702478fd71200cd20fb56e1a69171a8796c"
+    },
+    {
+     "current": true,
+     "id": "github.publications",
+     "kind": "acquisition",
+     "revision": "0d91c43aea2bbfdb26abe444001b0cf7cabf67bdbff570d332997b141bc2d71e"
+    },
+    {
+     "current": true,
+     "id": "github.checks",
+     "kind": "acquisition",
+     "revision": "4b39b7e7b00ea11c5aa06f88a205564e7d0a2e017ab673c6235c95e590fa2004"
+    },
+    {
+     "current": true,
+     "id": "journal",
+     "kind": "journal",
+     "revision": "64cf5ec4b83e2933b607331313f81ea0ed6e3e76e53d060345724b87d872ece8"
+    }
+   ],
+   "work_unit": "A11yDevs/acessilia#pr999999"
+  },
+  "pddl": {
+   "domain": "(define (domain dev-review-cycle-v1)\n  (:requirements :strips)\n  (:predicates\n    (known-true-additional-review-required) (known-false-additional-review-required)\n    (known-true-all-required-findings-resolved) (known-false-all-required-findings-resolved)\n    (known-true-conflicting-operation-pending) (known-false-conflicting-operation-pending)\n    (known-true-consolidation-required) (known-false-consolidation-required)\n    (known-true-correctable-blocking-findings-present) (known-false-correctable-blocking-findings-present)\n    (known-true-correction-in-progress) (known-false-correction-in-progress)\n    (known-true-merge-recommended) (known-false-merge-recommended)\n    (known-true-operation-outcome-unproven) (known-false-operation-outcome-unproven)\n    (known-true-reassessment-required) (known-false-reassessment-required)\n    (known-true-reconciliation-required) (known-false-reconciliation-required)\n    (known-true-required-checks-passed) (known-false-required-checks-passed)\n    (known-true-required-reviews-current) (known-false-required-reviews-current)\n    (known-true-revalidation-required) (known-false-revalidation-required)\n    (allowed-request-correction)\n    (allowed-request-reassessment)\n    (allowed-request-revalidation)\n    (allowed-request-consolidation)\n    (allowed-request-additional-review)\n  )\n  (:action request-correction\n    :parameters ()\n    :precondition (and (allowed-request-correction) (known-true-correctable-blocking-findings-present) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-false-reassessment-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (known-true-reassessment-required) (not (known-false-reassessment-required)) (not (known-true-required-checks-passed)) (not (known-false-required-checks-passed)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-reassessment\n    :parameters ()\n    :precondition (and (allowed-request-reassessment) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-reassessment-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (known-false-reassessment-required) (not (known-true-reassessment-required)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-revalidation\n    :parameters ()\n    :precondition (and (allowed-request-revalidation) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-revalidation-required))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current)) (known-false-revalidation-required) (not (known-true-revalidation-required))))\n  (:action request-consolidation\n    :parameters ()\n    :precondition (and (allowed-request-consolidation) (known-true-consolidation-required) (known-false-correction-in-progress) (known-false-operation-outcome-unproven))\n    :effect (and (not (known-true-additional-review-required)) (not (known-false-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (known-false-consolidation-required) (not (known-true-consolidation-required)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n  (:action request-additional-review\n    :parameters ()\n    :precondition (and (allowed-request-additional-review) (known-true-additional-review-required) (known-false-correction-in-progress) (known-false-operation-outcome-unproven) (known-true-required-reviews-current))\n    :effect (and (known-false-additional-review-required) (not (known-true-additional-review-required)) (not (known-true-all-required-findings-resolved)) (not (known-false-all-required-findings-resolved)) (known-true-consolidation-required) (not (known-false-consolidation-required)) (not (known-true-correctable-blocking-findings-present)) (not (known-false-correctable-blocking-findings-present)) (not (known-true-merge-recommended)) (not (known-false-merge-recommended)) (not (known-true-required-reviews-current)) (not (known-false-required-reviews-current))))\n)\n",
+   "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
+   "problem": "(define (problem dev-review-cycle-v1-owed-reviews-reported)\n  (:domain dev-review-cycle-v1)\n  (:init\n    (known-false-all-required-findings-resolved)\n    (known-false-conflicting-operation-pending)\n    (known-true-consolidation-required)\n    (known-false-correction-in-progress)\n    (known-false-operation-outcome-unproven)\n    (known-true-reassessment-required)\n    (known-false-reconciliation-required)\n    (known-true-required-checks-passed)\n    (known-false-required-reviews-current)\n    (known-false-revalidation-required)\n    (allowed-request-correction)\n    (allowed-request-reassessment)\n    (allowed-request-revalidation)\n    (allowed-request-consolidation)\n    (allowed-request-additional-review)\n  )\n  (:goal (and (known-false-consolidation-required) (known-false-reassessment-required) (known-false-revalidation-required)))\n)\n",
+   "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
+  },
+  "pr": "A11yDevs/acessilia#999999",
+  "profile": "p",
+  "reasons": [],
+  "search": {
+   "exhausted": false,
+   "states": 4
+  },
+  "shadow": true,
+  "snapshot": {
+   "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "head": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "status": "plan_found",
+  "steps": [
+   {
+    "action": "request_reassessment",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "reassessment_required": false,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false,
+     "reassessment_required": true
+    },
+    "stage": "reassessment"
+   },
+   {
+    "action": "request_consolidation",
+    "capability": null,
+    "contract": null,
+    "expected_effects": {
+     "additional_review_required": null,
+     "all_required_findings_resolved": null,
+     "consolidation_required": false,
+     "correctable_blocking_findings_present": null,
+     "merge_recommended": null,
+     "required_reviews_current": null
+    },
+    "expected_only": true,
+    "human_only": false,
+    "predicted_only": false,
+    "requires": {
+     "consolidation_required": true,
+     "correction_in_progress": false,
+     "operation_outcome_unproven": false
+    },
+    "stage": "reassessment"
+   }
+  ],
+  "work_unit": "A11yDevs/acessilia#pr999999"
+ }
+}

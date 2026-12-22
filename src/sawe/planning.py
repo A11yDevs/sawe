@@ -72,7 +72,8 @@ def binding_key(action: Any, transition: Mapping[str, Any]) -> tuple[Any, ...]:
     """What a binding of ``action`` is: its name, capability, ``human_only``, contract and the ``requires`` of its
     transition, as sorted pairs. Not its stage: the reading may name the stage of a default transition otherwise."""
     return (action.name, action.capability, action.human_only, action.contract,
-            tuple(sorted((transition.get("requires") or {}).items())))
+            tuple(sorted((transition.get("requires") or {}).items())),
+            *((action.purpose,) if action.purpose is not None else ()))
 
 
 def _bound(built: Catalog) -> list[tuple[Any, ...]]:
@@ -106,6 +107,7 @@ class Action:
     human_only: bool
     contract: str | None
     effects: tuple[tuple[str, bool | None], ...]
+    purpose: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,7 +229,7 @@ def catalog(data: Any, transitions: Iterable[Mapping[str, Any]], *, capabilities
             if value is not None and type(value) is not bool:
                 raise PlanningError("effect_value", f"{path}.effects.{fact}", "must be true, false or null")
         actions.append(Action(name, transition.get("stage") or name, capability, transition.get("human_only", False),
-                              contract, tuple(sorted(effects.items()))))
+                              contract, tuple(sorted(effects.items())), transition.get("purpose")))
         linked.append(MappingProxyType(dict(transition)))
     goals = data["goals"]
     if not isinstance(goals, Mapping) or not goals:
@@ -411,6 +413,7 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
             relies = sorted(f for f in requirements[name] if before.get(f) != state.get(f))
             result["steps"].append({
                 "action": name, "stage": action.stage, "capability": action.capability,
+                **({"purpose": action.purpose} if action.purpose is not None else {}),
                 "human_only": action.human_only, "contract": action.contract, "expected_only": True,
                 "predicted_only": bool(relies), **({"relies_on_predicted": relies} if relies else {}),
                 "requires": dict(sorted(requirements[name].items())), "expected_effects": dict(action.effects)})

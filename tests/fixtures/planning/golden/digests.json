@@ -31,5 +31,27 @@
    "domain_sha256": "675d50fd2bb035e93b7225f32d0e1b299b4c25f75008c42bf38b8060a2f68b6e",
    "problem_sha256": "a022d696cffdd36bb2bda042766b1c88c61f6b69264b0698de5786ab78299b31"
   }
+ },
+ "software-v2-correction": {
+  "ir": {
+   "domain_sha256": "47fa64ae9e13a548185553ff6deabfb63e73ccec3c8d81763835bef40f555f28",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "afbafdf5cf8ef6c3fd1c6516dbf8c9e606f24176390771bd61e6469669492ce4"
+  },
+  "pddl": {
+   "domain_sha256": "d6cd6ed7d53e72556cc08471e54e3c4091d1545cd59446870d4c515be3d7d8d2",
+   "problem_sha256": "e8828873c8df24063205d5f77ad6842ccebed41729f06dba1b308c817f4a40d6"
+  }
+ },
+ "software-v2-reassessment": {
+  "ir": {
+   "domain_sha256": "47fa64ae9e13a548185553ff6deabfb63e73ccec3c8d81763835bef40f555f28",
+   "ir": "sawe.planning-ir@1",
+   "problem_sha256": "6722f7441bb0d12aad3e3cc903c5da9835db6b33374e935d5b6c2bef129db3ba"
+  },
+  "pddl": {
+   "domain_sha256": "d6cd6ed7d53e72556cc08471e54e3c4091d1545cd59446870d4c515be3d7d8d2",
+   "problem_sha256": "04702f8b7515c09471e54490cc3dd0802ede9f6fcddd5331d58c40141d0226eb"
+  }
  }
 }

@@ -777,7 +777,7 @@ class OrcaRuntime:
         transitions = config.get("transitions")
         if transitions is None:
             transitions = lifecycle.default_transitions(config.get("report_stages") or {}, config.get("decision_map") or {},
-                                                        **reading)
+                                                        bound=config.get("planning") in planned.BOUND, **reading)
         return [dict(t) for t in validate_transitions(transitions)]
 
     @classmethod
@@ -1113,7 +1113,7 @@ class OrcaRuntime:
 
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Mapping[str, str],
              goal: str | None = None, limits: planning.Limits = planning.Limits(),
-             bindings: bool = False) -> Mapping[str, Any]:
+             bindings: bool = False, include_qualified: bool = False) -> Mapping[str, Any]:
         """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
 
         Nothing is registered, followed, associated, dispatched or published: the Work Unit
@@ -1162,7 +1162,10 @@ class OrcaRuntime:
                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities=set(declared), goal=goal, limits=limits,
-                                records=rows, sources=sources, executions=assessed, checked=checked)
+                                records=rows, sources=sources, executions=assessed, checked=checked,
+                                include_qualified=include_qualified)
+        if include_qualified:
+            shadow["blocking_open_findings"] = list(result["findings"]["blocking_open_findings"])
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str,

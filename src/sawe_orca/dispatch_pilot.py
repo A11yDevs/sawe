@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from sawe import cli
+from sawe import cli, guided
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
@@ -78,6 +78,65 @@ class DispatchPilotExtension:
         return ctx.perform(spec["capability"], args.target, parameters, live=args.live)
 
 
+class GuidedRuntime(OrcaRuntime):
+    """The runtime of the pilot host: what it dispatches, always with a purpose, it can also be guided to (G-2)."""
+
+    supports_guided = True
+
+    def binding_registries(self):
+        """All three capabilities are dispatched by ``PurposedDispatch``, not by the legacy ``OrcaDomain`` (D-G2-6)."""
+        found = super().binding_registries()
+        return {**found, "implementations": {(EXECUTOR, name): "sawe_orca.purposed_dispatch@1" for name in CAPABILITIES}}
+
+    @staticmethod
+    def options(command, parser):
+        if command != "step":
+            return OrcaRuntime.options(command, parser)
+        for name in ("--task", "--worktree", "--agent", "--model"):
+            parser.add_argument(name, required=True)
+        parser.add_argument("--supersedes")
+
+    @staticmethod
+    def parameters(command, args):
+        if command != "step":
+            return OrcaRuntime.parameters(command, args)
+        return {"task_id": args.task, "worktree": args.worktree, "agent": args.agent, "model": args.model,
+                **({"supersedes": args.supersedes} if args.supersedes else {})}
+
+    @staticmethod
+    def guided_operations(journal, operations):
+        """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8)."""
+        told = []
+        for op in operations:
+            record = journal.get(op["operation_id"])
+            expected = json.loads(record["expectation"] or "{}") if record else {}
+            if record and expected.get("writes") is False and expected.get("contract") and not journal.calls(op["operation_id"]):
+                if op["state"] == "submitted":
+                    op = {**op, "commands": [], "awaits": "publication"}
+                elif op["state"] == "worker_completed":
+                    op = {**op, "commands": ["operation close"], "awaits": "another_attempt"}
+            told.append(op)
+        return told
+
+    def guided_parameters(self, step, answer, profile, target, **execution):
+        """Translate a planned software step into ``(capability, parameters)`` in fixed precedence order (D-G2-5)."""
+        capability, purpose = step.get("capability"), step.get("purpose")
+        if capability is None:
+            raise guided.Blocked("no_direct_capability", action=step["action"], stage=step["stage"])
+        if purpose is None:
+            raise guided.Blocked("purpose_undeclared", action=step["action"], capability=capability)
+        spec = purpose_of(profile.config, purpose)
+        stages = profile.config.get("report_stages") or {}
+        if spec["capability"] != capability:
+            raise guided.Blocked("purpose_mismatch", action=step["action"], purpose=purpose)
+        due = {r for r, s in stages.items() if s == step["stage"]}
+        if due and not due & set(spec["reports"]):
+            raise guided.Blocked("purpose_not_of_stage", action=step["action"], purpose=purpose, stage=step["stage"],
+                                 stage_expects=sorted(due), purpose_expects=spec["reports"])
+        return capability, {"purpose": purpose, **execution, **answer["snapshot"],
+                            "findings": sorted(answer["blocking_open_findings"]) if purpose == "correction" else []}
+
+
 def pilot_runtime(repository: str, *, capabilities: Sequence[str] = CAPABILITIES, orca: Any = None, github: Any = None,
                   validator: Any = None, runtimes: Mapping[str, Any] | None = None, worker_limit: int = 8) -> OrcaRuntime:
     """A runtime that dispatches, with a purpose and on ``repository`` only, what ``capabilities`` names: nothing else."""
@@ -86,8 +145,8 @@ def pilot_runtime(repository: str, *, capabilities: Sequence[str] = CAPABILITIES
     asked = tuple(capabilities)
     if not asked or not set(asked) <= set(CAPABILITIES):
         raise ValueError(f"capabilities must be some of {', '.join(CAPABILITIES)}")
-    runtime = OrcaRuntime(orca=orca, github=github, validator=validator, runtimes=runtimes, worker_limit=worker_limit,
-                          allow_dispatch=False)
+    runtime = GuidedRuntime(orca=orca, github=github, validator=validator, runtimes=runtimes, worker_limit=worker_limit,
+                            allow_dispatch=False)
     for name in asked:
         runtime.capabilities[EXECUTOR, name] = functools.partial(runtime.purposed, repository=repository)
     if (publishing.ADAPTER, publishing.CAPABILITY) in runtime.capabilities or set(runtime.capabilities) != {
@@ -161,4 +220,49 @@ def pilot_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, author
                      *(["--head", args.head, "--base", args.base] if args.head else []),
                      *(["--supersedes", args.supersedes] if args.supersedes is not None else []),
                      *(["--live"] if args.live else [])],
+                    runtimes=[composed], extensions=[DispatchPilotExtension()])
+
+
+def _asked_step(argv: Sequence[str], repository: str) -> argparse.Namespace:
+    if "--" in argv:
+        raise _Refused("-- is not accepted")
+    parser = _Allowed(prog="step", add_help=False, allow_abbrev=False)
+    parser.add_argument("target")
+    for name in ("--task", "--worktree", "--agent", "--model"):
+        parser.add_argument(name, required=True)
+    for name in ("--goal", "--supersedes", "--confirm"):
+        parser.add_argument(name)
+    parser.add_argument("--live", action="store_true")
+    args = parser.parse_args(list(argv))
+    found = _TARGET.fullmatch(args.target)
+    if found is None or found[1].casefold() != repository.casefold():
+        raise _Refused(f"not a PR of {repository}: {args.target!r}")
+    for name in ("task", "worktree", "agent", "model", "goal", "supersedes", "confirm"):
+        value = getattr(args, name)
+        if value is not None and (not value or value.startswith("-")):
+            raise _Refused(f"not a value for --{name}")
+    if args.supersedes is not None and not _OPERATION.fullmatch(args.supersedes):
+        raise _Refused("not an operation id for --supersedes")
+    if args.confirm is not None and not re.fullmatch(r"[0-9a-f]{64}", args.confirm):
+        raise _Refused("not a digest for --confirm")
+    if args.live != (args.confirm is not None):
+        raise _Refused("--live and --confirm go together")
+    return args
+
+
+def guided_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, authorization: Path, profile: str,
+                repository: str, capabilities: Sequence[str] = CAPABILITIES, runtime: OrcaRuntime | None = None,
+                worker_limit: int = 8) -> int:
+    """``target --task T --worktree W --agent A --model M [--goal G] [--supersedes OP] [--confirm SHA256 --live]``."""
+    try:
+        args = _asked_step(argv, repository)
+    except _Refused as exc:
+        return _refused("Refused", str(exc))
+    composed = runtime if runtime is not None else pilot_runtime(repository, capabilities=capabilities,
+                                                                 worker_limit=worker_limit)
+    optional = [x for k in ("goal", "supersedes", "confirm") if getattr(args, k) is not None
+                for x in (f"--{k}", getattr(args, k))]
+    return cli.main(["--config-dir", str(config_dir), "--state-dir", str(state_dir), "--authorization", str(authorization),
+                     "step", args.target, "--profile", profile, "--task", args.task, "--worktree", args.worktree,
+                     "--agent", args.agent, "--model", args.model, *optional, *(["--live"] if args.live else [])],
                     runtimes=[composed], extensions=[DispatchPilotExtension()])

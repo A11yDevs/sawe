@@ -39,6 +39,9 @@ def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
             raise ValueError(f"transition {name}: preconditions must be true or false")
         if type(transition.get("human_only", False)) is not bool:
             raise ValueError(f"transition {name}: human_only must be true or false")
+        if "purpose" in transition and not (isinstance(transition["purpose"], str) and transition["purpose"]
+                                            and transition.get("capability")):
+            raise ValueError(f"transition {name}: a purpose is a name, of a capability")
     return tuple(transitions)
 
 

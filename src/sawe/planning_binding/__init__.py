@@ -187,6 +187,7 @@ def bindings(built: Catalog, *, declared: Any, installed: Any, implementations: 
             **({"why": verifiers[contract]} if dims["verifier"] == "unsupported" else {})}
         entry: dict[str, Any] = {
             "action": action.name, "stage": action.stage, "capability": action.capability,
+            **({"purpose": action.purpose} if action.purpose is not None else {}),
             "human_only": action.human_only, "contract": contract,
             "definition": {"transition": transition["name"], "sha256": _definition(action, transition)},
             "adapter": adapter, "status": binding[0]["status"], "row": binding[0]["row"],

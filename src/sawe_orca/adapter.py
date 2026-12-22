@@ -624,7 +624,7 @@ class PurposedDispatch:
             profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
             resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,
             authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
-            observed_dispatch_ids=observed, precall=precall)
+            observed_dispatch_ids=observed, precall=precall, basis=action.basis)
 
 def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
     """``sawe reconcile`` of Orca: see ``sawe_orca.reconciliation``."""
