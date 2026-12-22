@@ -51,7 +51,13 @@ class Runtime(Protocol):
 
     def status(self, journal: Journal) -> Mapping[str, Any]: ...
 
-    def reconcile(self, journal: Journal) -> list[Mapping[str, Any]]: ...
+    # What the runtime says of itself. Each is False when it is left out.
+    supports_dry_run: bool  # ``reconcile`` takes ``dry_run``
+    supports_bindings: bool  # ``plan`` takes ``declared`` and ``bindings``
+    supports_guided: bool  # it answers ``guided_parameters``
+
+    def reconcile(self, journal: Journal, *, dry_run: bool = False) -> list[Mapping[str, Any]]:
+        """``dry_run`` is only given to one that ``supports_dry_run``."""
 
     def next(self, journal: Journal, profile: ProjectProfile, target: str) -> Mapping[str, Any]: ...
 
@@ -70,6 +76,20 @@ class Runtime(Protocol):
 
     def close(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
               authorization: Mapping[str, Any]) -> Mapping[str, Any]: ...
+
+    def recover(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], dispatch: str | None,
+                reason: str | None, authorization: Mapping[str, Any], *, dry_run: bool = False,
+                reading: JournalReading | None = None) -> Mapping[str, Any]: ...
+
+    def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None, limits: Any,
+             **parameters: Any) -> Mapping[str, Any]:
+        """``declared``, ``bindings`` and ``include_qualified`` are only given to one that ``supports_bindings``."""
+
+    def guided_parameters(self, step: Mapping[str, Any], answer: Mapping[str, Any], profile: ProjectProfile, target: str,
+                          **parameters: Any) -> tuple[str, Mapping[str, Any]]:
+        """The capability and parameters of a planned step; ``sawe.guided.Blocked`` when it has none."""
+
+    def guided_operations(self, journal: JournalReading, operations: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]: ...
 
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
 

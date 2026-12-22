@@ -210,7 +210,7 @@ def test_the_pilot_runtime_publishes_and_dispatches_nothing():
 def test_the_default_command_line_has_no_review_command_and_no_publisher(capsys):
     with pytest.raises(SystemExit) as exited:
         default_cli.main(['review', 'publish', TARGET, '--profile', 'p', '--operation', 'x', '--body-file', 'f'])
-    assert exited.value.code == 2 and 'invalid choice' in capsys.readouterr().err
+    assert exited.value.code == 1 and 'invalid choice' in capsys.readouterr().err
     source = Path(default_cli.__file__).read_text()
     assert 'review_pilot' not in source and 'publisher' not in source and 'extensions' not in source
 

@@ -48,6 +48,9 @@ jobs:
       - run: python -m pip install build
       - run: python -m build
       - run: python -m pip install dist/*.whl
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: '1.23.2'
       - name: Run the rules that the installed package brings
         run: |
           python -I - <<'EOF'
@@ -58,6 +61,8 @@ jobs:
               shown = witness("w", realization=True, reference=True, attribution=attribution, applicability="current")
               assert evaluate(contract, effects, lambda leaf: ([shown], True, None))["satisfaction"] is expected
           EOF
+      - name: Verify 1.0.0 public surface on installed wheel
+        run: python -I tests/wheel_surface.py tests/fixtures/public_surface/surface-1.json examples/documents
       - run: sawe demo README.md
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,976 @@
+{
+ "schema": "sawe.public-surface@1",
+ "global_options": [
+  "--authorization",
+  "--config",
+  "--config-dir",
+  "--state-dir"
+ ],
+ "exit_codes": {
+  "0": "answered",
+  "1": "error, or a check that did not pass",
+  "2": "denied by policy or authorization, or a guided step refused"
+ },
+ "error": {
+  "code": 1,
+  "fields": {
+   "status": {
+    "type": "string",
+    "values": [
+     "error"
+    ]
+   },
+   "type": "string",
+   "message": "string",
+   "note": "string"
+  }
+ },
+ "step_reasons": {
+  "kernel": [
+   "not_planned",
+   "abstention",
+   "bindings_incomplete",
+   "disagrees_with_propose",
+   "human_only",
+   "predicted",
+   "proposal_changed",
+   "operation_exists"
+  ],
+  "software": [
+   "no_direct_capability",
+   "purpose_undeclared",
+   "purpose_mismatch",
+   "purpose_not_of_stage"
+  ]
+ },
+ "commands": {
+  "domain list": {
+   "positionals": [],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "domains": "array"
+     }
+    }
+   ]
+  },
+  "domain show": {
+   "positionals": [
+    "name"
+   ],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "name": "string",
+      "version": "string",
+      "capabilities": "object"
+     }
+    }
+   ]
+  },
+  "profile list": {
+   "positionals": [],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "profiles": "array"
+     }
+    }
+   ]
+  },
+  "profile show": {
+   "positionals": [
+    "name"
+   ],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "name": "string",
+      "domain": "string",
+      "config_keys": "array"
+     }
+    }
+   ]
+  },
+  "next": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--compact"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "work_unit": "string",
+      "next": "string",
+      "next_kind": "string"
+     },
+     "software": {
+      "next_kind": {
+       "type": "string",
+       "values": [
+        "action",
+        "pending_stage",
+        "waiting",
+        "reconciliation",
+        "terminal"
+       ]
+      },
+      "snapshot.head": {
+       "type": "string",
+       "null": true
+      },
+      "snapshot.base": {
+       "type": "string",
+       "null": true
+      },
+      "merge_ready": "boolean",
+      "impediments": "object"
+     }
+    }
+   ]
+  },
+  "context": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--compact"
+   ],
+   "software_options": [
+    "--dispatch"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "domain": "string",
+      "work_unit": "string",
+      "profile": "string",
+      "now.next": {
+       "type": "string",
+       "null": true
+      },
+      "now.next_kind": "string",
+      "snapshot": "object",
+      "sources": "object",
+      "gaps": "array"
+     }
+    }
+   ]
+  },
+  "operation register": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--dispatch",
+    "--purpose"
+   ],
+   "software_options": [
+    "--finding",
+    "--head",
+    "--base"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "created": "boolean",
+      "operation_id": "string",
+      "state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      },
+      "target": "string"
+     }
+    }
+   ]
+  },
+  "operation track": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "operation_id": "string",
+      "state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      },
+      "observation.worker.status": {
+       "type": "string",
+       "values": [
+        "ended",
+        "running",
+        "unknown"
+       ]
+      },
+      "observation.delivery.status": {
+       "type": "string",
+       "values": [
+        "confirmed",
+        "associated",
+        "consistent",
+        "none"
+       ]
+      },
+      "observation.objective.status": {
+       "type": "string",
+       "values": [
+        "proven",
+        "unmet",
+        "unproven",
+        "pending"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "operation associate": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile"
+   ],
+   "software_options": [
+    "--pr"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {},
+     "software": {
+      "unit_id": "string",
+      "issue": "integer",
+      "pr": "integer",
+      "pr_basis": "string"
+     }
+    }
+   ]
+  },
+  "operation show": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "operation_id": "string",
+      "state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      },
+      "capability": "string",
+      "target": "string",
+      "profile": {
+       "type": "string",
+       "null": true
+      },
+      "domain": "string",
+      "unit_id": "string",
+      "dispatch_id": {
+       "type": "string",
+       "null": true
+      },
+      "events[].at": "number",
+      "events[].kind": "string"
+     }
+    }
+   ]
+  },
+  "operation close": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile",
+    "--reason"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "operation_id": "string",
+      "state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "operation recover": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile",
+    "--dispatch",
+    "--reason",
+    "--dry-run"
+   ],
+   "answers": [
+    {
+     "name": "answered",
+     "code": 0,
+     "when": {
+      "kind": [
+       "list",
+       "would_recover",
+       "recover"
+      ]
+     },
+     "fields": {
+      "operation": "string",
+      "kind": {
+       "type": "string",
+       "values": [
+        "list",
+        "would_recover",
+        "recover"
+       ]
+      },
+      "candidates": "array"
+     }
+    },
+    {
+     "name": "not recovered",
+     "code": 1,
+     "when": {
+      "kind": "*"
+     },
+     "fields": {
+      "operation": "string",
+      "kind": "string",
+      "code": "string"
+     }
+    }
+   ]
+  },
+  "status": {
+   "positionals": [],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "journal": "object",
+      "pending[].operation_id": "string",
+      "pending[].state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "doctor": {
+   "positionals": [],
+   "options": [],
+   "answers": [
+    {
+     "name": "answer",
+     "code": [
+      0,
+      1
+     ],
+     "fields": {
+      "checks[].check": "string",
+      "checks[].ok": "boolean"
+     }
+    }
+   ]
+  },
+  "reconcile": {
+   "positionals": [],
+   "options": [
+    "--dry-run"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "observations": "array"
+     },
+     "software": {
+      "observations[].operation_id": "string",
+      "observations[].state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      },
+      "observations[].outcome": "string",
+      "observations[].written": "boolean"
+     }
+    }
+   ]
+  },
+  "check": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--capability"
+   ],
+   "software_options": [
+    "--issue",
+    "--task",
+    "--worktree",
+    "--agent",
+    "--model"
+   ],
+   "answers": [
+    {
+     "name": "denied",
+     "code": 2,
+     "when": {
+      "status": "denied"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "denied"
+       ]
+      },
+      "reasons": "array"
+     }
+    },
+    {
+     "name": "observed",
+     "code": 0,
+     "when": {
+      "status": "observed"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "observed"
+       ]
+      },
+      "allowed": "boolean"
+     }
+    }
+   ]
+  },
+  "dispatch": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--capability",
+    "--live"
+   ],
+   "software_options": [
+    "--issue",
+    "--task",
+    "--worktree",
+    "--agent",
+    "--model"
+   ],
+   "answers": [
+    {
+     "name": "denied",
+     "code": 2,
+     "when": {
+      "status": "denied"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "denied"
+       ]
+      },
+      "reasons": "array"
+     }
+    },
+    {
+     "name": "observed",
+     "code": 0,
+     "when": {
+      "status": "observed"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "observed"
+       ]
+      },
+      "allowed": "boolean"
+     }
+    },
+    {
+     "name": "submitted",
+     "code": 0,
+     "when": {
+      "status": "submitted"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "submitted"
+       ]
+      },
+      "receipt": "object"
+     }
+    }
+   ]
+  },
+  "plan": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--goal",
+    "--max-depth",
+    "--max-states",
+    "--pddl",
+    "--ir",
+    "--bindings"
+   ],
+   "answers": [
+    {
+     "name": "answer",
+     "code": 0,
+     "fields": {
+      "shadow": "boolean",
+      "domain": "string",
+      "work_unit": {
+       "type": "string",
+       "null": true
+      },
+      "profile": "string",
+      "status": {
+       "type": "string",
+       "values": [
+        "goal_satisfied",
+        "plan_found",
+        "search_limit",
+        "unsolvable_in_model",
+        "abstain",
+        "invalid_model"
+       ]
+      },
+      "reasons[].code": "string",
+      "comparison.result": {
+       "type": "string",
+       "values": [
+        "agree",
+        "diverge",
+        "abstain"
+       ]
+      },
+      "steps[].action": "string",
+      "steps[].capability": {
+       "type": "string",
+       "null": true
+      },
+      "steps[].stage": "string",
+      "steps[].human_only": "boolean",
+      "steps[].expected_only": "boolean",
+      "steps[].predicted_only": "boolean"
+     }
+    },
+    {
+     "name": "with a model",
+     "code": 0,
+     "when": {
+      "status": [
+       "plan_found",
+       "goal_satisfied",
+       "unsolvable_in_model",
+       "search_limit"
+      ]
+     },
+     "fields": {
+      "model.ir": "string",
+      "model.domain_sha256": "string",
+      "model.problem_sha256": "string"
+     }
+    },
+    {
+     "name": "with --bindings",
+     "code": 0,
+     "when": {
+      "status": [
+       "plan_found",
+       "goal_satisfied",
+       "unsolvable_in_model",
+       "search_limit"
+      ],
+      "--bindings": true
+     },
+     "fields": {
+      "bindings_status": {
+       "type": "string",
+       "values": [
+        "complete",
+        "broken"
+       ]
+      },
+      "action_bindings_sha256": "string"
+     }
+    }
+   ]
+  },
+  "model verify": {
+   "positionals": [
+    "file"
+   ],
+   "options": [],
+   "answers": [
+    {
+     "name": "verified",
+     "code": 0,
+     "when": {
+      "status": "verified"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "verified"
+       ]
+      }
+     }
+    },
+    {
+     "name": "not verified",
+     "code": 1,
+     "when": {
+      "status": "*"
+     },
+     "fields": {
+      "status": {
+       "type": "string",
+       "values": [
+        "invalid",
+        "mismatch",
+        "incomplete"
+       ]
+      },
+      "code": "string"
+     }
+    }
+   ]
+  },
+  "step": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--goal",
+    "--max-depth",
+    "--max-states",
+    "--confirm",
+    "--live"
+   ],
+   "answers": [
+    {
+     "name": "proposed",
+     "code": 0,
+     "when": {
+      "status": "proposed"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "proposed"
+       ]
+      },
+      "proposal": "object",
+      "proposal.schema": {
+       "type": "string",
+       "values": [
+        "sawe.guided-proposal@1"
+       ]
+      },
+      "proposal_sha256": "string",
+      "reasons": "array"
+     }
+    },
+    {
+     "name": "goal_satisfied",
+     "code": 0,
+     "when": {
+      "status": "goal_satisfied"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "goal_satisfied"
+       ]
+      },
+      "work_unit.domain": "string",
+      "work_unit.id": "string",
+      "goal": "string",
+      "reasons": "array",
+      "comparison.result": {
+       "type": "string",
+       "values": [
+        "agree",
+        "diverge",
+        "abstain"
+       ]
+      }
+     }
+    },
+    {
+     "name": "blocked",
+     "code": 0,
+     "when": {
+      "status": "blocked"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "blocked"
+       ]
+      },
+      "reasons[].code": "string",
+      "proposal": {
+       "type": "object",
+       "null": true
+      },
+      "proposal_sha256": {
+       "type": "string",
+       "null": true
+      },
+      "plan_status": {
+       "type": "string",
+       "values": [
+        "goal_satisfied",
+        "plan_found",
+        "search_limit",
+        "unsolvable_in_model",
+        "abstain",
+        "invalid_model"
+       ]
+      }
+     }
+    },
+    {
+     "name": "submitted",
+     "code": 0,
+     "when": {
+      "status": "submitted"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "submitted"
+       ]
+      },
+      "proposal": "object",
+      "proposal.schema": {
+       "type": "string",
+       "values": [
+        "sawe.guided-proposal@1"
+       ]
+      },
+      "proposal_sha256": "string",
+      "operation_id": "string",
+      "receipt": "object"
+     }
+    },
+    {
+     "name": "denied",
+     "code": 2,
+     "when": {
+      "status": "denied"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "denied"
+       ]
+      },
+      "proposal": "object",
+      "proposal.schema": {
+       "type": "string",
+       "values": [
+        "sawe.guided-proposal@1"
+       ]
+      },
+      "proposal_sha256": "string",
+      "reasons": "array"
+     }
+    },
+    {
+     "name": "refused",
+     "code": 2,
+     "when": {
+      "status": "refused"
+     },
+     "fields": {
+      "guided": "boolean",
+      "status": {
+       "type": "string",
+       "values": [
+        "refused"
+       ]
+      },
+      "reasons[].code": "string",
+      "proposal": {
+       "type": "object",
+       "null": true
+      },
+      "proposal_sha256": {
+       "type": "string",
+       "null": true
+      }
+     }
+    },
+    {
+     "name": "with operations",
+     "code": [
+      0,
+      2
+     ],
+     "when": {
+      "has": "operations"
+     },
+     "fields": {
+      "operations[].operation_id": "string",
+      "operations[].state": {
+       "type": "string",
+       "values": [
+        "intended",
+        "submitted",
+        "worker_completed",
+        "uncertain",
+        "committed",
+        "failed",
+        "not_committed",
+        "abandoned"
+       ]
+      },
+      "operations[].commands": "array"
+     },
+     "software": {
+      "operations[].awaits?": {
+       "type": "string",
+       "values": [
+        "publication",
+        "another_attempt"
+       ]
+      },
+      "operations[].worker?": {
+       "type": "string",
+       "values": [
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "unknown"
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}
