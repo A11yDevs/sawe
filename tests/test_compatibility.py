@@ -313,7 +313,11 @@ def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
     moving = readme.split("### Moving between versions", 1)[1].split("\n## ", 1)[0]
     assert "- 1.0.0 (" in moving
     line = next(l for l in moving.splitlines() if l.startswith("- 1.0.0 ("))
-    assert "not released yet" in line and "`1.0.0rc1`" in line
+    assert "not released yet" not in readme and "docs/releases/1.0.0.md" in line
+    notes = (ROOT / "docs/releases/1.0.0.md").read_text(encoding="utf-8")
+    limits = notes.split("## What was not demonstrated", 1)[1].split("\n## ", 1)[0]
+    assert "guided cycle on ongoing work" in limits and "V1-05b" in limits
+    assert "historical pull request" in notes and "told the historical finding" in notes
     assert "does not need to be restored" in line
     assert ".backup" in line and "dev.review-cycle@2" in line and "tests/test_compatibility.py" in line
 
