@@ -689,7 +689,7 @@ def test_g2_16_recovery_4_fresh_process_same_proposal_sha256(desk):
     )
     proc = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, check=True,
-        env={**os.environ, "PYTHONPATH": f"{ROOT / 'src'}:{ROOT / 'tests'}:{ROOT / 'examples/documents'}"},
+        env={**os.environ, "PYTHONPATH": f"{Path(guided.__file__).parents[1]}:{ROOT / 'tests'}:{ROOT / 'examples/documents'}"},
     )
     fresh = json.loads(proc.stdout)
     assert fresh["status"] == "proposed"

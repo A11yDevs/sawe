@@ -1,6 +1,6 @@
 # SEP-0001 — Escopo e critérios de conclusão da SAWE 1.0.0
 
-**Estado:** aceita. O escopo foi decidido pelo mantenedor em 21/12/2026. A release **não está concluída**: a conclusão segue o §9.
+**Estado:** aceita. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). A release **não está concluída**: a conclusão segue o §9.
 **Base efetiva:** `main` no merge da [#85](https://github.com/A11yDevs/sawe/pull/85), com a preparação da 0.9.0 em PR própria ([#86](https://github.com/A11yDevs/sawe/pull/86)).
 **Relação:**
 - [SEP-0002](sep-0002-extensibilidade.md): fronteiras de extensão e horizonte posterior;
@@ -125,6 +125,8 @@ Valem os da [SEP-0002 §3](sep-0002-extensibilidade.md#3-invariantes-perante-ext
 
 ## 4. Piloto de software (opção A)
 
+Este piloto é a V1-05b, posterior à 1.0.0 (V1-D9). O que a 1.0.0 exige no lugar dele é a V1-05a ([§7.1](#71-v1-05a-antes-da-100)).
+
 Em `A11yDevs/acessilia-toolbox`, por host confiável (`sawe_orca.dispatch_pilot` com `sawe_orca.review_pilot`), numa PR real com achado bloqueante corrigível de um parecer arquitetural. São **três operações de escrita externas**, cada uma com a sua autorização:
 
 | # | Operação | Origem | Autorização | Efeito observado | Quando |
@@ -149,7 +151,8 @@ As metas têm duas dimensões:
 | V1-02 | Identidade, proveniência, frescor, revisão e desconhecido preservados | Implementação (qualificação no caminho guiado) | Obrigatória | Matriz adversarial (execução de outra tentativa, fonte obsoleta, concorrência, resposta incerta) contra o passo guiado, sem escrita indevida. |
 | V1-03 | Efeitos julgados por contrato; `worker_completed` não é entrega | Implementação no caminho guiado; demonstração nos dois domínios | Obrigatória | Cada passo guiado é julgado pelo contrato de efeito aplicável à capacidade (no documental, o único efeito de cada capacidade, e o contrato `documents.export@1` na exportação; no software, o contrato do propósito); `worker_completed` nunca equivale a entrega; negativos e recuperação preservam a incerteza. |
 | V1-04 | Consumo supervisionado da próxima ação (§3) | Implementação | Obrigatória | G-1 e G-2 aceitos em fixtures, com as guardas do §3.2 negadas uma a uma sem tentativa, os três oráculos do §3.2.1 e as quatro retomadas do §3.3. |
-| V1-05 | Piloto do §4 | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7, sobre a wheel de um commit integrado. |
+| V1-05a | Operação real da candidata, com o ciclo guiado em ensaio | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7.1, sobre a wheel de um commit integrado. |
+| V1-05b | Piloto do §4 | Demonstração | Posterior | Os critérios do §7.2, na primeira PR com achado bloqueante legítimo. |
 | V1-06 | Instalação, compatibilidade, upgrade e rollback (§6.2) | Implementação (matriz e testes); demonstração (upgrade) | Obrigatória, inclusive o ensaio de upgrade | Testes da matriz com a wheel candidata e as da 0.9.0; ensaio de upgrade sobre cópia de journal real; entrada "1.0.0" em "Moving between versions". |
 
 ## 6. Superfície pública e compatibilidade
@@ -196,6 +199,25 @@ Estável na 1.0.0, e só isto:
 
 ## 7. Critérios do piloto (V1-05)
 
+O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueante, o que ninguém pode agendar. Defeito não se injeta para provocá-lo, e um achado não bloqueante não abre o ciclo: `request_correction` exige `correctable_blocking_findings_present`. Por isso a V1-D9 divide a V1-05.
+
+### 7.1 V1-05a, antes da 1.0.0
+
+1. A wheel é construída de um commit integrado identificado e instalada num ambiente dedicado. Commit, tag, wheel, instalação e ativação são registrados em separado.
+2. **Operação real.** Numa Work Unit real em `A11yDevs/acessilia-toolbox`, a candidata despacha `implementation`, `technical_review` e `architectural_review` e publica os dois pareceres pelo `review_pilot`. Cada despacho e cada publicação têm a sua autorização, e cada operação fica `committed`/`proven` por releitura. Nenhum `worker_completed` é apresentado como entrega.
+3. **Leitura guiada real.** Na mesma Work Unit, com os pareceres publicados e antes do merge, o passo guiado sem `--live` calcula o plano sobre os relatórios reais. A resposta é guardada, e nada é escrito.
+4. **Ciclo guiado em ensaio.** Sobre a wheel instalada, e não sobre `src/`, com Orca e GitHub simulados, passam os testes do passo guiado de software: as três operações do §4 com as três autorizações, o plano recalculado, a reavaliação `committed`/`proven` só depois da publicação, `goal_satisfied` e o fundamento (§3.4) de cada operação guiada. Nenhum teste é pulado.
+5. No mesmo ensaio, autorizações inválidas e confirmações que não correspondem à proposta são recusadas sem tentativa gravada.
+6. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
+7. O registro e as notas da release dizem o que **não** foi comprovado em operação real:
+   - uma proposta guiada, com o seu digest e a sua autorização, levando a um despacho no Orca;
+   - uma correção feita por um worker real e aceita pela candidata como resposta aos achados;
+   - o plano recalculado sobre relatórios reais depois da correção.
+
+### 7.2 V1-05b, posterior
+
+O piloto do §4 roda na primeira PR em que um parecer arquitetural tenha achado bloqueante legítimo, com a versão então publicada. Um defeito encontrado nele é corrigido numa versão posterior. Critérios:
+
 1. A wheel é construída de um commit integrado identificado e instalada num ambiente dedicado. Commit, tag, wheel, instalação e ativação são registrados em separado.
 2. Uma Work Unit real em `A11yDevs/acessilia-toolbox`.
 3. As duas ações planejadas e a publicação separada do §4, cada uma com a sua autorização. O plano é recalculado depois da operação 1 e depois da 3.
@@ -204,7 +226,7 @@ Estável na 1.0.0, e só isto:
 6. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
 7. O resultado é `goal_satisfied`, ou um bloqueio explicado e retomável. O registro traz o fundamento (§3.4) de cada operação guiada.
 
-## 8. Decisões (fechadas pelo mantenedor em 21/12/2026)
+## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026)
 
 | ID | Decisão |
 | --- | --- |
@@ -216,12 +238,13 @@ Estável na 1.0.0, e só isto:
 | V1-D6 | O fundamento do §3.4 é gravado com cada operação guiada: a explicação normalizada fica no journal, e as fontes externas e os arquivos locais ficam só por referência. O plano não é persistido como estado. |
 | V1-D7 | Catálogo `dev.review-cycle@2`. O lugar canônico do vínculo ação → capacidade → propósito é a **declaração da transição** no domínio, onde a capacidade já vive hoje (`request_correction`, transições documentais). O catálogo continua referindo transições por nome e acrescenta só efeitos esperados e metas, sem precondições. As transições vinculadas do `@2` valem só para perfis que optam por ele, e o `@1` mantém leitura, semântica e digests. `human_only` não é despachado. |
 | V1-D8 | Distribuição: a 0.9.0 é qualificada e publicada pelos seus próprios critérios antes da 1.0.0. A 1.0.0 é distribuída por tag e wheel, e PyPI não é requisito. Integrar código, criar tag ou instalar a wheel não declara a release pronta. |
+| V1-D9 | (23/12/2026) A V1-05 é dividida. V1-05a, obrigatória: operação real da candidata, leitura guiada real e ciclo guiado em ensaio sobre a wheel instalada (§7.1). V1-05b, posterior: o piloto do §4 (§7.2). Emenda a V1-D2, quanto ao piloto antes da release, e a V1-D5. A execução guiada continua obrigatória na 1.0.0, e o limite do §7.1, item 7, é declarado. |
 
 ## 9. Fechamento
 
 1. Cada meta do §5 aponta, na issue épica, para issue, PR integrada, testes, tag/wheel, instalação e evidência.
-2. Os riscos aceitos e os limites conhecidos ficam registrados, inclusive o de que observação externa e escrita local não formam uma transação.
-3. Um commit integrado e a sua wheel são qualificados contra a matriz do §6.2 e os critérios do §7.
+2. Os riscos aceitos e os limites conhecidos ficam registrados, inclusive o de que observação externa e escrita local não formam uma transação e o do §7.1, item 7.
+3. Um commit integrado e a sua wheel são qualificados contra a matriz do §6.2 e os critérios do §7.1.
 4. O mantenedor declara a 1.0.0 concluída, com o estado de cada meta e das exceções.
 
 ## 10. Rastreamento
@@ -231,7 +254,7 @@ A issue épica [#88](https://github.com/A11yDevs/sawe/issues/88) acompanha as en
 - [#90](https://github.com/A11yDevs/sawe/issues/90) G-2, catálogo `@2`, host de software e publicação separada;
 - [#91](https://github.com/A11yDevs/sawe/issues/91) superfície pública (V1-01);
 - [#92](https://github.com/A11yDevs/sawe/issues/92) compatibilidade e rollback (V1-06);
-- [#93](https://github.com/A11yDevs/sawe/issues/93) G-3, piloto (V1-05).
+- [#93](https://github.com/A11yDevs/sawe/issues/93) G-3, piloto (V1-05a e V1-05b).
 
 A [#73](https://github.com/A11yDevs/sawe/issues/73) continua ligada à 0.9.0.
 
