@@ -1,6 +1,6 @@
 # SAWE — Superfície pública da 1.0.0
 
-**Válida a partir da 1.0.0** (a 1.0.0 ainda não foi lançada). Define a superfície pública estável exigida pela [SEP-0001 §6.1](sep/sep-0001-escopo-1.0.0.md#61-superfície-pública-v1-d1) ([#91](https://github.com/A11yDevs/sawe/issues/91), épico [#88](https://github.com/A11yDevs/sawe/issues/88), meta V1-01).
+**Válida a partir da 1.0.0.** Define a superfície pública estável exigida pela [SEP-0001 §6.1](sep/sep-0001-escopo-1.0.0.md#61-superfície-pública-v1-d1) ([#91](https://github.com/A11yDevs/sawe/issues/91), épico [#88](https://github.com/A11yDevs/sawe/issues/88), meta V1-01).
 
 A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página e contra invocações reais por `tests/test_public_surface.py` e contra a wheel instalada por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). A decisão D-SP-2 foi **decidida pelo mantenedor em 22/12/2026**; as demais (D-SP-1 e D-SP-3 a D-SP-8) foram **ratificadas pelo mantenedor no merge da #99 (22/12/2026)**.
 

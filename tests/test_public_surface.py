@@ -154,7 +154,7 @@ def _sw_yard(tmp_path: Path, capsys, *, planning_catalog: str = "dev.review-cycl
 def test_sp01_page_tables_match_json():
     page = PAGE_PATH.read_text(encoding="utf-8")
     assert "Válida a partir da 1.0.0" in page
-    assert "a 1.0.0 ainda não foi lançada" in page
+    assert "ainda não foi lançada" not in page
     assert "decidida pelo mantenedor em 22/12/2026" in page
     assert "ratificadas pelo mantenedor no merge da #99 (22/12/2026)" in page
     assert "proposta |" not in page and "**propostas**" not in page
