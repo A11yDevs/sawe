@@ -472,6 +472,7 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a candida
 - **D-RC-4:** uma só wheel, identificada pelo SHA-256 da qualificação, é a instalada no ensaio e no piloto; ela não é reconstruída em cada host.
 - **D-RC-5:** CP-11 exige os identificadores da `v0.9.0` idênticos e `dev.review-cycle@2` presente, e admite identificadores acrescentados.
 - **D-RC-6:** a `1.0.0` muda, sobre a candidata pilotada, só versão, documentação e testes de documentação. A evidência do ensaio e do piloto vale para ela quando os arquivos dos pacotes nas duas wheels são idênticos byte a byte.
+- **D-RC-7** (proposta pelo Arquiteto até ratificação no merge)**:** com a V1-D9 da [SEP-0001](sep/sep-0001-escopo-1.0.0.md), o "piloto" de D-RC-2, D-RC-4 e D-RC-6 é a V1-05a. O congelamento de D-RC-2 vale até o mantenedor declarar a `1.0.0`. O ciclo guiado em ensaio (§7.1, itens 4 e 5) são os módulos `tests/test_software_guided_step.py` e `tests/test_g3_pilot_preparation.py`, rodados contra a wheel instalada: `SAWE_REQUIRE_OPA=1 python -m pytest -q -o pythonpath= tests/test_software_guided_step.py tests/test_g3_pilot_preparation.py`.
 
 <a id="politica-e-regras"></a>
 ## Política e regras

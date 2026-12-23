@@ -60,8 +60,8 @@ def test_sep_03_relative_links_resolve(path):
 def test_sep_04_the_scope_is_decided_and_the_release_is_not_done():
     scope = (SEPS / "sep-0001-escopo-1.0.0.md").read_text(encoding="utf-8")
     assert "**Estado:** aceita" in scope and "**não está concluída**" in scope
-    for decision in ("V1-D1", "V1-D2", "V1-D3", "V1-D4", "V1-D5", "V1-D6", "V1-D7"):
+    for decision in ("V1-D1", "V1-D2", "V1-D3", "V1-D4", "V1-D5", "V1-D6", "V1-D7", "V1-D9"):
         assert f"| {decision} |" in scope
-    for goal in ("V1-01", "V1-02", "V1-03", "V1-04", "V1-05", "V1-06"):
+    for goal in ("V1-01", "V1-02", "V1-03", "V1-04", "V1-05a", "V1-05b", "V1-06"):
         assert f"| {goal} |" in scope
     assert (ROOT / "docs/architecture/README.md").read_text(encoding="utf-8").count("sep/README.md") == 1
