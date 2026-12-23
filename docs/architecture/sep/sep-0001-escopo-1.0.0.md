@@ -151,7 +151,7 @@ As metas têm duas dimensões:
 | V1-02 | Identidade, proveniência, frescor, revisão e desconhecido preservados | Implementação (qualificação no caminho guiado) | Obrigatória | Matriz adversarial (execução de outra tentativa, fonte obsoleta, concorrência, resposta incerta) contra o passo guiado, sem escrita indevida. |
 | V1-03 | Efeitos julgados por contrato; `worker_completed` não é entrega | Implementação no caminho guiado; demonstração nos dois domínios | Obrigatória | Cada passo guiado é julgado pelo contrato de efeito aplicável à capacidade (no documental, o único efeito de cada capacidade, e o contrato `documents.export@1` na exportação; no software, o contrato do propósito); `worker_completed` nunca equivale a entrega; negativos e recuperação preservam a incerteza. |
 | V1-04 | Consumo supervisionado da próxima ação (§3) | Implementação | Obrigatória | G-1 e G-2 aceitos em fixtures, com as guardas do §3.2 negadas uma a uma sem tentativa, os três oráculos do §3.2.1 e as quatro retomadas do §3.3. |
-| V1-05a | Operação real da candidata, com o ciclo guiado em ensaio | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7.1, sobre a wheel de um commit integrado. |
+| V1-05a | Operação real da candidata, com o ciclo guiado em ensaio e numa reprodução histórica | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7.1, sobre a wheel de um commit integrado. |
 | V1-05b | Piloto do §4 | Demonstração | Posterior | Os critérios do §7.2, na primeira PR com achado bloqueante legítimo. |
 | V1-06 | Instalação, compatibilidade, upgrade e rollback (§6.2) | Implementação (matriz e testes); demonstração (upgrade) | Obrigatória, inclusive o ensaio de upgrade | Testes da matriz com a wheel candidata e as da 0.9.0; ensaio de upgrade sobre cópia de journal real; entrada "1.0.0" em "Moving between versions". |
 
@@ -199,7 +199,7 @@ Estável na 1.0.0, e só isto:
 
 ## 7. Critérios do piloto (V1-05)
 
-O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueante, o que ninguém pode agendar. Defeito não se injeta para provocá-lo, e um achado não bloqueante não abre o ciclo: `request_correction` exige `correctable_blocking_findings_present`. Por isso a V1-D9 divide a V1-05.
+O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueante, o que ninguém pode agendar. Defeito não se injeta para provocá-lo, e um achado não bloqueante não abre o ciclo: `request_correction` exige `correctable_blocking_findings_present`. Por isso a V1-D9 divide a V1-05: antes da 1.0.0, o ciclo guiado é exercitado de verdade numa reprodução histórica; numa Work Unit em andamento, depois.
 
 ### 7.1 V1-05a, antes da 1.0.0
 
@@ -208,11 +208,14 @@ O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueant
 3. **Leitura guiada real.** Na mesma Work Unit, com os pareceres publicados e antes do merge, o passo guiado sem `--live` calcula o plano sobre os relatórios reais. A resposta é guardada, e nada é escrito.
 4. **Ciclo guiado em ensaio.** Sobre a wheel instalada, e não sobre `src/`, com Orca e GitHub simulados, passam os testes do passo guiado de software: as três operações do §4 com as três autorizações, o plano recalculado, a reavaliação `committed`/`proven` só depois da publicação, `goal_satisfied` e o fundamento (§3.4) de cada operação guiada. Nenhum teste é pulado.
 5. No mesmo ensaio, autorizações inválidas e confirmações que não correspondem à proposta são recusadas sem tentativa gravada.
-6. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
-7. O registro e as notas da release dizem o que **não** foi comprovado em operação real:
-   - uma proposta guiada, com o seu digest e a sua autorização, levando a um despacho no Orca;
-   - uma correção feita por um worker real e aceita pela candidata como resposta aos achados;
-   - o plano recalculado sobre relatórios reais depois da correção.
+6. **Ciclo guiado real em reprodução histórica.** Uma PR nova em `A11yDevs/acessilia-toolbox` reabre, sem alterar o código, um estado que um parecer arquitetural bloqueou, com base própria, e é fechada sem merge. Nela:
+   - os dois pareceres são novos, e o achado histórico pode ser informado ao arquiteto, que o verifica com veredito livre;
+   - antes do primeiro efeito, uma autorização e uma confirmação erradas são recusadas sem tentativa gravada;
+   - a correção e a reavaliação são propostas pelo passo guiado e despachadas a workers reais, e a reavaliação é publicada em separado, cada operação com a sua autorização;
+   - o plano é recalculado sobre os relatórios reais, as operações ficam `committed`/`proven` por releitura, e o resultado é `goal_satisfied`;
+   - o registro diz que é uma reprodução, se o achado foi informado e se o desenvolvedor consultou a correção original.
+7. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
+8. O registro e as notas da release dizem o que **não** foi comprovado: o ciclo guiado numa Work Unit em andamento, em que o bloqueio surge sem o achado ser informado e a correção segue para o merge.
 
 ### 7.2 V1-05b, posterior
 
@@ -238,12 +241,12 @@ O piloto do §4 roda na primeira PR em que um parecer arquitetural tenha achado 
 | V1-D6 | O fundamento do §3.4 é gravado com cada operação guiada: a explicação normalizada fica no journal, e as fontes externas e os arquivos locais ficam só por referência. O plano não é persistido como estado. |
 | V1-D7 | Catálogo `dev.review-cycle@2`. O lugar canônico do vínculo ação → capacidade → propósito é a **declaração da transição** no domínio, onde a capacidade já vive hoje (`request_correction`, transições documentais). O catálogo continua referindo transições por nome e acrescenta só efeitos esperados e metas, sem precondições. As transições vinculadas do `@2` valem só para perfis que optam por ele, e o `@1` mantém leitura, semântica e digests. `human_only` não é despachado. |
 | V1-D8 | Distribuição: a 0.9.0 é qualificada e publicada pelos seus próprios critérios antes da 1.0.0. A 1.0.0 é distribuída por tag e wheel, e PyPI não é requisito. Integrar código, criar tag ou instalar a wheel não declara a release pronta. |
-| V1-D9 | (23/12/2026) A V1-05 é dividida. V1-05a, obrigatória: operação real da candidata, leitura guiada real e ciclo guiado em ensaio sobre a wheel instalada (§7.1). V1-05b, posterior: o piloto do §4 (§7.2). Emenda a V1-D2, quanto ao piloto antes da release, e a V1-D5. A execução guiada continua obrigatória na 1.0.0, e o limite do §7.1, item 7, é declarado. |
+| V1-D9 | (23/12/2026) A V1-05 é dividida. V1-05a, obrigatória: operação real da candidata, leitura guiada real e ciclo guiado em ensaio sobre a wheel instalada e com workers reais numa reprodução histórica (§7.1). V1-05b, posterior: o piloto do §4 (§7.2). Emenda a V1-D2, quanto ao piloto antes da release, e a V1-D5. A execução guiada continua obrigatória na 1.0.0, e o limite do §7.1, item 8, é declarado. |
 
 ## 9. Fechamento
 
 1. Cada meta do §5 aponta, na issue épica, para issue, PR integrada, testes, tag/wheel, instalação e evidência.
-2. Os riscos aceitos e os limites conhecidos ficam registrados, inclusive o de que observação externa e escrita local não formam uma transação e o do §7.1, item 7.
+2. Os riscos aceitos e os limites conhecidos ficam registrados, inclusive o de que observação externa e escrita local não formam uma transação e o do §7.1, item 8.
 3. Um commit integrado e a sua wheel são qualificados contra a matriz do §6.2 e os critérios do §7.1.
 4. O mantenedor declara a 1.0.0 concluída, com o estado de cada meta e das exceções.
 
