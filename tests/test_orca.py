@@ -1,13 +1,13 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-import json, os, shutil, subprocess
+import json, os, shutil, subprocess, sys
 import pytest
 from sawe import Action
 from sawe.journal import Journal, JournalError
 from sawe.opa import OPA
 from sawe_orca.adapter import OrcaDomain, load_config, operation_key, reconcile_operations
-from sawe_orca.github import GitHub
-from sawe_orca.orca import Orca, OrcaError
+from sawe_orca.github import GitHub, GitHubError
+from sawe_orca.orca import Orca, OrcaError, OrcaScope, OrcaUnreachable
 from orca_fixtures import listing, shown, workers_answer
 
 
@@ -170,8 +170,7 @@ def test_V6_the_list_of_workers_is_read_without_the_binding_to_a_run(monkeypatch
     ran = Ran()
     monkeypatch.setattr(subprocess, 'run', ran)
     Orca()._run(['orca', 'orchestration', 'worker-list', '--json'])
-    (_, kwargs), = ran.calls
-    env = kwargs['env']
+    env = ran.calls[0][1]['env']
     assert 'ORCA_AGENT_SESSION_ID' not in env and 'ORCA_AGENT_SESSION_SPAWN_TOKEN' not in env
     assert env['KEPT'] == 'yes' and env == {k: v for k, v in os.environ.items() if k not in BOUND or k == 'KEPT'}
 
@@ -185,13 +184,132 @@ def test_V6_every_other_command_keeps_its_environment(monkeypatch, args):
     monkeypatch.setattr(subprocess, 'run', ran)
     Orca()._run(['orca', *args])
     (_, kwargs), = ran.calls
-    assert kwargs['env'] is None and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
+    assert kwargs['env'] is None and kwargs['cwd'] is None and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
 
 
 def test_V6_a_list_of_one_run_is_still_refused():
     orca = Orca(runner=lambda args: workers_answer(args, [], scope='bound'))
-    with pytest.raises(OrcaError, match='one Run, not all'):
+    with pytest.raises(OrcaScope, match='one Run, not all'):
         orca.inventory()
+
+
+# #105: the workers of every Run, from any terminal (A-01 to A-08 of the 1.1.0) -------------------
+
+LIST = ['orca', 'orchestration', 'worker-list', '--json']
+CALLER = ('ORCA_AGENT_SESSION_ID', 'ORCA_AGENT_SESSION_SPAWN_TOKEN', 'ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_TAB_ID',
+          'ORCA_WORKTREE_ID', 'ORCA_WORKSPACE_ID', 'ORCA_CLI_CWD')
+WHICH_ORCA = ('ORCA_USER_DATA_PATH', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ORCA_REMOTE_PAIRING', 'ORCA_RUNTIME_SOURCE_X',
+              'ORCA_ANYTHING_ELSE')
+MARK = 'ORCA_STRUCTURED_SESSION'
+
+
+class Reads:
+    """``subprocess.run`` answering ``worker-list`` with one scope, or one failure, for each reading, in order."""
+
+    def __init__(self, *scopes, workers=()):
+        self.scopes, self.workers, self.calls = list(scopes), workers, []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        scope = self.scopes.pop(0)
+        if isinstance(scope, Exception):
+            raise scope
+        return subprocess.CompletedProcess(args, 0, json.dumps(workers_answer(args, self.workers, scope=scope)), '')
+
+    @property
+    def marks(self):
+        return [kwargs['env'].get(MARK) for _, kwargs in self.calls]
+
+
+def reads(monkeypatch, *scopes, **how):
+    monkeypatch.delenv(MARK, raising=False)
+    found = Reads(*scopes, **how)
+    monkeypatch.setattr(subprocess, 'run', found)
+    return found
+
+
+def test_105_only_what_says_who_is_calling_is_removed(monkeypatch):
+    for name in (*CALLER, *WHICH_ORCA):
+        monkeypatch.setenv(name, 'x')
+    found = reads(monkeypatch, 'bound', 'all')
+    Orca()._run(LIST)
+    kept = {k: v for k, v in os.environ.items() if k not in CALLER}
+    assert set(WHICH_ORCA) <= set(kept)
+    assert [kwargs['env'] for _, kwargs in found.calls] == [kept, {**kept, MARK: '1'}]
+    assert [kwargs['cwd'] for _, kwargs in found.calls] == ['/', '/']
+
+
+DOWN = subprocess.TimeoutExpired('orca', 1)
+
+
+@pytest.mark.parametrize('scopes, marks, refused', [
+    (['all'], [None], None), (['bound', 'all'], [None, '1'], None), (['bound', 'bound'], [None, '1'], OrcaScope),
+    ([None, 'bound'], [None, '1'], OrcaScope), ([DOWN], [None], OrcaUnreachable),
+    (['bound', DOWN], [None, '1'], OrcaUnreachable)])
+def test_105_it_asks_again_only_when_the_answer_is_not_of_all(monkeypatch, scopes, marks, refused):
+    found = reads(monkeypatch, *scopes)
+    if refused:
+        with pytest.raises(refused) as raised:
+            Orca().inventory()
+        assert type(raised.value) is refused
+    else:
+        assert Orca().inventory().incomplete is None
+    assert found.marks == marks and found.scopes == []
+
+
+def test_105_the_other_pages_are_read_as_the_first(monkeypatch):
+    many = [{'dispatchId': f'd{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'} for i in range(250)]
+    found, orca = reads(monkeypatch, 'bound', 'all', 'all', 'all', 'all', 'all', 'all', workers=many), Orca()
+    for marks in ([None, '1', '1', '1'], [None, None, None]):  # another inventory starts from the first way again
+        found.calls.clear()
+        inventory = orca.inventory()
+        assert (len(inventory.workers), inventory.pages, inventory.incomplete) == (250, 3, None) and found.marks == marks
+    assert all(kwargs['cwd'] == '/' for _, kwargs in found.calls)
+
+
+def test_105_a_later_page_of_one_run_is_not_asked_again(monkeypatch):
+    many = [{'dispatchId': f'd{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'} for i in range(250)]
+    found = reads(monkeypatch, 'all', 'bound', workers=many)
+    assert 'one Run' in Orca().inventory().incomplete and found.marks == [None, None]
+
+
+@pytest.mark.parametrize('of_all', ["os.getcwd() == '/' and 'ORCA_TERMINAL_HANDLE' not in os.environ",
+                                    f"os.environ.get('{MARK}') == '1'"])
+def test_105_an_orca_named_by_a_relative_path_lists_all_from_inside_a_worktree(tmp_path, monkeypatch, of_all):
+    """A real process: Orca is found from where it was called, and run from the root."""
+    program = tmp_path / 'bin/orca'
+    program.parent.mkdir()
+    program.write_text(f"""#!{sys.executable}
+import json, os
+of_all = os.environ['ORCA_USER_DATA_PATH'] == '/one' and {of_all}
+print(json.dumps({{'ok': True, 'result': {{'workers': [], 'scope': {{'source': 'all' if of_all else 'bound'}},
+                  'page': {{'limit': 100, 'total': 0, 'hasMore': False, 'nextCursor': None}}}}}}))
+""")
+    program.chmod(0o755)
+    monkeypatch.delenv(MARK, raising=False)
+    monkeypatch.setenv('ORCA_TERMINAL_HANDLE', 'term_1')
+    monkeypatch.setenv('ORCA_USER_DATA_PATH', '/one')
+    monkeypatch.chdir(tmp_path)
+    assert Orca('bin/orca').inventory().active == []
+    monkeypatch.setenv('ORCA_USER_DATA_PATH', '/another')
+    with pytest.raises(OrcaScope):
+        Orca('bin/orca').inventory()
+
+
+@pytest.mark.parametrize('answer, of_all', [
+    (lambda args: workers_answer(args), True), (lambda args: workers_answer(args, scope='bound'), False),
+    (lambda args: (_ for _ in ()).throw(OrcaUnreachable('down')), True), (lambda args: {'ok': False}, True)])
+def test_105_the_fact_is_false_only_of_an_answer_of_one_run(tmp_path, cfg, answer, of_all):
+    domain = OrcaDomain(cfg, Journal(tmp_path / 'j.db'), Orca(runner=answer), clients(cfg)[1])
+    facts = domain.observe(Action('dispatch_developer', domain.target))
+    assert facts['inventory_of_all_runs'] is of_all
+
+
+def test_105_the_fact_is_not_false_when_orca_was_not_asked(tmp_path, cfg):
+    github = GitHub(runner=lambda _: (_ for _ in ()).throw(GitHubError('down')))
+    domain = OrcaDomain(cfg, Journal(tmp_path / 'j.db'), Orca(runner=lambda _: pytest.fail('asked')), github)
+    facts = domain.observe(Action('dispatch_developer', domain.target))
+    assert facts['inventory_of_all_runs'] is True and facts['orca_available'] is False
 
 
 FAILED = '{"ok": false, "error": {"code": "no_active_sender_terminal", "message": "No sender terminal"}}'

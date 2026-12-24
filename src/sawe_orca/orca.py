@@ -43,6 +43,10 @@ class OrcaUnreachable(OrcaError):
     """Orca did not run, or did not answer in time: another question would not either."""
 
 
+class OrcaScope(OrcaError):
+    """Orca answered, of one Run alone: there may be workers it did not list."""
+
+
 @dataclass(frozen=True)
 class Inventory:
     """The workers Orca listed, one per dispatch.
@@ -89,8 +93,23 @@ _IDENTITY = ("dispatchId", "taskId", "state", "liveness")
 
 
 Runner = Callable[[list[str]], Any]
-# What binds a terminal to one Run: the list of workers is read without it, and every other command with it.
-_RUN_BOUND_ENV = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN")
+# What tells Orca which terminal is calling, and so which Run it is bound to. The list of workers is read without it, and
+# every other command with it. What tells which Orca answers (its profile, environment, pairing or source) is never
+# removed: the inventory of another Orca would say it is of all, and be of others.
+_CALLER_ENV = frozenset({"ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_TERMINAL_HANDLE",
+                         "ORCA_PANE_KEY", "ORCA_TAB_ID", "ORCA_WORKTREE_ID", "ORCA_WORKSPACE_ID", "ORCA_CLI_CWD"})
+# Without them Orca guesses the caller by the directory, or by the only terminal there is. The root is in no worktree;
+# the mark says that the caller has no terminal, and Orca then guesses none. It is internal to Orca, so it is tried only
+# if the first way is not enough, and it never decides: ``_page`` does, by what Orca answered.
+_LISTINGS: tuple[Mapping[str, str], ...] = ({}, {"ORCA_STRUCTURED_SESSION": "1"})
+
+
+def _of_all(raw: str) -> bool:
+    """Whether an answer of ``worker-list`` says it is of every Run. It only chooses whether to ask again."""
+    try:
+        return json.loads(raw)["result"]["scope"]["source"] == "all"
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def _worker(found: Any) -> dict[str, Any]:
@@ -185,14 +204,29 @@ class Orca:
     def __init__(self, executable: str = "orca", timeout: int = 90, runner: Runner | None = None):
         self.executable, self.timeout = executable, timeout
         self.runner = runner or self._run
+        self._listing = _LISTINGS[0]  # how the first page of the inventory was read: the next ones are read the same way
 
     def _run(self, args: list[str]) -> str:
-        env = None  # every command is run with the environment it was given
         if args[1:3] == ["orchestration", "worker-list"]:
-            # Of a terminal bound to a Run, Orca lists only that Run: the inventory is of all, or of none.
-            env = {k: v for k, v in os.environ.items() if k not in _RUN_BOUND_ENV}
+            return self._list(args)
+        return self._call(args)  # every other command is run where it was called, with the environment it was given
+
+    def _list(self, args: list[str]) -> str:
+        """``worker-list`` as no terminal calls it: of a terminal bound to a Run, Orca lists only that Run."""
+        if os.path.dirname(args[0]):  # it is run from another directory, where a relative path is of another file
+            args = [os.path.abspath(args[0]), *args[1:]]
+        kept = {k: v for k, v in os.environ.items() if k not in _CALLER_ENV}
+        raw = ""
+        for listing in (self._listing,) if "--cursor" in args else _LISTINGS:
+            self._listing = listing
+            raw = self._call(args, env={**kept, **listing}, cwd=os.path.abspath(os.sep))
+            if _of_all(raw):
+                break
+        return raw  # of one Run whatever was tried: ``_page`` refuses it
+
+    def _call(self, args: list[str], env: Mapping[str, str] | None = None, cwd: str | None = None) -> str:
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env)
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env, cwd=cwd)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
@@ -292,7 +326,7 @@ class Orca:
                 non_occupying[dispatch] = reason
         if not isinstance(scope, dict) or scope.get("source") != "all":
             # Called from a terminal bound to a Run, Orca lists that Run alone.
-            raise OrcaError("Orca listed the workers of one Run, not all")
+            raise OrcaScope("Orca listed the workers of one Run, not all")
         following = page.get("nextCursor")
         if page["hasMore"] != (isinstance(following, str) and bool(following)) or total not in (None, page["total"]):
             raise OrcaError("the pages of the worker inventory contradict each other")
