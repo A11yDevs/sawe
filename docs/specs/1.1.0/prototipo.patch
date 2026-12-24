@@ -1,0 +1,1003 @@
+diff --git a/src/sawe_orca/adapter.py b/src/sawe_orca/adapter.py
+index 6923aba..48da6db 100644
+--- a/src/sawe_orca/adapter.py
++++ b/src/sawe_orca/adapter.py
+@@ -24,8 +24,9 @@ from sawe_dev import DOMAIN, effects as contracted_effects, units
+ from sawe_dev.operations import moment
+ from sawe_dev.operations import purpose as purpose_of
+ 
++from . import permissions
+ from .github import GitHub, GitHubError
+-from .orca import Orca, OrcaError
++from .orca import Orca, OrcaError, OrcaScope
+ from .reconciliation import reconcile_operations as reconciled
+ 
+ 
+@@ -208,13 +209,14 @@ PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
+ # fact of its own, which a developer never has.
+ _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
+                  "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
+-                 "authorized_scoped")
++                 "authorized_scoped", "inventory_of_all_runs", "permissions_applied")
+ # Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
+ SCOPED = ("dispatch_reviewer", "dispatch_architect")
+ _SUPERSEDABLE = ("failed", "not_committed", "abandoned")
+ _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
+ FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
+-                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
++                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
++                                "inventory_of_all_runs", "permissions_applied"),
+          "dispatch_reviewer": _REVIEW_FACTS,
+          "dispatch_architect": _REVIEW_FACTS}
+ _SHA = re.compile(r"[0-9a-f]{40}")
+@@ -319,6 +321,8 @@ class PurposedDispatch:
+         if supersedes is not None and not (isinstance(supersedes, str) and _OPERATION.fullmatch(supersedes)):
+             raise ValueError("invalid supersedes")
+         self.supersedes = supersedes
++        # The permission set the profile gives this purpose, for an agent it can be applied to; None changes nothing.
++        self.permissions = permissions.of(profile.config, purpose, given["agent"])
+ 
+     def capability(self) -> Capability:
+         return Capability(self.observe, self.execute)
+@@ -359,7 +363,8 @@ class PurposedDispatch:
+                 **{k: self.given[k] for k in ("task_id", "worktree", "agent", "model")},
+                 **(self.frozen if kind == "pr" else {}),
+                 **({"findings": self.findings} if self.spec["purpose"] == "correction" else {}),
+-                **({"supersedes": self.supersedes} if self.supersedes is not None else {})}
++                **({"supersedes": self.supersedes} if self.supersedes is not None else {}),
++                **({"permissions": self.permissions["ref"]} if self.permissions is not None else {})}
+ 
+     def _valid(self) -> tuple[bool, str | None]:
+         if not valid_at(self.authorization, time.time()):
+@@ -396,6 +401,11 @@ class PurposedDispatch:
+                 return False, f"a scoped authorization names its {field}"
+             if given not in allowed:
+                 return False, f"{given} is not in {field}"
++        purposes = self.authorization.get("purposes")
++        if purposes is not None and not (isinstance(purposes, list) and self.spec["purpose"] in purposes):
++            return False, f"{self.spec['purpose']} is not in purposes"
++        if self.permissions is not None and self.permissions["ref"] not in (self.authorization.get("permissions") or ()):
++            return False, "a scoped authorization names the permission set of its dispatch"
+         return True, None
+ 
+     def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None, str | None]:
+@@ -503,13 +513,25 @@ class PurposedDispatch:
+         try:
+             inventory = self.orca.inventory()
+             facts["orca_available"] = True
++            facts["inventory_of_all_runs"] = True
+             observed = tuple(w["dispatchId"] for w in inventory.active)
+             facts["capacity_available"] = (inventory.incomplete is None and
+                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
+-        except OrcaError:
+-            pass
++        except OrcaError as exc:
++            facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
++        facts["permissions_applied"] = not self._not_applied()
+         return facts
+ 
++    def _not_applied(self) -> str | None:
++        """Why the permission set is not what the agent will find in its worktree; None if it is, or if there is no set."""
++        if self.permissions is None:
++            return None
++        try:
++            worktree = self.orca.worktree_info(self.given["worktree"])
++        except OrcaError as exc:
++            return f"worktree not identified: {exc}"
++        return permissions.difference(self.permissions, worktree["directory"])
++
+     def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
+         """Critical preconditions, again, immediately before the worker is started."""
+         problems = []
+@@ -546,6 +568,8 @@ class PurposedDispatch:
+                 problems.append(f"{self.given['worktree']} is no longer the worktree it was reserved with")
+         except OrcaError as exc:
+             problems.append(f"worktree not identified: {exc}")
++        if why := self._not_applied():
++            problems.append(f"permissions not applied: {why}")
+         return problems
+ 
+     def execute(self, action: Action) -> dict:
+@@ -605,6 +629,8 @@ class PurposedDispatch:
+                           **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
+         if self.supersedes is not None:
+             preliminary["supersedes"] = self.supersedes
++        if self.permissions is not None:  # what the hook answers with, as it was authorized: not what the profile says later
++            preliminary["permissions"] = self.permissions
+ 
+         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
+             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""
+diff --git a/src/sawe_orca/orca.py b/src/sawe_orca/orca.py
+index d2af421..d7339a9 100644
+--- a/src/sawe_orca/orca.py
++++ b/src/sawe_orca/orca.py
+@@ -43,6 +43,10 @@ class OrcaUnreachable(OrcaError):
+     """Orca did not run, or did not answer in time: another question would not either."""
+ 
+ 
++class OrcaScope(OrcaError):
++    """Orca answered, of one Run alone: there are workers it did not list."""
++
++
+ @dataclass(frozen=True)
+ class Inventory:
+     """The workers Orca listed, one per dispatch.
+@@ -89,8 +93,23 @@ _IDENTITY = ("dispatchId", "taskId", "state", "liveness")
+ 
+ 
+ Runner = Callable[[list[str]], Any]
+-# What binds a terminal to one Run: the list of workers is read without it, and every other command with it.
+-_RUN_BOUND_ENV = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN")
++# What tells Orca which terminal is calling, and so which Run it is bound to. The list of workers is read without it, and
++# every other command with it. What tells which Orca answers (its profile, environment, pairing or source) is never
++# removed: the inventory of another Orca would say it is of all, and be of others.
++_CALLER_ENV = ("ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY",
++               "ORCA_TAB_ID", "ORCA_WORKTREE_ID", "ORCA_WORKSPACE_ID", "ORCA_CLI_CWD")
++# Without them Orca guesses the caller by the directory, or by the only terminal there is. ``/`` is in no worktree; the
++# mark says that the caller has no terminal, and Orca then guesses none. The mark is tried only if the first is not enough.
++_NO_TERMINAL = {"ORCA_STRUCTURED_SESSION": "1"}
++_LISTINGS: tuple[Mapping[str, str], ...] = ({}, _NO_TERMINAL)
++
++
++def _scope(raw: Any) -> Any:
++    """``scope.source`` of an answer of ``worker-list``, or None: here it only chooses how to ask, and ``_page`` judges."""
++    try:
++        return json.loads(raw)["result"]["scope"]["source"]
++    except (ValueError, KeyError, TypeError):
++        return None
+ 
+ 
+ def _worker(found: Any) -> dict[str, Any]:
+@@ -185,14 +204,25 @@ class Orca:
+     def __init__(self, executable: str = "orca", timeout: int = 90, runner: Runner | None = None):
+         self.executable, self.timeout = executable, timeout
+         self.runner = runner or self._run
++        self._listing: Mapping[str, str] = _LISTINGS[0]  # how the first page was read: the others are read as it was
+ 
+     def _run(self, args: list[str]) -> str:
+-        env = None  # every command is run with the environment it was given
+-        if args[1:3] == ["orchestration", "worker-list"]:
+-            # Of a terminal bound to a Run, Orca lists only that Run: the inventory is of all, or of none.
+-            env = {k: v for k, v in os.environ.items() if k not in _RUN_BOUND_ENV}
++        if args[1:3] != ["orchestration", "worker-list"]:
++            return self._call(args)  # every other command is run where it was called, with the environment it was given
++        kept = {k: v for k, v in os.environ.items() if k not in _CALLER_ENV}
++        raw = ""
++        if os.path.dirname(args[0]):  # it is run from another directory: a relative path would be of that one
++            args = [os.path.abspath(args[0]), *args[1:]]
++        for added in (self._listing,) if "--cursor" in args else _LISTINGS:
++            self._listing = added
++            raw = self._call(args, env={**kept, **added}, cwd=os.path.abspath(os.sep))
++            if _scope(raw) == "all":
++                break
++        return raw  # of one Run whatever was tried: ``_page`` refuses it
++
++    def _call(self, args: list[str], **where: Any) -> str:
+         try:
+-            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env)
++            proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, **where)
+         except (OSError, subprocess.TimeoutExpired) as exc:
+             raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+         if proc.returncode != 0:
+@@ -292,7 +322,7 @@ class Orca:
+                 non_occupying[dispatch] = reason
+         if not isinstance(scope, dict) or scope.get("source") != "all":
+             # Called from a terminal bound to a Run, Orca lists that Run alone.
+-            raise OrcaError("Orca listed the workers of one Run, not all")
++            raise OrcaScope("Orca listed the workers of one Run, not all")
+         following = page.get("nextCursor")
+         if page["hasMore"] != (isinstance(following, str) and bool(following)) or total not in (None, page["total"]):
+             raise OrcaError("the pages of the worker inventory contradict each other")
+diff --git a/src/sawe_orca/permissions/__init__.py b/src/sawe_orca/permissions/__init__.py
+new file mode 100644
+index 0000000..723b7c7
+--- /dev/null
++++ b/src/sawe_orca/permissions/__init__.py
+@@ -0,0 +1,56 @@
++"""What a dispatched agent may do without asking: a set of the profile, authorized with its dispatch.
++
++PROTOTYPE of the 1.1 specification: only the agy adapter, and the judge of the G-3 kit.
++"""
++from __future__ import annotations
++
++import json
++import shlex
++import sys
++from pathlib import Path
++from typing import Any, Mapping
++
++from sawe.authorization import parameters_digest
++
++SCHEMA = "sawe.permissions@1"
++MARK = "sawe-permissions"
++FIELDS = {"schema", "other", "hours", "read", "write", "run"}
++HOOKED = {"antigravity": Path(".agents/hooks.json")}  # the agents a set can be applied to, and where
++
++
++def of(config: Mapping[str, Any], purpose: str, agent: str) -> dict[str, Any] | None:
++    """``{"ref": {"name", "sha256"}, "set"}`` of a purpose, or None: no set, or an agent that has no adapter."""
++    operations = config.get("operations") or {}
++    name = ((operations.get("purposes") or {}).get(purpose) or {}).get("permissions")
++    if name is None or agent not in HOOKED:
++        return None
++    found = (operations.get("permission_sets") or {}).get(name)
++    if not isinstance(found, Mapping) or found.get("schema") != SCHEMA or set(found) - FIELDS or found.get("other") not in ("deny", "ask"):
++        raise ValueError(f"invalid permission set: {name}")
++    return {"ref": {"name": name, "sha256": parameters_digest(found)}, "set": dict(found)}
++
++
++def document(state_dir: Path) -> dict[str, Any]:
++    """What is written in the worktree: only who to ask. What is allowed is in the journal, out of the worktree."""
++    command = shlex.join([sys.executable, "-I", "-m", "sawe_orca.permissions.hook", str(Path(state_dir).resolve())])
++    return {MARK: {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 20}]}]}}
++
++
++def apply(state_dir: Path, directory: str | Path, agent: str = "antigravity") -> Path:
++    path = Path(directory) / HOOKED[agent]
++    if path.exists() and list(json.loads(path.read_text(encoding="utf-8"))) != [MARK]:
++        raise ValueError(f"{path} is not of SAWE")
++    path.parent.mkdir(exist_ok=True)
++    path.write_text(json.dumps(document(state_dir), indent=1), encoding="utf-8")
++    return path
++
++
++def difference(permissions: Mapping[str, Any], directory: str | Path) -> str | None:
++    """Why the agent of this worktree will not ask SAWE; None if it will."""
++    path = Path(directory) / HOOKED["antigravity"]
++    try:
++        found = json.loads(path.read_text(encoding="utf-8"))
++        command = shlex.split(found[MARK]["PreToolUse"][0]["hooks"][0]["command"])
++    except (OSError, ValueError, KeyError, IndexError, TypeError):
++        return f"no hook of SAWE in {path}"
++    return None if list(found) == [MARK] and found == document(Path(command[-1])) else f"another hook in {path}"
+diff --git a/src/sawe_orca/permissions/hook.py b/src/sawe_orca/permissions/hook.py
+new file mode 100644
+index 0000000..b3909ea
+--- /dev/null
++++ b/src/sawe_orca/permissions/hook.py
+@@ -0,0 +1,65 @@
++"""What agy asks before each tool. It reads the journal and writes a line of a log: it never changes an operation."""
++from __future__ import annotations
++
++import json
++import sys
++import time
++from contextlib import closing
++from pathlib import Path
++from typing import Any, Mapping
++
++from sawe.journal import JournalReading
++from sawe_orca.orca import directory
++
++from .judge import decide
++
++# While it may be running: a dispatch is there from its reservation, and its first tool may come before its receipt.
++ANSWERED = ("intended", "submitted")
++
++
++def standing(journal: Any, where: str, now: float) -> tuple[Mapping[str, Any] | None, str]:
++    """(the one operation with a set in this worktree, why none)."""
++    found = []
++    for row in journal.pending():
++        expected = json.loads(row["expectation"] or "{}")
++        worktree = (expected.get("execution") or {}).get("worktree")
++        if row["state"] in ANSWERED and worktree and Path(directory(worktree)).resolve() == Path(where).resolve():
++            found.append((row, expected))
++    if len(found) != 1:
++        return None, f"{len(found)} operations open in this worktree"
++    row, expected = found[0]
++    given = expected.get("permissions")
++    if given is None:
++        return None, "the operation has no permission set"
++    if now > row["created_at"] + 3600 * given["set"].get("hours", 8):
++        return None, "the permission set expired"
++    return {"operation": row["operation_id"], **given}, ""
++
++
++def answer(state_dir: Path, asked: Mapping[str, Any], now: float) -> dict[str, Any]:
++    call = asked.get("toolCall") or {}
++    name, args = str(call.get("name")), call.get("args") if isinstance(call.get("args"), dict) else {}
++    paths = asked.get("workspacePaths") or []
++    if len(paths) != 1:
++        return {"decision": "allow"}  # the usual flow of agy: nothing is approved, and it asks when it would
++    with closing(JournalReading(state_dir / "journal.db")) as journal:
++        given, why = standing(journal, paths[0], now) if journal.available and journal.exists else (None, "no journal")
++    if given is None:
++        return {"decision": "allow"}
++    own = asked.get("artifactDirectoryPath")  # where agy keeps its own plans, out of the worktree
++    given = {**given, "set": {**given["set"], "write": [*given["set"].get("write", ()), *([own] if own else [])]}}
++    good, reason = decide(paths[0], given["set"], name, args)
++    with open(state_dir / "permissions.jsonl", "a", encoding="utf-8") as log:
++        log.write(json.dumps({"at": now, "operation": given["operation"], "set": given["ref"]["sha256"][:12], "tool": name,
++                              "answer": "allowed" if good else given["set"]["other"], **({} if good else {"why": reason})}) + "\n")
++    if good:
++        return {"decision": "auto_approve"}
++    return {"decision": "deny", "reason": reason} if given["set"]["other"] == "deny" else {"decision": "ask", "reason": reason}
++
++
++if __name__ == "__main__":
++    try:
++        told = answer(Path(sys.argv[1]), json.load(sys.stdin), time.time())
++    except Exception as exc:  # it never approves by an error
++        told = {"decision": "force_ask", "reason": f"SAWE could not decide: {type(exc).__name__}"}
++    print(json.dumps(told))
+diff --git a/src/sawe_orca/permissions/judge.py b/src/sawe_orca/permissions/judge.py
+new file mode 100644
+index 0000000..0543f50
+--- /dev/null
++++ b/src/sawe_orca/permissions/judge.py
+@@ -0,0 +1,401 @@
++"""Decide cada pedido de ferramenta do agy numa worktree de parecer. O agy chama este arquivo; ninguém o executa à mão.
++
++    gancho_agy.py WORKTREE ARQUIVO_DO_PARECER REGISTRO
++
++O que está liberado responde auto_approve; o resto responde deny, com o motivo. Nada vira pergunta. Uma regra explícita do
++próprio agy continua valendo por cima. Cada recusa vai para REGISTRO.
++"""
++import datetime
++import json
++import os
++import re
++import sys
++from pathlib import Path
++
++HOME = Path.home()
++SKILLS = (HOME / ".agents/skills", HOME / ".gemini/config/skills")
++PROTOCOLS = HOME / ".config/coding-agents/protocols"
++QUIET = ("update_steps", "manage_task", "schedule", "wait", "wait_5_seconds", "command_status", "list_permissions")
++PLAIN = {"ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "sort", "uniq", "cut", "tr", "jq", "diff", "cmp", "comm",
++         "pwd", "echo", "printf", "test", "[", "which", "type", "true", "false", ":", "sleep", "date", "uname", "nl", "stat", "file", "basename",
++         "dirname", "realpath", "sed", "awk", "shasum", "sha256sum", "tree", "column", "uuidgen"}
++GIT = {"status", "diff", "log", "show", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list", "merge-base", "cat-file", "describe",
++       "shortlog", "diff-tree", "show-ref", "for-each-ref", "name-rev", "check-ignore", "version"}
++GH = {("pr", "view"), ("pr", "diff"), ("pr", "checks"), ("pr", "list"), ("pr", "status"), ("issue", "view"), ("issue", "list"),
++      ("run", "view"), ("run", "list"), ("run", "watch"), ("workflow", "view"), ("workflow", "list"), ("release", "view"), ("release", "list"),
++      ("repo", "view"), ("label", "list"), ("ruleset", "list"), ("ruleset", "view"), ("ruleset", "check"), ("auth", "status"), ("search", "issues"),
++      ("search", "prs"), ("search", "code"), ("search", "commits")}
++FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
++ENV = {"PYTHONDONTWRITEBYTECODE", "NO_COLOR", "GH_PAGER", "GIT_PAGER", "PAGER", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"}
++
++
++class Refused(Exception):
++    pass
++
++
++def words(line):
++    """Separa a linha em comandos simples: [(palavras, redirecionamentos)]. O que não dá para saber sem executar é recusado."""
++    line, bodies = heredocs(line.replace("\\\n", " "))
++    found, current, redirects, word, quoted, i, wants = [], [], [], "", False, 0, None
++
++    def push():
++        nonlocal word, quoted, wants
++        if word or quoted:
++            if wants is not None:
++                redirects.append((wants, word))
++                wants = None
++            else:
++                current.append(word)
++        word, quoted = "", False
++
++    def close():
++        nonlocal current, redirects
++        push()
++        if wants is not None:
++            raise Refused("redirecionamento incompleto")
++        if current or redirects:
++            found.append((current, redirects))
++        current, redirects = [], []
++
++    def variable(at):
++        """O texto de uma variável conhecida, ou recusa."""
++        match = re.match(r"\$(?:HOME\b|\{HOME\}|\?)", line[at:])
++        if match:
++            return ("0" if match[0] == "$?" else str(HOME)), at + len(match[0])
++        if re.match(r"\$[A-Za-z_{(0-9@*#!$'\"-]", line[at:]):
++            raise Refused("variável ou substituição de comando: escreva o valor no comando")
++        return "$", at + 1
++
++    while i < len(line):
++        c = line[i]
++        if c == "'":
++            end = line.find("'", i + 1)
++            if end < 0:
++                raise Refused("aspas abertas")
++            word, quoted, i = word + line[i + 1:end], True, end + 1
++        elif c == '"':
++            i, quoted = i + 1, True
++            while i < len(line) and line[i] != '"':
++                if line[i] == "\\" and line[i + 1:i + 2] in ('"', "\\", "$", "`"):
++                    word, i = word + line[i + 1], i + 2
++                elif line[i] == "`":
++                    raise Refused("substituição de comando")
++                elif line[i] == "$":
++                    text, i = variable(i)
++                    word += text
++                else:
++                    word, i = word + line[i], i + 1
++            if i >= len(line):
++                raise Refused("aspas abertas")
++            i += 1
++        elif c == "\\":
++            word, quoted, i = word + line[i + 1:i + 2], True, i + 2
++        elif c == "`":
++            raise Refused("substituição de comando")
++        elif c == "$":
++            text, i = variable(i)
++            word += text
++        elif c in " \t":
++            push()
++            i += 1
++        elif c == "#" and not word and not quoted:
++            end = line.find("\n", i)
++            i = len(line) if end < 0 else end
++        elif c in "<>" or (c == "&" and line[i + 1:i + 2] == ">"):
++            descriptor = word if word.isdigit() and not quoted else ""
++            if descriptor:
++                word = ""
++            push()
++            match = re.match(r"&>>?|>\||>>?&?|<&?", line[i:])
++            if line[i:i + 2] in ("<<", "<(", ">("):
++                raise Refused("redirecionamento que não sei conferir")
++            wants, i = match[0], i + len(match[0])
++        elif c in "\n;|&":
++            close()
++            i += 2 if line[i:i + 2] in ("&&", "||", "|&", ";;") else 1
++        elif c in "(){}" and not word:
++            raise Refused("grupo ou subshell: rode os comandos separados")
++        else:
++            word, i = word + c, i + 1
++    close()
++    return found, bodies
++
++
++def heredocs(line):
++    """Tira o corpo de cada heredoc com delimitador entre aspas: ele é só texto."""
++    bodies = 0
++    while match := re.search(r"<<-?[ \t]*(['\"])(\w+)\1([^\n]*)\n(.*?)(?:^|\n)[ \t]*\2[ \t]*(?=\n|$)", line, re.S):
++        line, bodies = line[:match.start()] + match[3] + line[match.end():], bodies + 1
++    return line, bodies
++
++
++class Judge:
++    def __init__(self, worktree, given):
++        self.root = self.at = Path(worktree).resolve()
++        asked = lambda key: [Path(os.path.realpath(self.root / os.path.expanduser(p))) for p in given.get(key, ())]  # noqa: E731
++        self.writable, self.readable = asked("write"), [self.root, *asked("read"), *asked("write")]
++        self.runs = [list(r) for r in given.get("run", ())]
++
++    def place(self, text):
++        path = Path(os.path.expanduser(text.removeprefix("file://")))
++        return Path(os.path.realpath(path if path.is_absolute() else self.at / path))
++
++    @staticmethod
++    def inside(path, roots):
++        return any(path == r or r in path.parents for r in roots)
++
++    def may_read(self, text):
++        path = self.place(text)
++        if path.name == ".env" or path.name.startswith(".env.") and path.name != ".env.example":
++            raise Refused(f"arquivo de ambiente: {text}")
++        if str(path) != "/dev/null" and not self.inside(path, self.readable):
++            raise Refused(f"leitura fora da worktree, da skill e do protocolo: {text}")
++
++    def may_write(self, text):
++        path = self.place(text)
++        if str(path) != "/dev/null" and not self.inside(path, self.writable):
++            raise Refused(f"escrita fora do que foi autorizado: {text}")
++
++    def tool(self, name, args):
++        path = args.get("Path") or args.get("AbsolutePath") or args.get("TargetFile") or args.get("DirectoryPath") or args.get("SearchPath")
++        if name in QUIET:
++            return
++        if name in ("read_file", "view_file", "list_dir", "grep_search", "find_by_name"):
++            if not isinstance(path, str):
++                raise Refused("caminho ausente")
++            return self.may_read(path)
++        if name in ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"):
++            if not isinstance(path, str):
++                raise Refused("caminho ausente")
++            return self.may_write(path)
++        if name == "run_command":
++            return self.line(str(args.get("CommandLine") or ""), args.get("Cwd"))
++        raise Refused(f"ferramenta não liberada neste parecer: {name}")
++
++    def line(self, text, cwd=None):
++        self.at = self.root
++        if cwd:
++            self.move(cwd)
++        found, _ = words(text)
++        if not found:
++            raise Refused("comando vazio")
++        for command, redirects in found:
++            for kind, target in redirects:
++                if kind.endswith("&"):
++                    if not (target.isdigit() or target == "-"):
++                        self.may_write(target)
++                elif kind.startswith("<"):
++                    self.may_read(target)
++                else:
++                    self.may_write(target)
++            while command and (match := re.fullmatch(r"(\w+)=(.*)", command[0], re.S)):
++                if match[1] not in ENV and not (match[1] == "PYTHONPATH" and self.inside(self.place(match[2]), [self.root])):
++                    raise Refused(f"variável antes do comando: {match[1]}")
++                command = command[1:]
++            if command:
++                self.command(command)
++
++    def move(self, target):
++        path = self.place(target)
++        if not self.inside(path, [self.root]):
++            raise Refused(f"cd para fora da worktree: {target}")
++        self.at = path
++
++    def paths(self, args):
++        """Argumentos que são caminhos de fora: absolutos, com ~ ou com .., que existem ou ficam numa pasta que existe."""
++        for arg in args:
++            options = {arg, arg.partition("=")[2]}
++            if arg.startswith("-") and "/" in arg:
++                options.add(arg[arg.index("/"):])
++            for text in filter(None, options):
++                if text.startswith("~") or ".." in text.split("/"):
++                    self.may_read(re.split(r"[*?\[]", text)[0])
++                elif text.startswith("/"):
++                    path = self.place(re.split(r"[*?\[]", text)[0] or "/")
++                    if path.exists() or (path.parent.exists() and str(path.parent) != "/"):
++                        self.may_read(str(path))
++                elif text == ".env" or text.endswith("/.env"):
++                    self.may_read(text)
++                elif (self.at / text).is_symlink():
++                    self.may_read(text)
++
++    def command(self, words_):
++        name, args = words_[0], words_[1:]
++        if words_ in self.runs:  # exactly as it was authorized
++            return self.paths(args)
++        base = os.path.basename(name)
++        if "/" in name and os.path.dirname(name) in ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"):
++            name = base
++        if base == "cd":
++            return self.move(args[0] if args else "~")
++        if base == "command" and args[:1] in (["-v"], ["-V"]):
++            return
++        if base in ("timeout", "time", "nice", "env"):
++            rest = args[1:] if base == "timeout" and args and re.fullmatch(r"[\d.]+[smh]?", args[0]) else args
++            if rest and not rest[0].startswith("-") and "=" not in rest[0]:
++                return self.command(rest)
++            raise Refused(f"{base} com opções")
++        if name == "git":
++            return self.git(args)
++        if name == "gh":
++            return self.gh(args)
++        if base in ("orca", "orca-ide"):
++            if args[:1] == ["orchestration"] and args[1:2] and args[1] in ("send", "ask", "check", "task-update", "--help") or args in (["--help"], ["status"], ["status", "--json"]):
++                return
++            raise Refused("do Orca, só avisar, perguntar, ler mensagens e atualizar a própria tarefa")
++        if base in PLAIN and "/" not in name:
++            return self.plain(base, args)
++        if base in ("mkdir", "touch") and "/" not in name:
++            return [self.may_write(a) for a in args if not a.startswith("-")] and None
++        if base in ("cp", "mv") and "/" not in name and len([a for a in args if not a.startswith("-")]) == 2:
++            source, target = [a for a in args if not a.startswith("-")]
++            (self.may_write if base == "mv" else self.may_read)(source)
++            return self.may_write(target)
++        if name == "docker":
++            return self.docker(args)
++        return self.python(name, base, args)
++
++    def plain(self, base, args):
++        if base == "find" and any(re.match(r"-(exec|ok|delete|fprint|fls)", a) for a in args):
++            raise Refused("find que executa, apaga ou escreve")
++        if base == "sort" and any(re.match(r"(-o|--output|--compress-program|-[a-zA-Z]*o)", a) for a in args):
++            raise Refused("sort que escreve")
++        if base == "rg" and any(a.startswith("--pre") or a.startswith("--hostname-bin") for a in args):
++            raise Refused("rg que executa")
++        if base == "tree" and "-o" in args or base == "date" and any(a in ("-s", "--set") for a in args):
++            raise Refused(f"{base} que escreve")
++        if base == "uniq" and len([a for a in args if not a.startswith("-")]) > 1:
++            raise Refused("uniq que escreve")
++        if base == "file" and any(a in ("-C", "--compile") for a in args):
++            raise Refused("file que escreve")
++        if base == "sed":
++            scripts = [a for a in args if not a.startswith("-")][:1]
++            if any(re.match(r"-[a-zA-Z]*[if]|--(in-place|file|expression)|-[a-zA-Z]*e", a) for a in args) or not scripts or not re.fullmatch(
++                    r"(?:[\d$,+~ ]*(?:/[^/]*/)?(?:,(?:/[^/]*/|[\d$+]+))?[pdq=] *;? *)+", scripts[0]):
++                raise Refused("sed: só imprimir trechos, como sed -n '1,20p'")
++        if base == "awk" and (any(a.startswith("-") and not a.startswith(("-F", "-v")) for a in args) or any(
++                re.search(r"system|getline|>(?!=)|\||close|ENVIRON|@", a) for a in args)):
++            raise Refused("awk que executa, redireciona ou lê programa de arquivo")
++        self.paths(args)
++
++    def git(self, args):
++        while args and args[0].startswith("-"):
++            if args[0] == "-C" and len(args) > 1:
++                if not self.inside(self.place(args[1]), [self.root]):
++                    raise Refused("git em outra pasta")
++                args = args[2:]
++            elif args[0] in ("--no-pager", "-P", "--no-optional-locks", "--version"):
++                args = args[1:]
++            else:
++                raise Refused(f"opção do git: {args[0]}")
++        if not args:
++            return
++        verb, rest = args[0], args[1:]
++        if any(re.match(r"--(output|ext-diff|textconv|open-files-in-pager|filters|upload-pack|exec|force|no-index|contents)|-O", a) for a in rest):
++            raise Refused("opção do git que executa ou escreve")
++        plain = [a for a in rest if not a.startswith("-")]
++        good = (verb in GIT or verb == "branch" and all(re.match(r"-(a|r|v|vv|l)$|--(show-current|list|all|remotes|contains|merged|no-merged|format|sort)", a)
++                                                         for a in rest if a.startswith("-")) and (not plain or any(a.startswith(("--list", "--contains", "--merged", "--no-merged", "-l")) for a in rest))
++                or verb == "remote" and (rest in ([], ["-v"], ["--verbose"]) or rest[:1] == ["get-url"])
++                or verb == "config" and (rest[:1] in (["--get"], ["--list"], ["-l"], ["get"]) or rest in (["user.name"], ["user.email"]))
++                or verb == "worktree" and rest[:1] == ["list"] or verb == "stash" and rest[:1] == ["list"]
++                or verb == "fetch" and plain[:1] == ["origin"] and all(":" not in a and not a.startswith("+") for a in plain)
++                and all(a in ("-q", "--quiet", "--no-tags", "-v", "--verbose") or a.startswith("--depth") for a in rest if a.startswith("-")))
++        if not good:
++            raise Refused(f"git {verb}: só leitura")
++        self.paths(rest)
++
++    def gh(self, args):
++        if args in (["--version"], ["version"], ["--help"]):
++            return
++        if args[:1] == ["api"]:
++            return self.api(args[1:])
++        if tuple(args[:2]) not in GH:
++            raise Refused(f"gh {' '.join(args[:2])}: só leitura, e nada é publicado daqui")
++        if any(a in ("--web", "-w", "--show-token", "-t") and args[0] == "auth" or a in ("--web",) for a in args):
++            raise Refused("opção do gh não liberada")
++
++    def api(self, args):
++        method = next((args[i + 1] if a in ("-X", "--method") and i + 1 < len(args) else a.partition("=")[2] if a.startswith("--method=") else a[2:]
++                       for i, a in enumerate(args) if a in ("-X", "--method") or a.startswith("--method=") or a.startswith("-X")), None)
++        values = [args[i + 1] if a in FIELDS and i + 1 < len(args) else a for i, a in enumerate(args)
++                  if a in FIELDS or re.match(r"-[fF].|--(field|raw-field|input)=", a)]
++        if any(a.startswith("--hostname") or a.startswith("--input") for a in args) or any(re.search(r"=@", v) for v in values):
++            raise Refused("gh api com arquivo ou outro servidor")
++        if "graphql" in args:
++            queries = [v.partition("=")[2] for v in values if re.sub(r"^-[fF]|^--[\w-]+=", "", v).startswith("query=")]
++            if len(queries) == 1 and re.match(r"\s*(query\b|\{)", queries[0].removeprefix("query=")) and not re.search(r"\b(mutation|subscription)\b", queries[0]):
++                if method in (None, "POST", "GET"):
++                    return
++            raise Refused("graphql: só uma consulta de leitura")
++        if method not in (None, "GET", "HEAD") or values and method != "GET":
++            raise Refused("gh api: só GET")
++
++    def docker(self, args):
++        if args[:1] in (["version"], ["info"], ["ps"], ["images"], ["--version"]):
++            return
++        if args[:1] == ["build"] and "docker/verapdf-validate.Dockerfile" in args and not any(
++                re.match(r"-o|--(output|push|secret|ssh|allow|build-context|network|iidfile|metadata-file|cache-to)", a) for a in args):
++            return self.paths(args)
++        raise Refused("do docker, só ver versões e construir a imagem do veraPDF")
++
++    def python(self, name, base, args):
++        own = self.place(name) if "/" in name else None
++        venv = own is None or Path(os.path.abspath(self.at / os.path.expanduser(name))).parent == self.root / ".venv/bin"
++        if not venv:
++            raise Refused(f"programa fora da worktree: {name}")
++        if base == "uv":
++            return self.uv(args)
++        if base in ("pytest", "ruff", "mypy"):
++            return self.check(base, args)
++        if re.fullmatch(r"python(3(\.\d+)?)?", base):
++            if args in (["--version"], ["-V"]):
++                return
++            while args and args[0] in ("-B", "-I", "-s", "-u"):
++                args = args[1:]
++            if args[:1] == ["-m"] and args[1:2]:
++                module, rest = args[1], args[2:]
++                if module in ("pytest", "ruff", "mypy"):
++                    return self.check(module, rest)
++                if module == "json.tool" and len([a for a in rest if not a.startswith("-")]) < 2 or module == "venv" and rest == [".venv"] or module == "unittest":
++                    return self.paths(rest)
++                if module == "pip" and own is not None and rest[:1] == ["install"]:
++                    return self.paths(rest)
++            elif args and args[0].endswith(".py") and self.inside(self.place(args[0]), [r for r in self.readable if r != self.root and r not in self.writable]):
++                return self.paths(args[1:])
++            raise Refused("do Python, só testes, ruff, mypy e os scripts da skill e do protocolo")
++        if base == "pip" and own is not None and args[:1] == ["install"]:
++            return self.paths(args)
++        raise Refused(f"comando não liberado: {base}")
++
++    def check(self, tool, args):
++        if tool == "ruff" and (args[:1] not in (["check"], ["format"], ["--version"]) or any(a.startswith(("--fix", "--unsafe-fixes", "--add-noqa", "-o", "--output-file")) for a in args)
++                               or args[:1] == ["format"] and not {"--check", "--diff"} & set(args)):
++            raise Refused("ruff que altera arquivo")
++        self.paths(args)
++
++    def uv(self, args):
++        if args[:1] == ["sync"] or args in (["--version"], ["python", "list"]):
++            return self.paths(args)
++        if args[:1] != ["run"]:
++            raise Refused("do uv, só sync e run")
++        args = args[1:]
++        while args and args[0].startswith("-"):
++            if args[0] in ("--offline", "--no-project", "--frozen", "--no-sync", "--locked", "--quiet", "-q", "--isolated", "--all-extras"):
++                args = args[1:]
++            elif args[0] == "--with" and args[1:2] and re.match(r"jsonschema\b", args[1]) or args[0] in ("--extra", "--python") and args[1:2]:
++                args = args[2:]
++            else:
++                raise Refused(f"opção do uv run: {args[0]}")
++        if not args or "/" in args[0]:
++            raise Refused("uv run sem um comando conhecido")
++        self.python(args[0], args[0], args[1:])
++
++
++def decide(worktree, given, name, args):
++    """(allowed, why not), of the set that was authorized."""
++    try:
++        Judge(worktree, given).tool(name, args)
++    except Refused as why:
++        return False, str(why)
++    return True, None
+diff --git a/src/sawe_orca/publishing.py b/src/sawe_orca/publishing.py
+index d9dc202..9405d2b 100644
+--- a/src/sawe_orca/publishing.py
++++ b/src/sawe_orca/publishing.py
+@@ -164,6 +164,11 @@ class Publishing:
+                                         "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
+                                  operational=SCOPED_OPERATIONAL)
+             authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])
++            purposes = self.authorization.get("purposes")
++            if purposes is not None and not (isinstance(purposes, list) and expectation.get("purpose") in purposes
++                                             and operation.get("authority_id") == intent["authority"]):
++                # A grant that names its purposes publishes only what it dispatched.
++                raise AuthorizationError("the operation was not dispatched for these purposes with this authorization")
+         except AuthorizationError as exc:
+             authorized_scoped = False
+             if scoped:
+diff --git a/tests/fixtures/domains/orca-pilot/policies/guard.rego b/tests/fixtures/domains/orca-pilot/policies/guard.rego
+index d7bd03d..2a36be0 100644
+--- a/tests/fixtures/domains/orca-pilot/policies/guard.rego
++++ b/tests/fixtures/domains/orca-pilot/policies/guard.rego
+@@ -24,6 +24,9 @@ dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
+ dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+ dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+ dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
++# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
++dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
++dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
+ 
+ # A reviewer is dispatched on an open PR at the revisions it was authorized for, with the contract its purpose asks for.
+ # Authorized by an exact grant or, V08-R1 of #68, by one scoped to the PR at its revisions (``authorized_scoped``).
+@@ -41,6 +44,9 @@ reviewer_dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused
+ reviewer_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+ reviewer_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+ reviewer_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
++# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
++reviewer_dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
++reviewer_dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
+ 
+ # An architect, for the architectural review or the reassessment of a PR, on the same facts as a reviewer: its own rule.
+ architect_dispatch contains "UNAUTHORIZED_TARGET" if {
+@@ -57,6 +63,9 @@ architect_dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused
+ architect_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
+ architect_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
+ architect_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
++# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
++architect_dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
++architect_dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
+ 
+ # The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at),
+ # or one scoped to the PR at its revisions (check_scoped_binding, valid_at; V08-R1 of #68).
+diff --git a/tests/test_dispatch_contracts_and_pilot.py b/tests/test_dispatch_contracts_and_pilot.py
+index a4ddc29..3182c0f 100644
+--- a/tests/test_dispatch_contracts_and_pilot.py
++++ b/tests/test_dispatch_contracts_and_pilot.py
+@@ -977,9 +977,9 @@ def test_55_T5_the_architect_is_decided_on_the_facts_of_a_reviewer():
+     assert adapter.PURPOSES['dispatch_architect'] == {'architectural_review', 'reassessment'}
+     assert adapter.FACTS['dispatch_architect'] == adapter.FACTS['dispatch_reviewer']
+     # 11 facts of #55, and since V08-R1 of #68 the 12th, authorized_scoped, which a developer never has.
+-    assert len(adapter.FACTS['dispatch_architect']) == 12 and 'issue_open' not in adapter.FACTS['dispatch_architect']
++    assert len(adapter.FACTS['dispatch_architect']) == 14 and 'issue_open' not in adapter.FACTS['dispatch_architect']
+     assert 'authorized_scoped' in adapter.FACTS['dispatch_architect']
+-    assert len(adapter.FACTS['dispatch_developer']) == 9 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
++    assert len(adapter.FACTS['dispatch_developer']) == 11 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
+ 
+ 
+ # T6 of #55: the same work, the same key; another purpose or another HEAD is other work
+diff --git a/tests/test_orca.py b/tests/test_orca.py
+index 626f0a4..cd3b18b 100644
+--- a/tests/test_orca.py
++++ b/tests/test_orca.py
+@@ -170,8 +170,7 @@ def test_V6_the_list_of_workers_is_read_without_the_binding_to_a_run(monkeypatch
+     ran = Ran()
+     monkeypatch.setattr(subprocess, 'run', ran)
+     Orca()._run(['orca', 'orchestration', 'worker-list', '--json'])
+-    (_, kwargs), = ran.calls
+-    env = kwargs['env']
++    env = ran.calls[0][1]['env']
+     assert 'ORCA_AGENT_SESSION_ID' not in env and 'ORCA_AGENT_SESSION_SPAWN_TOKEN' not in env
+     assert env['KEPT'] == 'yes' and env == {k: v for k, v in os.environ.items() if k not in BOUND or k == 'KEPT'}
+ 
+@@ -185,7 +184,7 @@ def test_V6_every_other_command_keeps_its_environment(monkeypatch, args):
+     monkeypatch.setattr(subprocess, 'run', ran)
+     Orca()._run(['orca', *args])
+     (_, kwargs), = ran.calls
+-    assert kwargs['env'] is None and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
++    assert 'env' not in kwargs and 'cwd' not in kwargs and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
+ 
+ 
+ def test_V6_a_list_of_one_run_is_still_refused():
+diff --git a/tests/test_v110_prototype.py b/tests/test_v110_prototype.py
+new file mode 100644
+index 0000000..1963e1b
+--- /dev/null
++++ b/tests/test_v110_prototype.py
+@@ -0,0 +1,178 @@
++"""PROTOTYPE of the 1.1 specification: the listing, the grant of one review, and the permissions of its agent."""
++import json
++import os
++import subprocess
++import sys
++
++import pytest
++
++from orca_fixtures import worktree
++from sawe.authorization import parameters_digest
++from sawe_orca import permissions
++from sawe_orca.orca import Orca, OrcaScope
++from sawe_orca.permissions.hook import answer
++from test_dispatch_contracts_and_pilot import AGENT, Yard, architect, argv, material
++from test_documents import needs_opa
++from test_managed import OPERATIONS
++from test_review_receipt import written
++from test_v080_frente_a import Scoped, denied, scoped_grant, submitted
++
++BOTH = ['dispatch_reviewer', 'publish_review']
++
++
++@pytest.fixture
++def yard(tmp_path, capsys):
++    return Scoped(tmp_path, capsys)
++
++
++def fake(tmp_path, body):
++    program = tmp_path / 'orca'
++    program.write_text(f'#!{sys.executable}\nimport json, os, sys\n{body}')
++    program.chmod(0o755)
++    return str(program)
++
++
++ANSWER = ("print(json.dumps({'ok': True, 'result': {'workers': [], 'scope': {'source': 'all' if (%s) else 'bound'},"
++          " 'page': {'limit': 100, 'total': 0, 'hasMore': False, 'nextCursor': None}}}))")
++
++
++@pytest.mark.parametrize('of_all', ["os.getcwd() == '/' and 'ORCA_TERMINAL_HANDLE' not in os.environ",
++                                    "os.environ.get('ORCA_STRUCTURED_SESSION') == '1'"])
++def test_A_the_inventory_is_of_all_from_inside_a_worktree(tmp_path, monkeypatch, of_all):
++    monkeypatch.setenv('ORCA_TERMINAL_HANDLE', 'term_1')
++    monkeypatch.setenv('ORCA_USER_DATA_PATH', '/other')
++    monkeypatch.chdir(tmp_path)
++    kept = "os.environ['ORCA_USER_DATA_PATH'] == '/other'"
++    assert Orca(fake(tmp_path, ANSWER % f'{kept} and {of_all}')).inventory().active == []
++    with pytest.raises(OrcaScope):
++        Orca(fake(tmp_path, ANSWER % 'False')).inventory()
++
++
++@needs_opa
++def test_A_a_denied_dispatch_says_that_orca_listed_one_run(yard):
++    yard.scope = 'bound'
++    yard.authorize()
++    denied(yard, *argv(), reason='ORCA_ONE_RUN_ONLY')
++    assert yard.started == []
++
++
++@needs_opa
++def test_B_one_grant_of_one_purpose_dispatches_and_publishes_its_review(yard):
++    grant = scoped_grant(BOTH, purposes=['technical_review'])
++    yard.grants(grant)
++    dispatch = submitted(yard, *argv())
++    code, out = yard.publish_with(dispatch, written(), {**grant, 'authority_id': 'another'})
++    assert code == 2 and 'UNAUTHORIZED_PUBLICATION' in out['reasons'] and yard.posted == []
++    code, out = yard.publish_with(dispatch, written(), {**grant, 'purposes': ['architectural_review']})
++    assert code == 2 and yard.posted == []
++    code, out = yard.publish_with(dispatch, written(), {**grant, 'expires_at': '2000-01-01T00:00:00Z'})
++    assert code == 2 and yard.posted == []
++    code, out = yard.publish_with(dispatch, written(), grant)
++    assert code == 0 and out['receipt']['outcome'] == 'answered' and len(yard.posted) == 1
++
++
++@needs_opa
++def test_B_a_grant_of_one_purpose_dispatches_no_other(tmp_path, capsys):
++    office = architect(Scoped(tmp_path, capsys))
++    office.grants(scoped_grant(['dispatch_architect'], purposes=['reassessment']))
++    denied(office, *argv('architectural_review'))
++
++
++# C ------------------------------------------------------------------------------------------------------------------
++
++SET = {'schema': permissions.SCHEMA, 'other': 'deny', 'hours': 8, 'read': [], 'write': ['review.md', '.scratch'],
++       'run': [['bin/validate', 'review.md']]}
++REF = {'name': 'review', 'sha256': parameters_digest(SET)}
++
++
++@pytest.fixture
++def ruled(yard, tmp_path, monkeypatch):
++    """A yard whose technical review has a permission set, and whose agent can be given one."""
++    monkeypatch.setitem(permissions.HOOKED, AGENT, permissions.HOOKED['antigravity'])
++    config = json.loads((yard.path / 'profiles/p.json').read_text())['config']
++    operations = json.loads(json.dumps(config['operations']))
++    operations['permission_sets'] = {'review': SET}
++    operations['purposes']['technical_review']['permissions'] = 'review'
++    yard.with_config(operations=operations)
++    yard.tree = tmp_path / 'tree'
++    yard.tree.mkdir()
++    yard.trees = [worktree(path=str(yard.tree))]
++    yard.argv = argv(**{'--worktree': f'id:repo::{yard.tree}'})
++    yard.asked_for = material(worktree=f'id:repo::{yard.tree}', permissions=REF)
++    return yard
++
++
++def ask(yard, command=None, now=None, tool='run_command', **args):
++    import time
++    args = {'CommandLine': command} if command else args
++    return answer(yard.path / 'state', {'toolCall': {'name': tool, 'args': args}, 'workspacePaths': [str(yard.tree)]},
++                  now or time.time())['decision']
++
++
++@needs_opa
++def test_C_a_dispatch_needs_its_set_authorized_and_applied(ruled):
++    ruled.authorize(asked=material(worktree=f'id:repo::{ruled.tree}'))
++    permissions.apply(ruled.path / 'state', ruled.tree)
++    denied(ruled, *ruled.argv)  # authorized without the set
++    ruled.authorize(asked=ruled.asked_for)
++    (ruled.tree / '.agents/hooks.json').unlink()
++    denied(ruled, *ruled.argv, reason='PERMISSIONS_NOT_APPLIED')
++    permissions.apply(ruled.path / 'state', ruled.tree)
++    dispatch = submitted(ruled, *ruled.argv)
++    assert ruled.expected(dispatch)['permissions'] == {'ref': REF, 'set': SET}
++
++
++@needs_opa
++def test_C_a_scoped_grant_names_the_set(ruled):
++    permissions.apply(ruled.path / 'state', ruled.tree)
++    ruled.grants(scoped_grant())
++    denied(ruled, *ruled.argv)
++    ruled.grants(scoped_grant(permissions=[REF]))
++    submitted(ruled, *ruled.argv)
++
++
++@needs_opa
++def test_C_the_hook_answers_only_while_the_operation_is_open(ruled):
++    import time
++    assert ask(ruled, 'git status') == 'allow'  # no operation: the usual flow, and nothing approved
++    ruled.authorize(asked=ruled.asked_for)
++    permissions.apply(ruled.path / 'state', ruled.tree)
++    dispatch = submitted(ruled, *ruled.argv)
++    for command, told in [('git status', 'auto_approve'), ('bin/validate review.md', 'auto_approve'), ('bin/validate other', 'deny'),
++                          ('gh pr merge 1', 'deny'), ('git push origin x', 'deny'), ('git diff | tee x', 'deny'),
++                          ('cat ~/.ssh/id_rsa', 'deny'), ('echo $(id)', 'deny')]:
++        assert ask(ruled, command) == told, command
++    assert ask(ruled, tool='write_file', Path='review.md') == 'auto_approve'
++    assert ask(ruled, tool='write_file', Path='src/x.py') == 'deny'
++    assert ask(ruled, tool='write_file', Path='.agents/hooks.json') == 'deny'
++    assert ask(ruled, 'git status', now=time.time() + 9 * 3600) == 'allow'
++    lines = [json.loads(x) for x in (ruled.path / 'state/permissions.jsonl').read_text().splitlines()]
++    assert lines[0]['answer'] == 'allowed' and lines[2]['answer'] == 'deny' and lines[2]['why']
++    ruled.ends(dispatch)
++    assert ask(ruled, 'git status') == 'allow', ruled.record(dispatch)['state']
++
++
++@needs_opa
++def test_C_the_hook_as_a_process(ruled):
++    ruled.authorize(asked=ruled.asked_for)
++    path = permissions.apply(ruled.path / 'state', ruled.tree)
++    submitted(ruled, *ruled.argv)
++    command = json.loads(path.read_text())[permissions.MARK]['PreToolUse'][0]['hooks'][0]['command']
++    asked = {'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'git status'}}, 'workspacePaths': [str(ruled.tree)]}
++    for text, told in ((json.dumps(asked), 'auto_approve'), ('not json', 'force_ask')):
++        done = subprocess.run(command, shell=True, input=text, capture_output=True, text=True, cwd=ruled.tree, timeout=20)
++        assert json.loads(done.stdout)['decision'] == told, done
++
++
++def test_C_a_profile_without_sets_changes_nothing():
++    assert permissions.of({'operations': OPERATIONS}, 'technical_review', 'antigravity') is None
++
++
++@pytest.mark.parametrize('rows, told', [(0, '0 operations'), (1, ''), (2, '2 operations')])
++def test_C_the_hook_answers_for_one_operation_alone(rows, told, tmp_path):
++    from sawe_orca.permissions.hook import standing
++    row = {'operation_id': 'op_1', 'state': 'submitted', 'created_at': 0.0, 'expectation': json.dumps(
++        {'execution': {'worktree': f'repo::{tmp_path}'}, 'permissions': {'ref': REF, 'set': SET}})}
++    journal = type('J', (), {'pending': lambda self: [row] * rows})()
++    given, why = standing(journal, str(tmp_path), 1.0)
++    assert (given is not None) == (rows == 1) and why.startswith(told)

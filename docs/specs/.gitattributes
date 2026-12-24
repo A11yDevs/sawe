@@ -1,0 +1,2 @@
+# Um patch tem linhas de contexto que terminam em espaço.
+*.patch -whitespace

@@ -1,6 +1,6 @@
 # SEP-0001 — Escopo e critérios de conclusão da SAWE 1.0.0
 
-**Estado:** aceita. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). A release **não está concluída**: a conclusão segue o §9.
+**Estado:** concluída. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). O mantenedor declarou a 1.0.0 concluída em 23/12/2026, nos termos do §9 ([declaração](https://github.com/A11yDevs/sawe/issues/88#issuecomment-7979875426)). A V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103).
 **Base efetiva:** `main` no merge da [#85](https://github.com/A11yDevs/sawe/pull/85), com a preparação da 0.9.0 em PR própria ([#86](https://github.com/A11yDevs/sawe/pull/86)).
 **Relação:**
 - [SEP-0002](sep-0002-extensibilidade.md): fronteiras de extensão e horizonte posterior;
