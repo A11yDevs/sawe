@@ -167,6 +167,8 @@ class Publishing:
             if "purposes" in self.authorization:  # it publishes only what it dispatched itself, for one of them (B-02, #106)
                 if why := purposes_refusal(self.authorization, expectation.get("purpose")):
                     raise AuthorizationError(why)
+                if operation.get("origin") is not None:  # registered from outside: its authority is only what was told
+                    raise AuthorizationError("the operation was not dispatched by SAWE")
                 if operation.get("authority_id") != intent["authority"]:
                     raise AuthorizationError("the operation was not dispatched with this authorization")
             authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])

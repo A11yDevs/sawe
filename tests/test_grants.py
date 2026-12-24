@@ -6,15 +6,21 @@ writes one after a human types it. Orca and GitHub are simulated: no worker is l
 import json
 import os
 import pty
+import re
+import select
+import sqlite3
 import stat
 import subprocess
 import sys
+import termios
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from acp_fixtures import BASE, H1, H3, PR, REPO
+from sawe.authorization import parameters_digest
 from sawe_orca import grants
 from sawe_orca.adapter import ATTESTATIONS
 from sawe_orca.github import GitHub
@@ -22,7 +28,7 @@ from test_dispatch_contracts_and_pilot import AGENT, DROP, ISSUE_TARGET, archite
 from test_documents import needs_opa
 from test_managed import MODEL, TARGET
 from test_review_receipt import COMMITTED, told, written
-from test_v080_frente_a import Scoped, denied, scoped_grant, submitted
+from test_v080_frente_a import SCOPE, Scoped, denied, scoped_grant, submitted
 
 SRC = Path(__file__).parents[1] / 'src'
 BOTH = ('dispatch_reviewer', 'publish_review')
@@ -139,6 +145,34 @@ def test_B08_purposes_open_nothing_to_a_developer(yard):
     assert yard.started == []
 
 
+@needs_opa
+@pytest.mark.parametrize('told', [True, False], ids=['with the grant', 'without'])
+def test_B02_an_operation_registered_from_outside_is_not_published(yard, told):
+    """R110-01 and R110-02: SAWE did not dispatch it, whatever authority it was registered with, or with none."""
+    grant = one_review()
+    yard.grants(grant)
+    dispatch = yard.host.dispatch(1, 'reviewer')
+    yard.run(*(['--authorization', str(yard.grant)] if told else []), 'operation', 'register', TARGET, '--profile', 'p',
+             '--dispatch', dispatch, '--purpose', 'technical_review')
+    record = yard.record(dispatch)
+    assert (record['origin'], record['authority_id']) == ('external', 'human-1' if told else None)
+    unpublished(yard, dispatch, written(), grant)
+    without = {k: v for k, v in grant.items() if k != 'purposes'}  # B-03: as in 1.0.0
+    code, out = yard.publish_with(dispatch, written(), without)
+    assert code == 0 and out['receipt']['outcome'] == 'answered'
+
+
+@needs_opa
+def test_B02_a_dispatch_recorded_without_an_authority_is_not_published(yard):
+    """R110-02: no authority is not this one, also where SAWE is the origin."""
+    yard.grants(one_review())
+    dispatch = submitted(yard, *argv())
+    with sqlite3.connect(yard.path / 'state/journal.db') as db:
+        db.execute('update operations set authority_id = null')
+    assert (yard.record(dispatch)['origin'], yard.record(dispatch)['authority_id']) == (None, None)
+    unpublished(yard, dispatch, written(), one_review())
+
+
 # B-05 and B-06: the command ---------------------------------------------------------------------------------------
 
 class Typed:
@@ -146,6 +180,9 @@ class Typed:
 
     def __init__(self, line='', terminal=True, before=lambda: None):
         self.line, self.terminal, self.before, self.shown = line, terminal, before, ''
+
+    def fileno(self):
+        return -1
 
     def isatty(self):
         return self.terminal
@@ -159,6 +196,12 @@ class Typed:
 
     def flush(self):
         pass
+
+
+@pytest.fixture(autouse=True)
+def unflushed(monkeypatch):
+    """A simulated terminal has nothing to discard; the process on a pseudo-terminal does it for real."""
+    monkeypatch.setattr(grants.termios, 'tcflush', lambda *_: None)
 
 
 @pytest.fixture
@@ -192,7 +235,12 @@ def test_B05_what_a_human_types_once_dispatches_and_publishes_the_review(yard, d
                  *grants._ATTESTED.values()):
         assert seen in shown, seen
     grant = json.loads(desk.output.read_text())
-    assert (grant['authority_id'], grant['purposes']) == (out['authority_id'], ['technical_review'])
+    assert re.fullmatch('review-[0-9a-f]{32}', out['authority_id'])
+    assert grant == {  # R110-03: all of it, so that it authorizes nothing that was not shown
+        'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p', 'target': TARGET,
+        'grant_mode': 'scoped', 'capabilities': ['dispatch_reviewer', 'publish_review'], 'purposes': ['technical_review'],
+        'scope_digest': parameters_digest(SCOPE), 'allowed_agents': [AGENT], 'allowed_models': [MODEL],
+        **dict.fromkeys(ATTESTATIONS, True)}
     yard.grants(grant)
     dispatch = submitted(yard, *argv(head=out['head'], base=out['base']))
     code, answer = yard.publish_with(dispatch, written(), grant)
@@ -207,7 +255,9 @@ def test_B05_an_architect_is_authorized_the_same_way(office, monkeypatch):
     assert grants.main(['review', TARGET, '--profile', 'p', '--purpose', 'architectural_review', '--agent', AGENT, '--model', MODEL,
                         '--output', str(output), '--config-dir', str(office.path)], github=GitHub(runner=office.gh)) == 0
     office.capsys.readouterr()
-    office.grants(json.loads(output.read_text()))
+    grant = json.loads(output.read_text())
+    assert (grant['capabilities'], grant['purposes']) == (['dispatch_architect', 'publish_review'], ['architectural_review'])
+    office.grants(grant)
     submitted(office, *argv('architectural_review'))
 
 
@@ -292,9 +342,20 @@ def test_B05_only_an_open_pr_with_its_revisions_is_authorized(desk, yard):
     refused(desk, why='revisions')
 
 
-@pytest.mark.parametrize('line, code', [('AUTORIZO\n', 0), ('no\n', 1)])
-def test_B05_the_module_runs_on_a_real_terminal(yard, line, code):
-    """The process itself, on a pseudo-terminal, with a ``gh`` that answers what the yard would."""
+def shown_until(terminal, text, seconds=60):
+    """What the process shows on the terminal, up to ``text``."""
+    seen, end = b'', time.monotonic() + seconds
+    while text not in seen:
+        assert select.select([terminal], [], [], max(0, end - time.monotonic()))[0], seen
+        seen += os.read(terminal, 4096)
+    return seen
+
+
+@pytest.mark.parametrize('early, line, code', [('', 'AUTORIZO\n', 0), ('', 'no\n', 1), ('AUTORIZO\n', '\n', 1)],
+                         ids=['authorized', 'given up', 'typed before the screen'])
+def test_B05_the_module_runs_on_a_real_terminal(yard, early, line, code):
+    """The process itself, on a pseudo-terminal, with a ``gh`` that answers what the yard would. R110-04: what was typed
+    before the screen was shown authorizes nothing."""
     pull = yard.gh(['gh', 'pr', 'view', str(PR), '--repo', REPO, '--json', 'number,state,url,headRefOid,baseRefOid'])
     (yard.path / 'pull.json').write_text(pull if isinstance(pull, str) else json.dumps(pull))
     program = yard.path / 'bin/gh'
@@ -304,17 +365,30 @@ def test_B05_the_module_runs_on_a_real_terminal(yard, line, code):
     output = yard.path / 'host/review.json'
     ours, theirs = pty.openpty()
     try:
-        os.write(ours, line.encode())
-        done = subprocess.run(
-            [sys.executable, '-m', 'sawe_orca.grants', 'review', TARGET, '--profile', 'p', '--purpose', 'technical_review',
-             '--agent', AGENT, '--model', MODEL, '--output', str(output), '--config-dir', str(yard.path)],
-            stdin=theirs, stderr=theirs, stdout=subprocess.PIPE, text=True, timeout=60,
-            env={**os.environ, 'PATH': f'{program.parent}{os.pathsep}{os.environ["PATH"]}', 'PYTHONPATH': str(SRC)})
+        os.write(ours, early.encode())
+        with subprocess.Popen(
+                [sys.executable, '-m', 'sawe_orca.grants', 'review', TARGET, '--profile', 'p', '--purpose', 'technical_review',
+                 '--agent', AGENT, '--model', MODEL, '--output', str(output), '--config-dir', str(yard.path)],
+                stdin=theirs, stderr=theirs, stdout=subprocess.PIPE, text=True,
+                env={**os.environ, 'PATH': f'{program.parent}{os.pathsep}{os.environ["PATH"]}', 'PYTHONPATH': str(SRC)}) as process:
+            try:
+                assert H1.encode() in shown_until(ours, b'give up: ') and not output.exists()
+                os.write(ours, line.encode())
+                answer = process.communicate(timeout=60)[0]
+            finally:
+                process.kill()
     finally:
         os.close(ours)
         os.close(theirs)
-    assert done.returncode == code and output.exists() == (code == 0), done.stdout
-    assert json.loads(done.stdout)['status'] == ('written' if code == 0 else 'error')
+    assert process.returncode == code and output.exists() == (code == 0), answer
+    assert json.loads(answer)['status'] == ('written' if code == 0 else 'error')
+
+
+def test_B05_a_terminal_that_cannot_be_asked_authorizes_nothing(desk, monkeypatch):
+    def broken(*_):
+        raise termios.error(25, 'not a typewriter')
+    monkeypatch.setattr(grants.termios, 'tcflush', broken)
+    refused(desk, why='cannot be asked')
 
 
 def test_every_attestation_is_told_in_words():

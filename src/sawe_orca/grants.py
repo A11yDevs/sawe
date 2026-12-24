@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import termios
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -95,6 +96,14 @@ def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository
             "allowed_agents": [agent], "allowed_models": [model], **dict.fromkeys(ATTESTATIONS, True)}
 
 
+def _discard_pending(terminal: TextIO) -> None:
+    """Forget what was typed or pasted before the screen was shown: it authorizes nothing that was not seen."""
+    try:
+        termios.tcflush(terminal.fileno(), termios.TCIFLUSH)
+    except termios.error as exc:
+        raise Refused(f"the terminal cannot be asked: {exc}") from None
+
+
 def _write_new(path: Path, grant: Mapping[str, Any]) -> None:
     """A new file of the user alone. What is there already, a link included, is never written over."""
     try:
@@ -153,8 +162,9 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
 
 It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
 {chr(10).join(f'  - {sentence};' for sentence in _ATTESTED.values())}
-
-Type {WORD} to authorize, or anything else to give up: """, end="", file=screen, flush=True)
+""", file=screen, flush=True)
+    _discard_pending(terminal)
+    print(f"Type {WORD} to authorize, or anything else to give up: ", end="", file=screen, flush=True)
     if terminal.readline().strip() != WORD:
         raise Refused("not authorized")
     _write_new(output, grant)
