@@ -15,10 +15,10 @@ Menos interrupções no fluxo com agentes. São quatro PRs, uma por vez.
 
 | PR | Conteúdo | Depende de | Issue |
 | --- | --- | --- | --- |
-| A | Lista de workers de qualquer terminal | — | @A@ |
-| B | Um `sim` por parecer | — | @B@ |
-| C | Permissões por finalidade, com agy | B | @C@ |
-| D | Permissões do Developer no OpenCode | C | @D@ |
+| A | Lista de workers de qualquer terminal | — | [#105](https://github.com/A11yDevs/sawe/issues/105) |
+| B | Um `sim` por parecer | — | [#106](https://github.com/A11yDevs/sawe/issues/106) |
+| C | Permissões por finalidade, com agy | B | [#107](https://github.com/A11yDevs/sawe/issues/107) |
+| D | Permissões do Developer no OpenCode | C | [#108](https://github.com/A11yDevs/sawe/issues/108) |
 
 **Depois das quatro:** o Arquiteto prepara o roteiro dos testes M1 a M4 (§8), que o mantenedor roda na máquina dele, e a PR de preparação da release.
 
