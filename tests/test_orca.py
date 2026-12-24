@@ -165,6 +165,8 @@ BOUND = {'ORCA_AGENT_SESSION_ID': 'sess_1', 'ORCA_AGENT_SESSION_SPAWN_TOKEN': 's
 
 
 def test_V6_the_list_of_workers_is_read_without_the_binding_to_a_run(monkeypatch):
+    for key in CALLER:  # the ones of a terminal of Orca, if the tests are run in one
+        monkeypatch.delenv(key, raising=False)
     for key, value in BOUND.items():
         monkeypatch.setenv(key, value)
     ran = Ran()
@@ -273,6 +275,46 @@ def test_105_an_answer_that_does_not_say_its_scope_is_not_of_all(monkeypatch, sc
     with pytest.raises(OrcaScope):
         Orca().inventory()
     assert marks == [None, '1']
+
+
+@pytest.mark.parametrize('stdout', ['not json', '[]', '{"ok": false, "error": {"code": "c"}}', '{"ok": true, "result": []}',
+                                    '{"ok": false, "result": {"scope": {"source": "bound"}}}'])
+def test_105_what_is_no_answer_is_not_asked_again(monkeypatch, stdout):
+    ran = Ran(stdout=stdout)
+    monkeypatch.setattr(subprocess, 'run', ran)
+    with pytest.raises(OrcaError) as raised:
+        Orca().inventory()
+    assert len(ran.calls) == 1 and not isinstance(raised.value, OrcaScope)
+
+
+def test_105_two_inventories_of_one_orca_do_not_change_how_the_other_is_read(monkeypatch):
+    many = [{'dispatchId': f'd{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'} for i in range(250)]
+    orca, asked, inner = Orca(), [], []
+
+    def run(args, **kwargs):
+        mark, later = kwargs['env'].get(MARK), '--cursor' in args
+        asked.append((later, mark))
+        if later and not inner:  # before the last page of the first, another whole inventory is read
+            inner.append(None)
+            inner.append(orca.inventory())
+        bound = len(asked) == 1  # only the first reading of the first inventory is of one Run
+        return subprocess.CompletedProcess(args, 0, json.dumps(workers_answer(args, many, scope='bound' if bound else 'all')), '')
+
+    monkeypatch.delenv(MARK, raising=False)
+    monkeypatch.setattr(subprocess, 'run', run)
+    found = [orca.inventory(), inner[1], orca.inventory()]
+    assert [(len(i.workers), i.incomplete) for i in found] == [(250, None)] * 3
+    plain = [(False, None), (True, None), (True, None)]
+    assert asked == [(False, None), (False, '1'), (True, '1'), *plain, (True, '1'), *plain]
+
+
+def test_105_a_directory_that_is_gone_is_an_orca_that_cannot_be_run(tmp_path, monkeypatch):
+    gone = tmp_path / 'gone'
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with pytest.raises(OrcaUnreachable):
+        Orca('bin/orca').inventory()
 
 
 def test_105_the_other_pages_are_read_as_the_first(monkeypatch):
