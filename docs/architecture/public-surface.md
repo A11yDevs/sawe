@@ -214,7 +214,7 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 
 ## Fora da superfície
 
-- **Experimental:** `demo`; `worker dispatch` e `review publish`; as opções que o host piloto acrescenta ao `step` (`--task`, `--worktree`, `--agent`, `--model`, `--supersedes`); as entradas Python dos hosts piloto (`guided_main`, `pilot_main`, `pilot_runtime`); o texto PDDL e os digests de `pddl`; o resto da API Python.
+- **Experimental:** `demo`; `worker dispatch` e `review publish`; `python -m sawe_orca.grants review` (depois da `v1.0.0`, [#106](https://github.com/A11yDevs/sawe/issues/106); argumento `target` e opções `--profile`, `--purpose`, `--agent`, `--model`, `--output`, `--hours` e `--config-dir`, enumerados em `experimental` no `surface-1.json`, sem garantia de estabilidade); as opções que o host piloto acrescenta ao `step` (`--task`, `--worktree`, `--agent`, `--model`, `--supersedes`); as entradas Python dos hosts piloto (`guided_main`, `pilot_main`, `pilot_runtime`); o texto PDDL e os digests de `pddl`; o resto da API Python.
 - **Interno:** arquivos `.clp`, tabelas oráculo, `row` e o resto dos traços de decisão. Apenas as versões nos traços são públicas.
 - **Presentes e não prometidos:** todo campo que não está nas tabelas acima, inclusive `pr` e `required_checks` em `next`, `goal` em `context`, e `parameters` e `receipt` em `operation show`.
 

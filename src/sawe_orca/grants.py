@@ -1,0 +1,179 @@
+"""One authorization for one review: a human types it once, and it dispatches the reviewer and publishes its report (#106).
+
+    python -m sawe_orca.grants review OWNER/REPO#PR --profile P --purpose U --agent A --model M --output FILE [--hours N]
+
+It reads the profile and the PR, shows on the terminal what would be authorized, and writes a new file only after
+``AUTORIZO`` is typed there. It starts no worker, publishes nothing and opens no journal. The file is what the pilot
+hosts take as ``authorization``: ``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to
+be kept between the two: no host removes it.
+
+Typing the word is no barrier against a process of the same user, which could write the same file.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Mapping, Sequence, TextIO
+
+from sawe.authorization import parameters_digest
+from sawe.layout import ConfigLayout
+from sawe.profile import ProjectProfile, load_profile
+from sawe_dev import effects as contracted_effects
+from sawe_dev.operations import purpose as purpose_of
+
+from .adapter import ATTESTATIONS, SCOPED
+from .github import GitHub, GitHubError
+from .publishing import CAPABILITY as PUBLISH
+
+WORD = "AUTORIZO"
+DEFAULT_HOURS, MAX_HOURS = 4, 8
+_TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,18})")
+_SHA = re.compile(r"[0-9a-f]{40}")
+# What the human attests with the same word, because SAWE cannot observe it: one sentence for each of ATTESTATIONS.
+_ATTESTED = dict(zip(ATTESTATIONS, (
+    "this single launch is within the global limit of workers",
+    "the model and the account were verified",
+    "the dependencies and the exclusive use of the worktree were verified"), strict=True))
+
+
+class Refused(Exception):
+    """Nothing was authorized, and nothing was written."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise Refused(message)
+
+
+def parser() -> argparse.ArgumentParser:
+    root = _Parser(prog="python -m sawe_orca.grants", allow_abbrev=False, description="authorizations typed by a human")
+    commands = root.add_subparsers(dest="command", required=True)
+    review = commands.add_parser("review", allow_abbrev=False,
+                                 help="authorize one review of a PR: its dispatch and its publication")
+    review.add_argument("target", help="OWNER/REPO#PR")
+    review.add_argument("--profile", required=True)
+    review.add_argument("--purpose", required=True)
+    review.add_argument("--agent", required=True)
+    review.add_argument("--model", required=True)
+    review.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
+    review.add_argument("--hours", type=int, default=DEFAULT_HOURS,
+                        help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
+    review.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
+    return root
+
+
+def _shown(name: str, value: Any) -> str:
+    """A value a human can trust the look of: with a control character, what is seen would not be what is authorized."""
+    if not isinstance(value, str) or not value.strip() or not value.isprintable() or value.startswith("-"):
+        raise Refused(f"invalid {name}")
+    return value
+
+
+def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
+    """The purpose, if one grant can dispatch it and publish its report: a developer always needs an exact one (B-08)."""
+    spec = purpose_of(profile.config, name)
+    if spec["capability"] not in SCOPED or spec["writes"]:
+        raise Refused(f"{name} is not a review: it needs an exact authorization")
+    if not contracted_effects.contracted(profile.config, spec):
+        raise Refused(f"the profile has no contract for {name}: its report could not be published")
+    return spec
+
+
+def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
+                 agent: str, model: str, expires_at: datetime) -> dict[str, Any]:
+    """The grant of one review of a PR at its revisions, with an ``authority_id`` that no other grant has."""
+    return {"approved": True, "authority_id": f"review-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
+            "profile": profile.name, "target": f"{repository}#{pr}", "grant_mode": "scoped",
+            "capabilities": [spec["capability"], PUBLISH], "purposes": [spec["purpose"]],
+            "scope_digest": parameters_digest({"repository": repository, "pr": pr, "head": head, "base": base}),
+            "allowed_agents": [agent], "allowed_models": [model], **dict.fromkeys(ATTESTATIONS, True)}
+
+
+def _write_new(path: Path, grant: Mapping[str, Any]) -> None:
+    """A new file of the user alone. What is there already, a link included, is never written over."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise Refused(f"{path} already exists") from None
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            os.fchmod(file.fileno(), 0o600)  # whatever the umask is
+            file.write(json.dumps(grant, indent=2, ensure_ascii=False) + "\n")
+    except BaseException:
+        path.unlink(missing_ok=True)  # half a grant is none
+        raise
+
+
+def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
+    if not (terminal.isatty() and screen.isatty()):
+        raise Refused("an authorization is typed by a human on a terminal, and there is none")
+    if not 1 <= args.hours <= MAX_HOURS:
+        raise Refused(f"--hours goes from 1 to {MAX_HOURS}")
+    found = _TARGET.fullmatch(args.target)
+    if found is None:
+        raise Refused("the target is OWNER/REPO#PR")
+    agent, model = _shown("--agent", args.agent), _shown("--model", args.model)
+    output = args.output.expanduser()
+    if os.path.lexists(output):  # told before anybody types; what decides is how it is created
+        raise Refused(f"{output} already exists")
+    if not output.parent.is_dir():
+        raise Refused(f"{output.parent} is not a directory")
+    profile = load_profile(ConfigLayout(args.config_dir.expanduser()).profile(args.profile), ATTESTATIONS)
+    _shown("profile name", profile.name)
+    spec = _purpose(profile, args.purpose)
+    _shown("purpose", spec["purpose"])
+    repository, number = profile.config.get("repository"), int(found[2])
+    if not isinstance(repository, str) or repository.casefold() != found[1].casefold():
+        raise Refused(f"profile {profile.name} is not of {found[1]}")
+    pull = github.pull_request_state(repository, number)
+    head, base = pull.get("headRefOid"), pull.get("baseRefOid")
+    if pull.get("state") != "OPEN":
+        raise Refused(f"{repository}#{number} is not open")
+    if not all(isinstance(sha, str) and _SHA.fullmatch(sha) for sha in (head, base)):
+        raise Refused(f"GitHub did not tell the revisions of {repository}#{number}")
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=args.hours)).astimezone().replace(microsecond=0)
+    grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
+                         expires_at=expires_at)
+    print(f"""One authorization to dispatch a review and to publish its report, as a comment, without asking again.
+
+  PR:       {grant['target']}
+  HEAD:     {head}
+  base:     {base}
+  purpose:  {spec['purpose']} (profile {profile.name})
+  agent:    {agent}
+  model:    {model}
+  valid:    {args.hours} h, until {grant['expires_at']}
+  file:     {str(output)!r}
+
+It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
+{chr(10).join(f'  - {sentence};' for sentence in _ATTESTED.values())}
+
+Type {WORD} to authorize, or anything else to give up: """, end="", file=screen, flush=True)
+    if terminal.readline().strip() != WORD:
+        raise Refused("not authorized")
+    _write_new(output, grant)
+    return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"],
+            "target": grant["target"], "head": head, "base": base, "purpose": spec["purpose"],
+            "expires_at": grant["expires_at"]}
+
+
+def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None) -> int:
+    try:
+        args = parser().parse_args(argv)
+        told = _review(args, github or GitHub(), sys.stdin, sys.stderr)
+    except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
+        print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
+                          "note": "Nothing was authorized or written."}))
+        return 1
+    print(json.dumps(told, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

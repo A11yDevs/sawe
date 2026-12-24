@@ -972,5 +972,21 @@
     }
    ]
   }
+ },
+ "experimental": {
+  "python -m sawe_orca.grants review": {
+   "positionals": [
+    "target"
+   ],
+   "options": [
+    "--profile",
+    "--purpose",
+    "--agent",
+    "--model",
+    "--output",
+    "--hours",
+    "--config-dir"
+   ]
+  }
  }
 }
