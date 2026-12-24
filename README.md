@@ -119,7 +119,7 @@ Details of each command, its fields and its limits are in [current.md](docs/arch
 - Authorization may bind itself to a profile, target, parameters digest and capacity limit; a mismatched authorization is refused.
 - A journal has a format. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Give each release its own state directory and never run two on the same one.
 - A worker that has ended is not a delivery, a delivery is not a proven objective, and a receipt is never taken for an effect. `sawe reconcile` asks Orca for each dispatch by its id and never turns worker completion into task success.
-- Capacity is counted over every page of Orca's worker list. If the inventory is incomplete, nothing is dispatched. `sawe next` and `sawe operation` do not read it.
+- Capacity is counted over every page of Orca's worker list. If the inventory is incomplete, nothing is dispatched. Since [#105](https://github.com/A11yDevs/sawe/issues/105) (after 1.0.0) the list is asked for in a way that does not depend on the terminal or the worktree SAWE is called from; if Orca still lists the workers of one Run alone, the dispatch is refused, and a policy with the current rules says `ORCA_ONE_RUN_ONLY`. `sawe next` and `sawe operation` do not read it.
 
 ### Moving between versions
 

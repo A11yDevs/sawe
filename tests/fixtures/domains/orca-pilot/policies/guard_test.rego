@@ -187,3 +187,22 @@ test_scoped_true_only_when_exactly_true if {
     not allow with input as object.union(reviewer, {"facts": object.union(reviewer.facts, {"authorized": false, "authorized_scoped": value})})
   }
 }
+
+# #105: Orca listed the workers of one Run alone. It says why, and adds to the reasons there were; nothing else gives it.
+test_one_run_only_is_said_with_the_others if {
+  every case in [valid, reviewer, architect] {
+    d := decision with input as object.union(case, {"facts": object.union(case.facts, {"orca_available": false, "capacity_available": false, "inventory_of_all_runs": false})})
+    d == {"allow": false, "reasons": ["CAPACITY_UNAVAILABLE", "ORCA_ONE_RUN_ONLY", "ORCA_UNAVAILABLE"]}
+    alone := decision with input as object.union(case, {"facts": object.union(case.facts, {"inventory_of_all_runs": false})})
+    alone == {"allow": false, "reasons": ["ORCA_ONE_RUN_ONLY"]}
+  }
+}
+test_one_run_only_is_not_said_of_an_orca_that_did_not_answer if {
+  every case in [valid, reviewer, architect] {
+    every facts in [{}, {"inventory_of_all_runs": true}] {
+      allow with input as object.union(case, {"facts": object.union(case.facts, facts)})
+      d := decision with input as object.union(case, {"facts": object.union(case.facts, object.union(facts, {"orca_available": false}))})
+      d == {"allow": false, "reasons": ["ORCA_UNAVAILABLE"]}
+    }
+  }
+}

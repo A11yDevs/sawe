@@ -27,7 +27,8 @@ from sawe_dev.operations import describe, is_followed
 from sawe_orca import adapter, cli as default_cli, dispatch_pilot, publishing, review_pilot
 from sawe_orca.adapter import ATTESTATIONS, OrcaDomain, PurposedDispatch, operation_key, reconcile_operations
 from sawe_orca.dispatch_pilot import DispatchPilotExtension, pilot_main, pilot_runtime
-from sawe_orca.orca import Inventory, Orca
+from sawe_orca.github import GitHub, GitHubError
+from sawe_orca.orca import Inventory, Orca, OrcaUnreachable
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import hall_profile
 from test_documents import needs_opa
@@ -651,6 +652,29 @@ def test_T10_an_incomplete_inventory_holds_everything(yard, capability):
     assert code == 2 and 'CAPACITY_UNAVAILABLE' in out['reasons'] and yard.started == []
 
 
+@needs_opa
+@pytest.mark.parametrize('capability, purpose', [('dispatch_developer', 'implementation'), ('dispatch_reviewer', 'technical_review'),
+                                                 ('dispatch_architect', 'architectural_review')])
+def test_105_a_refusal_says_that_orca_listed_one_run_and_only_then(yard, capability, purpose, monkeypatch):
+    if capability == 'dispatch_architect':
+        architect(yard)
+    yard.authorize(capability, asked=material(purpose))
+    yard.scope = 'bound'
+    for live in (False, True):
+        code, out = yard.dispatch(*argv(purpose, live=live))
+        assert (code, out) == (2, {'status': 'denied', 'reasons': ['CAPACITY_UNAVAILABLE', 'ORCA_ONE_RUN_ONLY', 'ORCA_UNAVAILABLE']})
+    down = lambda exc: lambda args: (_ for _ in ()).throw(exc)  # noqa: E731
+    transports = yard.transports()
+    monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'orca': Orca(runner=down(OrcaUnreachable('down')))})
+    code, out = yard.dispatch(*argv(purpose))
+    assert (code, out) == (2, {'status': 'denied', 'reasons': ['CAPACITY_UNAVAILABLE', 'ORCA_UNAVAILABLE']})
+    monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'github': GitHub(runner=down(GitHubError('down')))})
+    code, out = yard.dispatch(*argv(purpose))
+    assert code == 2 and 'ORCA_UNAVAILABLE' in out['reasons']  # it was not even asked
+    assert 'ORCA_ONE_RUN_ONLY' not in out['reasons']
+    assert yard.started == []
+
+
 @pytest.mark.parametrize('capability', ['dispatch_developer', 'dispatch_reviewer'])
 def test_T10_an_incomplete_inventory_holds_the_recheck_and_the_execution(yard, capability, monkeypatch):
     purpose = 'implementation' if capability == 'dispatch_developer' else 'technical_review'
@@ -977,9 +1001,10 @@ def test_55_T5_the_architect_is_decided_on_the_facts_of_a_reviewer():
     assert adapter.PURPOSES['dispatch_architect'] == {'architectural_review', 'reassessment'}
     assert adapter.FACTS['dispatch_architect'] == adapter.FACTS['dispatch_reviewer']
     # 11 facts of #55, and since V08-R1 of #68 the 12th, authorized_scoped, which a developer never has.
-    assert len(adapter.FACTS['dispatch_architect']) == 12 and 'issue_open' not in adapter.FACTS['dispatch_architect']
+    # Since #105, inventory_of_all_runs too, for the three of them.
+    assert len(adapter.FACTS['dispatch_architect']) == 13 and 'issue_open' not in adapter.FACTS['dispatch_architect']
     assert 'authorized_scoped' in adapter.FACTS['dispatch_architect']
-    assert len(adapter.FACTS['dispatch_developer']) == 9 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
+    assert len(adapter.FACTS['dispatch_developer']) == 10 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
 
 
 # T6 of #55: the same work, the same key; another purpose or another HEAD is other work

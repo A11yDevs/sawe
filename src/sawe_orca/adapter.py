@@ -25,7 +25,7 @@ from sawe_dev.operations import moment
 from sawe_dev.operations import purpose as purpose_of
 
 from .github import GitHub, GitHubError
-from .orca import Orca, OrcaError
+from .orca import Orca, OrcaError, OrcaScope
 from .reconciliation import reconcile_operations as reconciled
 
 
@@ -102,7 +102,8 @@ class OrcaDomain:
         cfg = self.cfg
         facts = {"authorized": False, "issue_open": False, "orca_available": False,
                  "unused": False, "capacity_available": False, "no_duplicate": False,
-                 "budget_attested": False, "profile_attested": False, "prerequisites_attested": False}
+                 "budget_attested": False, "profile_attested": False, "prerequisites_attested": False,
+                 "inventory_of_all_runs": True}  # false only of an answer of one Run: it says why, and opens nothing
         try:
             facts["issue_open"] = self.github.issue(cfg["repository"], cfg["issue"]).get("state") == "OPEN"
         except GitHubError:
@@ -113,7 +114,8 @@ class OrcaDomain:
             observed = tuple(w["dispatchId"] for w in inventory.active)
             facts["capacity_available"] = (inventory.incomplete is None and
                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
-        except OrcaError:
+        except OrcaError as exc:
+            facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
             return facts
         expires = datetime.fromisoformat(cfg["expires_at"])
         facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
@@ -205,16 +207,18 @@ PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # The facts each one is decided on. A developer's are the ones it always had: the policy of a dispatch is the same.
 # A reviewer and an architect are dispatched on the same facts: each of a PR at frozen revisions, with its contract.
 # They may also be authorized by one grant scoped to the PR at its revisions (V08-R1, #68): ``authorized_scoped``, a
-# fact of its own, which a developer never has.
+# fact of its own, which a developer never has. ``inventory_of_all_runs`` only says why Orca could not be used: it is
+# false when it listed the workers of one Run alone, and ``orca_available`` is then false too.
 _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
                  "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                 "authorized_scoped")
+                 "authorized_scoped", "inventory_of_all_runs")
 # Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
 SCOPED = ("dispatch_reviewer", "dispatch_architect")
 _SUPERSEDABLE = ("failed", "not_committed", "abandoned")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
-                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
+                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
+                                "inventory_of_all_runs"),
          "dispatch_reviewer": _REVIEW_FACTS,
          "dispatch_architect": _REVIEW_FACTS}
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -465,6 +469,7 @@ class PurposedDispatch:
     def observe(self, action: Action) -> dict:
         """Facts for the policy. It reads, and writes nothing: not the journal, not a Work Unit."""
         facts = dict.fromkeys(FACTS[self.name], False)
+        facts["inventory_of_all_runs"] = True  # false only of an answer of one Run: not asked yet, it is no reason
         number = self._number(action.target)
         if number is None:
             return facts
@@ -506,8 +511,8 @@ class PurposedDispatch:
             observed = tuple(w["dispatchId"] for w in inventory.active)
             facts["capacity_available"] = (inventory.incomplete is None and
                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
-        except OrcaError:
-            pass
+        except OrcaError as exc:
+            facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
         return facts
 
     def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
