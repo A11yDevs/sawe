@@ -163,13 +163,22 @@ def test_B02_an_operation_registered_from_outside_is_not_published(yard, told):
 
 
 @needs_opa
-def test_B02_a_dispatch_recorded_without_an_authority_is_not_published(yard):
-    """R110-02: no authority is not this one, also where SAWE is the origin."""
+@pytest.mark.parametrize('column, value', [('authority_id', None), ('origin', 'external')])
+def test_B02_the_record_has_to_say_who_dispatched_it_and_with_what(yard, column, value):
+    """R110-01 and R110-02: each guard on its own, on a dispatch that would be published otherwise."""
     yard.grants(one_review())
     dispatch = submitted(yard, *argv())
     with sqlite3.connect(yard.path / 'state/journal.db') as db:
-        db.execute('update operations set authority_id = null')
-    assert (yard.record(dispatch)['origin'], yard.record(dispatch)['authority_id']) == (None, None)
+        db.execute(f'update operations set {column} = ?', (value,))
+    assert yard.record(dispatch)[column] == value
+    unpublished(yard, dispatch, written(), one_review())
+
+
+@needs_opa
+def test_B02_what_an_exact_grant_of_the_same_id_dispatched_is_not_published(yard):
+    yard.authorize()
+    dispatch = submitted(yard, *argv())
+    assert yard.record(dispatch)['authority_id'] == one_review()['authority_id']
     unpublished(yard, dispatch, written(), one_review())
 
 
@@ -324,7 +333,8 @@ def test_B08_the_command_authorizes_no_developer(desk, purpose):
 @pytest.mark.parametrize('change, why', [
     ({'target': f'{REPO}#0'}, 'OWNER/REPO#PR'), ({'target': f'{REPO}#*'}, 'OWNER/REPO#PR'), ({'target': f'other/repo#{PR}'}, 'is not of'),
     ({'--purpose': 'nothing'}, 'unknown purpose'), ({'--profile': 'none'}, 'missing profile'),
-    ({'--agent': 'a\x1b[2Kb'}, '--agent'), ({'--model': 'm\u202ex'}, '--model'), ({'--model': ' '}, '--model')])
+    ({'--agent': 'a\x1b[2Kb'}, '--agent'), ({'--model': 'm\u202ex'}, '--model'), ({'--model': ' '}, '--model'),
+    ({'--agent': f'{AGENT} '}, '--agent'), ({'--model': f' {MODEL}'}, '--model')])
 def test_B05_what_is_not_a_review_of_this_project_is_refused_before_it_is_asked(desk, change, why):
     assert refused(desk, why=why, **change) == ''
 

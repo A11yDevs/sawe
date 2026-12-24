@@ -527,15 +527,14 @@ def test_sp05_every_enumerated_option_accepted_by_parser():
 
 def test_the_experimental_commands_are_told_and_exist():
     """#106: ``surface-1.json`` enumerates them apart from the stable ones, and the page promises nothing of them."""
-    (name, spec), = TABLE["experimental"].items()
-    module, command = name.removeprefix("python -m ").split()
-    assert (module, name in TABLE["commands"]) == (grants.__name__, False)
-    review = _subparser(grants.parser(), command)
-    assert _option_strings(review) - {"-h", "--help"} == set(spec["options"])
-    assert [a.dest for a in review._actions if not a.option_strings] == spec["positionals"]
     page = PAGE_PATH.read_text(encoding="utf-8").split("## Fora da superfície", 1)[1]
     told = next(line for line in page.splitlines() if line.startswith("- **Experimental:**"))
-    assert all(f"`{x}`" in told for x in (name, *spec["options"], *spec["positionals"]))
+    parsers = {"python -m sawe_orca.grants review": _subparser(grants.parser(), "review")}
+    assert set(TABLE["experimental"]) == set(parsers) and not set(parsers) & set(TABLE["commands"])
+    for name, spec in TABLE["experimental"].items():
+        assert _option_strings(parsers[name]) - {"-h", "--help"} == set(spec["options"])
+        assert [a.dest for a in parsers[name]._actions if not a.option_strings] == spec["positionals"]
+        assert all(f"`{x}`" in told for x in (name, *spec["options"], *spec["positionals"]))
 
 
 # --- SP-06 · check through the CLI: observed (0) and denied (2) -----------------------------------------------

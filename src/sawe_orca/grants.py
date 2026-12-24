@@ -70,8 +70,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _shown(name: str, value: Any) -> str:
-    """A value a human can trust the look of: with a control character, what is seen would not be what is authorized."""
-    if not isinstance(value, str) or not value.strip() or not value.isprintable() or value.startswith("-"):
+    """A value a human can trust the look of: with a control character, or a space at an end, what is seen would not be
+    what is authorized."""
+    if not isinstance(value, str) or not value or value != value.strip() or not value.isprintable() or value.startswith("-"):
         raise Refused(f"invalid {name}")
     return value
 

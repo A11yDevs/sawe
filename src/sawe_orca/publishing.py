@@ -169,7 +169,9 @@ class Publishing:
                     raise AuthorizationError(why)
                 if operation.get("origin") is not None:  # registered from outside: its authority is only what was told
                     raise AuthorizationError("the operation was not dispatched by SAWE")
-                if operation.get("authority_id") != intent["authority"]:
+                authority = expectation.get("authority")  # an exact grant may have been given the same id by hand
+                if operation.get("authority_id") != intent["authority"] or not (
+                        isinstance(authority, Mapping) and authority.get("grant_mode") == "scoped"):
                     raise AuthorizationError("the operation was not dispatched with this authorization")
             authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])
         except AuthorizationError as exc:
