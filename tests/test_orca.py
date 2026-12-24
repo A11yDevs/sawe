@@ -257,6 +257,24 @@ def test_105_it_asks_again_only_when_the_answer_is_not_of_all(monkeypatch, scope
     assert found.marks == marks and found.scopes == []
 
 
+@pytest.mark.parametrize('scope', [{}, {'scope': None}, {'scope': 'all'}, {'scope': ['all']}],
+                         ids=['absent', 'null', 'text', 'list'])
+def test_105_an_answer_that_does_not_say_its_scope_is_not_of_all(monkeypatch, scope):
+    def answer(args, **kwargs):
+        found = workers_answer(args)
+        del found['result']['scope']
+        found['result'].update(scope)
+        marks.append(kwargs['env'].get(MARK))
+        return subprocess.CompletedProcess(args, 0, json.dumps(found), '')
+
+    marks = []
+    monkeypatch.delenv(MARK, raising=False)
+    monkeypatch.setattr(subprocess, 'run', answer)
+    with pytest.raises(OrcaScope):
+        Orca().inventory()
+    assert marks == [None, '1']
+
+
 def test_105_the_other_pages_are_read_as_the_first(monkeypatch):
     many = [{'dispatchId': f'd{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'} for i in range(250)]
     found, orca = reads(monkeypatch, 'bound', 'all', 'all', 'all', 'all', 'all', 'all', workers=many), Orca()
