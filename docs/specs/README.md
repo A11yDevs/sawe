@@ -1,0 +1,63 @@
+# Especificações
+
+Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
+
+## Em andamento: 1.1.0
+
+Menos interrupções no fluxo com agentes. São quatro PRs, uma por vez.
+
+| Arquivo | O que é |
+| --- | --- |
+| [especificacao.md](1.1.0/especificacao.md) | Requisitos, decisões D-110-1 a D-110-5, testes e limites |
+| [prompt-developer.md](1.1.0/prompt-developer.md) | O que entregar ao Developer |
+| [prototipo.patch](1.1.0/prototipo.patch) | Protótipo sobre a `v1.0.0`; cobre A inteira e as regras de B e C |
+| [permissoes-kit.py](1.1.0/permissoes-kit.py) | Listas de permissões do OpenCode usadas no piloto. Referência para a PR D; não roda sozinho |
+
+| PR | Conteúdo | Depende de | Issue |
+| --- | --- | --- | --- |
+| A | Lista de workers de qualquer terminal | — | @A@ |
+| B | Um `sim` por parecer | — | @B@ |
+| C | Permissões por finalidade, com agy | B | @C@ |
+| D | Permissões do Developer no OpenCode | C | @D@ |
+
+**Depois das quatro:** o Arquiteto prepara o roteiro dos testes M1 a M4 (§8), que o mantenedor roda na máquina dele, e a PR de preparação da release.
+
+A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0.
+
+## Lições do piloto da 1.0.0
+
+Valem para o teste M2 a M4 e para a #103. O registro completo está na [#93](https://github.com/A11yDevs/sawe/issues/93#issuecomment-7977276061).
+
+- **Skill travada.** As skills `acessilia-*` têm `disable-model-invocation`. O Claude Code recusa invocá-las sozinho, e o worker fica parado até a pessoa invocar. O OpenCode 2.6.7 as carrega mesmo assim. O agy 1.6.2 as esconde do modelo, mas lê o arquivo quando a tarefa manda.
+- **Worker que não encerra.** A entrega pode estar provada com o worker ainda `running` no Orca. O `track` só chega a `committed` depois que ele encerra; `orca orchestration worker-release --dispatch <id>` resolve.
+- **Permissão do validador.** Sem o `validate_report.py` liberado, o worker termina sem publicar o relatório, e a operação não é aceita.
+- **Nome do modelo.** O pedido e o iniciado têm de ser idênticos. Um sufixo a mais, como `-high`, obrigou a abandonar e refazer um despacho.
+- **Run do Orca.** `task-create` exige um Run ligado ao terminal; sem ele, responde `run_required`.
+
+## Qualificação da wheel
+
+Os scripts usados na `1.0.0rc1` e na `1.0.0`, sem mudança. A ordem e os critérios estão na [preparação da 1.0.0](anteriores/v1-preparacao-release.md), §5.
+
+| Script | Uso |
+| --- | --- |
+| [build_wheel.sh](release/build_wheel.sh) | `sh build_wheel.sh REPO COMMIT SAIDA_NOVA`: dois builds, um só SHA-256 |
+| [same_code.py](release/same_code.py) | `python same_code.py WHEEL_A WHEEL_B`: os pacotes são idênticos? Serve para comparar uma candidata com a release |
+| [wheel_checks.py](release/wheel_checks.py) | `<venv>/bin/python -I wheel_checks.py CHECKOUT VERSAO`: cinco checagens sobre a wheel instalada |
+
+## Anteriores
+
+Já implementadas. Explicam o porquê das regras e dão o sentido dos IDs citados nos testes.
+
+| Especificação | IDs | PR |
+| --- | --- | --- |
+| [Reconciliação com escrita (S-1b2)](anteriores/f06-s1b2-reconciliacao.md) e [suas tabelas](anteriores/f06-s1b2-tabelas.md) | S1B2-, D-R | [#80](https://github.com/A11yDevs/sawe/pull/80) |
+| [Implementações, verificadores e observadores (S-2b)](anteriores/f06-s2b-vinculos.md) | B21 a B40, D-S2b- | [#81](https://github.com/A11yDevs/sawe/pull/81) |
+| [Recuperação de recibo (S-1b3)](anteriores/f06-s1b3-recuperacao-de-recibo.md) | D-S1b3- | [#82](https://github.com/A11yDevs/sawe/pull/82) |
+| [IR versionada (S-3a)](anteriores/f06-s3a-ir-versionada.md) | S3A-, D-S3a- | [#83](https://github.com/A11yDevs/sawe/pull/83) |
+| [Forma e verificação do modelo (S-3b)](anteriores/f06-s3b-verificacao-do-modelo.md) | S3B-, D-S3b- | [#84](https://github.com/A11yDevs/sawe/pull/84) |
+| [Passo guiado (G-1)](anteriores/g1-passo-guiado.md) | G1-, D-G1- | [#95](https://github.com/A11yDevs/sawe/pull/95) |
+| [Catálogo de software (G-2)](anteriores/g2-catalogo-de-software.md) | G2-, D-G2- | [#96](https://github.com/A11yDevs/sawe/pull/96) |
+| [Compatibilidade com a 0.9.0](anteriores/v1-compatibilidade.md) | CP-, D-CP- | [#98](https://github.com/A11yDevs/sawe/pull/98) |
+| [Superfície pública](anteriores/v1-superficie-publica.md) | SP-, D-SP- | [#99](https://github.com/A11yDevs/sawe/pull/99) |
+| [Preparação da 1.0.0rc1](anteriores/v1-preparacao-rc1.md) | D-RC- | [#100](https://github.com/A11yDevs/sawe/pull/100) |
+| [Preparação da 1.0.0](anteriores/v1-preparacao-release.md) | D-100- | [#102](https://github.com/A11yDevs/sawe/pull/102) |

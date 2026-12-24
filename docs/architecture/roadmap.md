@@ -61,6 +61,8 @@ Sequência indicativa: o recibo (#22, #20 e #26), a proteção concorrente (#23,
 
 **Propósito.** Hoje o piloto é somente leitura por padrão e a execução é restrita ao operador humano. Estado persistente de workflow, despacho por bot e enforcement de autorização são incrementos futuros (`AGENTS.md`). A premissa de partida está em [current.md](current.md#operacao-e-guardas): habilitar execução autônoma exige configuração confiável, inventário, autorização e fronteiras de runtime implementados e testados.
 
+**Próximo marco: a 1.1.0**, com menos interrupções no fluxo com agentes: lista de workers de qualquer terminal (@A@), uma autorização por parecer (@B@) e permissões por finalidade (@C@ e @D@). [Especificação](../specs/1.1.0/especificacao.md).
+
 **Riscos conhecidos que um recorte futuro deve tratar** (cada um permanece na seção correspondente de `current.md`, e só vira issue com solução em escopo):
 
 - Atribuição de entregas para runtimes cujas transcrições não mostram perfil (Claude Code: perfil e regras de permissão seguem ausentes das transcrições; a leitura somente leitura das entregas da sessão foi entregue em `main` e na tag `v0.8.0` pelo `ClaudeCode`, V08-R4); `gh pr review` não devolve identificador; ACP não tem campo que ligue relatório e operação.

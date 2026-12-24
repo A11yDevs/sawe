@@ -57,9 +57,9 @@ def test_sep_03_relative_links_resolve(path):
             assert anchor in _anchors(resolved), f"{path.name}: no anchor {anchor} in {resolved.name}"
 
 
-def test_sep_04_the_scope_is_decided_and_the_release_is_not_done():
+def test_sep_04_the_scope_is_decided_and_the_release_is_declared_done():
     scope = (SEPS / "sep-0001-escopo-1.0.0.md").read_text(encoding="utf-8")
-    assert "**Estado:** aceita" in scope and "**não está concluída**" in scope
+    assert "**Estado:** concluída" in scope and "issues/88#issuecomment-7979875426" in scope
     for decision in ("V1-D1", "V1-D2", "V1-D3", "V1-D4", "V1-D5", "V1-D6", "V1-D7", "V1-D9"):
         assert f"| {decision} |" in scope
     for goal in ("V1-01", "V1-02", "V1-03", "V1-04", "V1-05a", "V1-05b", "V1-06"):
