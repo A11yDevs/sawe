@@ -151,13 +151,24 @@ def _git(directory: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _exclude(directory: Path, file: str) -> None:
-    """Out of ``git status``, in the clone alone: it enters no commit."""
+def _exclude(directory: Path, file: str) -> tuple[Path, bytes | None] | None:
+    """Out of ``git status``, in the clone alone: it enters no commit. (The file changed, what it had), if it was."""
     path = Path(_git(directory, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if f"/{file}" not in text.splitlines():
+    if f"/{file}" in text.splitlines():
+        return None
+    before = path.read_bytes() if path.exists() else None
+    try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{text}{'' if not text or text.endswith(chr(10)) else chr(10)}/{file}\n", encoding="utf-8")
+    except BaseException:
+        _restore(path, before)
+        raise
+    return path, before
+
+
+def _restore(path: Path, before: bytes | None) -> None:
+    path.unlink(missing_ok=True) if before is None else path.write_bytes(before)
 
 
 def _tested(path: Path, directory: Path) -> None:
@@ -187,14 +198,19 @@ def apply(found: Mapping[str, Any], directory: str | Path, agent: str, state_dir
     with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:  # the hook would leave agy to itself
         if not journal.available:
             raise ValueError(f"the journal cannot be read, and nothing was written: {journal.detail}")
-    before = path.read_bytes() if path.exists() else None
-    _exclude(directory, file)
-    path.parent.mkdir(exist_ok=True)
+    before, made = path.read_bytes() if path.exists() else None, not path.parent.exists()
+    excluded = _exclude(directory, file)
     try:
+        path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(_document(state_dir), indent=1) + "\n", encoding="utf-8")
         _tested(path, directory)
     except BaseException:
-        path.unlink(missing_ok=True) if before is None else path.write_bytes(before)
+        # As it was, whatever failed: the file, its directory and the exclusion.
+        _restore(path, before)
+        if made and path.parent.is_dir():
+            path.parent.rmdir()
+        if excluded is not None:
+            _restore(*excluded)
         raise
     return path
 

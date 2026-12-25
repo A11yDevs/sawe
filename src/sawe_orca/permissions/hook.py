@@ -66,8 +66,9 @@ def answer(state_dir: Path, asked: Any, now: float) -> dict[str, Any]:
     if given is None:
         return {"decision": "allow"}
     allowed, own = given["set"], asked.get("artifactDirectoryPath")  # where agy keeps its own plans
-    if isinstance(own, str) and own.startswith("/") and Path(own).resolve() not in (
-            Path(given["worktree"]).resolve(), *Path(given["worktree"]).resolve().parents):
+    root = Path(given["worktree"]).resolve()
+    if isinstance(own, str) and own.startswith("/") and not {root, Path(own).resolve()} & {
+            *root.parents, *Path(own).resolve().parents} and Path(own).resolve() != root:  # neither holds the other
         allowed = {**allowed, "write": [*allowed.get("write", ()), own]}
     good, why = decide(given["worktree"], allowed, name, args, given["task"])
     told = {"decision": "auto_approve"} if good else {"decision": allowed["other"], "reason": f"SAWE: {why}"[:_LONGEST]}

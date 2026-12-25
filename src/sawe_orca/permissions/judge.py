@@ -121,12 +121,14 @@ class Judge:
 
     def _seen(self, text: str, live: bool) -> None:
         if live:
+            if "[" in text:  # shells negate [^x] and know classes that glob does not: what it finds here may be another file
+                raise Refused(f"a wildcard with [ ]: write the names, or quote it if it is no wildcard: {text}")
             literal = re.split(r"[*?\[]", text)[0]
             if text.startswith(("/", "~")) or ".." in literal.split("/"):
                 self.may_read(literal[:literal.rfind("/") + 1] or literal)
             for at in self.places:
                 pattern = os.path.join(glob.escape(str(at)), os.path.expanduser(text))
-                for count, name in enumerate(itertools.islice(glob.iglob(pattern), 1001)):
+                for count, name in enumerate(itertools.islice(glob.iglob(pattern, recursive=True), 1001)):
                     if count == 1000:
                         raise Refused(f"a wildcard of too many files: {text}")
                     self.may_read(name)
@@ -294,7 +296,7 @@ class Judge:
             "file": lambda a: re.match(r"-[a-zA-Z]*C", a) or _is(a, "--compile"),
             "sed": lambda a: a.startswith("-") and not re.fullmatch(r"-[nErsu]+|--quiet|--silent", a),
             "awk": lambda a: a.startswith("-") and not a.startswith(("-F", "-v")) or re.search(
-                r"system|getline|>(?!=)|\||close|ENVIRON|ARGV|ARGC|@", a),
+                r"system|getline|>(?!=)|\||close|ENVIRON|ARGV|ARGC|SYMTAB|FUNCTAB|PROCINFO|@", a),
             "jq": lambda a: _BEYOND.search(a) or a.startswith("-") and not _JQ.fullmatch(a),
         }.get(name, lambda a: False)
         for arg in args:
@@ -310,9 +312,16 @@ class Judge:
 
     def git(self, args: list[Word]) -> None:
         self.need("inspect", "git")
+        places = self.places
+        try:
+            self.git_command(args)
+        finally:
+            self.places = places  # -C is of this command alone
+
+    def git_command(self, args: list[Word]) -> None:
         while args and args[0].startswith("-"):
             if args[0] == "-C" and len(args) > 1:
-                self.moved(args[1])
+                self.places = self.moved(args[1])  # what it names after this is from there
                 args = args[2:]
             elif args[0] in ("--no-pager", "-P", "--no-optional-locks", "--version"):
                 args = args[1:]
@@ -383,11 +392,11 @@ class Judge:
             else:
                 addresses.append(a)
         fields = [f.partition("=")[::2] for f in (*given["--raw-field"], *given["--field"])]
-        if len(addresses) != 1 or "://" in addresses[0]:
+        if len(addresses) != 1 or "://" in addresses[0] or re.search(r"\s", addresses[0]):
             raise Refused("gh api of one address of the API")
         if any(v.startswith("@") for _, v in fields) or any(_BEYOND.search(q) for q in given["--jq"]):
             raise Refused("gh api that sends a file or shows the environment")
-        if not all(re.match(r"(accept|x-github-api-version)\s*:", h, re.I) for h in given["--header"]):
+        if not all(re.fullmatch(r"(accept|x-github-api-version) *:[ -~]*", h, re.I) for h in given["--header"]):
             raise Refused("a header of gh api")
         methods = {m.upper() for m in given["--method"]}
         if addresses[0].strip("/") == "graphql":
@@ -445,21 +454,25 @@ class Judge:
         if tool == "ruff":
             if args[:1] not in (["check"], ["format"], ["--version"]) or args[:1] == ["format"] and not {"--check", "--diff"} & set(args) \
                     or any(a.startswith(("--fix", "--unsafe-fixes", "--add-noqa", "--output-file")) or re.match(r"-[a-zA-Z]*o", a) for a in args) \
-                    or any(a.startswith("--config") and "=" in (a + (args[i + 1] if i + 1 < len(args) else "")).removeprefix("--config=")
-                           for i, a in enumerate(args)):
+                    or any(a.startswith("--config") or re.match(r"-[a-zA-Z]*c", a) for a in args):  # which may say fix = true
                 raise Refused("ruff that changes files")
-        if tool == "mypy" and any(_is(a, "--install-types", "--python-executable", "--cache-dir") or re.match(r"--[\w-]+-report\b", a) or
+        if tool == "mypy" and any(_is(a, "--install-types", "--python-executable", "--cache-dir", "--config-file") or re.match(r"--[\w-]+-report\b", a) or
                                   _is(a, "--junit-xml") for a in args):
             raise Refused("mypy that installs, runs or writes")
         if tool == "pytest":
             for i, a in enumerate(args):
-                if a.startswith(("--pastebin", "--snapshot-update")):
-                    raise Refused(f"pytest that sends or changes files: {a}")
+                # Another configuration, whole or one value of it, may ask for any of the others.
+                if a.startswith(("--pastebin", "--snapshot-update", "--debug", "--override-ini", "--config-file")) or re.match(r"-[qvxslh]*[oc]", a):
+                    raise Refused(f"pytest that sends or changes files, or with another configuration: {a}")
                 option, has, value = a.partition("=")
-                if option in ("--junitxml", "--junit-xml", "--log-file", "--basetemp", "--report-log"):
-                    self.may_write(value if has else str(args[i + 1]) if i + 1 < len(args) else "")
-                elif option == "--cov-report" and ":" in value:
-                    self.may_write(value.partition(":")[2])
+                value = value if has else str(args[i + 1]) if i + 1 < len(args) else ""
+                if option in ("--junitxml", "--junit-xml", "--log-file", "--basetemp", "--report-log", "--html"):
+                    self.may_write(value)
+                elif option == "--cov-report" and not re.fullmatch(r"(term(-missing)?(:skip-covered)?)?", value):
+                    kind, named, place = value.partition(":")
+                    if not named:
+                        raise Refused(f"a report of coverage without its place, as in {kind}:PLACE")
+                    self.may_write(place)
         self.paths(args)
 
     def pip(self, args: list[Word]) -> None:

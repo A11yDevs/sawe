@@ -232,7 +232,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 | --- | --- |
 | `other` | Obrigatório. `deny` recusa o resto sem perguntar; `ask` pergunta |
 | `hours` | Até quando vale, a partir da reserva: inteiro de 1 a 8; padrão 8 |
-| `groups` | `inspect`: ler a worktree, git e GitHub só de leitura. `test`: pytest, unittest, ruff e mypy, sem opção que altere arquivos. `setup`: `uv sync`, `.venv` e `pip install` nela, versões do docker. `deliver`: avisar, perguntar, ler mensagens e atualizar a própria tarefa no Orca. `commit` e `publish` existem como nomes, mas o adaptador do agy não os oferece |
+| `groups` | `inspect`: ler a worktree, git e GitHub só de leitura. `test`: pytest, unittest, ruff e mypy, sem opção que altere arquivos nem outra configuração (`--config`, `-c`, `-o`). `setup`: `uv sync`, `.venv` e `pip install` nela, versões do docker. `deliver`: avisar, perguntar, ler mensagens e atualizar a própria tarefa no Orca. `commit` e `publish` existem como nomes, mas o adaptador do agy não os oferece |
 | `read`, `write` | Caminhos da worktree, de `~/` ou absolutos, sem `..`. `write` é a única escrita, e também pode ser lida |
 | `run` | Comandos exatos, palavra por palavra, na raiz da worktree |
 | `must` | Comandos que o conjunto tem de liberar. Eles são julgados, não executados; se um for recusado, o conjunto não está aplicado |
@@ -248,7 +248,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 | Comando | Faz |
 | --- | --- |
 | `show` | Mostra o conjunto de uma finalidade e a referência que a autorização leva |
-| `apply` | Grava `.agents/hooks.json` na worktree. Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo a gravação se ele não responder |
+| `apply` | Grava `.agents/hooks.json` na worktree. Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
 | `check` | Diz se a worktree tem o conjunto aplicado, e por que não (código `2`) |
 | `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`) |
 | `remove` | Apaga o arquivo, só se for do SAWE |
@@ -262,7 +262,7 @@ O arquivo da worktree só diz a quem perguntar (`python -I -m sawe_orca.permissi
 | Nenhuma operação aberta, duas ou mais, operação sem conjunto, prazo vencido, journal ausente ou ilegível | `allow`: o fluxo normal do agy, que não aprova nada por si |
 | Entrada inválida ou erro interno | `force_ask` |
 
-O registro fica em `permissions.jsonl`, na pasta de estado, com modo `0600`: ferramenta, comando ou caminho cortado em 300 caracteres, resposta e motivo, nunca o texto de um arquivo gravado por ferramenta ou por here-document. O juiz recusa o que não dá para saber sem executar (substituição, variável, expansão de chaves, subshell, curinga em destino de escrita), segue links e nunca libera a escrita de `.git` ou do próprio `.agents/hooks.json`. `cp` e `mv` são de um arquivo por vez, pelo nome: uma pasta poderia levar um link que o resto da linha usaria para sair da worktree. A pasta de artefatos do agy é liberada para escrita. Mudar o que um grupo libera exige `sawe.permissions@2`, porque o digest cobre só o nome do grupo.
+O registro fica em `permissions.jsonl`, na pasta de estado, com modo `0600`: ferramenta, comando ou caminho cortado em 300 caracteres, resposta e motivo, nunca o texto de um arquivo gravado por ferramenta ou por here-document. O juiz recusa o que não dá para saber sem executar (substituição, variável, expansão de chaves, subshell, curinga com `[ ]`, que cada shell lê de um jeito, curinga em destino de escrita), segue links e nunca libera a escrita de `.git` ou do próprio `.agents/hooks.json`. `cp` e `mv` são de um arquivo por vez, pelo nome: uma pasta poderia levar um link que o resto da linha usaria para sair da worktree. A pasta de artefatos do agy é liberada para escrita. Mudar o que um grupo libera exige `sawe.permissions@2`, porque o digest cobre só o nome do grupo.
 
 Limites:
 

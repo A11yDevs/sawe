@@ -405,6 +405,22 @@ def test_C09_a_hook_that_does_not_answer_is_not_left(ruled, monkeypatch, program
     assert not ruled.hooks.exists()
 
 
+@pytest.mark.parametrize('there', [True, False], ids=['an exclude file', 'none'])
+@pytest.mark.parametrize('fails', ['test', 'write'])
+def test_C09_an_apply_that_fails_leaves_nothing_behind(ruled, monkeypatch, there, fails):
+    exclude = ruled.tree / '.git/info/exclude'
+    if not there:
+        exclude.unlink(missing_ok=True)
+    before = exclude.read_bytes() if there else None
+
+    def broken(*_):
+        raise OSError('no space left')
+    monkeypatch.setattr(permissions, '_tested' if fails == 'test' else '_document', broken)
+    code, out = ruled.command('apply')
+    assert code == 1 and 'no space left' in out['message']
+    assert not (ruled.tree / '.agents').exists() and (exclude.read_bytes() if exclude.exists() else None) == before
+
+
 def test_C09_an_applied_set_survives_an_apply_that_fails(ruled, monkeypatch):
     ruled.applied()
     monkeypatch.setattr(permissions.sys, 'executable', '/bin/true')
@@ -473,6 +489,8 @@ def test_the_plans_of_agy_are_its_own_to_write(ruled):
         return hook.answer(ruled.state, {'toolCall': {'name': 'write_file', 'args': {'Path': str(own / 'plan.md')}},
                                          'workspacePaths': [str(ruled.tree)], 'artifactDirectoryPath': directory}, time.time())['decision']
     assert [told(str(own)), told(None), told(str(ruled.path)), told('brain')] == ['auto_approve', 'deny', 'deny', 'deny']
+    own = ruled.tree / 'src'
+    assert told(str(own)) == told(str(ruled.tree)) == 'deny'  # a folder of the worktree is not agy's own
 
 
 def rows(tmp_path, count, **change):

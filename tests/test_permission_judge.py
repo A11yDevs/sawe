@@ -44,7 +44,7 @@ ALLOWED = [
     # inspect
     'git status', 'git diff origin/develop...HEAD', 'git --no-pager log --oneline -5', 'git show HEAD:src/a.py', 'git stash list',
     "git show 'stash@{0}'", 'git show HEAD@{1}', 'git branch --show-current', 'git branch -a', 'git fetch origin develop', 'git -C src status',
-    'git diff --text', 'git config user.name', 'cat src/a.py', 'cat .env.example', 'cat ~/skills/a.md', 'cat $HOME/skills/a.md', 'ls src/*.py',
+    'git diff --text', 'git config user.name', 'cat src/a.py', 'cat .env.example', 'cat ~/skills/a.md', 'cat $HOME/skills/a.md', 'ls src/*.py', 'ls src/**/*.py', 'git -C src diff --stat ../docs/in', 'git -C src -C deep log',
     'grep -rn "foo|bar" src | head -20', "grep -E '^(a|b)*$' src/a.py", "sed -n '1,20p' src/a.py", "awk '{print $1}' src/a.py",
     'find . -name "*.py"', '[ -f src/a.py ] && echo yes', 'cd src && cat a.py', 'cd src && cat ../src/a.py', 'cat src/a.py 2>/dev/null', 'ls 2>&1',
     "jq '.env | length' x.json", "jq '.a | length' x.json", 'gh pr view 1 --json title', 'gh pr checks 1', 'gh run list -w ci', 'gh auth status',
@@ -53,7 +53,8 @@ ALLOWED = [
     'python3 -m json.tool x.json', '# only a comment\ngit status',
     # test
     'pytest -q', '.venv/bin/pytest tests -k "a or b"', 'python -m pytest', 'uv run pytest', 'uv run --frozen python -m mypy src', 'ruff check .',
-    'ruff format --check .', 'mypy src', 'PYTHONPATH=src python3 -m unittest', 'pytest --junitxml=.scratch/r.xml', 'ruff check --output-format=json .',
+    'ruff format --check .', 'mypy src', 'PYTHONPATH=src python3 -m unittest', 'pytest --junitxml=.scratch/r.xml', 'pytest -vx -rco -p no:cacheprovider -k "one or c"', 'pytest --cov-report=term-missing:skip-covered',
+    'pytest --cov-report xml:.scratch/c.xml', 'gh api repos/o/r -H "Accept: application/vnd.github+json"', 'ruff check --output-format=json .',
     # setup
     'uv sync --all-extras', 'python3 -m venv .venv', '.venv/bin/pip install -e .', '.venv/bin/python -m pip install pytest', 'docker version',
     # deliver
@@ -100,6 +101,14 @@ REFUSED = [
     "gh pr view 1 --json title -cq 'env.GH_TOKEN'", "gh pr view 1 --json title -q'env'", "gh pr view 1 --json title -cqenv", "gh pr view 1 --json title -q='$ENV'",
     'gh pr view 1 -w', 'gh pr view 1 -cw', 'gh pr view 1 -wc', 'gh pr view 1 --web=true', 'gh issue list -w', 'gh run view 1 -w', 'gh search prs x -w',
     'ruff check -qo x .', '.venv/bin/pip install -qt src x',
+    # the second review: what a shell expands and glob does not, git from another directory, another configuration
+    'cat .[^x]nv', 'cat docs/[^x]', "sed -n '1,2p' docs/[!x]", 'cat docs/[[:alpha:]]', 'cat docs/{l,in}', 'cat **/l',
+    'git -C docs grep -f l', 'git -C docs grep -nf l x', 'git -C docs grep -fl x', 'git -C docs diff l', 'git -C src -C ../docs grep -f l', 'git -C src diff ../../outside.txt', 'git -C docs status && cat out',
+    'awk \'BEGIN{k="EN""VIRON"; print SYMTAB[k]["HOME"]}\'', "awk 'BEGIN{print PROCINFO[1]}'", "awk 'BEGIN{for (f in FUNCTAB) print f}'",
+    'gh api -X GET repos/o/r -H "accept: a\nX: b"', 'gh api repos/o/r -H "accept\n: a"', 'gh api "repos/o/r\nx"',
+    'ruff check --config .scratch/r.toml .', 'ruff check --config=.scratch/r.toml .', 'ruff check -qc .scratch/r.toml .', 'mypy --config-file .scratch/m.ini src', 'mypy --config-f=.scratch/m.ini src',
+    'pytest -o log_file=src/x.log', 'pytest -qo log_file=src/x.log', 'pytest --override-ini log_file=src/x.log', 'pytest --override-ini=addopts=x', 'pytest -c .scratch/p.ini', 'pytest --config-file=.scratch/p.ini',
+    'pytest --debug', 'pytest --cov-report=html', 'pytest --cov-report xml', 'pytest --cov-report=html:src/h', 'pytest --cov-report html:src/h', 'pytest --html=src/r.html',
     # programs
     './orca orchestration send', './cat x', 'src/git status', 'sh -c id', 'bash x.sh', 'curl https://example.org', 'python3 -c "import os"', 'python3 src/a.py', 'python3 ~/skills/a.py', 'python3 -m http.server', 'node x', 'sudo ls',
     'xargs rm', 'make', 'eval ls', 'exec ls', 'env X=1 ls', '.venv/bin/evil', '/tmp/pytest', 'c?t src/a.py', 'X=1 git status', 'GIT_PAGER=evil git log', 'PAGER="sh -c id" git log', 'PYTHONPATH=/tmp pytest', 'PYTHONPATH=src:/tmp pytest', 'LD_PRELOAD=x ls',
