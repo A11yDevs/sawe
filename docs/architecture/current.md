@@ -199,7 +199,7 @@ Invariantes preservadas (F17 I01–I10): o fim do worker não prova entrega, e a
 **Frente A da `v0.8.0` (#68, V08-R1..V08-R4).** Em `main` e na tag `v0.8.0` (`da236f7` sobre `0718818`, [#71](https://github.com/A11yDevs/sawe/pull/71); [#68](https://github.com/A11yDevs/sawe/issues/68), Fase 2, [#70](https://github.com/A11yDevs/sawe/pull/70), `af4b478`), fora da `v0.7.2` e anteriores, testadas em fixtures. V08-R1: `sawe.authorization.check_scoped_binding` aceita uma autorização com `grant_mode: "scoped"` cujo `scope_digest` é o de um escopo que o domínio descreve, no alvo exato que ela nomeia (sem padrão), no perfil e numa capacidade listada; uma autorização exata não traz `scope_digest` nem outro `grant_mode`, uma escopada não traz `parameters_digest`, e o núcleo não sabe o que é uma PR. `PurposedDispatch` aceita uma autorização escopada só para `dispatch_reviewer` e `dispatch_architect`, numa PR com HEAD e base congelados, com o escopo `(repository, pr, head, base)` e com `allowed_agents` e `allowed_models` que contenham o agente e o modelo pedidos, como o fato próprio `authorized_scoped` (o 12º desses despachos); `Publishing` aceita a mesma autorização para `publish_review` com o escopo do vínculo do contrato, e `_execute` exige uma das duas, sem mudar os outros guardas nem o payload `COMMENT`. `dispatch_developer` e `abandon_operation` continuam só com `parameters_digest` exato, e a expectativa de um despacho autorizado assim registra `authority.grant_mode == "scoped"`. A política `orca-pilot` aceita `authorized` ou `authorized_scoped` no reviewer, no architect e na publicação, e só `authorized` no developer; uma política que só conheça `authorized` continua decidindo como antes. V08-R2: `dispatch_pilot --supersedes <operation_id>` despacha de novo o mesmo trabalho (capacidade, alvo, perfil, finalidade e, numa PR, HEAD, base e achados) depois de uma tentativa `failed`, `not_committed` ou `abandoned`, com uma chave nova e `expectation.supersedes`; é recusado se a operação nomeada não existe, é de outro trabalho ou está em outro estado, ou se outra tentativa do mesmo trabalho ainda pode agir ou já foi `committed`, e isso é verificado de novo logo antes do início. Nada do que estava gravado é reescrito, e o schema do journal não muda (`user_version=1`). V08-R3: com `integration_branches` no perfil (lista de nomes; sem a chave, nada muda), uma PR cuja base é uma delas e cujo corpo fecha a issue fora de código (`closing_issues_from_body`: os verbos do GitHub, `#N` ou `owner/repo#N` deste repositório) dá a associação `closes_issue_body`, verificada, mais forte que `declared` e mais fraca que `closes_issue`, que continua vencendo; `next` a mostra com esse nome. V08-R4: `sawe_orca.claude.ClaudeCode` lê, só para leitura, a sessão única de Claude Code em `~/.claude/projects/<diretório>` cujo brief nomeia o dispatch, e o `OrcaRuntime()` padrão o registra como `claude`; ignora conversas laterais (`isSidechain`), a última linha incompleta e o que uma ferramenta respondeu como brief, e uma sessão de outro diretório com o mesmo nome de pasta não é dela. Não informa permissões nem perfis.
 
 <a id="uma-autorizacao-por-parecer"></a>
-**Uma autorização por parecer ([#106](https://github.com/A11yDevs/sawe/issues/106), B-01 a B-08), fora da `v1.0.0`, testada em fixtures.** Uma autorização escopada pode trazer `purposes`, a lista das finalidades para as quais vale. No despacho, a finalidade pedida tem de estar nela. Na publicação, a finalidade da operação tem de estar nela **e** a operação tem de ter sido despachada pelo SAWE com o mesmo `authority_id` (uma registrada de fora com `operation register`, ou despachada com uma autorização exata de mesmo `authority_id`, não serve): uma autorização assim só publica o que ela mesma despachou. Sem a chave `purposes`, tudo decide como na `1.0.0`. Com a chave presente e um valor que não é uma lista de um ou mais nomes (`null` e lista vazia inclusive), nada é autorizado. Numa autorização exata a chave não tem efeito, como na `1.0.0`. Os fatos e a política não mudam: é o mesmo `authorized_scoped`.
+**Uma autorização por parecer ([#106](https://github.com/A11yDevs/sawe/issues/106), B-01 a B-08), fora da `v1.0.0`, testada em fixtures.** Uma autorização escopada pode trazer `purposes`, a lista das finalidades para as quais vale. No despacho, a finalidade pedida tem de estar nela. Na publicação, a finalidade da operação tem de estar nela **e** a operação tem de ter sido despachada pelo SAWE com o mesmo `authority_id` (uma registrada de fora com `operation register`, ou despachada com uma autorização exata de mesmo `authority_id`, não serve): uma autorização assim só publica o que ela mesma despachou. Sem a chave `purposes`, tudo decide como na `1.0.0`. Com a chave presente e um valor que não é uma lista de um ou mais nomes (`null` e lista vazia inclusive), nada é autorizado. Numa autorização exata a chave não tem efeito, como na `1.0.0`. Os fatos e a política não mudam: é o mesmo `authorized_scoped`. Está em `main` desde a [#110](https://github.com/A11yDevs/sawe/pull/110) (`f5125d5`), e o merge dela, em 25/12/2026 (UTC), ratificou as decisões que ela descreve, entre elas: uma autorização com `purposes` só publica o que ela mesma despachou, nunca uma operação registrada de fora; `purposes` presente e inválido não autoriza nada; e o que foi digitado antes de a tela aparecer é descartado.
 
 `python -m sawe_orca.grants review OWNER/REPO#PR --profile P --purpose U --agent A --model M --output ARQUIVO [--hours N]` (experimental) cria uma. Lê do GitHub o HEAD e a base da PR aberta, mostra no terminal PR, HEAD, base, finalidade, agente, modelo, validade e as três atestações que a pessoa faz, e só grava depois que ela digita `AUTORIZO`. O que foi digitado antes de a tela aparecer é descartado. Sem terminal, recusa. O arquivo é novo, com modo `0600`, nunca sobrescreve outro, e o `authority_id` é único. A validade é de 4 horas, no máximo 8. Só vale para finalidades de `dispatch_reviewer` e `dispatch_architect` que tenham contrato no perfil; implementação, correção e `abandon_operation` continuam só com autorização exata. O comando não abre o journal, não despacha e não publica.
 
@@ -209,6 +209,72 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 - A autorização cobre também uma nova tentativa explícita (`--supersedes`) do mesmo trabalho.
 - Digitar `AUTORIZO` não é barreira contra um processo do mesmo usuário.
 - A `1.0.0` ignora `purposes`: antes de voltar a ela, apague as autorizações abertas, que passariam a valer para qualquer finalidade coberta pelas capacidades.
+
+<a id="permissoes-por-finalidade"></a>
+**Permissões por finalidade ([#107](https://github.com/A11yDevs/sawe/issues/107), C-01 a C-12), fora da `v1.0.0`, testadas em fixtures.** O perfil pode dizer o que o agente de cada finalidade faz sem perguntar. Os conjuntos ficam em `operations.permission_sets`, e uma finalidade nomeia um deles em `permissions`. O `sim` do despacho autoriza o conjunto; o resto é recusado com motivo (`other: "deny"`) ou perguntado (`other: "ask"`). Só o agy (`antigravity`) tem adaptador. Sem `permissions` na finalidade, nada muda: mesmos digests, mesma chave, mesma decisão.
+
+```json
+"operations": {
+  "permission_sets": {
+    "parecer-tecnico": {
+      "schema": "sawe.permissions@1", "other": "deny", "hours": 8,
+      "groups": ["inspect", "test", "setup", "deliver"],
+      "read": ["~/.agents/skills", "~/protocolos"], "write": ["parecer-tecnico.md", ".sawe-scratch"],
+      "run": [["python3", "~/protocolos/validar.py", "parecer-tecnico.md"]],
+      "must": ["git diff origin/develop...HEAD", "python3 ~/protocolos/validar.py parecer-tecnico.md"]
+    }
+  },
+  "purposes": {"technical_review": {"permissions": "parecer-tecnico"}}
+}
+```
+
+| Campo | Sentido |
+| --- | --- |
+| `other` | Obrigatório. `deny` recusa o resto sem perguntar; `ask` pergunta |
+| `hours` | Até quando vale, a partir da reserva: inteiro de 1 a 8; padrão 8 |
+| `groups` | `inspect`: ler a worktree, git e GitHub só de leitura. `test`: pytest, unittest, ruff e mypy, sem opção que altere arquivos nem outra configuração (`--config`, `-c`, `-o`). `setup`: `uv sync`, `.venv` e `pip install` nela, versões do docker. `deliver`: avisar, perguntar, ler mensagens e atualizar a própria tarefa no Orca. `commit` e `publish` existem como nomes, mas o adaptador do agy não os oferece |
+| `read`, `write` | Caminhos da worktree, de `~/` ou absolutos, sem `..`. `write` é a única escrita, e também pode ser lida |
+| `run` | Comandos exatos, palavra por palavra, na raiz da worktree |
+| `must` | Comandos que o conjunto tem de liberar. Eles são julgados, não executados; se um for recusado, o conjunto não está aplicado |
+
+- **Autorização.** A referência `{"name", "sha256"}` entra no material da autorização exata, na chave `permissions`; numa escopada, tem de estar na lista `permissions`. `python -m sawe_orca.grants review` mostra o conjunto inteiro e grava a referência. Mudar o conjunto no perfil muda o digest e pede outra autorização.
+- **Registro.** A operação guarda o conjunto autorizado em `expectation.permissions`. Mudar o perfil depois não muda o que um agente em curso pode fazer.
+- **Conjunto inválido**, campo desconhecido, grupo desconhecido ou que o adaptador não oferece: erro antes de qualquer despacho.
+- **Agente sem adaptador.** Despacha como antes. A resposta de `worker dispatch` e a expectativa trazem `permissions` com `applied: false` e dizem que valem as permissões do próprio agente; a proposta de `sawe step` não o diz.
+- **Fato `permissions_applied`.** Falso só quando a worktree foi vista sem o conjunto; a política `orca-pilot` soma então `PERMISSIONS_NOT_APPLIED`. Worktree que o Orca não identificou não gera essa razão, e nada é iniciado nela. A verificação se repete logo antes do início, também com uma política da `1.0.0`; nesse caso a operação fica `not_committed`, e outra tentativa pede `--supersedes`.
+
+`worker permissions` (experimental) existe só no host piloto, por `dispatch_pilot.permissions_main` ou pela extensão. O despacho só confere, e observar não grava nada.
+
+| Comando | Faz |
+| --- | --- |
+| `show` | Mostra o conjunto de uma finalidade e a referência que a autorização leva |
+| `apply` | Grava `.agents/hooks.json` na worktree. Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
+| `check` | Diz se a worktree tem o conjunto aplicado, e por que não (código `2`) |
+| `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`) |
+| `remove` | Apaga o arquivo, só se for do SAWE |
+
+O arquivo da worktree só diz a quem perguntar (`python -I -m sawe_orca.permissions.hook <pasta de estado>`); o que é liberado está no journal. O hook lê uma cópia do journal, procura as operações `intended` ou `submitted` cuja expectativa nomeia a worktree e nunca muda uma operação:
+
+| Situação | Resposta ao agy |
+| --- | --- |
+| Uma operação, com conjunto, no prazo, pedido liberado | `auto_approve` |
+| A mesma, pedido não liberado | `deny` com o motivo, ou `ask`, conforme `other` |
+| Nenhuma operação aberta, duas ou mais, operação sem conjunto, prazo vencido, journal ausente ou ilegível | `allow`: o fluxo normal do agy, que não aprova nada por si |
+| Entrada inválida ou erro interno | `force_ask` |
+
+O registro fica em `permissions.jsonl`, na pasta de estado, com modo `0600`: ferramenta, comando ou caminho cortado em 300 caracteres, resposta e motivo, nunca o texto de um arquivo gravado por ferramenta ou por here-document. O juiz recusa o que não dá para saber sem executar (substituição, variável, expansão de chaves, subshell, curinga com `[ ]`, que cada shell lê de um jeito, curinga em destino de escrita), segue links e nunca libera a escrita de `.git` ou do próprio `.agents/hooks.json`. `cp` e `mv` são de um arquivo por vez, pelo nome: uma pasta poderia levar um link que o resto da linha usaria para sair da worktree. A pasta de artefatos do agy é liberada para escrita. Mudar o que um grupo libera exige `sawe.permissions@2`, porque o digest cobre só o nome do grupo.
+
+Limites:
+
+- **Não é um sandbox.** O código dos testes e das dependências instaladas roda com o usuário da pessoa. Uma busca recursiva também pode mostrar um arquivo que o juiz recusaria pelo nome, como `.env`.
+- Uma sessão pessoal do agy aberta na mesma worktree, durante a operação, recebe as mesmas permissões.
+- Se o hook não rodar (arquivo apagado, tempo esgotado), o agy segue o fluxo normal, e no modo Yolo isso significa aprovar.
+- Regras explícitas do agy continuam valendo por cima.
+- O SAWE não sabe em que modo o agente foi iniciado, nem afirma que o verificou.
+- Entre o fim real do worker e o `track`, o conjunto ainda responde, até o prazo.
+- O juiz decide pelo comando, não pelo sandbox do próprio agy (`BypassSandbox`).
+- A `1.0.0` ignora `permissions` numa autorização escopada: antes de voltar a ela, apague as autorizações abertas.
+- Provado com o agy simulado, pela documentação dos hooks dele; os testes com o agy real (M2 e M3) ficam para antes da release.
 
 **Liveness (Q04).** Um worker visto encerrado é tratado como encerrado enquanto o Orca não responde, a menos que tenha sido visto de outro modo desde então: ele pode ter retomado, e só um novo término o assenta. Término não é deduzido por sumir da primeira página nem pela alegação do executor.
 
@@ -511,6 +577,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Preparação do piloto (G-3 Parte A, orientação por worker D-G3-1) | `tests/test_g3_pilot_preparation.py` |
 | Superfície pública da 1.0.0 (V1-01, SP-01..SP-15 e wheel) | `tests/test_public_surface.py`, `tests/fixtures/public_surface/surface-1.json`, `tests/wheel_surface.py` |
 | Uma autorização por parecer (#106, B-01 a B-08) | `tests/test_grants.py` |
+| Permissões por finalidade (#107, C-01 a C-12) | `tests/test_permissions.py`, `tests/test_permission_judge.py` |
 | Operações, exclusividade, inventário | `tests/test_managed.py`, `tests/test_exclusivity.py`, `tests/test_inventory.py` |
 | Ciclo de vida, variantes, achados | `tests/test_lifecycle.py`, `tests/test_variants.py`, `tests/test_findings.py`, `tests/test_observation.py` |
 

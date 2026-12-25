@@ -28,6 +28,7 @@ from sawe.profile import ProjectProfile, load_profile
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
+from . import permissions
 from .adapter import ATTESTATIONS, SCOPED
 from .github import GitHub, GitHubError
 from .publishing import CAPABILITY as PUBLISH
@@ -88,13 +89,16 @@ def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
 
 
 def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
-                 agent: str, model: str, expires_at: datetime) -> dict[str, Any]:
-    """The grant of one review of a PR at its revisions, with an ``authority_id`` that no other grant has."""
+                 agent: str, model: str, expires_at: datetime, permission_set: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The grant of one review of a PR at its revisions, with an ``authority_id`` that no other grant has.
+
+    ``permission_set``: what its agent may do, if the profile gives the purpose a set and the agent has an adapter."""
     return {"approved": True, "authority_id": f"review-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
             "profile": profile.name, "target": f"{repository}#{pr}", "grant_mode": "scoped",
             "capabilities": [spec["capability"], PUBLISH], "purposes": [spec["purpose"]],
             "scope_digest": parameters_digest({"repository": repository, "pr": pr, "head": head, "base": base}),
-            "allowed_agents": [agent], "allowed_models": [model], **dict.fromkeys(ATTESTATIONS, True)}
+            "allowed_agents": [agent], "allowed_models": [model],
+            **({"permissions": [permission_set["ref"]]} if permission_set is not None else {}), **dict.fromkeys(ATTESTATIONS, True)}
 
 
 def _discard_pending(terminal: TextIO) -> None:
@@ -138,6 +142,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
     _shown("profile name", profile.name)
     spec = _purpose(profile, args.purpose)
     _shown("purpose", spec["purpose"])
+    allowed, uncovered = permissions.of(profile.config, spec["purpose"], agent)
     repository, number = profile.config.get("repository"), int(found[2])
     if not isinstance(repository, str) or repository.casefold() != found[1].casefold():
         raise Refused(f"profile {profile.name} is not of {found[1]}")
@@ -149,7 +154,13 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
         raise Refused(f"GitHub did not tell the revisions of {repository}#{number}")
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=args.hours)).astimezone().replace(microsecond=0)
     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
-                         expires_at=expires_at)
+                         expires_at=expires_at, permission_set=allowed)
+    if allowed is not None:
+        may = "The agent may do this without asking, and nothing else:\n\n" if allowed["set"]["other"] == "deny" else (
+            "The agent may do this without asking, and has to ask for anything else:\n\n")
+        may += "\n".join(f"  {line}" for line in permissions.described(allowed)) + "\n\n"
+    else:
+        may = f"Permissions: {uncovered['why']}.\n\n" if uncovered is not None else ""
     print(f"""One authorization to dispatch a review and to publish its report, as a comment, without asking again.
 
   PR:       {grant['target']}
@@ -161,7 +172,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
   valid:    {args.hours} h, until {grant['expires_at']}
   file:     {str(output)!r}
 
-It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
+{may}It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
 {chr(10).join(f'  - {sentence};' for sentence in _ATTESTED.values())}
 """, file=screen, flush=True)
     _discard_pending(terminal)
@@ -171,7 +182,7 @@ It also covers an explicit new attempt of the same review (--supersedes). With i
     _write_new(output, grant)
     return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"],
             "target": grant["target"], "head": head, "base": base, "purpose": spec["purpose"],
-            "expires_at": grant["expires_at"]}
+            "expires_at": grant["expires_at"], **({"permissions": allowed["ref"]} if allowed is not None else {})}
 
 
 def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None) -> int:
