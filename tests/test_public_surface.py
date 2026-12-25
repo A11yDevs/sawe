@@ -26,7 +26,7 @@ from sawe.composition import Composition, CompositionError, Extension, Runtime
 from sawe.engine import Action, Capability
 from sawe.guided import Blocked
 from sawe.profile import ProjectProfile
-from sawe_orca import reconciliation
+from sawe_orca import grants, reconciliation
 from sawe_orca.dispatch_pilot import GuidedRuntime, guided_main, pilot_runtime
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import OrcaError
@@ -490,18 +490,20 @@ def test_sp04_closed_value_lists_match_code_constants():
 
 # --- SP-05 · Every enumerated option is accepted by the right composition parser ------------------------------
 
+def _subparser(root: argparse.ArgumentParser, command: str) -> argparse.ArgumentParser:
+    cur = root
+    for part in command.split():
+        sub = next(a for a in cur._actions if isinstance(a, argparse._SubParsersAction))
+        assert part in sub.choices, (command, part)
+        cur = sub.choices[part]
+    return cur
+
+
+def _option_strings(parser: argparse.ArgumentParser) -> set[str]:
+    return {opt for a in parser._actions for opt in a.option_strings}
+
+
 def test_sp05_every_enumerated_option_accepted_by_parser():
-    def _subparser(root: argparse.ArgumentParser, command: str) -> argparse.ArgumentParser:
-        cur = root
-        for part in command.split():
-            sub = next(a for a in cur._actions if isinstance(a, argparse._SubParsersAction))
-            assert part in sub.choices, (command, part)
-            cur = sub.choices[part]
-        return cur
-
-    def _option_strings(parser: argparse.ArgumentParser) -> set[str]:
-        return {opt for a in parser._actions for opt in a.option_strings}
-
     orca = OrcaRuntime()
     orca_parser = _parser(Composition([orca]), orca)
     docs = demo.DocumentsHost()
@@ -521,6 +523,18 @@ def test_sp05_every_enumerated_option_accepted_by_parser():
         # Positionals exist on subparser
         pos_names = [a.dest for a in sp_orca._actions if not a.option_strings and not isinstance(a, argparse._SubParsersAction)]
         assert len(pos_names) == len(spec["positionals"]), (command, pos_names, spec["positionals"])
+
+
+def test_the_experimental_commands_are_told_and_exist():
+    """#106: ``surface-1.json`` enumerates them apart from the stable ones, and the page promises nothing of them."""
+    page = PAGE_PATH.read_text(encoding="utf-8").split("## Fora da superfície", 1)[1]
+    told = next(line for line in page.splitlines() if line.startswith("- **Experimental:**"))
+    parsers = {"python -m sawe_orca.grants review": _subparser(grants.parser(), "review")}
+    assert set(TABLE["experimental"]) == set(parsers) and not set(parsers) & set(TABLE["commands"])
+    for name, spec in TABLE["experimental"].items():
+        assert _option_strings(parsers[name]) - {"-h", "--help"} == set(spec["options"])
+        assert [a.dest for a in parsers[name]._actions if not a.option_strings] == spec["positionals"]
+        assert all(f"`{x}`" in told for x in (name, *spec["options"], *spec["positionals"]))
 
 
 # --- SP-06 · check through the CLI: observed (0) and denied (2) -----------------------------------------------

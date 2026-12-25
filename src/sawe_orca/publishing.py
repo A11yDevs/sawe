@@ -21,6 +21,7 @@ from sawe_dev.effects import requirement
 from sawe_dev.published import REVIEW, version_of
 
 from . import acp
+from .adapter import purposes_refusal
 from .evidence import collect_reports
 from .github import GitHubError
 from .orca import OrcaError
@@ -163,6 +164,15 @@ class Publishing:
                                  scope={"repository": binding["repository"], "pr": binding["pr"],
                                         "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
                                  operational=SCOPED_OPERATIONAL)
+            if "purposes" in self.authorization:  # it publishes only what it dispatched itself, for one of them (B-02, #106)
+                if why := purposes_refusal(self.authorization, expectation.get("purpose")):
+                    raise AuthorizationError(why)
+                if operation.get("origin") is not None:  # registered from outside: its authority is only what was told
+                    raise AuthorizationError("the operation was not dispatched by SAWE")
+                authority = expectation.get("authority")  # an exact grant may have been given the same id by hand
+                if operation.get("authority_id") != intent["authority"] or not (
+                        isinstance(authority, Mapping) and authority.get("grant_mode") == "scoped"):
+                    raise AuthorizationError("the operation was not dispatched with this authorization")
             authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])
         except AuthorizationError as exc:
             authorized_scoped = False

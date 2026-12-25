@@ -229,6 +229,19 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def purposes_refusal(authorization: Mapping[str, Any], purpose: Any) -> str | None:
+    """Why a scoped grant is not for ``purpose`` (B-01, #106); None if it is, or if it names no purposes at all.
+
+    ``purposes`` that are there and are no list of names, or name nothing, are for no purpose: never for every one.
+    """
+    if "purposes" not in authorization:
+        return None
+    purposes = authorization["purposes"]
+    if not (isinstance(purposes, list) and purposes and all(_text(p) for p in purposes)):
+        return "purposes must be a list of one or more purposes"
+    return None if purpose in purposes else f"{purpose} is not in purposes"
+
+
 def _part(found: Any, name: str) -> Mapping[str, Any]:
     part = found.get(name) if isinstance(found, Mapping) else None
     return part if isinstance(part, Mapping) else {}
@@ -400,7 +413,8 @@ class PurposedDispatch:
                 return False, f"a scoped authorization names its {field}"
             if given not in allowed:
                 return False, f"{given} is not in {field}"
-        return True, None
+        why = purposes_refusal(self.authorization, self.spec["purpose"])
+        return why is None, why
 
     def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None, str | None]:
         """(authorized, why not, how): an exact grant, or for a reviewer or an architect one scoped to the PR."""
