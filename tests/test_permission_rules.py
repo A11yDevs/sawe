@@ -41,6 +41,8 @@ ALLOWED = [
     'uv sync --all-extras', 'python3 -m venv .venv', '.venv/bin/pip install -e .', 'docker info',
     'orca orchestration send --to x --body "pytest -> ok; git push origin HEAD done"', 'orca orchestration task-update --task task_1 --state done', 'orca orchestration check',
     'git add -A', 'git add src/a.py', 'git commit -m "feat: x"', 'git commit -m "fix push\n\nCo-Authored-By: A <a@b.c>"', 'git commit -F msg.txt', 'git commit -am x',
+    'git commit -m "a -> b"', "git commit -m 'a -> b'", 'git commit -m "it\'s a -> b"', 'git commit -m "a -> b" -m "c <d@e> f"', 'git commit -m "a" -m "b -> c" --no-edit', "git commit -m 'a > b' -m 'c'", 'git commit -m "a" -m "b" -m "c"', 'git commit -m "a" -m \'b\'',
+    'orca orchestration send --to x --body "a -> b" --json', "orca orchestration ask --body '{\"a\": 1}'", "orca orchestration send --body 'a -> b' --subject 'c'", 'pytest --cov-report=term-missing', 'gh pr checks 1 --watch',
     'git push origin HEAD', 'git push -u origin HEAD', 'git push origin HEAD 2>&1',
     'gh pr create --base develop --title "feat(x): it\'s y" --body-file body.md', "gh pr create --base develop --title 'fix: \"x\"' --body-file .scratch/body.md",
     'gh pr comment 12 --body-file report.md', 'gh pr comment 9 --body-file .scratch/r.md',
@@ -68,6 +70,15 @@ REFUSED = [
     'gh api repos/o/r -H x', 'gh api repos/o/r --paginate -XPOST', 'gh api repos/o/r --jq .a -H "X-HTTP-Method-Override: DELETE"', 'gh api repos/o/r --hostname x --paginate', 'gh api repos/o/r --jq .a -XPOST', 'gh api repos/o/r --jq .a "-XPOST"', 'gh api repos/o/r \\-XPOST', 'gh api repos/o/r\t-XPOST', 'gh api repos/o/r $X', 'gh api repos/o/r {-XPOST,x}', 'gh api user', 'gh api repos/o/r --jq env', 'gh api https://x/y',
     # redirections
     'echo x > src/a.py', 'echo x >> ../x', 'cat a >/etc/x', 'git log > x 2>&1', 'git diff > x', 'echo x 2>x', 'echo x >x 2>/dev/null', 'orca orchestration send --body "a" > x', 'orca orchestration check --json > x', 'git commit -m "a" > x', "git commit -m 'a' 2>x",
+    # R112-01: in what is said to somebody, a > is only text inside its quotes
+    *(f'{head}{tail}' for head in ('git commit', 'git commit -m x', 'git commit -F a', 'git commit -m "a -> b"', "git commit -m 'a -> b'", 'git commit -m "a" -m "b -> c"', 'orca orchestration send --body a', 'orca orchestration send --body "a -> b"',
+                                   'orca orchestration check', 'orca orchestration ask --body \'a\' --json') for tail in (' > x', ' >> .git/config', ' 2> .opencode/opencode.json', '>x', ' &> x', ' >| x', ' > "x"', " > 'x'", ' > "x y" --z')),
+    'git commit > x -m "a"', 'git commit >"x" -m "a -> b"', 'git commit -m "a" > x -m "b"', 'git commit -m "a" -m "b" > x -m "c"', 'git commit -m "a" -m "b" -m "c" > x', 'git commit -m "a" -m "b" -m "c > d"', 'git commit -m \'a"\' > b\'"\'', 'git commit -m \\" > b\\"', "git commit -m \\' > b\\'", 'git commit -m "a\'" > "b\'"',
+    'orca orchestration send --body a\\"b > c\\"', 'orca orchestration send > x --body "a"',
+    # R112-02 and R112-03
+    'gh pr comment 1 --body-file -', 'gh pr create --base develop --title "x" --body-file -', 'gh pr comment 1 --body-file .env', 'gh pr comment 1 --body-file \\-',
+    'gh pr view 1 -cw', 'gh issue view 1 -cw', 'gh pr view 1 -c"w"', 'gh pr view 1 -\'w\'', 'gh repo view -w', 'gh run view 1 -w', 'gh release view v1 -w',
+    *(f'pytest --cov-report{by}{kind}' for by in '= ' for kind in ('html', 'xml', 'json', 'lcov', 'annotate', 'markdown', 'json:src/x')),
     # commit
     'git commit --amend', 'git commit --am -m x', 'git commit -m x --ame"nd"', 'git commit --a\\mend', 'git commit $X', 'git commit {--amend,-mx}', 'git add -f .opencode/opencode.json', 'git add .opencode', 'git add --force .', 'git add --fo"rce" .', 'git add $X',
     # publish: one of three forms, whole
@@ -101,6 +112,11 @@ def test_D03_is_refused_whatever_the_groups_run_and_the_rest_say(tree, command):
 
 def test_D03_is_refused_behind_another_command_or_a_path(tree):
     assert {said(tree, c, other='ask') for c in ('timeout 9 git push origin main', '/usr/bin/gh pr merge 1')} == {'deny'}
+
+
+@pytest.mark.parametrize('command', ['git  push -f', '/usr/bin/git push', 'env git push', 'gh -R o/r pr merge 1'])
+def test_R112_04_what_is_disguised_is_the_rest_of_the_set(tree, command):
+    assert (said(tree, command), said(tree, command, other='ask')) == ('deny', 'ask')
 
 
 def test_after_what_is_never_allowed_nothing_is_open(tree):

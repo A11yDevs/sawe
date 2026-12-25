@@ -99,6 +99,25 @@ def _cut(*options: str) -> list[str]:
     return [text for o in options for text in (*(o[:i] + c for i in range(1, len(o)) if o[i - 1] != " " for c in _CUTS), o)]
 
 
+def _quoted(heads: Sequence[str], command: str) -> list[tuple[str, bool]]:
+    """(rule, whether it allows), in order: of a command that says a text, a ``>`` only inside its quotes.
+
+    One is inside when an odd number of quotes comes before it. A rule says "at least so many", and the last one decides:
+    after what 2 quotes allow comes the refusal of a ``>`` with an even number before, and then the same for 4. With more than
+    4, a ``>`` is always refused; so it is with both kinds in pairs, or with a quote after a backslash."""
+    found = [(f"{command}*>*", False)]
+    for q in "\"'":
+        def of(before: int, after: int, q: str = q) -> str:
+            return f"{command}*{f'{q}*' * before}>*{f'{q}*' * after}"
+        for count in (2, 4):
+            found += [(f"{head} *{f'{q}*' * count}", True) for head in heads]
+            found += [(of(before, count - before), False) for before in range(0, count + 1, 2)]
+    for pairs in sorted(set(itertools.permutations("\"\"''"))):
+        found += [(f"{command}*{'*'.join((*pairs[:i], '>', *pairs[i:]))}*", False) for i in range(5)]
+    found += [(f"{command}*{'*'.join(two)}*", False) for q in "\"'" for two in ((f"/{q}", ">"), (">", f"/{q}"))]
+    return found
+
+
 def _exact(words: Sequence[str]) -> list[str]:
     """The ways to write one command, word by word: with each quote, and with each name of the home."""
     home = str(Path.home())
@@ -193,8 +212,9 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
         within("git fetch origin", (" -", ":", "+", '"', "'"))
         within("jq", ("env", "ENV"))
         within("gh", ("env", "ENV", *_cut("--web"), *_LEAD))
-        within("gh pr", (" -w",))
-        within("gh issue", (" -w",))
+        for verb in _GH:
+            if verb != "run list":  # where it is a workflow
+                within(f"gh {verb}", _cut(" -w", " -cw"))
         say("shell", "allow", ("date +*",))
         within("date +", (" ?", "\t", ">"))
         # sed -n '1,20p' file: one program in single quotes, without a letter that runs, writes or reads a file.
@@ -209,27 +229,31 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
         within("*ruff", ("--fix", "--unsafe-fixes", "--add-noqa", "--output-fi", "--config", " -o", " -c", " -qo", " -qc", " -vo", " -vc"))
         within("*mypy", ("--ins", "--python-e", "--cache-d", "--config", "-report", "--jun", "--any-e"))
         within("*pytest", ("--pastebin", "--snapshot-update", "--debug", "--override-ini", "--config-file", " -o", " -c", "--junit",
-                            "--log-file", "--basetemp", "--report-log", "--html", "--cov-report=html", "--cov-report=xml", "--cov-report html",
-                            "--cov-report xml"))
+                            "--log-file", "--basetemp", "--report-log", "--html", *(f"--cov-report{by}{kind}" for by in "= " for kind in (
+                                "html", "xml", "json", "lcov", "annotate", "markdown"))))
     if "setup" in groups:
         within("*pip install", (" -t", "--target", "--root", "--prefix", "--src", "--log", "--report", "--cache-dir", "--python"))
 
-    # What is said to somebody has a text, where > is only a sign: here only a redirection after a quote is refused.
-    after = ('">', "'>", '" >', "' >", '" 2>', "' 2>")
+    # What is said to somebody has a text, where > is only a sign.
+    def saying(heads: Sequence[str], command: str) -> None:
+        for resource, good in _quoted(heads, command):
+            say("shell", "allow" if good else other, [resource])
+
     if "deliver" in groups:
         say("shell", "allow", (*(f"{c} *" for c in _ORCA), "orca status", "orca status --json", "orca-ide status"))
-        within("orca", (*after, "--json >", "--json>"))
+        saying(_ORCA, "orca")
     if "commit" in groups:
         say("shell", "allow", ("git add *", "git commit *"))
+        saying(["git commit"], "git commit")
         within("git add", (*_cut("--fo"), " -f", " -?f", ".opencode", ">", *_LEAD))
-        within("git commit", (*_cut("--am"), " $", " {-", "\t-", *after))
+        within("git commit", (*_cut("--am"), " $", " {-", "\t-"))
     if "publish" in groups:
         # Three forms, whole. In the title there is no other quote of its kind, and after it one word: no other option fits.
         say("shell", "allow", (f"gh pr create --base {b} --title {q}*{q} --body-file ?*" for b in given.get("base", ()) for q in "\"'"))
         say("shell", "allow", (f"gh pr comment {n}* --body-file ?*" for n in range(1, 10)))
         for command in ("gh pr create ", "gh pr comment "):
             within(command, ("$", "`", "\t", "\n", '"*"*"', "'*'*'", *(f"--body-file*{c}" for c in "\"'{><"),
-                             *(f"--body-file{c}" for c in (" /", " ~", "*../", "  ?", " ?* ?", "*--body-file"))))
+                             *(f"--body-file{c}" for c in (" -", "*.env", " /", " ~", "*../", "  ?", " ?* ?", "*--body-file"))))
         within("gh pr comment ", ('"', "'", "{", " ?* --body-file"))
 
     say("shell", "allow", (text for run in given.get("run", ()) for text in _exact(run)))
