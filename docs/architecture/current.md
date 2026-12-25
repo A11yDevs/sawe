@@ -279,7 +279,7 @@ Limites:
 Está em `main` desde a [#111](https://github.com/A11yDevs/sawe/pull/111) (`78c02be`), e o merge dela, em 25/12/2026 (UTC), ratificou as decisões que ela descreve: `must` é julgado, não executado, e também na conferência do despacho; o arquivo tem de apontar para o journal deste SAWE; worktree que o Orca não identificou não gera `PERMISSIONS_NOT_APPLIED`; com várias pastas abertas no agy, vale a operação da worktree coberta; `.git` e `.agents/hooks.json` nunca são escritos; `task-update` só na própria tarefa; um script Python de `read` só roda se estiver em `run`; `uv run --with` e `docker build` só entram por `run`; a proposta de `sawe step` não avisa de agente sem adaptador; e `cp` e `mv` são de um arquivo por vez, pelo nome.
 
 <a id="permissoes-no-opencode"></a>
-**O Developer no OpenCode ([#108](https://github.com/A11yDevs/sawe/issues/108), D-01 a D-06), fora da `v1.0.0`, testado em fixtures.** O OpenCode não consulta ninguém antes de cada ferramenta: lê regras de um arquivo. `worker permissions apply` traduz o conjunto para `.opencode/opencode.json` na worktree, para o perfil do OpenCode que a finalidade nomeia (o primeiro de `profiles` do papel), que passa a ser também o agente padrão ali. Nada global muda. Vale para qualquer finalidade despachada no OpenCode que tenha conjunto, inclusive um parecer. O formato é o do OpenCode 2.
+**O Developer no OpenCode ([#108](https://github.com/A11yDevs/sawe/issues/108), D-01 a D-06), fora da `v1.0.0`, testado em fixtures.** O OpenCode não consulta ninguém antes de cada ferramenta: lê regras de um arquivo. `worker permissions apply` traduz o conjunto para `.opencode/opencode.json` na worktree, para o perfil do OpenCode que a finalidade nomeia (o primeiro de `profiles` do papel), que passa a ser também o agente padrão ali. Nada global muda. **É uma conveniência operacional, para o agente perguntar menos, e não uma fronteira de segurança**: isolar o agente, os arquivos da pessoa e as credenciais dela é papel do ambiente em que ele roda. Vale para qualquer finalidade despachada no OpenCode que tenha conjunto, inclusive um parecer. O formato é o do OpenCode 2.
 
 ```json
 "integration_branches": ["develop"],
@@ -309,6 +309,17 @@ Está em `main` desde a [#111](https://github.com/A11yDevs/sawe/pull/111) (`78c0
 - **`apply`** recusa arquivo alheio, link ou versionado, confere `must` contra as regras geradas e só termina bem se `opencode debug agents` mostrar as regras em uso, sem nada depois delas que libere ou pergunte. Tenta por cerca de 20 segundos; se não der, desfaz tudo. O despacho compara o arquivo, sem chamar o OpenCode; `check` faz as duas coisas.
 - **As regras não vencem sozinhas**, nem com `hours`: a tela da autorização e `show` dizem isso. `check` traz `warnings` quando a operação terminou, ou passou das horas, e o arquivo ficou; `remove` o apaga.
 
+**O mesmo conjunto não dá a mesma garantia nos dois agentes.**
+
+| | agy | OpenCode |
+| --- | --- | --- |
+| Quem decide | O SAWE, a cada ferramenta, pelo que está no journal | O OpenCode, pelas regras gravadas na worktree |
+| Fim da operação ou de `hours` | O conjunto deixa de responder, quando o journal registra o fim ou no prazo | As regras continuam até `remove` |
+| Linha de shell | Lida inteira; o que não dá para saber é recusado | Cada comando simples, como texto |
+| `read` e a worktree, em comandos como `cat` | Limitam | Não limitam |
+| Links | Seguidos | Não resolvidos |
+| Recusas | Em `worker permissions log` | Só contadas por `operation track` |
+
 Limites, além dos do conjunto em geral:
 
 - **As regras comparam texto e não são uma barreira contra um agente que queira contorná-las.** O OpenCode mostra a elas cada comando simples, mas não um redirecionamento depois de `|` ou `&&` (`a | b > arquivo`), nem um sem comando (`> arquivo`), nem `export`. Por esses caminhos, como pelo código dos testes, um comando pode escrever fora de `write`, ou fazer o que a lista de cima recusa.
@@ -316,6 +327,8 @@ Limites, além dos do conjunto em geral:
 - As regras comparam o caminho como foi escrito, sem resolver links: um link que já exista na worktree pode levar uma leitura ou escrita para fora dela.
 - `task-update` não se limita à própria tarefa, porque a regra é escrita antes de ela ser conhecida.
 - As recusas não entram em `worker permissions log`; `operation track` conta as da sessão.
+- **`publish` autoriza a ação, não o conteúdo.** A autorização fixa o conjunto e a base, não o commit nem o texto da PR, que em geral ainda não existem quando ela é dada. Quem aprova o conteúdo é o parecer e o merge.
+- O despacho confere o arquivo logo antes de começar, e depois disso só `check` o confere: se outro processo o mudar durante a operação, o SAWE não percebe nem para o agente. O arquivo é um só por worktree, então aplicar outro conjunto ali substitui o anterior. Use uma worktree por operação.
 - Uma sessão pessoal do OpenCode aberta na mesma worktree, enquanto o arquivo estiver lá, começa com o mesmo agente e as mesmas regras.
 - Com `other: "ask"`, o OpenCode iniciado com `--auto` aprova o que perguntaria, inclusive um comando recusado que venha disfarçado. As recusas continuam valendo. Para quem publica, prefira `deny`.
 - Testado com o OpenCode simulado; o teste com o real (M4) fica para antes da release.

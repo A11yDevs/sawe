@@ -145,6 +145,12 @@ def test_the_base_of_the_PR_is_what_the_profile_has(tree):
     assert [said(tree, line.format(b), base=['next', 'v1/x']) for b in ('next', 'v1/x', 'develop')] == ['allow', 'allow', 'deny']
 
 
+def test_a_comment_goes_to_a_PR_of_any_number_and_only_to_a_number(tree):
+    found = rules.rules(SET, tree)
+    told = {n: rules.effect(found, 'shell', f'gh pr comment {n} --body-file b') for n in (*range(1, 100), 123, 200, 305, 999, 1000, 20305, 0, 'x', '')}
+    assert {n for n, effect in told.items() if effect != 'allow'} == {0, 'x', ''}
+
+
 # Files ------------------------------------------------------------------------------------------------------------
 
 def test_write_is_the_only_writing(tree):
