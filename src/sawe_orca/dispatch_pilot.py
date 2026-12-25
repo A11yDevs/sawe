@@ -17,6 +17,7 @@ import argparse
 import functools
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -37,7 +38,7 @@ _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
 
 
-PERMISSIONS = {"show": "the set of a purpose and its digest", "apply": "make the agent of a worktree ask SAWE",
+PERMISSIONS = {"show": "the set of a purpose and its digest", "apply": "give the agent of a worktree its set",
                "check": "whether a worktree has its set applied", "log": "what agents asked, and what was refused",
                "remove": "take the file of SAWE out of a worktree"}
 
@@ -114,7 +115,7 @@ class DispatchPilotExtension:
         found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
         if found is None:
             return {"status": "not_covered", "permissions": uncovered} if uncovered else {"status": "no_set"}
-        return {"status": "shown", "permissions": found, "told": permissions.described(found)}
+        return {"status": "shown", "permissions": found, "told": permissions.described(found, ctx.args.agent)}
 
     @staticmethod
     def _of_worktree(ctx: cli.Context) -> tuple[dict[str, Any], str]:
@@ -126,15 +127,19 @@ class DispatchPilotExtension:
     @staticmethod
     def _apply(ctx: cli.Context) -> Mapping[str, Any]:
         found, directory = DispatchPilotExtension._of_worktree(ctx)
-        path = permissions.apply(found, directory, ctx.args.agent, ctx.journal_path.parent)
+        path = permissions.apply(found, directory, ctx.args.agent, ctx.journal_path.parent,
+                                 ctx.runtime.runtimes.get(permissions.OPENCODE))
         return {"status": "applied", "file": str(path), "permissions": found["ref"]}
 
     @staticmethod
     def _check(ctx: cli.Context) -> Mapping[str, Any]:
         found, directory = DispatchPilotExtension._of_worktree(ctx)
-        why = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent)
+        why, warning = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent), None
+        if ctx.args.agent == permissions.OPENCODE:  # a dispatch compares the file; here OpenCode is asked too
+            why = why or permissions.in_use(found, directory, ctx.runtime.runtimes.get(permissions.OPENCODE))
+            warning = permissions.left_behind(directory, ctx.journal_path.parent, time.time())
         return {"status": "applied" if why is None else "refused", "permissions": found["ref"],
-                **({"reasons": [why]} if why is not None else {})}
+                **({"reasons": [why]} if why is not None else {}), **({"warnings": [warning]} if warning is not None else {})}
 
     @staticmethod
     def _log(ctx: cli.Context) -> Mapping[str, Any]:

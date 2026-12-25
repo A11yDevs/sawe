@@ -61,14 +61,18 @@ class OpenCode:
                 found.append(session)
         return found[0] if len(found) == 1 else None
 
-    def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> dict[str, str]:
-        """What the configuration of ``profile`` says now about each required action."""
+    def rules(self, directory: str, profile: str) -> list[Any]:
+        """The rules that ``profile`` has now in this directory, in the order OpenCode reads them."""
         agents = self._json(["debug", "agents"], directory)
         rules = next((a.get("permissions") for a in agents if isinstance(a, Mapping) and a.get("id") == profile),
                      None) if isinstance(agents, list) else None
         if not isinstance(rules, list):
             raise RuntimeEvidenceError(f"opencode does not describe the profile {profile}")
-        return evaluate(rules, required)
+        return rules
+
+    def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> dict[str, str]:
+        """What the configuration of ``profile`` says now about each required action."""
+        return evaluate(self.rules(directory, profile), required)
 
 
 def _outcome(state: Mapping[str, Any]) -> bool | None:

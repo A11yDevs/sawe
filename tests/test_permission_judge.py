@@ -180,6 +180,19 @@ def test_R111_01_no_copy_or_move_reaches_what_is_never_written(tree, line):
     assert not runs(tree, line, whole)[0]
 
 
+@pytest.mark.parametrize('line, why', [
+    ('mv .scratch/l .scratch/m', 'mv of a directory or a link'), ('cd .scratch && mv l m', 'mv of a directory or a link'), ('mv .scratch/dead .scratch/m', 'mv of a directory or a link'),
+    ('cp docs/i* .scratch/in', 'of one file, by its name'), ('cp docs/? .scratch', 'of one file, by its name'), ('mv .scratch/n* .scratch/m', 'of one file, by its name'), ('mv .scratch/? .scratch/m', 'of one file, by its name')])
+def test_R111_02_a_link_is_not_moved_and_no_wildcard_is_copied_or_moved(tree, line, why):
+    """The links stay in what may be written, so that only what they are refuses them."""
+    (tree / '.scratch/n').write_text('x')
+    (tree / '.scratch/l').symlink_to('n')
+    (tree / '.scratch/dead').symlink_to('nothing')
+    assert runs(tree, 'mv .scratch/n .scratch/m')[0] and runs(tree, 'cp docs/in .scratch/in')[0]
+    good, told = runs(tree, line)
+    assert not good and why in told
+
+
 def test_a_path_of_the_set_that_a_link_takes_out_of_the_worktree_opens_nothing(tree):
     given = {**SET, 'write': ['link'], 'read': ['out']}
     assert not decide(tree, given, 'write_file', {'Path': 'link/id'})[0] and not decide(tree, given, 'read_file', {'Path': 'out'})[0]

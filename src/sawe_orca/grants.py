@@ -158,7 +158,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
     if allowed is not None:
         may = "The agent may do this without asking, and nothing else:\n\n" if allowed["set"]["other"] == "deny" else (
             "The agent may do this without asking, and has to ask for anything else:\n\n")
-        may += "\n".join(f"  {line}" for line in permissions.described(allowed)) + "\n\n"
+        may += "\n".join(f"  {line}" for line in permissions.described(allowed, agent)) + "\n\n"
     else:
         may = f"Permissions: {uncovered['why']}.\n\n" if uncovered is not None else ""
     print(f"""One authorization to dispatch a review and to publish its report, as a comment, without asking again.

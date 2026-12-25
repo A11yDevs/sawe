@@ -19,13 +19,13 @@ from sawe_orca import adapter, dispatch_pilot, permissions
 from sawe_orca.adapter import PurposedDispatch
 from sawe_orca.dispatch_pilot import permissions_main, pilot_runtime
 from sawe_orca.permissions import hook
-from test_dispatch_contracts_and_pilot import AGENT, DROP, FIXTURE, PurposedKey, REPO, argv, material
+from test_dispatch_contracts_and_pilot import DROP, FIXTURE, PurposedKey, REPO, argv, material
 from test_documents import needs_opa
 from test_grants import desk, unflushed  # noqa: F401 - fixtures of the command that writes an authorization
 from test_managed import OPERATIONS
 from test_v080_frente_a import Scoped, denied, scoped_grant, submitted
 
-AGY = 'antigravity'
+AGY, BARE = 'antigravity', 'pi'  # the second has no adapter
 SET = {'schema': permissions.SCHEMA, 'other': 'deny', 'hours': 2, 'groups': ['inspect', 'deliver'], 'read': [],
        'write': ['review.md', '.scratch'], 'run': [['bin/validate', 'review.md']], 'must': ['git status', 'bin/validate review.md']}
 REF = {'name': 'review', 'sha256': parameters_digest(SET)}
@@ -167,9 +167,9 @@ def test_C02_the_command_of_one_authorization_shows_the_set_and_names_it(ruled, 
 
 
 def test_C04_the_command_of_one_authorization_says_when_no_set_is_applied(ruled, desk):  # noqa: F811
-    code, out, shown = desk()
+    code, out, shown = desk(**{'--agent': BARE})
     assert code == 0 and 'permissions' not in out and 'permissions' not in json.loads(desk.output.read_text())
-    assert f'no permission adapter for {AGENT}' in shown
+    assert f'no permission adapter for {BARE}' in shown
 
 
 def test_R111_05_the_screen_has_every_field_of_a_set():
@@ -197,18 +197,18 @@ def test_C03_the_profile_changes_nothing_of_an_agent_that_is_working(ruled):
 
 @needs_opa
 def test_C04_an_agent_without_an_adapter_is_dispatched_as_before_and_no_cover_is_claimed(ruled):
-    ruled.authorize(asked=material(worktree=ruled.selector))
-    code, out = ruled.dispatch(*ruled.argv(AGENT, live=False))
+    ruled.authorize(asked=material(worktree=ruled.selector, agent=BARE))
+    code, out = ruled.dispatch(*ruled.argv(BARE, live=False))
     assert code == 0 and out['status'] == 'observed' and out['permissions']['applied'] is False
-    assert f'no permission adapter for {AGENT}' in out['permissions']['why']
-    code, out = ruled.dispatch(*ruled.argv(AGENT))
+    assert f'no permission adapter for {BARE}' in out['permissions']['why']
+    code, out = ruled.dispatch(*ruled.argv(BARE))
     assert code == 0 and out['permissions']['applied'] is False
     recorded = ruled.expected(out['receipt']['dispatchId'])['permissions']
     assert recorded == out['permissions'] and 'set' not in recorded
     assert ruled.told('git status') == 'allow' and ruled.log() == []
-    code, out = ruled.command('apply', agent=AGENT)
+    code, out = ruled.command('apply', agent=BARE)
     assert code == 1 and 'no permission adapter' in out['message']
-    assert ruled.command('show', agent=AGENT)[1]['status'] == 'not_covered'
+    assert ruled.command('show', agent=BARE)[1]['status'] == 'not_covered'
 
 
 # C-05: a set that is not one --------------------------------------------------------------------------------------
@@ -505,6 +505,14 @@ def rows(tmp_path, count, **change):
 def test_the_hook_answers_for_one_open_operation_alone(tmp_path, count, change, why):
     given, told = hook.standing(rows(tmp_path, count, **change), [str(tmp_path)], 1.0)
     assert (given is not None) == (why == '') and told.startswith(why)
+
+
+def test_the_hook_does_not_answer_with_the_set_of_another_agent(tmp_path):
+    """An operation of OpenCode has its rules in a file: a session of agy in that worktree takes nothing from it."""
+    for agent, good in ((AGY, True), ('opencode', False)):
+        expected = {'execution': {'worktree': f'repo::{tmp_path}', 'task': 'task_1', 'runtime': {'requested': agent}}, 'permissions': {'ref': REF, 'set': SET}}
+        given, why = hook.standing(rows(tmp_path, 1, expectation=json.dumps(expected)), [str(tmp_path)], 1.0)
+        assert (given is not None) == good and (good or why == 'the permission set is of another agent')
 
 
 @needs_opa
