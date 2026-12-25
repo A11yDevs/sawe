@@ -29,6 +29,9 @@ def tree(tmp_path, monkeypatch):
         path.write_text('x')
     (root / 'link').symlink_to(home / '.ssh')
     (root / 'out').symlink_to(tmp_path / 'outside.txt')
+    (root / 'docs').mkdir()
+    (root / 'docs/in').write_text('x')
+    (root / 'docs/l').symlink_to(tmp_path / 'outside.txt')
     monkeypatch.setenv('HOME', str(home))
     return root
 
@@ -56,7 +59,9 @@ ALLOWED = [
     # deliver
     'orca orchestration send --to x --body "done: 3 findings"', 'orca orchestration ask --body "which base?"', 'orca status --json',
     # write and run
-    'echo done > review.md', 'mkdir -p .scratch/a && cd .scratch/a && touch b', 'cp src/a.py .scratch/a.py', 'mv .scratch/a .scratch/b',
+    'echo done > review.md', 'mkdir -p .scratch/a && cd .scratch/a && touch b', 'cp src/a.py .scratch/a.py', 'mv .scratch/a .scratch/b', 'cp src/a.py .scratch', 'cp docs/in .scratch/in', 'echo x > .scratch/n && mv .scratch/n review.md',
+    'jq -rc .a x.json', 'jq --arg a b .include x.json', 'gh pr list --search "-review:approved env"', 'gh pr view 1 --json title -q .title',
+    'gh run list -w ci --json name -q .[0]', 'grep -nE a src/a.py',
     "cat > review.md <<'EOF'\n$(rm -rf /) `x` ${Y}\nEOF", "cat <<'A' > review.md\nrm -rf /\nA\ngit status",
     'python3 ~/protocols/validate.py review.md', 'python3 $HOME/protocols/validate.py review.md', "bin/check 'a b'"]
 
@@ -78,7 +83,7 @@ REFUSED = [
     # outside the worktree
     'cat /etc/passwd', 'cat ~/.ssh/id', 'cat $HOME/.ssh/id', 'cat ../outside.txt', 'cat link/id', 'cat out', 'cat l*/id', 'cat /e*c/passwd', 'cat ~root/x', 'cat ~-/x', 'cat < ../outside.txt',
     'grep -f../outside.txt src/a.py', 'grep -f/etc/passwd x', 'grep --file=/etc/passwd x', 'ls ../*', 'cd .. && ls', 'cd /', 'cd', 'cd -', 'cat .env', 'cat .e*', 'cat src/../../outside.txt',
-    'cat .\\\n./outside.txt', 'cd gone/a; cat ../../outside.txt', 'cd src/deep | cat ../../../outside.txt', 'true || cd src; cat ../outside.txt',
+    'cat .\\\n./outside.txt', 'cd gone/a; cat ../../outside.txt', 'cd src | cat ../outside.txt', 'cd src & cat ../outside.txt', 'cat src/a.py | cd src && cat ../outside.txt', 'grep -nfout src/a.py', 'true || cd src; cat ../outside.txt',
     # writes
     'echo x > src/a.py', 'echo x >> README', 'echo x &> x', 'git diff | tee x', 'echo x > link/id', 'touch x', 'mkdir src/x', 'cp src/a.py src/b.py', 'cp -t src .scratch/a', 'cp --target-directory=src .scratch/a .scratch/b',
     'mv src/a.py .scratch/a', 'cp ../outside.txt .scratch/x', 'touch .scratch/*', 'echo x > .scratch/../src/a.py', 'rm review.md', 'ln -s / .scratch/x', 'chmod +x review.md',
@@ -86,6 +91,15 @@ REFUSED = [
     'echo $(id)', 'echo `id`', 'echo "$(id)"', 'cat $X', 'cat "$X"', "cat $'x'", 'cat {a,b}', 'cat /et{c,x}/passwd', 'cat x{"}",/etc/passwd}', '(git status)', '{ git status; }', 'cat <(id)', 'cat <<EOF\n$(id)\nEOF',
     "# <<'E'\nrm -rf src\nE", '# comment \\\nrm -rf src', "cat <<'E'\nx", "cat <<'E'\n  E\nrm x\nE\nrm x", "cat x*(e:id:)", 'cat x >', 'git status &&& ls', '; ls', "echo 'x", 'echo "x', 'echo x \\', 'cat $HOME\\\nX/a',
     'git status; rm -rf src', 'git status && rm -rf src', 'git status | sh', 'git status\nrm -rf src', 'git status & rm x',
+    # R111-02: a directory takes its links with it, and the rest of the line is judged before they are there
+    'cp -r docs .scratch/d && echo x > .scratch/d/l', 'cp -a docs .scratch/d && cat .scratch/d/l', 'cp -R docs .scratch/d', 'cp -pr docs .scratch/d',
+    'cp -P docs/l .scratch/l', 'cp docs/l .scratch/l', 'cp docs/* .scratch', 'cp docs/in docs/l .scratch',
+    # R111-03 and R111-04: files and variables that a jq program reads, a browser, and options in one word
+    'jq -n -f p.jq', 'jq -nf p.jq', 'jq -fp.jq', 'jq --from-file p.jq', 'jq --from-file=p.jq', 'jq -L . .a x', 'jq -nL. .a', 'jq --library-path . .a', 'jq --run-tests x',
+    'jq -n \'import "/fora/x" as $d; $d\'', 'jq -n \'include "x"; .\'', "jq -n '$ ENV'", "jq -n '[env]'",
+    "gh pr view 1 --json title -cq 'env.GH_TOKEN'", "gh pr view 1 --json title -q'env'", "gh pr view 1 --json title -cqenv", "gh pr view 1 --json title -q='$ENV'",
+    'gh pr view 1 -w', 'gh pr view 1 -cw', 'gh pr view 1 -wc', 'gh pr view 1 --web=true', 'gh issue list -w', 'gh run view 1 -w', 'gh search prs x -w',
+    'ruff check -qo x .', '.venv/bin/pip install -qt src x',
     # programs
     './orca orchestration send', './cat x', 'src/git status', 'sh -c id', 'bash x.sh', 'curl https://example.org', 'python3 -c "import os"', 'python3 src/a.py', 'python3 ~/skills/a.py', 'python3 -m http.server', 'node x', 'sudo ls',
     'xargs rm', 'make', 'eval ls', 'exec ls', 'env X=1 ls', '.venv/bin/evil', '/tmp/pytest', 'c?t src/a.py', 'X=1 git status', 'GIT_PAGER=evil git log', 'PAGER="sh -c id" git log', 'PYTHONPATH=/tmp pytest', 'PYTHONPATH=src:/tmp pytest', 'LD_PRELOAD=x ls',
@@ -143,6 +157,18 @@ def test_the_tools_of_agy(tree, name, args, good):
 def test_what_decides_for_the_agent_is_never_written_by_it(tree, path):
     whole = {**SET, 'write': [str(tree)]}
     assert decide(tree, whole, 'write_file', {'Path': 'src/a.py'})[0] and not decide(tree, whole, 'write_file', {'Path': path})[0]
+
+
+@pytest.mark.parametrize('line', [
+    'cp -r .scratch/.agents .', 'cp -r .scratch/.git .', 'mv .scratch/.agents .', 'mv .scratch/.git .', 'mv .scratch/.agents/ ./', 'mv .scratch/.GIT .',
+    'cp .scratch/hooks.json .agents', 'mv .scratch/hooks.json .agents/', 'mkdir .scratch/.agents && mv .scratch/.agents .', 'cp .scratch/.git .',
+    'cp -r .scratch/. .', 'cp .scratch/* .agents', 'cd .agents && cp ../.scratch/hooks.json .', 'cd .scratch && mv .agents ..', 'mv .agents x', 'mv .git x',
+    'touch .git', 'mkdir -p .git/hooks', 'mv docs x && echo x > x/l', 'mv docs/l x && echo x > x', 'mv docs/ x'])
+def test_R111_01_no_copy_or_move_reaches_what_is_never_written(tree, line):
+    whole = {**SET, 'write': ['.']}
+    (tree / '.scratch/.agents').mkdir()
+    assert runs(tree, 'cp src/a.py docs/in', whole)[0] and runs(tree, 'mv src/a.py docs', whole)[0]
+    assert not runs(tree, line, whole)[0]
 
 
 def test_a_path_of_the_set_that_a_link_takes_out_of_the_worktree_opens_nothing(tree):

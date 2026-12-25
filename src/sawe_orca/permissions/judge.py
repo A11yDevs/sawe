@@ -38,7 +38,10 @@ _SYSTEM = ("/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin")
 # Before a command: what may be set, and to what.
 _ENV = {**dict.fromkeys(("PYTHONDONTWRITEBYTECODE", "NO_COLOR", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"), r"\w*"),
         **dict.fromkeys(("GH_PAGER", "GIT_PAGER", "PAGER"), "|cat")}  # any other pager is a program that would run
-_ENVIRONMENT = re.compile(r"""\$ENV|(?<![.\w"])env\b""")  # of jq: it would show the tokens of the user
+# Of a jq program: it would show the tokens of the user, or read a file that no argument names.
+_BEYOND = re.compile(r"""\bENV\b|(?<![.\w"])(?:env|import|include)\b""")
+_JQ = re.compile(r"-[nrcCMaSsejR]+|--(?:null-input|raw-output0?|raw-input|compact-output|color-output|monochrome-output|ascii-output|sort-keys|"
+                 r"slurp|exit-status|join-output|tab|indent|unbuffered|stream|seq|arg|argjson|args|jsonargs|slurpfile|rawfile)")
 # Never written, whatever the set says: they decide what the agent is asked, and what git runs.
 _KEPT = (".agents/hooks.json", ".git")
 
@@ -110,7 +113,9 @@ class Judge:
         for arg in args:
             texts = {str(arg), arg.partition("=")[2]}
             if arg.startswith("-"):  # -f/etc/x, -f../x, -nf/etc/x
-                texts |= {arg[2:]} | {arg[arg.index(mark):] for mark in ("/", "..") if mark in arg}
+                texts |= {arg[arg.index(mark):] for mark in ("/", "..") if mark in arg}
+                if not arg.startswith("--"):  # nothing says here which letter of -nfx takes the rest as its value
+                    texts |= {arg[i:] for i in range(2, len(arg))}
             for text in filter(None, texts):
                 self._seen(text, getattr(arg, "live", False))
 
@@ -256,16 +261,23 @@ class Judge:
 
     def files(self, name: str, args: list[Word]) -> None:
         options, operands = [a for a in args if a not in _operands(args)], _operands(args)
-        if not all(re.fullmatch({"mkdir": "-[pv]+", "touch": "-[acm]+", "cp": "-[rRpafnv]+", "mv": "-[fnv]+"}[name], o) for o in options):
+        if not all(re.fullmatch({"mkdir": "-[pv]+", "touch": "-[acm]+", "cp": "-[pfnv]+", "mv": "-[fnv]+"}[name], o) for o in options):
             raise Refused(f"an option of {name}")
         if name in ("cp", "mv"):
-            if len(operands) != 2:
-                raise Refused(f"{name} of one file to one place")
+            # One file, by its name. A directory may take links with it, and what comes later in the line is judged on
+            # the disk as it is now: it would be written or read through a link that was not there. cp takes none
+            # without -r, and copies what a link points to.
+            if len(operands) != 2 or operands[0].live:
+                raise Refused(f"{name} of one file, by its name, to one place")
             source = operands.pop(0)
             if name == "mv":
                 self.target(source)
+                if any(os.path.islink(p) or os.path.isdir(p) for p in (at / os.path.expanduser(source.rstrip("/")) for at in self.places)):
+                    raise Refused(f"mv of a directory or a link: {source}")
             else:
                 self.paths([source])
+            self.target(operands[0])  # and, if it is a directory, the file in it that takes the name of the source
+            self.may_write(os.path.join(operands[0], os.path.basename(os.path.normpath(source))))
         for operand in operands:
             self.target(operand)
 
@@ -283,7 +295,7 @@ class Judge:
             "sed": lambda a: a.startswith("-") and not re.fullmatch(r"-[nErsu]+|--quiet|--silent", a),
             "awk": lambda a: a.startswith("-") and not a.startswith(("-F", "-v")) or re.search(
                 r"system|getline|>(?!=)|\||close|ENVIRON|ARGV|ARGC|@", a),
-            "jq": lambda a: _ENVIRONMENT.search(a),
+            "jq": lambda a: _BEYOND.search(a) or a.startswith("-") and not _JQ.fullmatch(a),
         }.get(name, lambda a: False)
         for arg in args:
             if bad(arg):
@@ -338,12 +350,18 @@ class Judge:
             return self.api(args[1:])
         if tuple(args[:2]) not in _GH:
             raise Refused(f"gh {' '.join(args[:2])}: only what reads")
-        if args[0] == "auth" and not set(args[2:]) <= {"-a", "--active"} or "--web" in args:
-            raise Refused("an option of gh that shows a token or opens a browser")
-        for i, a in enumerate(args):
-            asked = args[i + 1] if a in ("-q", "--jq") and i + 1 < len(args) else a if a.startswith(("-q", "--jq=")) else ""
-            if _ENVIRONMENT.search(asked.removeprefix("-q").removeprefix("--jq=")):
-                raise Refused("gh that shows the environment")
+        if args[0] == "auth" and not set(args[2:]) <= {"-a", "--active"}:
+            raise Refused("an option of gh that shows a token")
+        for before, a, after in zip(args[1:], args[2:], [*args[3:], ""]):
+            if before in ("-S", "--search"):
+                continue  # what is searched for, which may start with a -
+            short = re.match(r"-[a-zA-Z]+", a)  # one or more options, the last one with its value
+            if a.startswith("--web") or short and "w" in short[0] and args[:2] != ["run", "list"]:  # there, -w is a workflow
+                raise Refused("gh that opens a browser")
+            if a.startswith("--jq") or short and "q" in short[0]:
+                program = a.partition("=" if a.startswith("--") else "q")[2]
+                if _BEYOND.search(program) or _BEYOND.search(after):
+                    raise Refused("gh that shows the environment")
 
     def api(self, args: list[Word]) -> None:
         """``gh api`` of one address, that reads it. Every option is known, so that no value is taken for another thing."""
@@ -367,7 +385,7 @@ class Judge:
         fields = [f.partition("=")[::2] for f in (*given["--raw-field"], *given["--field"])]
         if len(addresses) != 1 or "://" in addresses[0]:
             raise Refused("gh api of one address of the API")
-        if any(v.startswith("@") for _, v in fields) or any(_ENVIRONMENT.search(q) for q in given["--jq"]):
+        if any(v.startswith("@") for _, v in fields) or any(_BEYOND.search(q) for q in given["--jq"]):
             raise Refused("gh api that sends a file or shows the environment")
         if not all(re.match(r"(accept|x-github-api-version)\s*:", h, re.I) for h in given["--header"]):
             raise Refused("a header of gh api")
@@ -426,7 +444,7 @@ class Judge:
         self.need("test", tool)
         if tool == "ruff":
             if args[:1] not in (["check"], ["format"], ["--version"]) or args[:1] == ["format"] and not {"--check", "--diff"} & set(args) \
-                    or any(a.startswith(("--fix", "--unsafe-fixes", "--add-noqa", "-o", "--output-file")) for a in args) \
+                    or any(a.startswith(("--fix", "--unsafe-fixes", "--add-noqa", "--output-file")) or re.match(r"-[a-zA-Z]*o", a) for a in args) \
                     or any(a.startswith("--config") and "=" in (a + (args[i + 1] if i + 1 < len(args) else "")).removeprefix("--config=")
                            for i, a in enumerate(args)):
                 raise Refused("ruff that changes files")
@@ -446,7 +464,7 @@ class Judge:
 
     def pip(self, args: list[Word]) -> None:
         self.need("setup", "pip")
-        if args[:1] != ["install"] or any(a.startswith("-t") or _is(
+        if args[:1] != ["install"] or any(re.match(r"-[a-zA-Z]*t", a) or _is(
                 a, "--target", "--root", "--prefix", "--src", "--log", "--report", "--cache-dir", "--python") for a in args):
             raise Refused("pip only installs in .venv")
         self.paths(args[1:])

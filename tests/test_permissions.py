@@ -138,7 +138,8 @@ def test_C02_an_exact_authorization_has_the_set_in_its_material(ruled):
 
 
 @needs_opa
-@pytest.mark.parametrize('named', [DROP, None, [], {}, 'review', ['review'], [{**REF, 'sha256': '0' * 64}], [{**REF, 'name': 'x'}], REF], ids=repr)
+@pytest.mark.parametrize('named', [DROP, None, [], {}, 'review', ['review'], [{**REF, 'sha256': '0' * 64}], [{**REF, 'name': 'x'}], REF],
+                         ids=['absent', 'null', 'none', 'object', 'text', 'name alone', 'another digest', 'another name', 'not a list'])
 def test_C02_a_scoped_authorization_that_does_not_name_the_set_dispatches_nothing(ruled, named):
     ruled.applied()
     ruled.grants(scoped_grant(allowed_agents=[AGY], permissions=named))
@@ -169,6 +170,16 @@ def test_C04_the_command_of_one_authorization_says_when_no_set_is_applied(ruled,
     code, out, shown = desk()
     assert code == 0 and 'permissions' not in out and 'permissions' not in json.loads(desk.output.read_text())
     assert f'no permission adapter for {AGENT}' in shown
+
+
+def test_R111_05_the_screen_has_every_field_of_a_set():
+    given = {'schema': permissions.SCHEMA, 'other': 'ask', 'hours': 3, 'groups': ['setup'], 'read': ['~/r'], 'write': ['w'], 'run': [['r', 'a b']], 'must': ['m x']}
+    assert set(given) == permissions._FIELDS
+    lines = permissions.described({'ref': REF, 'set': given})
+    assert [x.split(None, 1) for x in lines] == [
+        ['set', f'"review", sha256 {REF["sha256"]}'], ['group:', f'setup ({permissions.GROUPS["setup"]})'], ['read:', '"~/r"'], ['write:', '"w"'],
+        ['run:', '["r", "a b"]'], ['must:', '"m x"'], ['the', 'rest: asked'], ['for:', '3 h from the dispatch']]
+    assert permissions.described({'ref': REF, 'set': {**given, 'other': 'deny'}})[-2].endswith('refused without asking')
 
 
 # C-03: what was authorized is what counts -------------------------------------------------------------------------

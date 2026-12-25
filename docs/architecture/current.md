@@ -262,7 +262,7 @@ O arquivo da worktree só diz a quem perguntar (`python -I -m sawe_orca.permissi
 | Nenhuma operação aberta, duas ou mais, operação sem conjunto, prazo vencido, journal ausente ou ilegível | `allow`: o fluxo normal do agy, que não aprova nada por si |
 | Entrada inválida ou erro interno | `force_ask` |
 
-O registro fica em `permissions.jsonl`, na pasta de estado, com modo `0600`: ferramenta, comando ou caminho cortado em 300 caracteres, resposta e motivo, nunca o texto de um arquivo gravado por ferramenta ou por here-document. O juiz recusa o que não dá para saber sem executar (substituição, variável, expansão de chaves, subshell, curinga em destino de escrita), segue links e nunca libera a escrita de `.git` ou do próprio `.agents/hooks.json`. A pasta de artefatos do agy é liberada para escrita. Mudar o que um grupo libera exige `sawe.permissions@2`, porque o digest cobre só o nome do grupo.
+O registro fica em `permissions.jsonl`, na pasta de estado, com modo `0600`: ferramenta, comando ou caminho cortado em 300 caracteres, resposta e motivo, nunca o texto de um arquivo gravado por ferramenta ou por here-document. O juiz recusa o que não dá para saber sem executar (substituição, variável, expansão de chaves, subshell, curinga em destino de escrita), segue links e nunca libera a escrita de `.git` ou do próprio `.agents/hooks.json`. `cp` e `mv` são de um arquivo por vez, pelo nome: uma pasta poderia levar um link que o resto da linha usaria para sair da worktree. A pasta de artefatos do agy é liberada para escrita. Mudar o que um grupo libera exige `sawe.permissions@2`, porque o digest cobre só o nome do grupo.
 
 Limites:
 
