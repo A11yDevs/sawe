@@ -1,8 +1,9 @@
 """What a dispatched agent may do without asking: a set of the profile, authorized with its dispatch (#107).
 
 The profile declares sets (``operations.permission_sets``) and names one in a purpose. The human who authorizes the
-dispatch authorizes the set, by the digest of its text, and the operation records it. An adapter makes the agent ask
-SAWE before each tool; ``hook`` answers from what the operation recorded, and ``judge`` decides.
+dispatch authorizes the set, by the digest of its text, and the operation records it. The adapter of agy makes it ask
+SAWE before each tool; ``hook`` answers from what the operation recorded, and ``judge`` decides. OpenCode asks nobody:
+its adapter writes the set as ``rules`` in a file of the worktree, which stay there until somebody removes them (#108).
 
 Applying a set changes a file of the worktree, and only an explicit command does it (``apply``). A dispatch only
 verifies (``difference``). None of it is a sandbox, and SAWE does not see in what mode the agent was started.
@@ -15,21 +16,26 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from sawe.authorization import parameters_digest
 from sawe.journal import JournalReading
 
+from ..orca import directory as path_of
+from ..transcript import RuntimeEvidenceError
+from . import rules
 from .judge import refused
 
 SCHEMA = "sawe.permissions@1"
 MAX_HOURS = 8
-MARK = "sawe-permissions"
+MARK = rules.MARK
 LOG = "permissions.jsonl"
 PROBE = "sawe.probe"  # what ``apply`` asks the hook as: no tool of any agent, and not logged
 _TIMEOUT = 20
+_TRIES = 10
 _FIELDS = {"schema", "other", "hours", "groups", "read", "write", "run", "must"}
 # Every group there is. What each one allows is in ``judge``, and to change it is another version of SCHEMA.
 GROUPS = {"inspect": "read the worktree, and read with git and GitHub",
@@ -39,7 +45,11 @@ GROUPS = {"inspect": "read the worktree, and read with git and GitHub",
           "commit": "commit on the current branch",
           "publish": "push the current branch, open a PR and comment on it"}
 # The agents a set can be applied to: where, and the groups its adapter has.
-ADAPTERS = {"antigravity": {"file": ".agents/hooks.json", "groups": ("inspect", "test", "setup", "deliver")}}
+AGY, OPENCODE = "antigravity", "opencode"
+ADAPTERS = {AGY: {"file": ".agents/hooks.json", "groups": ("inspect", "test", "setup", "deliver")},
+            OPENCODE: {"file": ".opencode/opencode.json", "groups": tuple(GROUPS)}}
+_SLOTS = ("intended", "submitted", "uncertain")  # its worker may still be there
+_PROTECTED = ("main", "master", "develop")  # and the bases of the PRs: nothing is pushed to them (D-03)
 
 
 def _texts(value: Any) -> bool:
@@ -96,10 +106,29 @@ def of(config: Mapping[str, Any], purpose: str, agent: str) -> tuple[dict[str, A
                       "why": f"SAWE has no permission adapter for {agent}: what it may do is what its own configuration says"}
     if missing := sorted(set(found["set"].get("groups", ())) - set(ADAPTERS[agent]["groups"])):
         raise ValueError(f"invalid permission set {found['ref']['name']}: {agent} has no group {', '.join(missing)}")
-    return found, None
+    return (_for_opencode(config, purpose, found) if agent == OPENCODE else found), None
 
 
-def described(found: Mapping[str, Any]) -> list[str]:
+def _for_opencode(config: Mapping[str, Any], purpose: str, found: dict[str, Any]) -> dict[str, Any]:
+    """The set with what else its rules are made of: the profile of OpenCode the purpose is served with and, to publish,
+    the bases a PR may be opened to. What a human authorizes is the digest of the set with these bases."""
+    given = found["set"]
+    if "publish" in given.get("groups", ()):
+        bases = config.get("integration_branches")
+        if not _texts(bases) or not bases:
+            raise ValueError(f"invalid permission set {found['ref']['name']}: to publish, integration_branches of the profile "
+                             "has to name the base of the PRs")
+        given = {**given, "base": sorted(set(bases))}
+    if problem := rules.problem(given):
+        raise ValueError(f"invalid permission set {found['ref']['name']}: {problem}")
+    operations = config["operations"]
+    role = (operations.get("roles") or {}).get(operations["purposes"][purpose].get("role")) or {}
+    if not _texts(role.get("profiles")) or not role["profiles"]:
+        raise ValueError(f"purpose {purpose} needs a role with the profile that OpenCode serves it with")
+    return {"ref": {**found["ref"], "sha256": parameters_digest(given)}, "set": given, "profile": role["profiles"][0]}
+
+
+def described(found: Mapping[str, Any], agent: str = AGY) -> list[str]:
     """A set in lines a human can read before authorizing it. Its texts are in JSON: nothing in them is invisible."""
     given = found["set"]
 
@@ -107,9 +136,10 @@ def described(found: Mapping[str, Any]) -> list[str]:
         return [f"  {name + ':':<9} {json.dumps(v)}" for v in given.get(name, ())]
     return [f"set {json.dumps(found['ref']['name'])}, sha256 {found['ref']['sha256']}",
             *(f"  {'group:':<9} {g} ({GROUPS[g]})" for g in given.get("groups", ())),
-            *listed("read"), *listed("write"), *listed("run"), *listed("must"),
+            *listed("base"), *listed("read"), *listed("write"), *listed("run"), *listed("must"),
             f"  {'the rest:':<9} {'refused without asking' if given['other'] == 'deny' else 'asked'}",
-            f"  {'for:':<9} {given.get('hours', MAX_HOURS)} h from the dispatch"]
+            f"  {'for:':<9} " + (f"{given.get('hours', MAX_HOURS)} h from the dispatch" if agent != OPENCODE else
+                                 f"until its file is removed: the rules of OpenCode do not end by themselves after {given.get('hours', MAX_HOURS)} h")]
 
 
 # --- the worktree -------------------------------------------------------------------------------
@@ -120,6 +150,25 @@ def _document(state_dir: Path) -> dict[str, Any]:
     return {MARK: {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": _TIMEOUT}]}]}}
 
 
+def _written(found: Mapping[str, Any], directory: str | Path, agent: str, state_dir: Path) -> dict[str, Any]:
+    return rules.document(found, directory) if agent == OPENCODE else _document(state_dir)
+
+
+def _refused(found: Mapping[str, Any], directory: str | Path, agent: str) -> list[str]:
+    """What the set must allow and does not; and, to publish, a branch that nothing is pushed to."""
+    if agent != OPENCODE:
+        return list(refused(directory, found["set"]))
+    problems = rules.refused(directory, found["set"])
+    if "publish" in found["set"].get("groups", ()):
+        try:
+            branch = _git(Path(directory), "symbolic-ref", "--short", "HEAD")
+        except ValueError:
+            return [*problems, "the worktree is on no branch, and the set publishes the current one"]
+        if branch.casefold() in (*_PROTECTED, *(b.casefold() for b in found["set"].get("base", ()))):
+            problems.append(f"the worktree is on {branch}, and the set would push to it")
+    return problems
+
+
 def _read(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -127,19 +176,22 @@ def _read(path: Path) -> Any:
         return None
 
 
-def _is_ours(path: Path) -> bool:
+def _is_ours(path: Path, agent: str) -> bool:
+    if path.is_symlink() or path.parent.is_symlink():
+        return False
     found = _read(path)
-    return not path.is_symlink() and not path.parent.is_symlink() and isinstance(found, dict) and list(found) == [MARK]
+    return rules.is_document(found) if agent == OPENCODE else isinstance(found, dict) and list(found) == [MARK]
 
 
 def difference(found: Mapping[str, Any], directory: str | Path, agent: str, state_dir: Path) -> str | None:
     """Why the agent of this worktree would not work with this set; None if it would. It writes nothing."""
     path = Path(directory) / ADAPTERS[agent]["file"]
-    if not _is_ours(path):
-        return f"no hook of SAWE in {path}"
-    if _read(path) != _document(state_dir):
-        return f"{path} asks another SAWE, or another journal: apply the set again"
-    if problems := refused(directory, found["set"]):
+    if not _is_ours(path, agent):
+        return f"no {'rules' if agent == OPENCODE else 'hook'} of SAWE in {path}"
+    if _read(path) != _written(found, directory, agent, state_dir):
+        return (f"{path} has the rules of another set, or they were changed: apply the set again" if agent == OPENCODE else
+                f"{path} asks another SAWE, or another journal: apply the set again")
+    if problems := _refused(found, directory, agent):
         return f"the set refuses what it must allow: {'; '.join(problems)}"
     return None
 
@@ -185,25 +237,49 @@ def _tested(path: Path, directory: Path) -> None:
             raise ValueError(f"the hook does not answer ({told}): nothing was applied")
 
 
-def apply(found: Mapping[str, Any], directory: str | Path, agent: str, state_dir: Path) -> Path:
-    """Make the agent of this worktree ask SAWE. It refuses a file that is not of SAWE, or that git follows."""
+def in_use(found: Mapping[str, Any], directory: str | Path, opencode: Any, *, tries: int = 1,
+           wait: Callable[[float], None] = time.sleep) -> str | None:
+    """Why OpenCode, in this worktree, does not work with these rules; None if it does. Its service takes a while to read them."""
+    if opencode is None:
+        return "nothing here reads what OpenCode uses"
+    wanted, why = rules.rules(found["set"], directory), ""
+    for left in reversed(range(tries)):
+        try:
+            if rules.in_use(wanted, opencode.rules(str(directory), found["profile"])):
+                return None
+            why = f"opencode debug agents does not show these rules as the last ones of {found['profile']}"
+        except RuntimeEvidenceError as exc:
+            why = str(exc)
+        if left:
+            wait(2)
+    return why
+
+
+def apply(found: Mapping[str, Any], directory: str | Path, agent: str, state_dir: Path, opencode: Any = None) -> Path:
+    """Give the agent of this worktree the set. It refuses a file that is not of SAWE, or that git follows.
+
+    ``opencode``: what reads the rules that OpenCode uses, which has to show them before this ends well (D-04)."""
     directory, file = Path(directory), ADAPTERS[agent]["file"]
     path = directory / file
-    if path.parent.is_symlink() or os.path.lexists(path) and not _is_ours(path):
+    if path.parent.is_symlink() or os.path.lexists(path) and not _is_ours(path, agent):
         raise ValueError(f"{path} is not of SAWE: nothing was written")
     if _git(directory, "ls-files", "--", file):
         raise ValueError(f"{path} is versioned: nothing was written")
-    if problems := refused(directory, found["set"]):
+    if problems := _refused(found, directory, agent):
         raise ValueError(f"the set refuses what it must allow, and nothing was written: {'; '.join(problems)}")
-    with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:  # the hook would leave agy to itself
-        if not journal.available:
-            raise ValueError(f"the journal cannot be read, and nothing was written: {journal.detail}")
+    if agent != OPENCODE:
+        with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:  # the hook would leave agy to itself
+            if not journal.available:
+                raise ValueError(f"the journal cannot be read, and nothing was written: {journal.detail}")
     before, made = path.read_bytes() if path.exists() else None, not path.parent.exists()
     excluded = _exclude(directory, file)
     try:
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(_document(state_dir), indent=1) + "\n", encoding="utf-8")
-        _tested(path, directory)
+        path.write_text(json.dumps(_written(found, directory, agent, state_dir), indent=1) + "\n", encoding="utf-8")
+        if agent != OPENCODE:
+            _tested(path, directory)
+        elif why := in_use(found, directory, opencode, tries=_TRIES):
+            raise ValueError(f"OpenCode does not use the rules, and nothing was applied: {why}")
     except BaseException:
         # As it was, whatever failed: the file, its directory and the exclusion.
         _restore(path, before)
@@ -220,10 +296,38 @@ def remove(directory: str | Path, agent: str) -> tuple[Path, bool]:
     path = Path(directory) / ADAPTERS[agent]["file"]
     if not os.path.lexists(path):
         return path, False
-    if not _is_ours(path):
+    if not _is_ours(path, agent):
         raise ValueError(f"{path} is not of SAWE: nothing was removed")
     path.unlink()
     return path, True
+
+
+def left_behind(directory: str | Path, state_dir: Path, now: float) -> str | None:
+    """That the rules of OpenCode outlived what they were authorized for (D-05): nothing else ends them. None if they did not."""
+    path, there = Path(directory) / ADAPTERS[OPENCODE]["file"], Path(directory).resolve()
+    if not _is_ours(path, OPENCODE):
+        return None
+    with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:
+        if not journal.available:
+            return f"the journal cannot be read, so nobody knows whether these rules are still needed: {journal.detail}"
+        found = []
+        for row in journal.every():
+            expected = json.loads(row["expectation"] or "{}")
+            where = path_of(str((expected.get("execution") or {}).get("worktree") or ""))
+            given = expected.get("permissions") or {}
+            if where and Path(where).resolve() == there and "set" in given and "profile" in given:
+                found.append((row, given["set"]))
+    if not found:
+        return None
+    running = [(row, given) for row, given in found if row["state"] in _SLOTS]
+    if not running:
+        row = max((row for row, _ in found), key=lambda r: r["updated_at"])
+        return None if path.stat().st_mtime > row["updated_at"] else (
+            f"{row['operation_id']} ended ({row['state']}) and its rules are still in {path}: remove them")
+    row, given = running[-1]
+    hours = given.get("hours", MAX_HOURS)
+    return None if now < row["created_at"] + 3600 * hours else (
+        f"the {hours} h of {row['operation_id']} are over and its rules are still in use in {path}: they do not end by themselves")
 
 
 # --- what was asked -----------------------------------------------------------------------------

@@ -211,7 +211,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 - A `1.0.0` ignora `purposes`: antes de voltar a ela, apague as autorizações abertas, que passariam a valer para qualquer finalidade coberta pelas capacidades.
 
 <a id="permissoes-por-finalidade"></a>
-**Permissões por finalidade ([#107](https://github.com/A11yDevs/sawe/issues/107), C-01 a C-12), fora da `v1.0.0`, testadas em fixtures.** O perfil pode dizer o que o agente de cada finalidade faz sem perguntar. Os conjuntos ficam em `operations.permission_sets`, e uma finalidade nomeia um deles em `permissions`. O `sim` do despacho autoriza o conjunto; o resto é recusado com motivo (`other: "deny"`) ou perguntado (`other: "ask"`). Só o agy (`antigravity`) tem adaptador. Sem `permissions` na finalidade, nada muda: mesmos digests, mesma chave, mesma decisão.
+**Permissões por finalidade ([#107](https://github.com/A11yDevs/sawe/issues/107), C-01 a C-12), fora da `v1.0.0`, testadas em fixtures.** O perfil pode dizer o que o agente de cada finalidade faz sem perguntar. Os conjuntos ficam em `operations.permission_sets`, e uma finalidade nomeia um deles em `permissions`. O `sim` do despacho autoriza o conjunto; o resto é recusado com motivo (`other: "deny"`) ou perguntado (`other: "ask"`). Têm adaptador o agy (`antigravity`) e o OpenCode (`opencode`, [abaixo](#permissoes-no-opencode)); a tabela do hook e o registro de pedidos são só do agy. Sem `permissions` na finalidade, nada muda: mesmos digests, mesma chave, mesma decisão.
 
 ```json
 "operations": {
@@ -231,8 +231,8 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 | Campo | Sentido |
 | --- | --- |
 | `other` | Obrigatório. `deny` recusa o resto sem perguntar; `ask` pergunta |
-| `hours` | Até quando vale, a partir da reserva: inteiro de 1 a 8; padrão 8 |
-| `groups` | `inspect`: ler a worktree, git e GitHub só de leitura. `test`: pytest, unittest, ruff e mypy, sem opção que altere arquivos nem outra configuração (`--config`, `-c`, `-o`). `setup`: `uv sync`, `.venv` e `pip install` nela, versões do docker. `deliver`: avisar, perguntar, ler mensagens e atualizar a própria tarefa no Orca. `commit` e `publish` existem como nomes, mas o adaptador do agy não os oferece |
+| `hours` | Até quando vale, a partir da reserva: inteiro de 1 a 8; padrão 8. No OpenCode nada vence sozinho |
+| `groups` | `inspect`: ler a worktree, git e GitHub só de leitura. `test`: pytest, unittest, ruff e mypy, sem opção que altere arquivos nem outra configuração (`--config`, `-c`, `-o`). `setup`: `uv sync`, `.venv` e `pip install` nela, versões do docker. `deliver`: avisar, perguntar, ler mensagens e atualizar a própria tarefa no Orca. `commit` e `publish`: só no [OpenCode](#permissoes-no-opencode); o adaptador do agy não os oferece |
 | `read`, `write` | Caminhos da worktree, de `~/` ou absolutos, sem `..`. `write` é a única escrita, e também pode ser lida |
 | `run` | Comandos exatos, palavra por palavra, na raiz da worktree |
 | `must` | Comandos que o conjunto tem de liberar. Eles são julgados, não executados; se um for recusado, o conjunto não está aplicado |
@@ -248,7 +248,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 | Comando | Faz |
 | --- | --- |
 | `show` | Mostra o conjunto de uma finalidade e a referência que a autorização leva |
-| `apply` | Grava `.agents/hooks.json` na worktree. Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
+| `apply` | Grava `.agents/hooks.json` na worktree (no OpenCode, `.opencode/opencode.json`). Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
 | `check` | Diz se a worktree tem o conjunto aplicado, e por que não (código `2`) |
 | `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`) |
 | `remove` | Apaga o arquivo, só se for do SAWE |
@@ -275,6 +275,50 @@ Limites:
 - O juiz decide pelo comando, não pelo sandbox do próprio agy (`BypassSandbox`).
 - A `1.0.0` ignora `permissions` numa autorização escopada: antes de voltar a ela, apague as autorizações abertas.
 - Provado com o agy simulado, pela documentação dos hooks dele; os testes com o agy real (M2 e M3) ficam para antes da release.
+
+Está em `main` desde a [#111](https://github.com/A11yDevs/sawe/pull/111) (`78c02be`), e o merge dela, em 25/12/2026 (UTC), ratificou as decisões que ela descreve: `must` é julgado, não executado, e também na conferência do despacho; o arquivo tem de apontar para o journal deste SAWE; worktree que o Orca não identificou não gera `PERMISSIONS_NOT_APPLIED`; com várias pastas abertas no agy, vale a operação da worktree coberta; `.git` e `.agents/hooks.json` nunca são escritos; `task-update` só na própria tarefa; um script Python de `read` só roda se estiver em `run`; `uv run --with` e `docker build` só entram por `run`; a proposta de `sawe step` não avisa de agente sem adaptador; e `cp` e `mv` são de um arquivo por vez, pelo nome.
+
+<a id="permissoes-no-opencode"></a>
+**O Developer no OpenCode ([#108](https://github.com/A11yDevs/sawe/issues/108), D-01 a D-06), fora da `v1.0.0`, testado em fixtures.** O OpenCode não consulta ninguém antes de cada ferramenta: lê regras de um arquivo. `worker permissions apply` traduz o conjunto para `.opencode/opencode.json` na worktree, para o perfil do OpenCode que a finalidade nomeia (o primeiro de `profiles` do papel), que passa a ser também o agente padrão ali. Nada global muda. Vale para qualquer finalidade despachada no OpenCode que tenha conjunto, inclusive um parecer. O formato é o do OpenCode 2.
+
+```json
+"integration_branches": ["develop"],
+"operations": {
+  "permission_sets": {
+    "implementacao": {
+      "schema": "sawe.permissions@1", "other": "deny",
+      "groups": ["inspect", "test", "setup", "deliver", "commit", "publish"],
+      "read": ["~/.agents/skills"], "write": ["."],
+      "run": [["python3", "~/protocolos/validar.py", "relatorio.md"]],
+      "must": ["git push origin HEAD", "gh pr comment 1 --body-file relatorio.md"]
+    }
+  },
+  "purposes": {"implementation": {"permissions": "implementacao"}}
+}
+```
+
+| Grupo | O que libera aqui |
+| --- | --- |
+| `commit` | `git add` (sem `-f`) e `git commit` (sem `--amend`), na branch atual |
+| `publish` | Só estas formas, inteiras: `git push origin HEAD` ou `git push -u origin HEAD`; `gh pr create --base BASE --title "TÍTULO" --body-file ARQUIVO`; `gh pr comment NÚMERO --body-file ARQUIVO`. O título vai entre aspas simples ou duplas, sem `$` nem crase, e `ARQUIVO` é um caminho relativo da worktree, sem aspas |
+
+- **A base da PR** é cada nome de `integration_branches` do perfil; sem essa chave, `publish` é erro antes de qualquer despacho. Ela entra no conjunto autorizado, na chave `base`, e no digest: `worker permissions show` dá a referência que a autorização leva, e mudar a base pede outra autorização.
+- **Nunca, diga o conjunto o que disser** (`deny` depois de tudo, inclusive de `run`, e também com `other: "ask"`): qualquer outro push, `git merge`, `pull`, `switch`, `checkout`, `worktree`, `remote` e `config` que mudem algo; em PR, merge, review, fechar e checkout; escrever em issue; release; workflow; e escrita por `gh api`. Com `publish`, o conjunto não é aplicado, nem há despacho, se a worktree estiver em `main`, `master`, `develop`, numa base ou em nenhuma branch, porque `HEAD` seria ela.
+- **`write` é a única escrita das ferramentas de arquivo**, e `.git` e `.opencode/` nunca entram, em pasta alguma da worktree. Pelo shell, os grupos não liberam escrita: `mkdir`, `touch`, `cp`, `mv`, `git mv`, `git rm`, `git restore` e redirecionamento para arquivo ficam fora; quem precisar põe o comando exato em `run`. `*`, `?` e `\` em `read`, `write` ou `run` são erro, porque o OpenCode os leria como curinga.
+- **Skills.** A ferramenta de skill abre as de uma pasta `skills` que esteja em `read` (`~/.agents/skills`, ou só `~/.agents/skills/NOME`).
+- **`apply`** recusa arquivo alheio, link ou versionado, confere `must` contra as regras geradas e só termina bem se `opencode debug agents` mostrar as regras em uso, sem nada depois delas que libere ou pergunte. Tenta por cerca de 20 segundos; se não der, desfaz tudo. O despacho compara o arquivo, sem chamar o OpenCode; `check` faz as duas coisas.
+- **As regras não vencem sozinhas**, nem com `hours`: a tela da autorização e `show` dizem isso. `check` traz `warnings` quando a operação terminou, ou passou das horas, e o arquivo ficou; `remove` o apaga.
+
+Limites, além dos do conjunto em geral:
+
+- **As regras comparam texto e não são uma barreira contra um agente que queira contorná-las.** O OpenCode mostra a elas cada comando simples, mas não um redirecionamento depois de `|` ou `&&` (`a | b > arquivo`), nem um sem comando (`> arquivo`), nem `export`. Por esses caminhos, como pelo código dos testes, um comando pode escrever fora de `write`, ou fazer o que a lista de cima recusa.
+- **Leituras por comando, como `cat`, alcançam arquivos fora da worktree**, inclusive `.env` e credenciais. Só as ferramentas de arquivo se limitam à worktree e a `read`.
+- As regras comparam o caminho como foi escrito, sem resolver links: um link que já exista na worktree pode levar uma leitura ou escrita para fora dela.
+- `task-update` não se limita à própria tarefa, porque a regra é escrita antes de ela ser conhecida.
+- As recusas não entram em `worker permissions log`; `operation track` conta as da sessão.
+- Uma sessão pessoal do OpenCode aberta na mesma worktree, enquanto o arquivo estiver lá, começa com o mesmo agente e as mesmas regras.
+- Com `other: "ask"`, o OpenCode iniciado com `--auto` aprova o que perguntaria. As recusas continuam valendo.
+- Testado com o OpenCode simulado; o teste com o real (M4) fica para antes da release.
 
 **Liveness (Q04).** Um worker visto encerrado é tratado como encerrado enquanto o Orca não responde, a menos que tenha sido visto de outro modo desde então: ele pode ter retomado, e só um novo término o assenta. Término não é deduzido por sumir da primeira página nem pela alegação do executor.
 
@@ -578,6 +622,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Superfície pública da 1.0.0 (V1-01, SP-01..SP-15 e wheel) | `tests/test_public_surface.py`, `tests/fixtures/public_surface/surface-1.json`, `tests/wheel_surface.py` |
 | Uma autorização por parecer (#106, B-01 a B-08) | `tests/test_grants.py` |
 | Permissões por finalidade (#107, C-01 a C-12) | `tests/test_permissions.py`, `tests/test_permission_judge.py` |
+| Permissões no OpenCode (#108, D-01 a D-06) | `tests/test_permissions_opencode.py`, `tests/test_permission_rules.py` |
 | Operações, exclusividade, inventário | `tests/test_managed.py`, `tests/test_exclusivity.py`, `tests/test_inventory.py` |
 | Ciclo de vida, variantes, achados | `tests/test_lifecycle.py`, `tests/test_variants.py`, `tests/test_findings.py`, `tests/test_observation.py` |
 

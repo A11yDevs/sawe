@@ -1029,6 +1029,11 @@ class Journal:
             return [dict(r) for r in connection.execute(
                 "select * from operations where domain=? and unit_id=? order by created_at, rowid", (domain, unit_id))]
 
+    def every(self) -> list[dict[str, Any]]:
+        """Every operation, whatever its state, oldest first."""
+        with closing(self._connect()) as connection:
+            return [dict(r) for r in connection.execute("select * from operations order by created_at, rowid")]
+
     def settled(self, targets: Iterable[str]) -> list[dict[str, Any]]:
         """Operations on these targets that ended for good, oldest first."""
         names = sorted(set(targets))

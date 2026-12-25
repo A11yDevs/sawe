@@ -17,7 +17,7 @@ from typing import Any, Mapping
 from sawe.journal import JournalReading
 from sawe_orca.orca import directory
 
-from . import MAX_HOURS, PROBE, record
+from . import AGY, MAX_HOURS, PROBE, record
 from .judge import decide
 
 # While its worker may be running: from the reservation, because the first tool may come before the receipt is recorded.
@@ -40,6 +40,8 @@ def standing(journal: Any, paths: list[str], now: float) -> tuple[dict[str, Any]
     given = expected.get("permissions") or {}
     if "set" not in given:
         return None, "the operation has no permission set"
+    if ((execution.get("runtime") or {}).get("requested") or AGY) != AGY:
+        return None, "the permission set is of another agent"
     if now >= row["created_at"] + 3600 * given["set"].get("hours", MAX_HOURS):
         return None, "the permission set expired"
     return {"operation": row["operation_id"], "worktree": where, "task": execution.get("task"), **given}, ""

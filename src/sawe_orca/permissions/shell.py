@@ -26,6 +26,7 @@ class Command:
     redirects: list[tuple[str, Word]] = field(default_factory=list)
     before: str = ""  # the operator that comes before it, and after it: "&&", "||", "|", "|&", ";", "&" or none
     after: str = ""
+    text: str = ""  # as it was written, with its redirections
 
 
 _OPERATOR = re.compile(r"&&|\|\||\|&|[;&|\n]")
@@ -35,7 +36,7 @@ _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'(\w+)'|\"(\w+)\")(?=[\s;&|<>]|$)")
 
 class _Reader:
     def __init__(self, line: str):
-        self.line, self.at = line, 0
+        self.line, self.at, self.start = line, 0, 0
         self.found: list[Command] = []
         self.command = Command()
         self.text, self.started, self.live = "", False, False
@@ -58,7 +59,7 @@ class _Reader:
         self.push()
         if self.wants is not None:
             raise Refused("a redirection without a target")
-        self.command.after = operator
+        self.command.after, self.command.text = operator, self.line[self.start:self.at].strip()
         if self.command.words or self.command.redirects:
             self.found.append(self.command)
             self.command = Command(before=operator)
@@ -173,6 +174,7 @@ class _Reader:
                 self.at += len(operator)
                 if operator == "\n":
                     self.skip_bodies()
+                self.start = self.at
             elif c in "()":
                 raise Refused("a group or a subshell: run the commands one by one")
             elif c in "{}":
