@@ -24,6 +24,7 @@ from sawe_dev import DOMAIN, effects as contracted_effects, units
 from sawe_dev.operations import moment
 from sawe_dev.operations import purpose as purpose_of
 
+from . import permissions
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError, OrcaScope
 from .reconciliation import reconcile_operations as reconciled
@@ -208,17 +209,18 @@ PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # A reviewer and an architect are dispatched on the same facts: each of a PR at frozen revisions, with its contract.
 # They may also be authorized by one grant scoped to the PR at its revisions (V08-R1, #68): ``authorized_scoped``, a
 # fact of its own, which a developer never has. ``inventory_of_all_runs`` only says why Orca could not be used: it is
-# false when it listed the workers of one Run alone, and ``orca_available`` is then false too.
+# false when it listed the workers of one Run alone, and ``orca_available`` is then false too. ``permissions_applied`` is
+# false when the purpose has a permission set and the worktree was seen without it (C-06, #107).
 _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
                  "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                 "authorized_scoped", "inventory_of_all_runs")
+                 "authorized_scoped", "inventory_of_all_runs", "permissions_applied")
 # Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
 SCOPED = ("dispatch_reviewer", "dispatch_architect")
 _SUPERSEDABLE = ("failed", "not_committed", "abandoned")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
                                 "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                                "inventory_of_all_runs"),
+                                "inventory_of_all_runs", "permissions_applied"),
          "dispatch_reviewer": _REVIEW_FACTS,
          "dispatch_architect": _REVIEW_FACTS}
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -240,6 +242,14 @@ def purposes_refusal(authorization: Mapping[str, Any], purpose: Any) -> str | No
     if not (isinstance(purposes, list) and purposes and all(_text(p) for p in purposes)):
         return "purposes must be a list of one or more purposes"
     return None if purpose in purposes else f"{purpose} is not in purposes"
+
+
+def permissions_refusal(authorization: Mapping[str, Any], ref: Mapping[str, Any]) -> str | None:
+    """Why a scoped grant is not for the permission set of its dispatch (C-02, #107); None if it is."""
+    named = authorization.get("permissions")
+    if not isinstance(named, list) or dict(ref) not in named:
+        return f"the permission set {ref['name']}, as the profile has it, is not in permissions"
+    return None
 
 
 def _part(found: Any, name: str) -> Mapping[str, Any]:
@@ -336,6 +346,8 @@ class PurposedDispatch:
         if supersedes is not None and not (isinstance(supersedes, str) and _OPERATION.fullmatch(supersedes)):
             raise ValueError("invalid supersedes")
         self.supersedes = supersedes
+        # The set of this purpose, if the agent has an adapter for it; if it has none, what has to be said of it (C-04).
+        self.permissions, self.uncovered = permissions.of(profile.config, purpose, given["agent"])
 
     def capability(self) -> Capability:
         return Capability(self.observe, self.execute)
@@ -376,7 +388,8 @@ class PurposedDispatch:
                 **{k: self.given[k] for k in ("task_id", "worktree", "agent", "model")},
                 **(self.frozen if kind == "pr" else {}),
                 **({"findings": self.findings} if self.spec["purpose"] == "correction" else {}),
-                **({"supersedes": self.supersedes} if self.supersedes is not None else {})}
+                **({"supersedes": self.supersedes} if self.supersedes is not None else {}),
+                **({"permissions": self.permissions["ref"]} if self.permissions is not None else {})}
 
     def _valid(self) -> tuple[bool, str | None]:
         if not valid_at(self.authorization, time.time()):
@@ -414,6 +427,8 @@ class PurposedDispatch:
             if given not in allowed:
                 return False, f"{given} is not in {field}"
         why = purposes_refusal(self.authorization, self.spec["purpose"])
+        if why is None and self.permissions is not None:
+            why = permissions_refusal(self.authorization, self.permissions["ref"])
         return why is None, why
 
     def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None, str | None]:
@@ -483,7 +498,8 @@ class PurposedDispatch:
     def observe(self, action: Action) -> dict:
         """Facts for the policy. It reads, and writes nothing: not the journal, not a Work Unit."""
         facts = dict.fromkeys(FACTS[self.name], False)
-        facts["inventory_of_all_runs"] = True  # false only of an answer of one Run: not asked yet, it is no reason
+        # False only of what was seen: an answer of one Run, a worktree without its set. Not asked yet, it is no reason.
+        facts["inventory_of_all_runs"] = facts["permissions_applied"] = True
         number = self._number(action.target)
         if number is None:
             return facts
@@ -527,7 +543,18 @@ class PurposedDispatch:
                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
         except OrcaError as exc:
             facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
+        if self.permissions is not None:
+            try:
+                facts["permissions_applied"] = self._not_applied(self.orca.worktree_info(self.given["worktree"])) is None
+            except OrcaError:
+                pass  # not seen: ``execute`` starts nothing in a worktree that is not identified
         return facts
+
+    def _not_applied(self, worktree: Mapping[str, str]) -> str | None:
+        """Why the agent would not find its permission set in this worktree; None if it would, or if it has none."""
+        if self.permissions is None:
+            return None
+        return permissions.difference(self.permissions, worktree["directory"], self.given["agent"], Path(self.journal.path).parent)
 
     def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
         """Critical preconditions, again, immediately before the worker is started."""
@@ -565,6 +592,8 @@ class PurposedDispatch:
                 problems.append(f"{self.given['worktree']} is no longer the worktree it was reserved with")
         except OrcaError as exc:
             problems.append(f"worktree not identified: {exc}")
+        if why := self._not_applied(worktree):  # also for a policy that does not know the fact (C-07)
+            problems.append(f"permissions not applied: {why}")
         return problems
 
     def execute(self, action: Action) -> dict:
@@ -624,6 +653,9 @@ class PurposedDispatch:
                           **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
         if self.supersedes is not None:
             preliminary["supersedes"] = self.supersedes
+        if self.permissions is not None or self.uncovered is not None:
+            # As it was authorized: the hook answers from here, whatever the profile says later (C-03).
+            preliminary["permissions"] = self.permissions or self.uncovered
 
         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""

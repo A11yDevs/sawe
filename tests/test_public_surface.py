@@ -26,8 +26,8 @@ from sawe.composition import Composition, CompositionError, Extension, Runtime
 from sawe.engine import Action, Capability
 from sawe.guided import Blocked
 from sawe.profile import ProjectProfile
-from sawe_orca import grants, reconciliation
-from sawe_orca.dispatch_pilot import GuidedRuntime, guided_main, pilot_runtime
+from sawe_orca import dispatch_pilot, grants, reconciliation
+from sawe_orca.dispatch_pilot import DispatchPilotExtension, GuidedRuntime, guided_main, pilot_runtime
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import OrcaError
 from sawe_orca.pi import Pi
@@ -530,9 +530,14 @@ def test_the_experimental_commands_are_told_and_exist():
     page = PAGE_PATH.read_text(encoding="utf-8").split("## Fora da superfície", 1)[1]
     told = next(line for line in page.splitlines() if line.startswith("- **Experimental:**"))
     parsers = {"python -m sawe_orca.grants review": _subparser(grants.parser(), "review")}
+    host = _parser(Composition([pilot_runtime(REPO)], [DispatchPilotExtension()], cli.COMMANDS), None)
+    for name in dispatch_pilot.PERMISSIONS:  # #107: with the options of every command, which are told apart from these
+        parsers[f"worker permissions {name}"] = _subparser(_subparser(_subparser(host, "worker"), "permissions"), name)
+    common = {"-h", "--help", "--config-dir", "--state-dir", "--authorization", "--config"}
     assert set(TABLE["experimental"]) == set(parsers) and not set(parsers) & set(TABLE["commands"])
     for name, spec in TABLE["experimental"].items():
-        assert _option_strings(parsers[name]) - {"-h", "--help"} == set(spec["options"])
+        apart = common if name.startswith("worker ") else {"-h", "--help"}
+        assert _option_strings(parsers[name]) - apart == set(spec["options"])
         assert [a.dest for a in parsers[name]._actions if not a.option_strings] == spec["positionals"]
         assert all(f"`{x}`" in told for x in (name, *spec["options"], *spec["positionals"]))
 

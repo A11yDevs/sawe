@@ -206,3 +206,18 @@ test_one_run_only_is_not_said_of_an_orca_that_did_not_answer if {
     }
   }
 }
+
+# #107: the worktree was seen without the permission set of the purpose. A host that does not send the fact decides as before.
+test_permissions_not_applied_is_refused if {
+  every case in [valid, reviewer, architect] {
+    d := decision with input as object.union(case, {"facts": object.union(case.facts, {"permissions_applied": false})})
+    d == {"allow": false, "reasons": ["PERMISSIONS_NOT_APPLIED"]}
+  }
+}
+test_permissions_applied_or_not_told_change_nothing if {
+  every case in [valid, reviewer, architect] {
+    every facts in [{}, {"permissions_applied": true}] {
+      allow with input as object.union(case, {"facts": object.union(case.facts, facts)})
+    }
+  }
+}

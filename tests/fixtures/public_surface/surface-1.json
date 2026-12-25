@@ -987,6 +987,47 @@
     "--hours",
     "--config-dir"
    ]
+  },
+  "worker permissions show": {
+   "positionals": [],
+   "options": [
+    "--profile",
+    "--purpose",
+    "--agent"
+   ]
+  },
+  "worker permissions apply": {
+   "positionals": [],
+   "options": [
+    "--profile",
+    "--purpose",
+    "--agent",
+    "--worktree"
+   ]
+  },
+  "worker permissions check": {
+   "positionals": [],
+   "options": [
+    "--profile",
+    "--purpose",
+    "--agent",
+    "--worktree"
+   ]
+  },
+  "worker permissions log": {
+   "positionals": [],
+   "options": [
+    "--operation",
+    "--refused"
+   ]
+  },
+  "worker permissions remove": {
+   "positionals": [],
+   "options": [
+    "--profile",
+    "--agent",
+    "--worktree"
+   ]
   }
  }
 }

@@ -24,7 +24,7 @@ from sawe import cli, guided
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
-from . import publishing
+from . import permissions, publishing
 from .adapter import EXECUTOR, PURPOSES
 from .orca import OrcaError, same_execution
 from .reconciliation import ENDED
@@ -37,6 +37,23 @@ _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
 
 
+PERMISSIONS = {"show": "the set of a purpose and its digest", "apply": "make the agent of a worktree ask SAWE",
+               "check": "whether a worktree has its set applied", "log": "what agents asked, and what was refused",
+               "remove": "take the file of SAWE out of a worktree"}
+
+
+def _permission_options(name: str, parser: argparse.ArgumentParser) -> None:
+    """The options of one ``worker permissions``, for the command and for the host that restricts it."""
+    if name == "log":
+        parser.add_argument("--operation", help="only of this operation")
+        parser.add_argument("--refused", action="store_true", help="only what was not allowed")
+        return
+    parser.add_argument("--profile", required=True)
+    for option in (() if name == "remove" else ("--purpose",), ("--agent",), () if name == "show" else ("--worktree",)):
+        for given in option:
+            parser.add_argument(given, required=True)
+
+
 def _revisions(head: str | None, base: str | None) -> dict[str, str]:
     if (head is None) != (base is None):
         raise ValueError("--head and --base go together")
@@ -46,7 +63,11 @@ def _revisions(head: str | None, base: str | None) -> dict[str, str]:
 
 
 class DispatchPilotExtension:
-    """``worker dispatch``: evaluates, and with ``--live`` makes, one dispatch with its purpose."""
+    """``worker dispatch``: evaluates, and with ``--live`` makes, one dispatch with its purpose.
+
+    ``worker permissions``: what its agent may do (#107). Only ``apply`` and ``remove`` write, and only in the worktree;
+    a dispatch verifies and applies nothing.
+    """
 
     namespace = "worker"  # "dispatch" is a command of every composition
     help = "pilot dispatch with an expected effect (composed explicitly by a trusted host)"
@@ -67,6 +88,12 @@ class DispatchPilotExtension:
         dispatch.add_argument("--supersedes", help="operation id being explicitly superseded")
         dispatch.add_argument("--live", action="store_true", help="dispatch; default is observe")
         dispatch.set_defaults(handler=self._dispatch)
+        allowed = commands.add_parser("permissions", parents=parents, help="what a dispatched agent may do without asking")
+        actions = allowed.add_subparsers(dest="permissions_cmd", required=True)
+        for name, text in PERMISSIONS.items():
+            action = actions.add_parser(name, parents=parents, help=text)
+            action.set_defaults(handler=getattr(self, f"_{name}"))
+            _permission_options(name, action)
 
     @staticmethod
     def _dispatch(ctx: cli.Context) -> Mapping[str, Any]:
@@ -77,7 +104,48 @@ class DispatchPilotExtension:
         parameters = {"purpose": args.purpose, "task_id": args.task, "worktree": args.worktree, "agent": args.agent,
                       "model": args.model, "findings": sorted(set(args.finding)), **_revisions(args.head, args.base),
                       **({"supersedes": args.supersedes} if args.supersedes is not None else {})}
-        return ctx.perform(spec["capability"], args.target, parameters, live=args.live)
+        told = ctx.perform(spec["capability"], args.target, parameters, live=args.live)
+        uncovered = permissions.of(ctx.profile.config, args.purpose, args.agent)[1]
+        return {**told, "permissions": uncovered} if uncovered is not None else told
+
+    @staticmethod
+    def _show(ctx: cli.Context) -> Mapping[str, Any]:
+        """The set of a purpose and its reference, which an exact authorization has in its material as ``permissions``."""
+        found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
+        if found is None:
+            return {"status": "not_covered", "permissions": uncovered} if uncovered else {"status": "no_set"}
+        return {"status": "shown", "permissions": found, "told": permissions.described(found)}
+
+    @staticmethod
+    def _of_worktree(ctx: cli.Context) -> tuple[dict[str, Any], str]:
+        found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
+        if found is None:
+            raise ValueError(uncovered["why"] if uncovered else f"the profile gives {ctx.args.purpose} no permission set")
+        return found, ctx.runtime.orca.worktree_info(ctx.args.worktree)["directory"]
+
+    @staticmethod
+    def _apply(ctx: cli.Context) -> Mapping[str, Any]:
+        found, directory = DispatchPilotExtension._of_worktree(ctx)
+        path = permissions.apply(found, directory, ctx.args.agent, ctx.journal_path.parent)
+        return {"status": "applied", "file": str(path), "permissions": found["ref"]}
+
+    @staticmethod
+    def _check(ctx: cli.Context) -> Mapping[str, Any]:
+        found, directory = DispatchPilotExtension._of_worktree(ctx)
+        why = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent)
+        return {"status": "applied" if why is None else "refused", "permissions": found["ref"],
+                **({"reasons": [why]} if why is not None else {})}
+
+    @staticmethod
+    def _log(ctx: cli.Context) -> Mapping[str, Any]:
+        return {"requests": permissions.recorded(ctx.journal_path.parent, ctx.args.operation, ctx.args.refused)}
+
+    @staticmethod
+    def _remove(ctx: cli.Context) -> Mapping[str, Any]:
+        if ctx.args.agent not in permissions.ADAPTERS:
+            raise ValueError(f"SAWE has no permission adapter for {ctx.args.agent}")
+        path, there = permissions.remove(ctx.runtime.orca.worktree_info(ctx.args.worktree)["directory"], ctx.args.agent)
+        return {"status": "removed" if there else "absent", "file": str(path)}
 
 
 class GuidedRuntime(OrcaRuntime):
@@ -242,6 +310,28 @@ def pilot_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, author
                      *(["--supersedes", args.supersedes] if args.supersedes is not None else []),
                      *(["--live"] if args.live else [])],
                     runtimes=[composed], extensions=[DispatchPilotExtension()])
+
+
+def permissions_main(argv: Sequence[str], *, config_dir: Path, state_dir: Path, profile: str, repository: str,
+                     runtime: OrcaRuntime | None = None) -> int:
+    """``show|apply|check|log|remove`` with the options of ``worker permissions``, and everything else fixed by the host.
+
+    It takes no authorization: it dispatches nothing, and what a set allows counts only for an operation that was
+    dispatched with it."""
+    parser = _Allowed(prog="worker permissions", add_help=False, allow_abbrev=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=_Allowed)
+    for name in PERMISSIONS:
+        _permission_options(name, actions.add_parser(name, add_help=False, allow_abbrev=False))
+    given = list(argv)
+    fixed = [] if given[:1] == ["log"] else ["--profile", profile]
+    try:
+        if "--" in given or any(a == "--profile" or a.startswith("--profile=") for a in given):
+            raise _Refused("-- and --profile are not accepted")
+        parser.parse_args([*given, *fixed])
+    except _Refused as exc:
+        return _refused("Refused", str(exc))
+    return cli.main(["--config-dir", str(config_dir), "--state-dir", str(state_dir), "worker", "permissions", *given, *fixed],
+                    runtimes=[runtime if runtime is not None else pilot_runtime(repository)], extensions=[DispatchPilotExtension()])
 
 
 def _asked_step(argv: Sequence[str], repository: str) -> argparse.Namespace:
