@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: 1.1.0
 
-Menos interrupções no fluxo com agentes. São quatro PRs, uma por vez.
+Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`; faltam os testes M1 a M4 e a publicação ([notas](../releases/1.1.0.md)).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -13,14 +13,14 @@ Menos interrupções no fluxo com agentes. São quatro PRs, uma por vez.
 | [prototipo.patch](1.1.0/prototipo.patch) | Protótipo sobre a `v1.0.0`; cobre A inteira e as regras de B e C |
 | [permissoes-kit.py](1.1.0/permissoes-kit.py) | Listas de permissões do OpenCode usadas no piloto. Referência para a PR D; não roda sozinho |
 
-| PR | Conteúdo | Depende de | Issue |
-| --- | --- | --- | --- |
-| A | Lista de workers de qualquer terminal | — | [#105](https://github.com/A11yDevs/sawe/issues/105) |
-| B | Um `sim` por parecer | — | [#106](https://github.com/A11yDevs/sawe/issues/106) |
-| C | Permissões por finalidade, com agy | B | [#107](https://github.com/A11yDevs/sawe/issues/107) |
-| D | Permissões do Developer no OpenCode | C | [#108](https://github.com/A11yDevs/sawe/issues/108) |
+| PR | Conteúdo | Depende de | Issue | Integrada em |
+| --- | --- | --- | --- | --- |
+| A | Lista de workers de qualquer terminal | — | [#105](https://github.com/A11yDevs/sawe/issues/105) | [#109](https://github.com/A11yDevs/sawe/pull/109) |
+| B | Um `sim` por parecer | — | [#106](https://github.com/A11yDevs/sawe/issues/106) | [#110](https://github.com/A11yDevs/sawe/pull/110) |
+| C | Permissões por finalidade, com agy | B | [#107](https://github.com/A11yDevs/sawe/issues/107) | [#111](https://github.com/A11yDevs/sawe/pull/111) |
+| D | Permissões do Developer no OpenCode | C | [#108](https://github.com/A11yDevs/sawe/issues/108) | [#112](https://github.com/A11yDevs/sawe/pull/112) |
 
-**Depois das quatro:** o Arquiteto prepara o roteiro dos testes M1 a M4 (§8), que o mantenedor roda na máquina dele, e a PR de preparação da release.
+**Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. O resultado entra nas notas, na PR de preparação da release, antes do merge dela.
 
 A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0.
 

@@ -328,3 +328,22 @@ def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
     for token in ("C-1", "C-2", "C-3", "C-4", "C-5", "D-CP-1", "D-CP-5", "ratificadas pelo mantenedor no merge da #98 (22/12/2026)", "P-b", "P-e", "Parte B"):
         assert token in section, token
     assert "V1-06 cumprida" not in section and "1.0.0 foi lançada" not in section
+
+
+def test_the_version_of_the_package_has_its_notes_and_its_way_back():
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    notes = (ROOT / f"docs/releases/{version}.md").read_text(encoding="utf-8")
+    for section in ("Before you upgrade", "What was demonstrated", "What was not demonstrated", "Known limits", "Install"):
+        assert f"\n## {section}\n" in notes, section
+    assert f"sawe_engine-{version}-py3-none-any.whl" in notes
+    moving = (ROOT / "README.md").read_text(encoding="utf-8").split("### Moving between versions", 1)[1].split("\n## ", 1)[0]
+    line = next(l for l in moving.splitlines() if l.startswith(f"- {version} ("))
+    assert f"docs/releases/{version}.md" in line and ".backup" in line and "Going back to" in line
+
+
+def test_the_way_back_from_1_1_0_says_what_1_0_0_ignores():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    line = next(l for l in readme.splitlines() if l.startswith("- 1.1.0 ("))
+    notes = (ROOT / "docs/releases/1.1.0.md").read_text(encoding="utf-8")
+    for text in (line, notes):
+        assert "worker permissions remove" in text and "1.0.0 ignores `purposes` and `permissions`" in text
