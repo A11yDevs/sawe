@@ -170,8 +170,7 @@ def test_V6_the_list_of_workers_is_read_without_the_binding_to_a_run(monkeypatch
     ran = Ran()
     monkeypatch.setattr(subprocess, 'run', ran)
     Orca()._run(['orca', 'orchestration', 'worker-list', '--json'])
-    (_, kwargs), = ran.calls
-    env = kwargs['env']
+    env = ran.calls[0][1]['env']
     assert 'ORCA_AGENT_SESSION_ID' not in env and 'ORCA_AGENT_SESSION_SPAWN_TOKEN' not in env
     assert env['KEPT'] == 'yes' and env == {k: v for k, v in os.environ.items() if k not in BOUND or k == 'KEPT'}
 
@@ -185,7 +184,7 @@ def test_V6_every_other_command_keeps_its_environment(monkeypatch, args):
     monkeypatch.setattr(subprocess, 'run', ran)
     Orca()._run(['orca', *args])
     (_, kwargs), = ran.calls
-    assert kwargs['env'] is None and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
+    assert 'env' not in kwargs and 'cwd' not in kwargs and os.environ['ORCA_AGENT_SESSION_ID'] == 'sess_1'
 
 
 def test_V6_a_list_of_one_run_is_still_refused():

@@ -24,6 +24,9 @@ dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused == true }
 dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
 dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
 dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
+dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
+dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
 
 # A reviewer is dispatched on an open PR at the revisions it was authorized for, with the contract its purpose asks for.
 # Authorized by an exact grant or, V08-R1 of #68, by one scoped to the PR at its revisions (``authorized_scoped``).
@@ -41,6 +44,9 @@ reviewer_dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused 
 reviewer_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
 reviewer_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
 reviewer_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
+reviewer_dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
+reviewer_dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
 
 # An architect, for the architectural review or the reassessment of a PR, on the same facts as a reviewer: its own rule.
 architect_dispatch contains "UNAUTHORIZED_TARGET" if {
@@ -57,6 +63,9 @@ architect_dispatch contains "DUPLICATE_OR_UNCERTAIN" if { not input.facts.unused
 architect_dispatch contains "ORCA_UNAVAILABLE" if { not input.facts.orca_available == true }
 architect_dispatch contains "CAPACITY_UNAVAILABLE" if { not input.facts.capacity_available == true }
 architect_dispatch contains "DUPLICATE_OPERATION" if { not input.facts.no_duplicate == true }
+# Orca answered, of one Run alone: ORCA_UNAVAILABLE says that it cannot be used, and this one why.
+architect_dispatch contains "ORCA_ONE_RUN_ONLY" if { input.facts.inventory_of_all_runs == false }
+architect_dispatch contains "PERMISSIONS_NOT_APPLIED" if { input.facts.permissions_applied == false }
 
 # The authorization is a human's, for this very text, execution, target, revisions and profile (check_binding, valid_at),
 # or one scoped to the PR at its revisions (check_scoped_binding, valid_at; V08-R1 of #68).

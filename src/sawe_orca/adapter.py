@@ -24,8 +24,9 @@ from sawe_dev import DOMAIN, effects as contracted_effects, units
 from sawe_dev.operations import moment
 from sawe_dev.operations import purpose as purpose_of
 
+from . import permissions
 from .github import GitHub, GitHubError
-from .orca import Orca, OrcaError
+from .orca import Orca, OrcaError, OrcaScope
 from .reconciliation import reconcile_operations as reconciled
 
 
@@ -208,13 +209,14 @@ PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # fact of its own, which a developer never has.
 _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
                  "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                 "authorized_scoped")
+                 "authorized_scoped", "inventory_of_all_runs", "permissions_applied")
 # Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
 SCOPED = ("dispatch_reviewer", "dispatch_architect")
 _SUPERSEDABLE = ("failed", "not_committed", "abandoned")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
-                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested"),
+                                "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
+                                "inventory_of_all_runs", "permissions_applied"),
          "dispatch_reviewer": _REVIEW_FACTS,
          "dispatch_architect": _REVIEW_FACTS}
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -319,6 +321,8 @@ class PurposedDispatch:
         if supersedes is not None and not (isinstance(supersedes, str) and _OPERATION.fullmatch(supersedes)):
             raise ValueError("invalid supersedes")
         self.supersedes = supersedes
+        # The permission set the profile gives this purpose, for an agent it can be applied to; None changes nothing.
+        self.permissions = permissions.of(profile.config, purpose, given["agent"])
 
     def capability(self) -> Capability:
         return Capability(self.observe, self.execute)
@@ -359,7 +363,8 @@ class PurposedDispatch:
                 **{k: self.given[k] for k in ("task_id", "worktree", "agent", "model")},
                 **(self.frozen if kind == "pr" else {}),
                 **({"findings": self.findings} if self.spec["purpose"] == "correction" else {}),
-                **({"supersedes": self.supersedes} if self.supersedes is not None else {})}
+                **({"supersedes": self.supersedes} if self.supersedes is not None else {}),
+                **({"permissions": self.permissions["ref"]} if self.permissions is not None else {})}
 
     def _valid(self) -> tuple[bool, str | None]:
         if not valid_at(self.authorization, time.time()):
@@ -396,6 +401,11 @@ class PurposedDispatch:
                 return False, f"a scoped authorization names its {field}"
             if given not in allowed:
                 return False, f"{given} is not in {field}"
+        purposes = self.authorization.get("purposes")
+        if purposes is not None and not (isinstance(purposes, list) and self.spec["purpose"] in purposes):
+            return False, f"{self.spec['purpose']} is not in purposes"
+        if self.permissions is not None and self.permissions["ref"] not in (self.authorization.get("permissions") or ()):
+            return False, "a scoped authorization names the permission set of its dispatch"
         return True, None
 
     def _authorized(self, kind: str, number: int, target: str) -> tuple[bool, str | None, str | None]:
@@ -503,12 +513,24 @@ class PurposedDispatch:
         try:
             inventory = self.orca.inventory()
             facts["orca_available"] = True
+            facts["inventory_of_all_runs"] = True
             observed = tuple(w["dispatchId"] for w in inventory.active)
             facts["capacity_available"] = (inventory.incomplete is None and
                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
-        except OrcaError:
-            pass
+        except OrcaError as exc:
+            facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
+        facts["permissions_applied"] = not self._not_applied()
         return facts
+
+    def _not_applied(self) -> str | None:
+        """Why the permission set is not what the agent will find in its worktree; None if it is, or if there is no set."""
+        if self.permissions is None:
+            return None
+        try:
+            worktree = self.orca.worktree_info(self.given["worktree"])
+        except OrcaError as exc:
+            return f"worktree not identified: {exc}"
+        return permissions.difference(self.permissions, worktree["directory"])
 
     def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
         """Critical preconditions, again, immediately before the worker is started."""
@@ -546,6 +568,8 @@ class PurposedDispatch:
                 problems.append(f"{self.given['worktree']} is no longer the worktree it was reserved with")
         except OrcaError as exc:
             problems.append(f"worktree not identified: {exc}")
+        if why := self._not_applied():
+            problems.append(f"permissions not applied: {why}")
         return problems
 
     def execute(self, action: Action) -> dict:
@@ -605,6 +629,8 @@ class PurposedDispatch:
                           **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
         if self.supersedes is not None:
             preliminary["supersedes"] = self.supersedes
+        if self.permissions is not None:  # what the hook answers with, as it was authorized: not what the profile says later
+            preliminary["permissions"] = self.permissions
 
         def bind(receipt: Mapping[str, Any], dispatch: str) -> dict[str, Any]:
             """The expectation of this very execution, from its receipt alone: nothing is asked of anybody."""

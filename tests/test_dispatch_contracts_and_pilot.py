@@ -977,9 +977,9 @@ def test_55_T5_the_architect_is_decided_on_the_facts_of_a_reviewer():
     assert adapter.PURPOSES['dispatch_architect'] == {'architectural_review', 'reassessment'}
     assert adapter.FACTS['dispatch_architect'] == adapter.FACTS['dispatch_reviewer']
     # 11 facts of #55, and since V08-R1 of #68 the 12th, authorized_scoped, which a developer never has.
-    assert len(adapter.FACTS['dispatch_architect']) == 12 and 'issue_open' not in adapter.FACTS['dispatch_architect']
+    assert len(adapter.FACTS['dispatch_architect']) == 14 and 'issue_open' not in adapter.FACTS['dispatch_architect']
     assert 'authorized_scoped' in adapter.FACTS['dispatch_architect']
-    assert len(adapter.FACTS['dispatch_developer']) == 9 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
+    assert len(adapter.FACTS['dispatch_developer']) == 11 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
 
 
 # T6 of #55: the same work, the same key; another purpose or another HEAD is other work

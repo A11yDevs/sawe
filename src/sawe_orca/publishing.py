@@ -164,6 +164,11 @@ class Publishing:
                                         "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
                                  operational=SCOPED_OPERATIONAL)
             authorized_scoped = valid_at(self.authorization, time.time()) and bool(intent["authority"])
+            purposes = self.authorization.get("purposes")
+            if purposes is not None and not (isinstance(purposes, list) and expectation.get("purpose") in purposes
+                                             and operation.get("authority_id") == intent["authority"]):
+                # A grant that names its purposes publishes only what it dispatched.
+                raise AuthorizationError("the operation was not dispatched for these purposes with this authorization")
         except AuthorizationError as exc:
             authorized_scoped = False
             if scoped:
