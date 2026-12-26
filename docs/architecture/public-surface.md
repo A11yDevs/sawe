@@ -21,7 +21,7 @@ A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1
 | Código | Sentido |
 | --- | --- |
 | `0` | A pergunta foi respondida. Inclui `plan` que se abstém e `step` `blocked`: leia `status`. |
-| `1` | Erro (`status: error`), erro de uso (`type: UsageError`, D-SP-2), `doctor` com alguma verificação `ok: false`, `model verify` diferente de `verified`, ou `operation recover` fora de `list`, `would_recover` e `recover`. |
+| `1` | Erro (`status: error`), erro de uso (`type: UsageError`, D-SP-2), `doctor` com alguma verificação `ok: false`, `model verify` diferente de `verified`, ou `operation recover` fora de `list`, `would_recover` e `recover`, ou, com `--not-started`, fora de `would_settle` e `not_started`, ou `operation close --undelivered` que não encerrou. |
 | `2` | Negado pela política ou autorização (`status: denied`), ou passo guiado recusado com `--live` (`status: refused`). |
 
 **Erro e erro de uso (D-SP-2):** toda invocação que não seja `--help` escreve um único JSON no stdout. Em erro ou erro de uso, sai com código `1` e traz `status` (`"error"`), `type`, `message` e `note`, todos texto. Os valores de `type` não são estáveis. No erro de uso, a ajuda resumida e a mensagem do parser seguem no stderr e nenhum arquivo é criado em `--state-dir`.
@@ -55,8 +55,8 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | `operation track` | `operation` | `--profile` | — |
 | `operation associate` | `operation` | `--profile` | `--pr` |
 | `operation show` | `operation` | — | — |
-| `operation close` | `operation` | `--profile`, `--reason` | — |
-| `operation recover` | `operation` | `--profile`, `--dispatch`, `--reason`, `--dry-run` | — |
+| `operation close` | `operation` | `--profile`, `--reason`, `--undelivered` | — |
+| `operation recover` | `operation` | `--profile`, `--dispatch`, `--not-started`, `--reason`, `--dry-run` | — |
 | `status` | — | — | — |
 | `doctor` | — | — | — |
 | `reconcile` | — | `--dry-run` | — |
@@ -66,6 +66,10 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | `model verify` | `file` | — | — |
 | `step` | `target` | `--profile`, `--goal`, `--max-depth`, `--max-states`, `--confirm`, `--live` | — |
 <!-- public-surface:commands:end -->
+
+**`operation recover --not-started` (desde a 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114)):** a opção nova só acrescenta. Sem ela, o comando responde como na 1.0.0, com a mesma lista fechada de `kind`; com ela, `kind` é `would_settle` ou `not_started`, também uma lista fechada, ou o comando sai com código `1` e um `code`. Os valores de `code` não são enumerados aqui.
+
+**`operation close --undelivered DISPATCH` (desde a 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114)):** também só acrescenta. Quando encerra, responde com código `0` e os campos de sempre, com `state` igual a `abandoned`. Quando não encerra, sai com código `1`, `kind` e `code`.
 
 ### Respostas e campos JSON
 
@@ -119,11 +123,17 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | `operation show` | `0` | sempre | `dispatch_id` | texto ou `null` |
 | `operation show` | `0` | sempre | `events[].at` | número |
 | `operation show` | `0` | sempre | `events[].kind` | texto |
-| `operation close` | `0` | sempre | `operation_id` | texto |
-| `operation close` | `0` | sempre | `state` | `intended`, `submitted`, `worker_completed`, `uncertain`, `committed`, `failed`, `not_committed`, `abandoned` |
+| `operation close` | `0` | traz `operation_id` | `operation_id` | texto |
+| `operation close` | `0` | traz `operation_id` | `state` | `intended`, `submitted`, `worker_completed`, `uncertain`, `committed`, `failed`, `not_committed`, `abandoned` |
+| `operation close` | `1` | nos outros casos | `operation` | texto |
+| `operation close` | `1` | nos outros casos | `kind` | texto |
+| `operation close` | `1` | nos outros casos | `code` | texto |
 | `operation recover` | `0` | `kind`: `list`, `would_recover`, `recover` | `operation` | texto |
 | `operation recover` | `0` | `kind`: `list`, `would_recover`, `recover` | `kind` | `list`, `would_recover`, `recover` |
 | `operation recover` | `0` | `kind`: `list`, `would_recover`, `recover` | `candidates` | lista |
+| `operation recover` | `0` | `kind`: `would_settle`, `not_started`; com `--not-started` | `operation` | texto |
+| `operation recover` | `0` | `kind`: `would_settle`, `not_started`; com `--not-started` | `kind` | `would_settle`, `not_started` |
+| `operation recover` | `0` | `kind`: `would_settle`, `not_started`; com `--not-started` | `candidates` | lista |
 | `operation recover` | `1` | nos outros casos | `operation` | texto |
 | `operation recover` | `1` | nos outros casos | `kind` | texto |
 | `operation recover` | `1` | nos outros casos | `code` | texto |
@@ -210,11 +220,12 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | `step` | `0` ou `2` | traz `operations` | `operations[].commands` | lista |
 | `step` | `0` ou `2` | traz `operations` | `operations[].awaits` (se houver) (software) | `publication`, `another_attempt` |
 | `step` | `0` ou `2` | traz `operations` | `operations[].worker` (se houver) (software) | `running`, `succeeded`, `failed`, `cancelled`, `unknown` |
+| `step` | `0` ou `2` | traz `operations` | `operations[].publication` (se houver) (software) | objeto |
 <!-- public-surface:fields:end -->
 
 ## Fora da superfície
 
-- **Experimental:** `demo`; `worker dispatch` e `review publish`; `python -m sawe_orca.grants review` (desde a 1.1.0, [#106](https://github.com/A11yDevs/sawe/issues/106); argumento `target` e opções `--profile`, `--purpose`, `--agent`, `--model`, `--output`, `--hours` e `--config-dir`, enumerados em `experimental` no `surface-1.json`, sem garantia de estabilidade); no host piloto, `worker permissions show`, `worker permissions apply`, `worker permissions check`, `worker permissions log` e `worker permissions remove` (desde a 1.1.0, [#107](https://github.com/A11yDevs/sawe/issues/107) e, para o OpenCode, [#108](https://github.com/A11yDevs/sawe/issues/108); opções `--profile`, `--purpose`, `--agent`, `--worktree`, `--operation` e `--refused`, enumeradas do mesmo modo); as opções que o host piloto acrescenta ao `step` (`--task`, `--worktree`, `--agent`, `--model`, `--supersedes`); as entradas Python dos hosts piloto (`guided_main`, `permissions_main`, `pilot_main`, `pilot_runtime`); o texto PDDL e os digests de `pddl`; o resto da API Python.
+- **Experimental:** `demo`; `worker dispatch` e `review publish`; `python -m sawe_orca.grants settle` (desde a 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114); argumento `operation` e opções `--profile`, `--state-dir`, `--output`, `--hours` e `--config-dir`, enumerados do mesmo modo que os do próximo); `python -m sawe_orca.grants review` (desde a 1.1.0, [#106](https://github.com/A11yDevs/sawe/issues/106); argumento `target` e opções `--profile`, `--purpose`, `--agent`, `--model`, `--output`, `--hours` e `--config-dir`, enumerados em `experimental` no `surface-1.json`, sem garantia de estabilidade); no host piloto, `worker permissions show`, `worker permissions apply`, `worker permissions check`, `worker permissions log` e `worker permissions remove` (desde a 1.1.0, [#107](https://github.com/A11yDevs/sawe/issues/107) e, para o OpenCode, [#108](https://github.com/A11yDevs/sawe/issues/108); opções `--profile`, `--purpose`, `--agent`, `--worktree`, `--operation` e `--refused`, enumeradas do mesmo modo); as opções que o host piloto acrescenta ao `step` (`--task`, `--worktree`, `--agent`, `--model`, `--supersedes`); as entradas Python dos hosts piloto (`guided_main`, `permissions_main`, `pilot_main`, `pilot_runtime`); o texto PDDL e os digests de `pddl`; o resto da API Python.
 - **Interno:** arquivos `.clp`, tabelas oráculo, `row` e o resto dos traços de decisão. Apenas as versões nos traços são públicas.
 - **Presentes e não prometidos:** todo campo que não está nas tabelas acima, inclusive `pr` e `required_checks` em `next`, `goal` em `context`, e `parameters` e `receipt` em `operation show`.
 
@@ -224,7 +235,7 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | --- | --- |
 | `sawe.cli.main(argv=None, *, runtimes=(), extensions=())` | Devolve o código de saída; levanta `SystemExit` em `--help` (`0`) e erro de uso (`1`), e `CompositionError` numa composição contraditória |
 | `sawe.composition.Composition(runtimes, extensions, reserved)` | A construção e as recusas dela |
-| `sawe.composition.Runtime` | Obrigatórios: `domain`, `capabilities`, `capability`. Opcionais: `attestations`, `options`, `parameters`, `record`, `next`, `compact`, `context`, `register`, `track`, `associate`, `close`, `recover`, `status`, `doctor`, `reconcile`, `plan`, `guided_parameters`, `guided_operations`, `supports_dry_run`, `supports_bindings`, `supports_guided` |
+| `sawe.composition.Runtime` | Obrigatórios: `domain`, `capabilities`, `capability`. Opcionais: `attestations`, `options`, `parameters`, `record`, `next`, `compact`, `context`, `register`, `track`, `associate`, `close`, `recover`, `settling`, `not_started` e `undelivered` (os três desde a 1.2.0), `status`, `doctor`, `reconcile`, `plan`, `guided_parameters`, `guided_operations`, `supports_dry_run`, `supports_bindings`, `supports_guided` |
 | `sawe.composition.Extension` | `namespace`, `help`, `domain`, `register_commands` |
 | `sawe.cli.Context` | `perform(capability, target, parameters=None, *, live=False, basis=None)`, `args`, `profile` |
 | Tipos das assinaturas | `sawe.engine.Capability(observe, execute)`; `sawe.engine.Action` (`name`, `target`, `parameters`, `basis`); `ProjectProfile` (`name`, `config`); `sawe.guided.Blocked(code, **detail)` |

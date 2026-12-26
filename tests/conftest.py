@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from sawe_orca import review_transport
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca
 
@@ -24,6 +25,8 @@ def _no_real_services(monkeypatch):
     for service in (Orca, GitHub):
         _, *rest = service.__init__.__defaults__
         monkeypatch.setattr(service.__init__, '__defaults__', ('/nonexistent', *rest))
+    # Nor connect to GitHub to publish: where it would, nobody listens, and no name is asked of anybody (A-18).
+    monkeypatch.setattr(review_transport, 'HOST', '127.0.0.1:1')
 
 
 # S3A-03: every rendering of the planning suites is the PDDL main@58d36dc would have written (S-3a).

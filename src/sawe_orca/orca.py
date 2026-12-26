@@ -378,6 +378,30 @@ class Orca:
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
                  "model": {"requested": asked.get("model"), "launched": launched.get("model")}}, dispatch)
 
+    def dispatched(self, task: str) -> dict[str, Any] | None:
+        """The dispatch Orca has of a task, as it recorded it; None only if it says that there is none."""
+        result = self._json(["orchestration", "dispatch-show", "--task", task, "--json"])
+        if "dispatch" not in result:
+            raise OrcaMismatch(f"Orca does not say whether {task} has a dispatch")
+        if result["dispatch"] is None:
+            return None
+        found = _part(result, "dispatch")
+        if not isinstance(found.get("id"), str) or not found["id"]:
+            raise OrcaMismatch(f"Orca answered of the dispatch of {task} in no form one has")
+        if found.get("task_id", task) != task:
+            raise OrcaMismatch(f"Orca answered with the dispatch of another task than {task}")
+        return dict(found)
+
+    def ending(self, dispatch: str) -> dict[str, Any]:
+        """How far the worker of a dispatch got: its state, liveness and stage, and the error it ended with, as Orca says them."""
+        result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
+        record, worker, projection = (_part(result, name) for name in ("dispatch", "worker", "projection"))
+        identified(record, dispatch, "id")
+        if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
+            raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
+        return {"task": record.get("taskId"), "state": worker.get("state"), "stage": worker.get("stage"),
+                "liveness": _part(projection, "liveness").get("verdict"), "error": worker.get("lastError")}
+
     def _shown(self, selector: str) -> dict[str, Any]:
         found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
         return found if isinstance(found, dict) else {}

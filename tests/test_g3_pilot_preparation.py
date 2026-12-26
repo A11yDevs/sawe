@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import H2, REPO, proposal, responds_to
-from sawe_orca.dispatch_pilot import guided_main, pilot_runtime
+from acp_fixtures import H2, H3, REPO, proposal, responds_to
+from sawe_orca.dispatch_pilot import GuidedRuntime, guided_main, pilot_runtime
+from sawe_orca.github import GitHubError, GitHubMismatch
 from sawe_orca.orca import OrcaError
 from test_dispatch_contracts_and_pilot import AGENT, SELECTOR, TARGET, TASK, architect, material
 from test_documents import needs_opa
@@ -21,6 +22,9 @@ from test_managed import MODEL
 from test_software_guided_step import CORRECT, GuidedYard, blocking, codes, corrected, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
+# What the guided step says of publishing a review whose worker ended well (A-05 of 1.2.0).
+POSSIBLE = {"possible": True, "reasons": [], "authorization": "in_time"}
+MOVED = {"possible": False, "reasons": ["SNAPSHOT_CHANGED"], "authorization": "in_time"}
 
 
 @pytest.fixture
@@ -64,7 +68,7 @@ def test_g3_02_reassessment_submitted_worker_succeeded_and_after_publish(desk):
     assert code == 0 and blocked["status"] == "blocked"
     op, = blocked["operations"]
     assert op == {"operation_id": out["operation_id"], "state": "submitted", "commands": [],
-                  "awaits": "publication", "worker": "succeeded"}
+                  "awaits": "publication", "worker": "succeeded", "publication": POSSIBLE}
     assert desk.counts() == before
 
     # After publication via review_pilot: operation track returns and worker/awaits disappear
@@ -124,7 +128,94 @@ def test_g3_04_reassessment_submitted_worker_cancelled_and_close_guidance(desk):
     _, after_track = desk.step()
     held, = after_track["operations"]
     assert held["state"] == "worker_completed" and held["commands"] == ["operation close"]
-    assert held["awaits"] == "another_attempt" and "worker" not in held
+    assert held["awaits"] == "another_attempt" and held["worker"] == "cancelled"
+
+
+# --- A-05 of 1.2.0 (#117) · A review already tracked: published if its worker ended well, another attempt if not --------
+
+@needs_opa
+@pytest.mark.parametrize("state, liveness, worker, awaits", [
+    ("succeeded", "exited", "succeeded", "publication"), ("failed", "exited", "failed", "another_attempt"),
+    ("cancelled", "exited", "cancelled", "another_attempt"), ("ready", "live", "running", "another_attempt"),
+    ("succeeded", "unverifiable", "unknown", "another_attempt")])
+def test_a05_a_tracked_review_awaits_what_its_worker_allows(desk, state, liveness, worker, awaits):
+    corrected(desk)
+    out = desk.live()[1]
+    dispatch = out["receipt"]["dispatchId"]
+    assert desk.ends(dispatch)["state"] == "worker_completed"
+    desk.host.finish(dispatch, state, liveness)
+    before = desk.counts()
+    op, = desk.step()[1]["operations"]
+    assert op == {"operation_id": out["operation_id"], "state": "worker_completed", "commands": ["operation close"],
+                  "awaits": awaits, "worker": worker, **({"publication": POSSIBLE} if worker == "succeeded" else {})}
+    assert desk.counts() == before
+
+
+NOT_READ = {"possible": None, "reasons": ["GITHUB_UNAVAILABLE"], "authorization": "in_time"}
+
+
+@needs_opa
+@pytest.mark.parametrize("tracked", [False, True], ids=["submitted", "worker_completed"])
+@pytest.mark.parametrize("change, publication", [
+    ({"headRefOid": H3}, MOVED), ({"baseRefOid": H3}, MOVED), ({"state": "CLOSED"}, MOVED),
+    (GitHubError("HTTP 502"), NOT_READ), (GitHubMismatch("of another PR"), NOT_READ), ({"headRefOid": None}, NOT_READ),
+    ({"baseRefOid": ""}, NOT_READ), ({"state": None}, NOT_READ)])
+def test_a05_what_is_still_possible_is_told_of_the_pr_as_it_is_now(desk, monkeypatch, tracked, change, publication):
+    """Mutations 17 and 18: a report of other revisions is not waited for, and a PR that was not read rules out nothing."""
+    corrected(desk)
+    out = desk.live()[1]
+    dispatch = out["receipt"]["dispatchId"]
+    desk.host.finish(dispatch, "succeeded", "exited")
+    if tracked:
+        assert desk.track(dispatch)["state"] == "worker_completed"
+    guided, pull = GuidedRuntime.guided_operations, GuidedRuntime._pull
+
+    def changed(self, *asked):
+        if isinstance(change, Exception):
+            raise change
+        return {**pull(self, *asked), **change}
+
+    def then(self, *given):  # the PR changes after the plan was made
+        with monkeypatch.context() as patch:
+            patch.setattr(GuidedRuntime, "_pull", changed)
+            return guided(self, *given)
+    monkeypatch.setattr(GuidedRuntime, "guided_operations", then)
+    before = desk.counts()
+    op, = desk.step()[1]["operations"]
+    over = publication["possible"] is False
+    assert op == {"operation_id": out["operation_id"], "state": "worker_completed" if tracked else "submitted",
+                  "commands": ["operation close"] if tracked else ["operation track"] if over else [],
+                  "awaits": "another_attempt" if over else "publication", "worker": "succeeded", "publication": publication}
+    assert desk.counts() == before
+
+
+@needs_opa
+@pytest.mark.parametrize("tracked", [False, True], ids=["submitted", "worker_completed"])
+@pytest.mark.parametrize("expires_at, given", [
+    ("2000-01-01T00:00:00Z", "expired"), (None, "unknown"), ("2000-01-01T00:00:00", "unknown"), ("soon", "unknown")])
+def test_a05_an_authorization_that_expired_makes_nothing_impossible(desk, tracked, expires_at, given):
+    corrected(desk)
+    out = desk.live()[1]
+    desk.host.finish(out["receipt"]["dispatchId"], "succeeded", "exited")
+    if tracked:
+        assert desk.track(out["receipt"]["dispatchId"])["state"] == "worker_completed"
+    recorded = json.loads(desk.journal.get(out["operation_id"])["expectation"])
+    recorded["authority"]["expires_at"] = expires_at
+    with desk.journal.transaction() as connection:
+        connection.execute("update operations set expectation=? where operation_id=?", (json.dumps(recorded), out["operation_id"]))
+    op, = desk.step()[1]["operations"]
+    assert op["awaits"] == "publication" and op["publication"] == {
+        "possible": True, "reasons": ["AUTHORIZATION_EXPIRED"] if given == "expired" else [], "authorization": given}
+
+
+@needs_opa
+def test_a05_a_review_whose_pr_moved_is_told_without_simulating_when(desk):
+    corrected(desk)
+    out = desk.live()[1]
+    desk.host.finish(out["receipt"]["dispatchId"], "succeeded", "exited")
+    desk.pull.head = H3
+    op, = desk.step()[1]["operations"]
+    assert op["publication"] == MOVED and op["commands"] == ["operation track"]
 
 
 # --- G3-05 · Orca unavailable, other execution, or unclear liveness -> unknown, never track ----------------------
@@ -163,10 +254,10 @@ def test_g3_05_worker_unknown_on_orca_error_other_execution_or_unclear_liveness(
     assert desk.counts() == before
 
 
-# --- G3-06 · Correction, worker_completed, and published review: no worker field and no worker-show --------------
+# --- G3-06 · Correction and published review: no worker field and no worker-show; worker_completed asks once (#117) -
 
 @needs_opa
-def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_completed_or_published(tmp_path, capsys):
+def test_g3_06_no_worker_field_and_no_worker_show_for_correction_or_published(tmp_path, capsys):
     # 1. Correction (writes=True) in submitted
     d_dev = architect(GuidedYard(tmp_path / "dev", capsys))
     d_dev.with_config(planning="dev.review-cycle@2")
@@ -183,7 +274,7 @@ def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_complete
     assert "worker" not in op_dev and "awaits" not in op_dev and "operation track" in op_dev["commands"]
     assert not any(call[:2] == ("orchestration", "worker-show") for call in d_dev.asked)
 
-    # 2. Review in worker_completed (no publish call)
+    # 2. Review in worker_completed (no publish call): since 1.2.0 only its worker says whether it may still be published
     d_wc = architect(GuidedYard(tmp_path / "wc", capsys))
     d_wc.with_config(planning="dev.review-cycle@2")
     d_wc.grant.write_text("{}")
@@ -195,9 +286,9 @@ def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_complete
     _, blk_wc = d_wc.step()
     op_wc, = blk_wc["operations"]
     assert op_wc == {"operation_id": out_wc["operation_id"], "state": "worker_completed",
-                     "commands": ["operation close"], "awaits": "another_attempt"}
-    assert "worker" not in op_wc
-    assert not any(call[:2] == ("orchestration", "worker-show") for call in d_wc.asked)
+                     "commands": ["operation close"], "awaits": "publication", "worker": "succeeded",
+                     "publication": POSSIBLE}
+    assert [call[:2] for call in d_wc.asked if call[0] == "orchestration"] == [("orchestration", "worker-show")]
 
     # 3. Review with recorded publish call
     d_pub = architect(GuidedYard(tmp_path / "pub", capsys))

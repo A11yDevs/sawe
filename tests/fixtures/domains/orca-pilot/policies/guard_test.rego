@@ -221,3 +221,14 @@ test_permissions_applied_or_not_told_change_nothing if {
     }
   }
 }
+
+# #115: no connection to GitHub could be made before the call. A host that does not send the fact decides as before.
+test_publish_not_reachable_is_refused if {
+  d := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"publisher_reachable": false})})
+  d == {"allow": false, "reasons": ["GITHUB_NOT_REACHABLE"]}
+}
+test_publish_reachable_or_not_told_change_nothing if {
+  every facts in [{}, {"publisher_reachable": true}] {
+    allow with input as object.union(publication, {"facts": object.union(publication.facts, facts)})
+  }
+}

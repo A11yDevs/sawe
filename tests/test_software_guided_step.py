@@ -594,17 +594,28 @@ def test_g2_14_recovery_3_after_worker_end_before_judgment(tmp_path, capsys):
     assert "operation track" in after_pub["commands"] and "awaits" not in after_pub
 
 
-# --- G2-15 · Track before publication closes window; close + --supersedes recovers -------------------------------
+# --- G2-15 · Track before publication no longer closes the window (#117); close + --supersedes still recovers -----
 
 @needs_opa
-def test_g2_15_track_before_publication_closes_window_and_close_supersedes_recovers(desk):
+def test_g2_15_a_review_tracked_before_publication_is_published_and_committed(desk):
+    corrected(desk)
+    dispatch = desk.live()[1]["receipt"]["dispatchId"]
+    assert desk.ends(dispatch)["state"] == "worker_completed"
+    code, out = desk.publish(dispatch, verdict(desk))
+    assert code == 0 and out["receipt"]["outcome"] == "answered" and len(desk.posted) == 1
+    assert desk.track(dispatch)["state"] == "committed" and desk.step()[1]["status"] == "goal_satisfied"
+
+
+@needs_opa
+def test_g2_15_a_tracked_review_that_did_not_end_well_is_closed_and_superseded(desk):
     corrected(desk)
     out = desk.live()[1]
     dispatch, operation = out["receipt"]["dispatchId"], out["operation_id"]
     assert desk.ends(dispatch)["state"] == "worker_completed"
+    desk.host.finish(dispatch, "cancelled", "exited")
 
     code, refused = desk.publish(dispatch, verdict(desk))
-    assert code == 2 and refused["reasons"] == ["OPERATION_NOT_OPEN"] and desk.posted == []
+    assert code == 2 and refused["reasons"] == ["EXECUTION_NOT_PUBLISHABLE", "OPERATION_NOT_OPEN"] and desk.posted == []
 
     held, = desk.step()[1]["operations"]
     assert (held["state"], held["commands"], held["awaits"]) == ("worker_completed", ["operation close"], "another_attempt")

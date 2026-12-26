@@ -541,6 +541,8 @@ class Journal:
                    intent: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
         """Take the only call that this execution may make for this effect: (call, whether it was taken now).
 
+        The execution may have ended (``worker_completed``): what it made may still be waiting for its call (#117).
+
         Whoever did not take it does not make it, however long ago it was and whatever came of it.
         """
         with self.transaction() as connection:
@@ -550,7 +552,7 @@ class Journal:
             for known in self._calls(connection, operation_id):
                 if (known["execution"], known["effect"]) == (execution, effect):
                     return known, False
-            if row["state"] != "submitted" or execution != f"{row['executor']}:{row['dispatch_id']}":
+            if row["state"] not in ("submitted", "worker_completed") or execution != f"{row['executor']}:{row['dispatch_id']}":
                 raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
             self._event(connection, operation_id, "call_begun", {
                 "call_id": "call_" + uuid.uuid4().hex, "execution": execution, "effect": effect, "intent": dict(intent)})
@@ -871,6 +873,42 @@ class Journal:
             self._event(connection, operation_id, "receipt_recovered",
                         {"attempt_id": attempt_id, "dispatch_id": dispatch_id, "evidence": dict(evidence),
                          "authority": dict(authority)})
+            return _row(connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone())
+
+    def settle(self, operation_id: str, attempt_id: str, state: str, *, reason: str, evidence: Mapping[str, Any],
+               authority: Mapping[str, Any], revision: int) -> dict[str, Any]:
+        """Close an operation left ``uncertain`` by an attempt without a receipt, on a human's authority (#114).
+
+        ``not_committed``: it is proven that the attempt did nothing, and the attempt says so too. ``abandoned``: it is
+        given up without that proof, and the attempt stays ``uncertain``. In one transaction, only if ``attempt_id`` is
+        the last attempt, ``uncertain`` and without a receipt, and nothing was recorded of the operation since
+        ``revision`` (else ``StaleError``). What it rests on and who decided are recorded in the event."""
+        if state not in ("not_committed", "abandoned"):
+            raise JournalError(f"an uncertain attempt is not settled as {state}")
+        if not reason.strip():
+            raise JournalError("a reason is required")
+        if not authority.get("id"):
+            raise JournalError("an authority with an id is required")
+        with self.transaction() as connection:
+            operation = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
+            if operation is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            self._unchanged(connection, operation_id, revision)
+            if operation["state"] != "uncertain":
+                raise JournalError(f"operation {operation_id} is {operation['state']}, not uncertain")
+            last = connection.execute("select * from attempts where operation_id=? order by number desc limit 1",
+                                      (operation_id,)).fetchone()
+            if last is None or last["attempt_id"] != attempt_id:
+                raise JournalError(f"{attempt_id} is not the current attempt of {operation_id}")
+            if last["state"] != "uncertain" or last["receipt"] is not None:
+                raise JournalError(f"attempt {attempt_id} is {last['state']} with{'' if last['receipt'] else 'out'} a receipt")
+            now = time.time()
+            if state == "not_committed":
+                connection.execute("update attempts set state=?, updated_at=? where attempt_id=?", (state, now, attempt_id))
+            connection.execute("update operations set state=?, detail=?, updated_at=? where operation_id=?",
+                               (state, reason[:500], now, operation_id))
+            self._event(connection, operation_id, state, {
+                "attempt_id": attempt_id, "reason": reason, "authority": dict(authority), "evidence": dict(evidence)})
             return _row(connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone())
 
     def begin_attempt(self, operation_id: str, *, precall: Mapping[str, Any] | None = None) -> str:

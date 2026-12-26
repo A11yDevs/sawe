@@ -3,13 +3,13 @@
 Every request goes to a simulated GitHub: ``press.post`` keeps what was published, and ``sent`` each request the
 transport made. Nothing here reaches a network, and the default composition publishes nothing.
 """
-import email.message
-import io
 import json
+import shutil
+import socket
+import ssl
+import subprocess
 import threading
 import traceback
-import urllib.request
-import urllib.response
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -17,6 +17,7 @@ import pytest
 
 from acp_fixtures import H3, PR, REPO
 from sawe.authorization import parameters_digest
+from sawe.journal import Journal, JournalError
 from sawe.opa import OPA
 from sawe_dev.effect_verification import reviews
 from sawe.rules import RuleError
@@ -24,7 +25,7 @@ from sawe_orca import cli, publishing, review_transport
 from sawe_orca.review_transport import TransportFailed, TransportRefused, ReviewTransport
 from sawe_orca.runtime import OrcaRuntime
 from test_documents import needs_opa
-from test_review_receipt import COMMITTED, Press, leaf, told, written
+from test_review_receipt import COMMITTED, Press, Says, leaf, told, written
 
 POLICY = Path(__file__).parent / 'fixtures/domains/orca-pilot/policies/guard.rego'
 TOKEN = 'ghs_SIMULATED_never_real_0123456789'
@@ -143,57 +144,184 @@ def test_the_canonical_origin_is_the_one_used():
     assert wire.sent[0][1] == f'https://api.github.com/{PATH}'
 
 
-class GitHubOverHTTPS(urllib.request.BaseHandler):
-    """The HTTPS of the default opener, with no network: each request is kept and answered with ``status``."""
+class OverHTTPS:
+    """The connections the transport opens by default, with no network: each request is kept and answered with ``status``."""
 
-    handler_order = 400
+    def __init__(self, status=201, body=b'{"id": 5}', broken=None):
+        self.status, self.body, self.broken, self.requests, self.opened, self.closed = status, body, broken or {}, [], [], 0
 
-    def __init__(self, status, body=b'{"id": 5}', location='https://elsewhere.example/stolen'):
-        self.status, self.body, self.location, self.requests = status, body, location, []
+    def __call__(self, host, *, timeout, context):
+        self.opened.append((host, timeout, context))
+        return self
 
-    def https_open(self, request):
-        self.requests.append((request.get_method(), request.full_url, dict(request.header_items())))
-        headers = email.message.Message()
-        headers['Location'] = self.location
-        answer = urllib.response.addinfourl(io.BytesIO(self.body), headers, request.full_url, self.status)
-        answer.msg = 'simulated'
-        return answer
+    def _step(self, name):
+        if name in self.broken:
+            raise self.broken[name]
+
+    def connect(self):
+        self._step('connect')
+
+    def request(self, method, path, body, headers):
+        self.requests.append((method, path, headers, json.loads(body)))
+        self._step('request')
+
+    def getresponse(self):
+        self._step('getresponse')
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def read(self):
+        return self.body
+
+    def close(self):
+        self.closed += 1
 
 
-def through(monkeypatch, status, **answer):
-    handler = GitHubOverHTTPS(status, **answer)
-    monkeypatch.setattr(review_transport.urllib.request, 'HTTPSHandler', lambda: handler)
-    return handler, ReviewTransport(REPO, lambda: TOKEN)
+def through(monkeypatch, *args, **kwargs):
+    network = OverHTTPS(*args, **kwargs)
+    monkeypatch.setattr(review_transport.http.client, 'HTTPSConnection', network)
+    return network, ReviewTransport(REPO, lambda: TOKEN)
 
 
-def test_the_default_opener_sends_one_request_and_reads_the_answer(monkeypatch):
-    handler, made = through(monkeypatch, 201)
-    assert made(PATH, GOOD) == {'id': 5}
-    (method, url, headers), = handler.requests
-    assert (method, url) == ('POST', f'https://api.github.com/{PATH}') and headers['Authorization'] == f'Bearer {TOKEN}'
+@pytest.mark.parametrize('before', [False, True], ids=['alone', 'over a connection made before'])
+def test_the_default_connection_sends_one_request_and_reads_the_answer(monkeypatch, before):
+    network, made = through(monkeypatch)
+    ready = made.connect() if before else None
+    assert made(PATH, GOOD, ready=ready) == {'id': 5}
+    (method, path, headers, body), = network.requests
+    assert (method, path, body) == ('POST', f'/{PATH}', GOOD) and headers['Authorization'] == f'Bearer {TOKEN}'
+    (host, timeout, context), = network.opened  # one connection, to GitHub, whose certificate has to be good
+    assert (host, timeout, context.verify_mode, context.check_hostname) == (review_transport.HOST, 30.0, ssl.CERT_REQUIRED, True)
+    assert review_transport.API == 'https://api.github.com'  # made of the host, which conftest replaces afterwards
+    assert network.closed == 1
 
 
 @pytest.mark.parametrize('status, said', [(403, 'HTTP 403 (permission refused)'), (422, 'HTTP 422 (not accepted)'),
                                           (503, 'HTTP 503 (unavailable)'), (401, 'HTTP 401 (not authenticated)'),
                                           (302, 'HTTP 302 (redirected: not followed)'),
                                           (307, 'HTTP 307 (redirected: not followed)'), (418, 'HTTP 418')])
-def test_the_default_opener_keeps_the_status_and_follows_nothing(monkeypatch, status, said):
-    handler, made = through(monkeypatch, status, body=f'{{"message": "{SECRET}"}}'.encode())
+def test_the_default_connection_keeps_the_status_and_follows_nothing(monkeypatch, status, said):
+    network, made = through(monkeypatch, status, f'{{"message": "{SECRET}"}}'.encode())
     with pytest.raises(TransportFailed) as failed:
         made(PATH, GOOD)
     assert (failed.value.diagnostic, failed.value.status) == (said, status)
-    assert len(handler.requests) == 1 and handler.requests[0][1] == f'https://api.github.com/{PATH}'  # once, and there only
-    assert SECRET not in shown(failed.value) and TOKEN not in shown(failed.value) and 'elsewhere' not in shown(failed.value)
+    assert len(network.requests) == len(network.opened) == network.closed == 1  # once, and there only
+    assert SECRET not in shown(failed.value) and TOKEN not in shown(failed.value)
 
 
-def test_a_failure_of_the_network_says_its_kind_and_never_the_request(monkeypatch):
-    def broken(self, request, timeout=None):
-        raise OSError(f'refused, with {request.headers}')
-    monkeypatch.setattr(review_transport.urllib.request.OpenerDirector, 'open', broken)
+@pytest.mark.parametrize('step', ['connect', 'request', 'getresponse'])
+def test_a_failure_of_the_network_says_its_kind_and_never_the_request(monkeypatch, step):
+    network, made = through(monkeypatch, broken={step: OSError(f'refused, with Bearer {TOKEN}')})
     with pytest.raises(TransportFailed) as failed:
-        review_transport._send('POST', 'https://api.github.com/x', {'Authorization': f'Bearer {TOKEN}'}, b'{}', 1.0)
+        made(PATH, GOOD)
     assert str(failed.value) == 'OSError' and failed.value.__cause__ is None and failed.value.__context__ is None
-    assert TOKEN not in shown(failed.value)
+    assert TOKEN not in shown(failed.value) and network.closed >= 1 and len(network.requests) == (step != 'connect')
+
+
+def test_a_connection_that_cannot_be_made_is_refused_without_the_credential(monkeypatch):
+    """A-10: it asks for no credential, sends nothing, and says its kind alone."""
+    asked = []
+    network = through(monkeypatch, broken={'connect': ssl.SSLCertVerificationError(SECRET)})[0]
+    with pytest.raises(TransportRefused) as refused:
+        ReviewTransport(REPO, lambda: asked.append(1) or TOKEN).connect()
+    assert refused.value.diagnostic == 'SSLCertVerificationError' and SECRET not in shown(refused.value)
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+    assert asked == network.requests == [] and network.closed == 1
+
+
+def test_what_a_failed_connection_means_is_said_in_words():
+    """A-16"""
+    said = review_transport.unreachable(TransportRefused('SSLCertVerificationError'))
+    assert said.startswith('SSLCertVerificationError: ') and 'not trusted by this Python' in said
+    assert review_transport.unreachable(TransportRefused('gaierror')) == 'gaierror: no connection to 127.0.0.1:1'  # see conftest
+    assert SECRET not in review_transport.unreachable(OSError(SECRET))
+
+
+# --- the connection, with a real handshake on this machine alone (#115) ---------------------------
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    """HTTPS with a certificate that only ``trusts`` makes good; ``got`` has every byte of each connection, or None if
+    there was no handshake. It stands where GitHub does."""
+    if shutil.which('openssl') is None:
+        pytest.skip('needs openssl')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', tmp_path / 'k', '-out', tmp_path / 'c',
+                    '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / 'c', tmp_path / 'k')
+    listener = socket.create_server(('localhost', 0))
+
+    class Server:
+        def __init__(self):
+            self.got, self.seen = [], threading.Semaphore(0)
+
+        def trusts(self):
+            trusted = ssl.create_default_context(cafile=str(tmp_path / 'c'))
+            monkeypatch.setattr(review_transport.ssl, 'create_default_context', lambda: trusted)
+
+        def received(self, count):
+            for _ in range(count):
+                assert self.seen.acquire(timeout=20)
+            return self.got
+
+    here = Server()
+
+    def serve():
+        while True:
+            try:
+                raw, _ = listener.accept()
+            except OSError:
+                return
+            data = None
+            try:
+                raw.settimeout(20)
+                with context.wrap_socket(raw, server_side=True) as peer:
+                    data = b''
+                    while not data.endswith(b'}') and (more := peer.recv(65536)):
+                        data += more
+                    if data:
+                        peer.sendall(b'HTTP/1.1 302 Found\r\nLocation: https://localhost/x\r\nContent-Length: 0\r\n\r\n')
+            except OSError:  # of the handshake, or of a peer that went away
+                pass
+            here.got.append(data)
+            here.seen.release()
+    monkeypatch.setattr(review_transport, 'HOST', f'localhost:{listener.getsockname()[1]}')
+    threading.Thread(target=serve, daemon=True).start()
+    yield here
+    listener.close()
+
+
+def test_a_certificate_that_is_not_trusted_is_known_before_a_byte_of_the_request(server):
+    with pytest.raises(TransportRefused, match='SSLCertVerificationError'):
+        review_transport.connect(5)
+    assert server.received(1) == [None]
+
+
+def test_a_connection_is_silent_until_the_one_request_goes_through_it(server):
+    server.trusts()
+    review_transport.connect(5).close()
+    assert server.received(1) == [b'']  # a handshake, and nothing of HTTP
+    made = ReviewTransport(REPO, lambda: TOKEN, timeout=5)
+    with pytest.raises(TransportFailed, match='redirected: not followed'):
+        made(PATH, GOOD, ready=made.connect())
+    got = server.received(1)
+    assert len(got) == 2 and got[1].startswith(f'POST /{PATH} HTTP/1.1'.encode()) and got[1].count(b'POST') == 1
+
+
+def test_a_connection_that_was_lost_is_not_made_again(server):
+    """A-12: ``http.client`` would open another by itself."""
+    server.trusts()
+    made = ReviewTransport(REPO, lambda: TOKEN, timeout=5)
+    ready = made.connect()
+    ready.close()
+    with pytest.raises(TransportFailed, match='NotConnected'):
+        made(PATH, GOOD, ready=ready)
+    assert server.received(1) == [b'']
 
 
 @pytest.mark.parametrize('repository, api', [('not a repository', review_transport.API), (REPO, 'http://api.github.com')])
@@ -217,6 +345,15 @@ def test_a_pilot_composes_the_publisher_for_its_repository():
     made = review_transport.publisher(REPO, lambda: TOKEN, send=Wire(answer=(201, b'{}')))
     assert made.name == 'github-review@1' and made.covers(REPO.upper()) and not made.covers('other/repo')
     assert (publishing.ADAPTER, publishing.CAPABILITY) in OrcaRuntime(publisher=made).capabilities
+
+
+def test_a_publisher_connects_as_its_transport_does():
+    opened = []
+    made = review_transport.publisher(REPO, lambda: TOKEN, send=Wire(answer=(201, b'{}')), connect=lambda: opened.append(1))
+    made.connect()
+    assert opened == [1]
+    assert review_transport.publisher(REPO, lambda: TOKEN).connect is not None  # by default, to GitHub
+    assert review_transport.publisher(REPO, lambda: TOKEN, send=Wire()).connect is None  # nothing simulated reaches it
 
 
 # --- publishing through the policy of the pilot profile -----------------------------------------
@@ -346,6 +483,117 @@ def test_of_two_that_both_pass_the_policy_the_reservation_lets_one_post(press, p
     assert sorted(r['status'] for r in results) == ['submitted', 'submitted']
     assert len(press.posted) == 1 and len(calls(press, dispatch)) == 1
     assert told(press.ends(dispatch)) == COMMITTED
+
+
+class Line:
+    """The connections of a publisher: ``failing`` says which of them, in order, cannot be made; ``log``, what happened."""
+
+    def __init__(self, press, *failing):
+        self.press, self.failing, self.log, self.wire = press, list(failing), [], Wire(press)
+
+    def connect(self):
+        line, number = self, sum(what == 'open' for what, _ in self.log) + 1
+        self.log.append(('open', number))
+        if self.failing and self.failing.pop(0):
+            self.log.append(('closed', number))
+            raise TransportRefused('SSLCertVerificationError')
+
+        class Connection:
+            def close(self):
+                if ('closed', number) not in line.log:
+                    line.log.append(('closed', number))
+        connection = Connection()
+        connection.number = number
+        return connection
+
+    def send(self, *request, ready):
+        self.log.append(('sent', ready.number))
+        return self.wire(*request)
+
+    def all_closed(self):
+        return {n for what, n in self.log if what == 'open'} == {n for what, n in self.log if what == 'closed'}
+
+    def publisher(self, credential=lambda: TOKEN):
+        return review_transport.publisher(REPO, credential, send=self.send, connect=self.connect)
+
+
+@needs_opa
+def test_without_a_connection_nothing_is_reserved_and_it_is_published_later(press, policy):
+    """A-11, A-14: the policy refuses it, and one of 1.1.0, which does not know the fact, changes nothing."""
+    dispatch, body = press.starts(), written()
+    line = Line(press, True)
+    assert press.publishes(dispatch, body, decision=policy, publisher=line.publisher()) == {
+        'status': 'denied', 'reasons': ['GITHUB_NOT_REACHABLE']}
+    for failing in ([True, True], [False, True]):
+        line = Line(press, *failing)
+        with pytest.raises(JournalError, match='nothing was reserved or sent.*SSLCertVerificationError'):
+            press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())
+        assert line.all_closed() and line.wire.sent == []
+    assert calls(press, dispatch) == [] and press.posted == []
+    line = Line(press)
+    assert press.publishes(dispatch, body, decision=policy, publisher=line.publisher())['receipt']['outcome'] == 'answered'
+    # A-12, A-13: one to know, closed; and one that was made before the call and through which it went.
+    assert line.log == [('open', 1), ('closed', 1), ('open', 2), ('sent', 2), ('closed', 2)] and len(press.posted) == 1
+    assert told(press.ends(dispatch)) == COMMITTED
+
+
+def test_the_connection_is_there_before_the_call_is_reserved(press, monkeypatch):
+    dispatch, body = press.starts(), written()
+    line, real = Line(press), Journal.begin_call
+
+    def begun(self, *args, **kwargs):
+        line.log.append(('reserved', None))
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Journal, 'begin_call', begun)
+    press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())
+    assert line.log[2:] == [('open', 2), ('reserved', None), ('sent', 2), ('closed', 2)]
+
+
+@pytest.mark.parametrize('how', ['refused', 'taken', 'interrupted'])
+def test_a_connection_that_is_not_used_is_closed(press, monkeypatch, how):
+    """A-13: the journal refuses, another process already made the call, or this one is interrupted."""
+    dispatch, body = press.starts(), written()
+    line, real = Line(press), Journal.begin_call
+
+    def begun(self, *args, **kwargs):
+        if how == 'taken':
+            real(self, *args, **kwargs)
+            return real(self, *args, **kwargs)
+        raise JournalError('no') if how == 'refused' else KeyboardInterrupt
+    monkeypatch.setattr(Journal, 'begin_call', begun)
+    if how == 'taken':
+        assert press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())['receipt']['outcome'] == 'unresolved'
+    else:
+        with pytest.raises((JournalError, KeyboardInterrupt)):
+            press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())
+    assert line.all_closed() and line.wire.sent == [] and press.posted == []
+
+
+@needs_opa
+def test_a_call_already_made_opens_no_connection(press, policy):
+    dispatch, body = press.starts(), written()
+    publishes(press, policy, dispatch, body)
+    line = Line(press, True, True)
+    assert press.publishes(dispatch, body, decision=policy, publisher=line.publisher())['reasons'] == ['ALREADY_CALLED']
+    assert press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())['receipt']['outcome'] == 'answered'
+    assert line.log == [] and len(press.posted) == 1
+
+
+@pytest.mark.parametrize('what', ['send', 'credential'])
+def test_a_failure_after_the_connection_is_a_doubt_and_the_call_is_not_made_again(press, what):
+    """A-15"""
+    dispatch, body = press.starts(), written()
+    line = Line(press)
+
+    def broken(*_):
+        raise ConnectionResetError(SECRET)
+    if what == 'send':
+        line.wire.answer = broken
+    made = press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher(broken if what == 'credential' else lambda: TOKEN))
+    assert made['receipt']['outcome'] == 'unresolved' and line.all_closed()
+    line = Line(press)
+    assert press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())['receipt']['outcome'] == 'unresolved'
+    assert line.log == [] and press.posted == [] and len(calls(press, dispatch)) == 1
 
 
 def lost(press):
