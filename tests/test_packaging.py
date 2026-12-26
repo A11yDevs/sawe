@@ -150,3 +150,51 @@ def test_the_kernel_has_no_words_of_a_domain():
                     node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose
                     else None)
             assert not (text and words.search(text.lower())), f"{file}:{node.lineno}: {text}"
+
+
+def _named(file: Path) -> set[str]:
+    """Every module that ``file`` may import, by its whole name: of ``from a import b``, both ``a`` and ``a.b``."""
+    base = file.parent.relative_to(SRC).parts if file.is_relative_to(SRC) else ()
+    named: set[str] = set()
+    for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            named.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            inside = base[:len(base) - node.level + 1] if node.level else ()
+            module = ".".join([*inside, *([node.module] if node.module else [])])
+            named.update([module, *(f"{module}.{alias.name}" for alias in node.names)])
+    return named
+
+
+def _uses_qualification(file: Path) -> bool:
+    return any(name == "sawe.qualification" or name.startswith("sawe.qualification.") for name in _named(file))
+
+
+def test_q1_11_nothing_that_runs_imports_the_qualification():
+    own = SRC / "sawe" / "qualification"
+    files = [f for f in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")] if not f.is_relative_to(own)]
+    assert files and not [f for f in files if _uses_qualification(f)]
+
+
+def test_q1_11_every_way_to_import_it_is_seen(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "SRC", tmp_path)
+    file = tmp_path / "sawe" / "sub" / "module.py"
+    file.parent.mkdir(parents=True)
+    for text in ("import sawe.qualification", "import sawe.qualification as q", "from sawe import qualification",
+                 "from sawe.qualification import Table", "from .. import qualification", "from ..qualification import Table",
+                 "def f():\n    from sawe import qualification"):
+        file.write_text(text)
+        assert _uses_qualification(file), text
+    for text in ("import sawe", "from . import qualification", "from sawe.rules import Rules"):
+        file.write_text(text)
+        assert not _uses_qualification(file), text
+
+
+def test_q1_11_the_qualification_goes_in_the_wheel_and_not_in_the_public_surface():
+    """That the installed wheel has it is asked of the wheel, in ``wheel_surface.py`` (CI, job ``package``)."""
+    setuptools = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]
+    assert setuptools["packages"] == {"find": {"where": ["src"]}}
+    assert (SRC / "sawe" / "qualification" / "__init__.py").is_file()
+    assert "sawe.qualification" in (ROOT / "tests/wheel_surface.py").read_text()
+    for file in ("tests/fixtures/public_surface/surface-1.json", "docs/architecture/public-surface.md"):
+        assert "qualification" not in (ROOT / file).read_text(encoding="utf-8"), file

@@ -1,6 +1,6 @@
 # SEP-0003 — Infraestrutura genérica de modelagem e qualificação simbólica de workflows
 
-**Estado:** proposta. Nenhuma decisão do §9 foi ratificada. O aceite é do mantenedor.
+**Estado:** aceita. O mantenedor ratificou as decisões do §9 em 26/12/2026, no merge da PR que trouxe esta SEP ([#126](https://github.com/A11yDevs/sawe/pull/126)). A conclusão segue o §7.
 **Horizonte:** depois da PR B da 1.2.0 e antes da PR C, conforme o [checkpoint #125](https://github.com/A11yDevs/sawe/issues/125). Não reserva versão, não pressupõe 1.3.0 nem 2.0.0.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [current.md](../current.md) (estado implementado) · [especificação dos lotes](../../specs/sep-0003/especificacao.md)
 
@@ -187,14 +187,14 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-SEP3-1 | A infraestrutura de qualificação é pré-requisito da expansão da SEP-0002 a novos domínios. Correções de defeito e segurança não esperam por ela | Proposta |
-| D-SEP3-2 | O mecanismo tem quatro peças (matriz, comparação, exploração e intercalação) e reusa `sawe.rules`. Uma ferramenta externa pode complementar a matriz e a exploração, por evidência. Sem interface de oráculo, DSL nem registro de ferramentas | Proposta |
-| D-SEP3-3 | Modelo, oráculo, projeção e execução são separados. Nenhum resultado de qualificação autoriza ou inicia efeito | Proposta |
-| D-SEP3-4 | Toda verificação declara universo, propriedades, hipóteses e limites. O que faltou é `inconclusive`, que reprova, salvo violação comprovada. Uma redução preserva a propriedade examinada ou é declarada como recorte menor | Proposta |
-| D-SEP3-5 | `sawe.qualification` é experimental e não é importado em execução | Proposta |
-| D-SEP3-6 | Tabelas, regras e modelos ficam com o dono: núcleo, software, integração ou outro domínio | Proposta |
-| D-SEP3-7 | Os lotes desta SEP não mudam módulos existentes de `src/`. Se um consumidor provar que isso é necessário, o lote para e a mudança é decidida à parte | Proposta |
-| D-SEP3-8 | Ordem: PR B, esta SEP, PR C, release 1.2.0 com as três PRs | Proposta |
-| D-SEP3-9 | A #125 continua aberta e registra a classificação de entrada e de saída | Proposta |
-| D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Proposta |
-| D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Proposta |
+| D-SEP3-1 | A infraestrutura de qualificação é pré-requisito da expansão da SEP-0002 a novos domínios. Correções de defeito e segurança não esperam por ela | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-2 | O mecanismo tem quatro peças (matriz, comparação, exploração e intercalação) e reusa `sawe.rules`. Uma ferramenta externa pode complementar a matriz e a exploração, por evidência. Sem interface de oráculo, DSL nem registro de ferramentas | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-3 | Modelo, oráculo, projeção e execução são separados. Nenhum resultado de qualificação autoriza ou inicia efeito | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-4 | Toda verificação declara universo, propriedades, hipóteses e limites. O que faltou é `inconclusive`, que reprova, salvo violação comprovada. Uma redução preserva a propriedade examinada ou é declarada como recorte menor | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-5 | `sawe.qualification` é experimental e não é importado em execução | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-6 | Tabelas, regras e modelos ficam com o dono: núcleo, software, integração ou outro domínio | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-7 | Os lotes desta SEP não mudam módulos existentes de `src/`. Se um consumidor provar que isso é necessário, o lote para e a mudança é decidida à parte | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-8 | Ordem: PR B, esta SEP, PR C, release 1.2.0 com as três PRs | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-9 | A #125 continua aberta e registra a classificação de entrada e de saída | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026 |

@@ -671,6 +671,11 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a `1.0.0`
 - A elegibilidade lógica (fatos → transição) é separada da autoridade (política → autorização → execução): uma recomendação não é autorização, e a política pode restringir mas não promover um fato desconhecido.
 - Efeitos são verificados por evidência de domínio; nenhum fato de domínio é inferido por LLM e um recibo nunca é tomado por efeito.
 
+<a id="qualificacao"></a>
+## Qualificação de tabelas (SEP-0003, experimental)
+
+`sawe.qualification` confere decisões nos testes. `Table` diz a linha de cada combinação de dimensões finitas e acusa lacuna, sobreposição, linha que nada alcança e valor não declarado. `compare` põe o esperado ao lado de tudo o que foi observado e exige uma resposta por caso. O resultado é `approved`, `violated` ou `inconclusive`, e só o primeiro aprova. As oito tabelas de decisão versionadas (S, O, H, V/Q, C, K, M e G) passam por `Table`. A paridade de S, O, H, C e K com o CLIPS usa também `compare`. O subpacote é **experimental**: está na wheel, fica fora da [superfície pública](public-surface.md), e nada em execução o importa nem é autorizado por ele. A exploração de sequências e a intercalação da [SEP-0003](sep/sep-0003-qualificacao-simbolica.md) ainda não existem.
+
 <a id="verificacao"></a>
 ## Como verificar
 
@@ -679,6 +684,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Assunto | Onde |
 | --- | --- |
 | Fronteiras, dependências, empacotamento | `tests/test_packaging.py`, `tests/test_composition.py` |
+| Qualificação de tabelas (SEP-0003, Q1-01 a Q1-14) | `tests/test_qualification.py`, `tests/test_decision_tables.py`, `tests/test_reconciliation_parity.py`, `tests/test_recovery.py` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |
