@@ -1,9 +1,9 @@
 diff --git a/tests/q2_model.py b/tests/q2_model.py
 new file mode 100644
-index 0000000..1ee42a5
+index 0000000..c309da4
 --- /dev/null
 +++ b/tests/q2_model.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,144 @@
 +"""Prototype of SEP-0003 (lot Q2): one operation, its generation, attempts, calls and resource, as two actors and one rival
 +change them. Written from IQ-01 to IQ-08, not from ``Journal``. Each event is one transaction."""
 +from __future__ import annotations
@@ -12,8 +12,9 @@ index 0000000..1ee42a5
 +from typing import NamedTuple
 +
 +BEGUN, HOLDS = ("started", "uncertain"), ("intended", "submitted", "uncertain")
-+GUARDS = frozenset({"begin_generation", "begin_resource", "release_generation", "release_attempt", "reopen_attempt",
-+                    "reopen_resource", "reserve_resource", "revision", "last_attempt", "one_call", "another_if_unsent"})
++GUARDS = frozenset({"begin_generation", "begin_attempt", "begin_resource", "release_generation", "release_attempt", "reopen_attempt",
++                    "reopen_resource", "reserve_resource", "revision", "last_attempt", "receipt", "one_call",
++                    "another_if_unsent"})
 +
 +
 +class Actor(NamedTuple):
@@ -79,11 +80,11 @@ index 0000000..1ee42a5
 +            elif a.at == "held":
 +                old = a.generation != s.generation
 +                yield to("refuse", a._replace(at="closing"), wrote=False)
-+                if (s.operation != "intended" or begun or ("begin_generation" in guards and old)
++                if (s.operation != "intended" or ("begin_attempt" in guards and begun) or ("begin_generation" in guards and old)
 +                        or ("begin_resource" in guards and s.rival)):
 +                    yield to("begin_refused", a._replace(at="closing"), wrote=False)
 +                else:
-+                    yield to("begin", Actor("started", mine=last + 1), attempts=(*s.attempts, "started"),
++                    yield to("begin", Actor("started", a.generation, last + 1), attempts=(*s.attempts, "started"),
 +                             broken={"IQ-03 begin": old, "IQ-04 resource": s.rival})
 +            elif a.at == "closing":
 +                old = a.generation != s.generation
@@ -93,7 +94,9 @@ index 0000000..1ee42a5
 +                    yield to("release", operation="not_committed", broken={"IQ-03 release": old})
 +            elif a.at == "started" and s.operation == "intended":
 +                for outcome in ("submitted", "not_committed", "uncertain"):
-+                    yield to(outcome, operation=outcome, attempts=with_(s.attempts, outcome))
++                    lost = outcome == "uncertain" and "receipt" not in guards  # a doubt told as a success
++                    yield to(outcome, operation="submitted" if lost else outcome, attempts=with_(s.attempts, outcome),
++                             broken={"IQ-03 the outcome of another reservation": a.generation != s.generation})
 +            elif a.at == "reader":
 +                for event, operation, attempt in (("settle", "not_committed", "not_committed"), ("give_up", "abandoned", "uncertain"),
 +                                                  ("recover", "submitted", "submitted")):
@@ -121,6 +124,8 @@ index 0000000..1ee42a5
 +        found.add("IQ-02 a second effect")
 +    if s.operation == "not_committed" and any(a in BEGUN for a in s.attempts):
 +        found.add("IQ-04 closed though it began")
++    if s.operation in ("submitted", "worker_completed") and "submitted" not in s.attempts:
++        found.add("IQ-07 a success without a receipt")
 +    if sum(c != "unsent" for c in s.calls) > 1:
 +        found.add("IQ-08 a second call")
 +    return found
@@ -145,14 +150,14 @@ index 0000000..1ee42a5
 +    return before, edges, ways
 diff --git a/tests/test_q2_prototype.py b/tests/test_q2_prototype.py
 new file mode 100644
-index 0000000..e4d168d
+index 0000000..81a2892
 --- /dev/null
 +++ b/tests/test_q2_prototype.py
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,234 @@
 +"""Prototype of SEP-0003 (lot Q2): the model of ``q2_model``, and each of its steps in the real journal.
 +
 +What the journal answers depends on its file and on what it is asked, and not on where each actor of the model is. So a step
-+is done once for each (what the file has, event, what its actor knows), from ``histories`` different files."""
++is done once for each (what the file has, event, what its actor knows), from files of ``histories`` different histories."""
 +from __future__ import annotations
 +
 +import shutil
@@ -180,10 +185,10 @@ index 0000000..e4d168d
 +
 +@pytest.mark.parametrize("out, way", [
 +    ("begin_generation", "A.reserve B.close B.reopen A.begin"), ("release_generation", "A.reserve A.refuse B.close B.reopen A.release"),
-+    ("release_attempt", "A.reserve A.refuse B.take B.begin A.release"), ("begin_resource", "A.reserve R.adopt A.begin"),
++    ("release_attempt", "A.reserve A.refuse B.take B.begin A.release"), ("begin_attempt", "A.reserve A.begin B.take B.begin"), ("begin_resource", "A.reserve R.adopt A.begin"),
 +    ("reopen_resource", "A.reserve B.close R.reserve B.reopen"), ("reserve_resource", "R.reserve A.reserve"),
 +    ("revision", "A.reserve A.begin A.uncertain A.read B.observe A.settle"),
-+    ("one_call", "A.reserve A.begin A.submitted A.call B.call")])
++    ("receipt", "A.reserve A.begin A.uncertain"), ("one_call", "A.reserve A.begin A.submitted A.call B.call")])
 +def test_without_a_guard_it_is_broken(out, way):
 +    assert way.split() in M.explored(M.moves(M.GUARDS - {out}))[2].values()
 +
@@ -192,7 +197,9 @@ index 0000000..e4d168d
 +    """Two are second guards; the third only keeps out what is admissible, so what has to be reached says it."""
 +    for out in ("reopen_attempt", "last_attempt", "another_if_unsent"):
 +        assert not M.explored(M.moves(M.GUARDS - {out}))[2]
-+    assert "IQ-01 another attempt" in M.explored(M.moves(M.GUARDS - {"revision", "last_attempt"}))[2]
++    for first, second, what in (("revision", "last_attempt", "IQ-01 another attempt"), ("release_attempt", "reopen_attempt", "IQ-03 the outcome of another reservation")):
++        assert what not in M.explored(M.moves(M.GUARDS - {first}))[2]
++        assert what in M.explored(M.moves(M.GUARDS - {first, second}))[2]
 +    assert not any(len(s.calls) == 2 for s in M.explored(M.moves(M.GUARDS - {"another_if_unsent"}))[0])
 +
 +
@@ -208,15 +215,15 @@ index 0000000..e4d168d
 +        return None, 0, (), (), bool(rivals(journal))
 +    op = row["operation_id"]
 +    return (row["state"], sum(e["kind"] in ("intended", "reopened") for e in journal.events(op)),
-+            tuple(a["state"] for a in journal.attempts(op)),
++            tuple(a["state"] if a["receipt"] or a["state"] != "submitted" else "no receipt" for a in journal.attempts(op)),
 +            tuple("unsent" if c["unsent"] else "answered" if c["answer"] else "doubt" if c["doubts"] else "begun"
 +                  for c in journal.calls(op)), bool(rivals(journal)))
 +
 +
 +def does(journal, event, actor):
 +    """One event in the real one. Why it was refused, or None."""
-+    who, name = event.split(".")
-+    asked, new = name.removesuffix("_refused"), uuid.uuid4().hex
++    who = event[0]
++    asked, new = asks(event), uuid.uuid4().hex
 +    try:
 +        if who == "R":
 +            how = {"operation_key": new, "capability": "c", "target": "t2", "resource": PLACE}
@@ -248,7 +255,7 @@ index 0000000..e4d168d
 +            journal.record_observation(op, {"seen": new})
 +        elif asked == "reopen":
 +            journal.reopen(op, "again")
-+        elif asked in ("call", "call_known"):
++        elif asked == "call":
 +            if not journal.begin_call(op, execution=":" + journal.get(op)["dispatch_id"], effect="e", intent={})[1]:
 +                return "known"
 +        elif asked.startswith("call_"):
@@ -281,7 +288,7 @@ index 0000000..e4d168d
 +    return None
 +
 +
-+def reason(s, event, a):
++def reason(s, event, a):  # of one of the two actors
 +    """Why it is refused, in the order that the journal looks at it. ``release`` does not say."""
 +    name = event[2:]
 +    if name in ("call_known", "refuse", "release_refused"):
@@ -296,37 +303,67 @@ index 0000000..e4d168d
 +    return "revision"
 +
 +
-+def walk(tmp_path, *, generations, histories, change=lambda journal: None):
++def asks(event):
++    return event[2:].removesuffix("_refused").removesuffix("_known")
++
++
++def distinct(edges, projected=M.projected):
++    """what the file has -> {(whose, what is asked, what the actor knows): (event, why it is refused, what the file has after)}.
++    What is asked is the same whether it is done or refused: two steps that are one here and end otherwise, or for another
++    reason, say that the projection lacks something."""
 +    steps = {}
-+    for s, event, after in M.explored(M.moves(generations=generations))[1]:
++    for s, event, after in edges:
 +        actor = None if event[0] == "R" else s.actors["AB".index(event[0])]
-+        steps.setdefault(M.projected(s), {}).setdefault((event[0] == "R", event[2:], actor), (s, event, M.projected(after)))
++        why = ("resource" if event == "R.reserve_refused" else None) if actor is None else reason(s, event, actor)
++        known = steps.setdefault(projected(s), {}).setdefault((actor is None, asks(event), actor), (event, why, projected(after)))
++        assert known[1:] == (why, projected(after)), f"{event} of {projected(s)} is not one step: {known[1:]}, {(why, projected(after))}"
++    return steps
++
++
++@pytest.mark.parametrize("lacking", range(5), ids=M.State._fields[:5])
++def test_a_projection_that_lacks_something_is_found(lacking):
++    edges = M.explored(M.moves(generations=2))[1]
++    distinct(edges)
++    with pytest.raises(AssertionError, match="is not one step"):
++        distinct(edges, lambda s: M.projected(s)[:lacking] + M.projected(s)[lacking + 1:])
++
++
++def history(path):
++    """All that was ever recorded in it, in order, without the ids."""
++    with closing(sqlite3.connect(path)) as connection:
++        return tuple(connection.execute("select o.operation_key = 'k', e.kind from events e join operations o using (operation_id) order by e.id"))
++
++
++def walk(tmp_path, *, generations, histories, change=lambda journal: None):
++    steps = distinct(M.explored(M.moves(generations=generations))[1])
 +    first = tmp_path / "0.db"
 +    Journal(first)
-+    files, queue, done, wrong = Counter([M.projected(M.State())]), [(M.projected(M.State()), first)], Counter(), []
++    start = M.projected(M.State())
++    files, queue, done, wrong = {start: {history(first)}}, [(start, first)], Counter(), []
 +    for at, file in queue:
-+        for (_, name, actor), (s, event, after) in steps[at].items():
++        for (_, _, actor), (event, expected, after) in steps[at].items():
 +            path = tmp_path / f"{sum(done.values()) + 1}.db"
 +            shutil.copyfile(file, path)
 +            journal = Journal(path)
 +            change(journal)
 +            why, seen = does(journal, event, actor), look(journal)
-+            done["control" if why == "control" else "refused" if why else "read" if name in ("take", "read") else "written"] += 1
-+            if why != (expected := reason(s, event, actor)) or seen != after:
-+                wrong.append((name, expected, why))  # and nothing goes on from it
-+            elif after != at and files[after] < histories:
-+                files[after] += 1
++            done["control" if why == "control" else "refused" if why else "read" if asks(event) in ("take", "read") else "written"] += 1
++            told = files.setdefault(after, set())
++            if why != expected or seen != after:
++                wrong.append((event[2:], expected, why))  # and nothing goes on from it
++            elif len(told) < histories and (past := history(path)) not in told:  # an observation too: only the history is another
++                told.add(past)
 +                queue.append((after, path))
 +                continue
 +            path.unlink()
-+    assert wrong or files.keys() == steps.keys()
++    assert wrong or (files.keys() == steps.keys() and {len(told) for told in files.values()} == {histories})
 +    return sum(map(len, steps.values())), done, files, Counter(wrong)
 +
 +
 +@pytest.mark.parametrize("generations, histories, asked", [(2, 2, 3668), (3, 1, 4490)])
 +def test_the_real_one_ends_each_step_where_the_model_does(tmp_path, generations, histories, asked):
 +    steps, done, files, wrong = walk(tmp_path, generations=generations, histories=histories)
-+    print(steps, dict(done), len(files), Counter(files.values()))
++    print(steps, dict(done), len(files), sum(any((1, "observed") in past for past in told) for told in files.values()))
 +    assert not wrong and sum(done.values()) == asked
 +
 +
