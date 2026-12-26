@@ -11,6 +11,7 @@ Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrên
 | [especificacao.md](sep-0003/especificacao.md) | O que o protótipo provou, lotes Q1 a Q3, requisitos, mutações e gates |
 | [prompt-developer.md](sep-0003/prompt-developer.md) | O que entregar ao Developer: só o lote Q1 |
 | [prototipo.patch](sep-0003/prototipo.patch) | Protótipo sobre `main@92912f3`; descartável |
+| [verificacao/](sep-0003/verificacao/README.md) | Experimentos com TLC e Z3: modelo, scripts e resultados |
 
 ## Suspensa: 1.2.0
 

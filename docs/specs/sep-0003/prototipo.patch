@@ -1,9 +1,9 @@
 diff --git a/src/sawe/qualification/__init__.py b/src/sawe/qualification/__init__.py
 new file mode 100644
-index 0000000..d62c159
+index 0000000..5f1cad2
 --- /dev/null
 +++ b/src/sawe/qualification/__init__.py
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,223 @@
 +"""Prototype of SEP-0003 (Q0). Whether what was decided holds: experimental, and nothing that runs imports it.
 +
 +``Table`` says what is expected of every combination of a few finite dimensions. ``compare`` puts what is expected next to
@@ -15,9 +15,11 @@ index 0000000..d62c159
 +
 +import itertools
 +import json
++import math
 +import threading
 +from collections import deque
 +from dataclasses import dataclass, field
++from functools import cached_property
 +from hashlib import sha256
 +from typing import Any, Callable, Iterable, Mapping, Sequence
 +
@@ -57,10 +59,15 @@ index 0000000..d62c159
 +    def combinations(self) -> Iterable[dict[str, Any]]:
 +        return (dict(zip(self.dims, values)) for values in itertools.product(*self.dims.values()))
 +
++    @cached_property
++    def _when(self) -> list[dict[str, set[str]]]:
++        return [{k: set(map(_said, values)) for k, values in r["when"].items()} for r in self.rows]
++
 +    def matching(self, case: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 +        if set(case) != set(self.dims) or not all(_known([v], self.dims[k]) for k, v in case.items()):
 +            raise ValueError(f"{dict(case)} is not a combination of the table")
-+        found = [r for r in self.rows if all(case[k] in values for k, values in r["when"].items())]
++        said = {k: _said(v) for k, v in case.items()}
++        found = [r for r, when in zip(self.rows, self._when) if all(said[k] in values for k, values in when.items())]
 +        return found[:1] if self.first else found
 +
 +    def row(self, case: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -69,8 +76,9 @@ index 0000000..d62c159
 +            raise ValueError(f"{dict(case)} is in {[r['id'] for r in found]}")
 +        return found[0]
 +
-+    def check(self) -> Report:
-+        """A gap, an overlap, a row that nothing reaches, or one that names what the table does not have."""
++    def check(self, limit: int = 100_000) -> Report:
++        """A gap, an overlap, a row that nothing reaches, or one that names what the table does not have. Of more than
++        ``limit`` combinations, none is looked at: what is wrong in the rows is still told."""
 +        wrong: list[dict[str, Any]] = []
 +        for name, values in self.dims.items():
 +            if not values or len(set(map(_said, values))) != len(values):
@@ -83,7 +91,10 @@ index 0000000..d62c159
 +            for k, values in r["when"].items():
 +                if k not in self.dims or not _known(values, self.dims[k]):
 +                    wrong.append({"kind": "unknown", "row": r["id"], "dimension": k})
-+        total = 0
++        total, size = 0, math.prod(map(len, self.dims.values()))
++        if not wrong and size > limit:
++            return Report(INCONCLUSIVE, {"combinations": size, "limit": limit}, why=f"more than {limit} combinations",
++                          identity=digest([self.dims, self.rows, self.first]))
 +        if not wrong:
 +            for case in self.combinations():
 +                total += 1
@@ -387,12 +398,163 @@ index 0000000..e89926e
 +        coordination.attempt(journal, op, recheck=list, start=watch.start("B", lambda: 2), identify=lambda r: r["id"],
 +                             generation=generation)
 +    return quietly(act)
+diff --git a/tests/test_qualification_conformity.py b/tests/test_qualification_conformity.py
+new file mode 100644
+index 0000000..7ef7bac
+--- /dev/null
++++ b/tests/test_qualification_conformity.py
+@@ -0,0 +1,145 @@
++"""Prototype of SEP-0003 (Q0): each transition of the model is done by the real journal, and ends where the model says.
++
++That what is seen is among the states of the model is weaker: two wrong steps may each end in a state that is allowed.
++With ``SAWE_TLC`` (what ``tlc.py`` wrote), the sequences that TLC found are repeated too."""
++import json
++import os
++import shutil
++from contextlib import closing
++from pathlib import Path
++
++import pytest
++
++import qualification_kernel as K
++from sawe.journal import Journal, JournalError
++from sawe.qualification import explore
++
++
++def unguarded(journal):
++    begin = journal.begin_attempt
++    journal.begin_attempt = lambda op, *, generation=None, **how: begin(op, **how)
++    return journal
++
++
++def does(path, event, actor, change=lambda journal: journal):
++    """One event of the model, in the real one. ``actor``: who does it, as it was before. Whether it was refused."""
++    journal = change(Journal(path))
++    name = event.split(".")[-1]
++    row = journal.by_key("k")
++    op = row and row["operation_id"]
++    with closing(journal._connect()) as connection:
++        generations = [r[0] for r in connection.execute("select id from events where kind in ('intended', 'reopened') order by id")]
++    mine = generations[actor.generation - 1] if actor.generation else None
++    attempts = [a["attempt_id"] for a in journal.attempts(op)] if op else []
++    if name == "reserve":
++        journal.reserve(operation_key="k", capability="c", target="t")
++    elif name == "close":
++        journal.mark(op, "not_committed")
++    elif name == "settle":
++        journal.settle(op, attempts[-1], "not_committed", reason="x", evidence={"x": 1}, authority={"id": "human"},
++                       revision=journal.current(op)[1])
++    elif name == "reopen":
++        journal.reopen(op, "again")
++    elif name in ("begin", "begin_refused"):
++        try:
++            journal.begin_attempt(op, generation=mine)
++        except JournalError:
++            return True
++    elif name in ("release", "release_refused"):
++        return not journal.release(op, "x", generation=mine)
++    elif name == "submitted":
++        journal.record_receipt(op, attempts[actor.attempt], {"id": "d"}, dispatch_id="d")
++    elif name == "not_committed":
++        journal.record_not_started(op, attempts[actor.attempt], "x")
++    elif name == "uncertain":
++        journal.record_failure(op, attempts[actor.attempt], "x")
++    return False
++
++
++def differ(tmp_path, change=lambda journal: journal, guards=K.GUARDS):
++    """(transitions, those that the real one does otherwise): each is done from a copy of the file of its state."""
++    moves, first = K.moves(guards), K.State()
++    files, queue, done, wrong = {first: tmp_path / "0.db"}, [first], 0, []
++    Journal(files[first])
++    for state in queue:
++        for event, after in moves(state):
++            done += 1
++            path = tmp_path / f"{done}.db"
++            shutil.copyfile(files[state], path)
++            refused = does(path, event, state.actors["AB".index(event[0])], change)
++            seen = K.look(Journal(path))
++            if refused != event.endswith("_refused") or seen != K.projected(after):
++                wrong.append((state, event, after, seen))
++            if after not in files:
++                files[after] = path
++                queue.append(after)
++            else:
++                path.unlink()
++    return done, len(files), wrong
++
++
++def test_the_real_one_does_every_transition_of_the_model(tmp_path):
++    done, states, wrong = differ(tmp_path)
++    print(done, states)
++    assert (done, states) == (2502, 1012) and not wrong, wrong[:3]
++
++
++def test_without_the_guard_the_real_one_does_what_the_model_refuses(tmp_path):
++    _, _, wrong = differ(tmp_path, unguarded)
++    print(len(wrong))
++    assert wrong and {event.split(".")[1] for _, event, _, _ in wrong} == {"begin_refused"}
++
++
++TLC = os.environ.get("SAWE_TLC")
++NAMES = {"Reserve": "reserve", "Take": "take", "Close": "close", "Settle": "settle", "Reopen": "reopen", "Refuse": "refuse",
++         "Begin": "begin", "BeginRefused": "begin_refused", "Release": "release", "ReleaseRefused": "release_refused"}
++
++
++def told(name):
++    """[(event, the actor before, what the journal keeps after)] of a sequence of TLC."""
++    found = json.loads(Path(TLC).read_text())[name]["trace"]["counterexample"]["action"]
++    for (_, before), action, (_, after) in found:
++        who = action["context"]["a"]
++        yield (f"{who}.{NAMES.get(action['name']) or action['context']['outcome']}",
++               K.Actor(before["at"][who], before["held"][who], before["mine"][who] - 1),
++               (None if after["op"] == "none" else after["op"], after["generation"], tuple(after["attempts"])))
++
++
++@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
++def test_MQ16_the_sequence_of_TLC_is_refused_by_the_real_one_and_done_without_the_guard(tmp_path):
++    for change in (lambda journal: journal, unguarded):
++        path, starts = tmp_path / f"{change.__name__}.db", []
++        for event, actor, after in told("without BeginGeneration"):
++            before = K.look(Journal(path))
++            refused = does(path, event, actor, change)
++            if event.endswith(".begin") and not refused:
++                starts.append((actor.generation, before[1]))
++            if not refused:
++                assert K.look(Journal(path)) == after
++        print([e for e, _, _ in told("without BeginGeneration")], starts, before, K.look(Journal(path)))
++        if change is unguarded:
++            assert starts == [(1, 2)]
++        else:  # refused, and the new reservation is as it was: its owner begins it once
++            assert starts == [] and K.look(Journal(path)) == before == ("intended", 2, ())
++            assert not does(path, "B.begin", K.Actor("held", 2)) and does(path, "B.begin", K.Actor("held", 2))
++
++
++@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
++@pytest.mark.parametrize("name", ["without ReleaseGeneration", "without ReleaseAttempt"])
++def test_the_last_step_of_the_others_is_refused_too(tmp_path, name):
++    *ways, last = told(name)
++    for event, actor, after in ways:
++        assert not does(tmp_path / "j.db", event, actor) and K.look(Journal(tmp_path / "j.db")) == after
++    before = K.look(Journal(tmp_path / "j.db"))
++    assert last[0].endswith(".release") and does(tmp_path / "j.db", *last[:2]) and K.look(Journal(tmp_path / "j.db")) == before
++
++
++@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
++@pytest.mark.parametrize("name", ["it begins after a reopening", "a receipt is possible"])
++def test_what_is_admissible_is_done_by_the_real_one(tmp_path, name):
++    for event, actor, after in told(name):
++        assert not does(tmp_path / "j.db", event, actor) and K.look(Journal(tmp_path / "j.db")) == after
++
++
++def test_the_model_has_the_states_that_this_one_counts():
++    assert len(explore(K.State(), K.moves(), {})[1]) == 1012
 diff --git a/tests/test_qualification_prototype.py b/tests/test_qualification_prototype.py
 new file mode 100644
-index 0000000..c37b866
+index 0000000..11b3a55
 --- /dev/null
 +++ b/tests/test_qualification_prototype.py
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,321 @@
 +"""Prototype of SEP-0003 (Q0): what the mechanism finds, on what there is today. It is thrown away with it."""
 +import itertools
 +import json
@@ -476,6 +638,21 @@ index 0000000..c37b866
 +def test_false_is_neither_0_nor_nothing():
 +    assert [compare([("x", (False,), (v,))]).status for v in (False, 0, None)] == [APPROVED, VIOLATED, VIOLATED]
 +    assert Table({"a": [False, True]}, [{"id": "1", "when": {"a": [0, 1]}}]).check().violations[0]["kind"] == "unknown"
++
++
++def test_MQ14_a_row_of_false_is_not_the_one_of_0():
++    values = [False, 0, None, "unknown", [False], [0]]
++    rows = [{"id": str(n), "when": {"a": [v]}} for n, v in enumerate(values)]
++    table = Table({"a": values}, rows)
++    assert table.check().status == APPROVED and [table.row({"a": v})["id"] for v in values] == ["0", "1", "2", "3", "4", "5"]
++    assert Table({"a": values}, [r for r in rows if r["id"] != "1"]).check().violations == [
++        {"kind": "gap", "case": {"a": 0}, "rows": []}]
++
++
++def test_more_combinations_than_the_limit_are_no_approval():
++    assert O.check(limit=2159).status == INCONCLUSIVE and O.check(limit=2160).status == APPROVED
++    wrong = Table(O.dims, [*O.rows, {"id": "X", "when": {"colour": ["red"]}}])
++    assert wrong.check(limit=1).status == VIOLATED  # what is found is not lost
 +
 +
 +def by_case(dims, cases):
