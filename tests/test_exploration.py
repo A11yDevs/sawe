@@ -285,23 +285,41 @@ ANSWERS = pytest.mark.parametrize("answer, name", [
     ids=["false", "true", "0", "a coroutine", "a generator"])
 
 
+def kept(answer, said):
+    """The same, and what it answered is kept, to be closed: nobody else runs it."""
+    def answers():
+        said.append(answer())
+        return said[-1]
+    return answers
+
+
+def closed(said):
+    assert len(said) == 1
+    for one in said:
+        if hasattr(one, "close"):
+            one.close()
+
+
 @ANSWERS
-@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
 def test_r129_01_whoever_looks_and_answers_did_not_say_that_it_holds(answer, name):
-    found = interleave(lambda stage: ({"A": walker(stage, "A", 1)}, answer))
+    said = []
+    found = interleave(lambda stage: ({"A": walker(stage, "A", 1)}, kept(answer, said)))
+    closed(said)
     assert (found.status, found.violations) == (INCONCLUSIVE, ())
     assert found.why == f"what looks after each step answered with {name}, and it answers nothing"
 
 
 @ANSWERS
-@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
 def test_r129_01_an_actor_that_answers_did_not_do_all_that_it_does(answer, name):
+    said = []
+
     def scene(stage):
         def act():
             stage.gate("one")
-            return answer()
+            return kept(answer, said)()
         return {"A": act, "B": walker(stage, "B", 1)}, lambda: None
     found = interleave(scene)
+    closed(said)
     assert (found.status, found.violations) == (INCONCLUSIVE, ())
     assert found.why == f"A: TypeError: it answered with {name}, and an actor answers nothing"
 
