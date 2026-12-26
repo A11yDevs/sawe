@@ -1,0 +1,390 @@
+diff --git a/tests/q2_model.py b/tests/q2_model.py
+new file mode 100644
+index 0000000..c309da4
+--- /dev/null
++++ b/tests/q2_model.py
+@@ -0,0 +1,144 @@
++"""Prototype of SEP-0003 (lot Q2): one operation, its generation, attempts, calls and resource, as two actors and one rival
++change them. Written from IQ-01 to IQ-08, not from ``Journal``. Each event is one transaction."""
++from __future__ import annotations
++
++from collections import deque
++from typing import NamedTuple
++
++BEGUN, HOLDS = ("started", "uncertain"), ("intended", "submitted", "uncertain")
++GUARDS = frozenset({"begin_generation", "begin_attempt", "begin_resource", "release_generation", "release_attempt", "reopen_attempt",
++                    "reopen_resource", "reserve_resource", "revision", "last_attempt", "receipt", "one_call",
++                    "another_if_unsent"})
++
++
++class Actor(NamedTuple):
++    at: str = "idle"  # idle, held (it is checking), closing, started, reader (a human that decides), caller
++    generation: int = 0
++    mine: int = -1  # its attempt, or its call
++    fresh: bool = False  # nothing was recorded of the operation since it read it: what a revision says, and no more
++
++
++class State(NamedTuple):
++    operation: str | None = None
++    generation: int = 0
++    attempts: tuple[str, ...] = ()
++    calls: tuple[str, ...] = ()
++    rival: bool = False  # another operation holds the resource
++    actors: tuple[Actor, ...] = (Actor(), Actor())
++    broken: frozenset[str] = frozenset()  # what was done that must not be: for the invariants on a step
++
++
++def projected(s: State):
++    return s[:5]
++
++
++def moves(guards=GUARDS, generations=3, calls=2):
++    def of(s: State):
++        last = len(s.attempts) - 1
++        begun = bool(s.attempts) and s.attempts[-1] in BEGUN
++        for n, a in enumerate(s.actors):
++            def to(event, who=Actor(), *, wrote=True, broken=None, **change):
++                actors = [who if i == n else b._replace(fresh=b.fresh and not wrote) for i, b in enumerate(s.actors)]
++                return "AB"[n] + "." + event, s._replace(
++                    actors=tuple(actors), broken=s.broken | {name for name, is_so in (broken or {}).items() if is_so}, **change)
++
++            def with_(items, value):
++                return (*items[:a.mine], value, *items[a.mine + 1:])
++            if a.at == "idle" and s.operation is None:
++                if s.rival and "reserve_resource" in guards:
++                    yield to("reserve_refused", wrote=False)
++                else:
++                    yield to("reserve", Actor("held", 1), operation="intended", generation=1, broken={"IQ-04 resource": s.rival})
++            elif a.at == "idle":
++                if s.operation == "intended":
++                    yield to("take", Actor("held", s.generation), wrote=False)
++                    if not begun:
++                        yield to("close", operation="not_committed")
++                if s.operation == "uncertain":
++                    yield to("read", Actor("reader", mine=last, fresh=True), wrote=False)
++                yield to("observe")  # it changes the revision, and nothing else (CQ-06)
++                if s.operation == "not_committed" and s.generation < generations and not (
++                        "reopen_attempt" in guards and "started" in s.attempts):
++                    if s.rival and "reopen_resource" in guards:
++                        yield to("reopen_refused", wrote=False)
++                    else:
++                        yield to("reopen", Actor("held", s.generation + 1), operation="intended", generation=s.generation + 1,
++                                 broken={"IQ-04 resource": s.rival})
++                if s.operation == "submitted":
++                    yield to("complete", operation="worker_completed")
++                if s.operation in ("submitted", "worker_completed"):
++                    if "one_call" in guards and any(c != "unsent" or "another_if_unsent" not in guards for c in s.calls):
++                        yield to("call_known", wrote=False)
++                    elif len(s.calls) < calls:
++                        yield to("call", Actor("caller", mine=len(s.calls)), calls=(*s.calls, "begun"))
++            elif a.at == "held":
++                old = a.generation != s.generation
++                yield to("refuse", a._replace(at="closing"), wrote=False)
++                if (s.operation != "intended" or ("begin_attempt" in guards and begun) or ("begin_generation" in guards and old)
++                        or ("begin_resource" in guards and s.rival)):
++                    yield to("begin_refused", a._replace(at="closing"), wrote=False)
++                else:
++                    yield to("begin", Actor("started", a.generation, last + 1), attempts=(*s.attempts, "started"),
++                             broken={"IQ-03 begin": old, "IQ-04 resource": s.rival})
++            elif a.at == "closing":
++                old = a.generation != s.generation
++                if s.operation != "intended" or ("release_attempt" in guards and begun) or ("release_generation" in guards and old):
++                    yield to("release_refused", wrote=False)
++                else:
++                    yield to("release", operation="not_committed", broken={"IQ-03 release": old})
++            elif a.at == "started" and s.operation == "intended":
++                for outcome in ("submitted", "not_committed", "uncertain"):
++                    lost = outcome == "uncertain" and "receipt" not in guards  # a doubt told as a success
++                    yield to(outcome, operation="submitted" if lost else outcome, attempts=with_(s.attempts, outcome),
++                             broken={"IQ-03 the outcome of another reservation": a.generation != s.generation})
++            elif a.at == "reader":
++                for event, operation, attempt in (("settle", "not_committed", "not_committed"), ("give_up", "abandoned", "uncertain"),
++                                                  ("recover", "submitted", "submitted")):
++                    if s.operation != "uncertain" or ("revision" in guards and not a.fresh) or ("last_attempt" in guards and a.mine != last):
++                        yield to(event + "_refused", wrote=False)
++                    else:
++                        yield to(event, operation=operation, attempts=with_(s.attempts, attempt),
++                                 broken={"IQ-05 stale": not a.fresh, "IQ-01 another attempt": a.mine != last})
++            elif a.at == "caller":
++                for outcome in ("answered", "doubt", "unsent"):
++                    yield to("call_" + outcome, calls=with_(s.calls, outcome))
++        if s.rival:
++            yield "R.end", s._replace(rival=False)
++        elif s.operation in HOLDS:
++            yield "R.reserve_refused", s
++            yield "R.adopt", s._replace(rival=True)  # it already happened: it is recorded, and not refused
++        else:
++            yield "R.reserve", s._replace(rival=True)
++    return of
++
++
++def broken(s: State) -> set[str]:
++    found = set(s.broken)
++    if sum(a in (*BEGUN, "submitted") for a in s.attempts) > 1:
++        found.add("IQ-02 a second effect")
++    if s.operation == "not_committed" and any(a in BEGUN for a in s.attempts):
++        found.add("IQ-04 closed though it began")
++    if s.operation in ("submitted", "worker_completed") and "submitted" not in s.attempts:
++        found.add("IQ-07 a success without a receipt")
++    if sum(c != "unsent" for c in s.calls) > 1:
++        found.add("IQ-08 a second call")
++    return found
++
++
++def explored(of):
++    """(state -> how it was got to, transitions, the shortest way to break each)."""
++    before, queue, edges, ways = {State(): None}, deque([State()]), [], {}
++    while queue:
++        s = queue.popleft()
++        for name in broken(s) - ways.keys():
++            path, at = [], s
++            while before[at]:
++                at, event = before[at]
++                path.append(event)
++            ways[name] = path[::-1]
++        for event, after in of(s):
++            edges.append((s, event, after))
++            if after not in before:
++                before[after] = s, event
++                queue.append(after)
++    return before, edges, ways
+diff --git a/tests/test_q2_prototype.py b/tests/test_q2_prototype.py
+new file mode 100644
+index 0000000..81a2892
+--- /dev/null
++++ b/tests/test_q2_prototype.py
+@@ -0,0 +1,234 @@
++"""Prototype of SEP-0003 (lot Q2): the model of ``q2_model``, and each of its steps in the real journal.
++
++What the journal answers depends on its file and on what it is asked, and not on where each actor of the model is. So a step
++is done once for each (what the file has, event, what its actor knows), from files of ``histories`` different histories."""
++from __future__ import annotations
++
++import shutil
++import sqlite3
++import uuid
++from collections import Counter
++from contextlib import closing
++
++import pytest
++
++import q2_model as M
++from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
++from sawe.work_unit import ResourceRef
++
++PLACE = ResourceRef("n", "worktree", "x")
++
++
++def test_the_model_keeps_its_invariants_and_does_its_work():
++    before, edges, ways = M.explored(M.moves())
++    print(len(before), len(edges))
++    assert not ways and (len(before), len(edges)) == (4144, 22966)
++    assert any(s.generation == 3 and s.operation == "submitted" for s in before)
++    assert any(s.calls == ("unsent", "answered") for s in before)
++
++
++@pytest.mark.parametrize("out, way", [
++    ("begin_generation", "A.reserve B.close B.reopen A.begin"), ("release_generation", "A.reserve A.refuse B.close B.reopen A.release"),
++    ("release_attempt", "A.reserve A.refuse B.take B.begin A.release"), ("begin_attempt", "A.reserve A.begin B.take B.begin"), ("begin_resource", "A.reserve R.adopt A.begin"),
++    ("reopen_resource", "A.reserve B.close R.reserve B.reopen"), ("reserve_resource", "R.reserve A.reserve"),
++    ("revision", "A.reserve A.begin A.uncertain A.read B.observe A.settle"),
++    ("receipt", "A.reserve A.begin A.uncertain"), ("one_call", "A.reserve A.begin A.submitted A.call B.call")])
++def test_without_a_guard_it_is_broken(out, way):
++    assert way.split() in M.explored(M.moves(M.GUARDS - {out}))[2].values()
++
++
++def test_what_no_invariant_sees():
++    """Two are second guards; the third only keeps out what is admissible, so what has to be reached says it."""
++    for out in ("reopen_attempt", "last_attempt", "another_if_unsent"):
++        assert not M.explored(M.moves(M.GUARDS - {out}))[2]
++    for first, second, what in (("revision", "last_attempt", "IQ-01 another attempt"), ("release_attempt", "reopen_attempt", "IQ-03 the outcome of another reservation")):
++        assert what not in M.explored(M.moves(M.GUARDS - {first}))[2]
++        assert what in M.explored(M.moves(M.GUARDS - {first, second}))[2]
++    assert not any(len(s.calls) == 2 for s in M.explored(M.moves(M.GUARDS - {"another_if_unsent"}))[0])
++
++
++# The real one ---------------------------------------------------------------------------------------------------------
++
++def rivals(journal):
++    return [r for r in journal.every() if r["operation_key"] != "k" and r["state"] in M.HOLDS]
++
++
++def look(journal):
++    row = journal.by_key("k")
++    if row is None:
++        return None, 0, (), (), bool(rivals(journal))
++    op = row["operation_id"]
++    return (row["state"], sum(e["kind"] in ("intended", "reopened") for e in journal.events(op)),
++            tuple(a["state"] if a["receipt"] or a["state"] != "submitted" else "no receipt" for a in journal.attempts(op)),
++            tuple("unsent" if c["unsent"] else "answered" if c["answer"] else "doubt" if c["doubts"] else "begun"
++                  for c in journal.calls(op)), bool(rivals(journal)))
++
++
++def does(journal, event, actor):
++    """One event in the real one. Why it was refused, or None."""
++    who = event[0]
++    asked, new = asks(event), uuid.uuid4().hex
++    try:
++        if who == "R":
++            how = {"operation_key": new, "capability": "c", "target": "t2", "resource": PLACE}
++            if asked == "reserve":
++                journal.reserve(**how)
++            elif asked == "adopt":
++                journal.adopt(**how, dispatch_id=new, expectation={})
++            else:
++                [rival] = rivals(journal)
++                journal.mark(rival["operation_id"], "not_committed" if rival["state"] == "intended" else "failed")
++            return None
++        if asked == "refuse":
++            return "control"  # whoever asks says no: nothing is asked of the journal
++        if asked == "reserve":
++            journal.reserve(operation_key="k", capability="c", target="t", resource=PLACE)
++            return None
++        op = journal.by_key("k")["operation_id"]
++        with closing(journal._connect()) as connection:
++            events = connection.execute("select id, kind from events where operation_id=? order by id", (op,)).fetchall()
++        reservations = [e["id"] for e in events if e["kind"] in ("intended", "reopened")]
++        attempts = [a["attempt_id"] for a in journal.attempts(op)]
++        if asked == "take":
++            assert journal.generation(op) == reservations[-1]
++        elif asked == "read":
++            assert journal.current(op)[1] == events[-1]["id"]
++        elif asked in ("close", "complete"):
++            journal.mark(op, {"close": "not_committed", "complete": "worker_completed"}[asked])
++        elif asked == "observe":
++            journal.record_observation(op, {"seen": new})
++        elif asked == "reopen":
++            journal.reopen(op, "again")
++        elif asked == "call":
++            if not journal.begin_call(op, execution=":" + journal.get(op)["dispatch_id"], effect="e", intent={})[1]:
++                return "known"
++        elif asked.startswith("call_"):
++            journal.record_call(op, journal.calls(op)[actor.mine]["call_id"], **{
++                "call_answered": {"answer": {"x": 1}}, "call_doubt": {"doubt": "x"}, "call_unsent": {"unsent": "no_credential"}}[asked])
++        elif asked == "begin":
++            journal.begin_attempt(op, generation=reservations[actor.generation - 1])
++        elif asked == "release":
++            return None if journal.release(op, "x", generation=reservations[actor.generation - 1]) else "not said"
++        elif asked == "submitted":
++            journal.record_receipt(op, attempts[actor.mine], {"id": "d"}, dispatch_id=new)
++        elif asked == "not_committed":
++            journal.record_not_started(op, attempts[actor.mine], "x")
++        elif asked == "uncertain":
++            journal.record_failure(op, attempts[actor.mine], "x")
++        else:
++            how = {"evidence": {"x": 1}, "authority": {"id": "h"}, "revision": events[-1]["id"] - (not actor.fresh)}
++            if asked == "recover":
++                journal.recover_receipt(op, attempts[actor.mine], {"id": "d"}, dispatch_id=new, **how)
++            else:
++                journal.settle(op, attempts[actor.mine], {"settle": "not_committed", "give_up": "abandoned"}[asked], reason="x", **how)
++    except StaleError as exc:
++        return "revision" if "judged" in str(exc) else "generation"
++    except ResourceBusyError:
++        return "resource"
++    except sqlite3.IntegrityError:
++        return "index"
++    except JournalError as exc:
++        return "attempt" if "attempt " in str(exc) else "state"
++    return None
++
++
++def reason(s, event, a):  # of one of the two actors
++    """Why it is refused, in the order that the journal looks at it. ``release`` does not say."""
++    name = event[2:]
++    if name in ("call_known", "refuse", "release_refused"):
++        return {"call_known": "known", "refuse": "control", "release_refused": "not said"}[name]
++    if not name.endswith("_refused"):
++        return None
++    if name.startswith("re") and name != "recover_refused":
++        return "resource"
++    if name == "begin_refused":
++        return ("generation" if a.generation != s.generation else "state" if s.operation != "intended"
++                else "attempt" if s.attempts and s.attempts[-1] in M.BEGUN else "resource")
++    return "revision"
++
++
++def asks(event):
++    return event[2:].removesuffix("_refused").removesuffix("_known")
++
++
++def distinct(edges, projected=M.projected):
++    """what the file has -> {(whose, what is asked, what the actor knows): (event, why it is refused, what the file has after)}.
++    What is asked is the same whether it is done or refused: two steps that are one here and end otherwise, or for another
++    reason, say that the projection lacks something."""
++    steps = {}
++    for s, event, after in edges:
++        actor = None if event[0] == "R" else s.actors["AB".index(event[0])]
++        why = ("resource" if event == "R.reserve_refused" else None) if actor is None else reason(s, event, actor)
++        known = steps.setdefault(projected(s), {}).setdefault((actor is None, asks(event), actor), (event, why, projected(after)))
++        assert known[1:] == (why, projected(after)), f"{event} of {projected(s)} is not one step: {known[1:]}, {(why, projected(after))}"
++    return steps
++
++
++@pytest.mark.parametrize("lacking", range(5), ids=M.State._fields[:5])
++def test_a_projection_that_lacks_something_is_found(lacking):
++    edges = M.explored(M.moves(generations=2))[1]
++    distinct(edges)
++    with pytest.raises(AssertionError, match="is not one step"):
++        distinct(edges, lambda s: M.projected(s)[:lacking] + M.projected(s)[lacking + 1:])
++
++
++def history(path):
++    """All that was ever recorded in it, in order, without the ids."""
++    with closing(sqlite3.connect(path)) as connection:
++        return tuple(connection.execute("select o.operation_key = 'k', e.kind from events e join operations o using (operation_id) order by e.id"))
++
++
++def walk(tmp_path, *, generations, histories, change=lambda journal: None):
++    steps = distinct(M.explored(M.moves(generations=generations))[1])
++    first = tmp_path / "0.db"
++    Journal(first)
++    start = M.projected(M.State())
++    files, queue, done, wrong = {start: {history(first)}}, [(start, first)], Counter(), []
++    for at, file in queue:
++        for (_, _, actor), (event, expected, after) in steps[at].items():
++            path = tmp_path / f"{sum(done.values()) + 1}.db"
++            shutil.copyfile(file, path)
++            journal = Journal(path)
++            change(journal)
++            why, seen = does(journal, event, actor), look(journal)
++            done["control" if why == "control" else "refused" if why else "read" if asks(event) in ("take", "read") else "written"] += 1
++            told = files.setdefault(after, set())
++            if why != expected or seen != after:
++                wrong.append((event[2:], expected, why))  # and nothing goes on from it
++            elif len(told) < histories and (past := history(path)) not in told:  # an observation too: only the history is another
++                told.add(past)
++                queue.append((after, path))
++                continue
++            path.unlink()
++    assert wrong or (files.keys() == steps.keys() and {len(told) for told in files.values()} == {histories})
++    return sum(map(len, steps.values())), done, files, Counter(wrong)
++
++
++@pytest.mark.parametrize("generations, histories, asked", [(2, 2, 3668), (3, 1, 4490)])
++def test_the_real_one_ends_each_step_where_the_model_does(tmp_path, generations, histories, asked):
++    steps, done, files, wrong = walk(tmp_path, generations=generations, histories=histories)
++    print(steps, dict(done), len(files), sum(any((1, "observed") in past for past in told) for told in files.values()))
++    assert not wrong and sum(done.values()) == asked
++
++
++def no_revision(journal):
++    journal._unchanged = lambda *a: None
++
++
++def no_hold(journal):
++    journal._hold = lambda *a: None
++
++
++def no_generation(journal):
++    begin = journal.begin_attempt
++    journal.begin_attempt = lambda op, *, generation: begin(op)
++
++
++@pytest.mark.parametrize("change, what", [
++    (no_revision, {("settle_refused", "revision", None), ("give_up_refused", "revision", None), ("recover_refused", "revision", None)}),
++    (no_hold, {("begin_refused", "resource", None), ("reserve_refused", "resource", "index"), ("reopen_refused", "resource", "index")}),
++    (no_generation, {("begin_refused", "generation", None)})])
++def test_without_a_guard_the_real_one_does_otherwise(tmp_path, change, what):
++    wrong = walk(tmp_path, generations=2, histories=1, change=change)[3]
++    print(dict(wrong))
++    assert what <= wrong.keys()

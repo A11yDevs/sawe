@@ -2,7 +2,7 @@
 
 **Data:** 26/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3`. **Protótipo:** [`prototipo.patch`](prototipo.patch), sobre essa base. É descartável: onde diferir, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -83,13 +83,15 @@ Os modelos, os scripts e os resultados estão em [verificacao/](verificacao/READ
 
 ## 2. Lotes
 
-Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do anterior.
+Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do anterior. O Q1 está em `main`, pela PR [#127](https://github.com/A11yDevs/sawe/pull/127).
 
 | Lote | Entrega | Cenários e mutações |
 | --- | --- | --- |
 | **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 |
-| **Q2** | Exploração e intercalação; modelo do núcleo com reserva, geração, tentativa, revisão, recurso e chamada; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 |
-| **Q3** | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G; exemplo documental por último; página de uso; reconciliação de saída da #125 | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 |
+| **Q2** | Exploração e intercalação; modelo do núcleo com reserva, geração, tentativa, revisão, recurso e chamada; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 |
+| **Q3** | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G; exemplo documental por último; página de uso; reconciliação de saída da #125 | CQ-08 a 16, 18 e 20; MQ-04, 05, 08 e 17 e, no resultado externo, 18 |
+
+**MQ-15 e MQ-16** foram feitas no Q0 (§1A). O Arquiteto repete a MQ-16 no modelo do Q2, na revisão, fora da CI. A **MQ-17** é a leitura de um resultado externo, com `unknown`, tempo esgotado, ferramenta ausente e saída ilegível. No Q0, foi testada só à mão. Os testes automáticos dela são do Q3, se um resultado externo for usado como aceite (§5); se nenhum for, o Q3 registra que não se aplica.
 
 **Fora dos três:** a PR C, M-1 a M-5, a #103, mudar um módulo existente de `src/`, versão, release, e tornar TLC ou Z3 obrigatórios.
 
@@ -155,20 +157,126 @@ Uma por vez, desfazendo cada uma.
 - Um módulo existente de `src/` precisa mudar (D-SEP3-7).
 - Tabela e regra divergem de verdade: é um defeito, e é relatado, não ajustado.
 
-## 4. Lote Q2: o que já se sabe
+## 4. Lote Q2: requisitos
 
-- **Modelo.** Parte do protótipo e ganha a revisão (CQ-06, CQ-19), a chamada (CQ-17), o recurso ocupado e a recuperação de recibo. Cada evento é uma transação. As transições são escritas a partir das IQ, não lidas do `Journal`.
-- **Identidade do estado (R126-03).** Dois estados são o mesmo só se todos os valores forem iguais, com o tipo. Só entram tipos fechados: texto, inteiro, booleano, nulo, tupla e conjunto. Testes com `False`, `0`, nulo e valores compostos, e com a sequência reconstruída de cada um. Um estado que omita uma variável relevante para uma propriedade é um modelo errado, não uma redução.
-- **Ligação entre os dois.** Todo estado visto no journal real tem de estar entre os alcançáveis do modelo. O contrário não é exigido, e o que o real não alcançou é contado e dito.
-- **Intercalação.** Um teste próprio prova que ela executa cada ordem uma vez: dois atores de 3 e 4 passos são 35 ordens.
-- **Transições (R126-04).** A conferência passo a passo (§1) entra no lote: o evento, o estado antes e depois, a geração de quem age e o número de inícios. Uma tabela diz, para cada evento, a ação real, ou que é um passo de controle, o que ele preserva e qual teste o exercita. A recusa é conferida pelo motivo. O relatório separa escritas, leituras, recusas e passos de controle.
-- **Representantes.** Um passo divergente é relatado, e nada parte dele. Um arquivo por estado só basta se o que a projeção omite não muda a decisão seguinte. Com revisão, recibo, autorização ou recurso no modelo, ou o estado os inclui, ou mais de um histórico é tentado. O lote diz qual e por quê.
-- **Mutações no código.** Cada guarda retirada do modelo é também retirada do código, e a mesma sequência passa a ser feita.
-- **Limites.** 100.000 estados, 50 eventos e 5.000 ordens por cenário, mais um limite de transições e um de tempo total, que o protótipo não tem. Uma violação achada antes de um limite é mantida.
-- **Harness (R126-06).** Cada cenário declara os atores e o que tem de acontecer nele, com pelo menos uma sequência em que o trabalho é feito. Um ator que não deu passo, um prefixo que não se repete ou um erro técnico é `inconclusive`, com a causa. No fim de cada ordem, quem espera é solto fora de transação, e confere-se que ninguém ficou. O número de ordens não é o de situações diferentes.
-- **TLC.** O modelo do Q2 é confrontado com um em TLA+, fora da CI, e as sequências dele são repetidas no journal real. Uma mutação só conta se quebrar a propriedade esperada, com a sequência. Se isso não puder ser feito, fica dito, e o lote não depende disso.
-- **Tempo.** É medido, e o orçamento de CI é fixado na PR (QS-13).
-- **Compatibilidade (M-3).** Só entra se o formato do journal mudar. Não está previsto.
+**Título da PR:** `feat(qualification): every order of what may happen to an operation`
+
+**Base:** `main@f4df25f`, com o Q1. **Protótipo do modelo:** [`prototipo-q2.patch`](prototipo-q2.patch), só com testes, sobre essa base. **Protótipo do mecanismo:** `explore`, `Stage` e `interleave`, em [`prototipo.patch`](prototipo.patch). Os dois são descartáveis: onde diferirem, vale o que está aqui.
+
+### O que o protótipo do Q2 mostrou
+
+O modelo do §1 ganhou revisão, recurso, chamada e recuperação de recibo, num modelo só. Limites: dois atores, um concorrente pelo recurso, três gerações e duas chamadas por operação.
+
+| Pergunta | Resposta |
+| --- | --- |
+| O modelo único cabe? | Sim: 4.144 estados e 22.966 transições, em cerca de 0,1 s, sem violação |
+| O journal real faz cada passo? | Sim. São 4.490 passos distintos, em 16 s, sem divergência. Com duas gerações e dois históricos por estado: 3.668, em 14 s |
+| Cada guarda retirada do modelo é achada? | Das treze, dez quebram um invariante. As outras três precisam de teste próprio: ver Q2-08 |
+| E no código? | A revisão, a geração e o recurso, retirados do código, são achados. Sem a conferência do recurso, o índice único do SQLite ainda recusa a reserva e a reabertura, mas não o início contra uma operação adotada |
+| As cenas novas cabem na intercalação? | Sim: duas pessoas e uma observação, 30 ordens; duas publicações, 7; dois pedidos pelo mesmo recurso, 6. Experimento à parte, fora do patch |
+
+**Passo distinto.** O journal responde pelo que tem no arquivo e pelo que lhe pedem. Ele não sabe em que ponto está cada ator do modelo. Por isso, basta fazer uma vez cada trio: o que o arquivo tem, o que se pede e o que o ator sabe. O pedido é o mesmo quando é feito e quando é recusado: `begin` e `begin_refused` são um pedido só. É o que reduz 22.966 transições a 4.490 passos sem deixar nenhuma de fora. Isso só vale se a projeção tiver tudo o que decide a resposta, e é o que a Q2-10 confere, com históricos diferentes. Quem leu antes de uma mudança é representado por uma revisão anterior, não por todas.
+
+**Um erro meu, que serve de aviso.** A primeira cena de revisão conferia que só uma das duas pessoas gravava. Ela aprovou com a guarda de revisão retirada, porque o estado já recusava a segunda. A propriedade certa é a da IQ-05: nada foi gravado entre a leitura e a decisão. Cada cena tem de falhar quando a sua guarda sai.
+
+### Requisitos
+
+**Mecanismo**, em `src/sawe/qualification/`:
+
+| ID | Exigido |
+| --- | --- |
+| Q2-01 | `explore(inicial, transições, invariantes, limites)` visita cada estado uma vez, em largura e em ordem fixa. Devolve o resultado e os estados vistos. Para cada invariante quebrado, uma das sequências mais curtas |
+| Q2-02 | Dois estados são o mesmo só com todos os valores iguais, com o tipo. Entram só texto que cabe em UTF-8, inteiro, booleano, nulo, tupla (também `NamedTuple`) e `frozenset`; outro tipo é erro. Duas classes de tupla com os mesmos valores são estados diferentes. Testes com `False`, `0` e nulo, também dentro de tupla e de `frozenset`, e com a sequência reconstruída de cada um |
+| Q2-03 | `interleave(cena, limites)` executa cada ordem dos passos uma vez, desde o começo, sem `sleep`. Um teste próprio prova: atores de 3 e 4 passos dão 35 ordens distintas |
+| Q2-04 | Limites por omissão. De `explore`: 100.000 estados, 1.000.000 de transições, 50 eventos numa sequência e 120 s no total. De `interleave`: 5.000 ordens, 30 s por passo e 120 s no total. Atingir um deles é `inconclusive`, com o motivo. Uma violação achada antes é mantida: o resultado é `violated`, e o motivo do corte também é dito |
+| Q2-05 | Sem invariantes, sem atores, sem conferência depois do passo, com um ator que não deu passo, com um prefixo que não se repete ou com um ator que não terminou, o resultado é `inconclusive`. No `interleave`, a exceção da propriedade é `AssertionError`, venha da conferência depois do passo ou de dentro de um ator: é violação, com a ordem. Qualquer outra exceção é erro do harness: `inconclusive`, nunca violação. No `explore`, os invariantes respondem `True` ou `False`, e qualquer exceção da transição ou do invariante, também `AssertionError`, sobe como erro |
+| Q2-06 | Entrada malformada é erro, como no Q1: limite de contagem que não é inteiro positivo; tempo que não é número finito e positivo; transição que não é um par de texto e estado; invariante que não responde `True` ou `False`; objeto ou texto no lugar da sequência de transições; nome de ator ou de invariante que não é texto |
+| Q2-07 | No fim de cada ordem, inclusive da que falhou, quem ainda espera é solto antes de abrir uma conexão, e confere-se que ninguém ficou. O resultado diz quantas ordens e passos fez e os limites. O `explore` dá também, em `identity`, um digest do grafo: estado inicial, transições na ordem fixa, nomes dos invariantes e os limites de estados, transições e eventos. O limite de tempo não entra. O digest só existe quando a busca terminou; se foi cortada, `identity` é nulo. Ele identifica o grafo, não o código dos invariantes |
+| Q2-07A | **Representação do estado.** `Report` e `digest` só aceitam JSON estrito (Q1-06), e isso não muda. O `explore` escreve o estado em JSON antes de entregá-lo a eles: tupla vira `{"tuple": [...]}`; `NamedTuple`, `{"tuple": [...], "class": "State"}`; `frozenset`, `{"set": [...]}`, com os itens na ordem do seu texto canônico; os outros valores ficam como são. O mesmo texto serve ao digest e ao `state` de cada violação. Os estados devolvidos à parte são os originais. Testes: uma violação num estado com `frozenset` e `NamedTuple`; o mesmo digest em dois processos com `PYTHONHASHSEED` diferente; digests diferentes para `False` e `0` e para tupla e `frozenset` |
+
+**Modelo e journal real**, em `tests/`:
+
+| ID | Exigido |
+| --- | --- |
+| Q2-08 | Um modelo do núcleo com geração, tentativa, revisão, recurso, chamada e recuperação de recibo, escrito a partir das IQ. Invariantes: IQ-01 a IQ-05, IQ-07 e IQ-08. Cada guarda é retirada, uma por vez, e a sequência é achada. Três não quebram invariante sozinhas e têm teste próprio. `last_attempt` é segunda guarda: sem ela e sem a revisão, decide-se sobre outra tentativa (IQ-01). `reopen_attempt` também: sem ela e sem `release_attempt`, o resultado de uma tentativa é gravado noutra reserva (IQ-03). Nos dois pares, tirar só a primeira não quebra esse invariante. `another_if_unsent` só impede o que é admissível, e quem a confere é a Q2-09 |
+| Q2-09 | O que tem de ser possível também é conferido, por estados alcançados: começar e receber recibo na última geração; outra chamada depois de uma não enviada; recuperar o recibo de uma tentativa incerta. Um modelo que recusa tudo não pode aprovar |
+| Q2-10 | Cada passo distinto do modelo é feito no `Journal` real, a partir de uma cópia do arquivo do estado anterior. Confere-se onde termina e o motivo da recusa. Um passo que diverge é relatado, e nada parte dele. Com três gerações, um arquivo por estado. Com duas, dois arquivos cujos eventos gravados são outros, conferidos pela lista de eventos, não supostos. Uma observação muda o histórico sem mudar a projeção, e esse arquivo também serve de origem. O teste falha se faltar um passo distinto ou um histórico |
+| Q2-10A | Se dois passos do modelo são o mesmo passo distinto, terminam na mesma projeção e pelo mesmo motivo. Se não, falta algo na projeção, e o teste falha: nunca fica com o primeiro em silêncio. Um teste tira cada campo da projeção, um por vez, e isso é achado |
+| Q2-11 | Uma tabela no próprio teste diz, para cada evento, a chamada ao `Journal`, ou que não há nenhuma e quem o exercita. O resultado separa escritas, leituras, recusas e passos sem pedido. `release` não diz o motivo: confere-se que recusou e que nada mudou |
+| Q2-12 | As cenas abaixo rodam em todas as ordens, com cada ator na sua instância do `Journal`, no mesmo arquivo. Uma leitura fora da transação aparece como um passo. Nas cenas que o modelo descreve, todo estado visto está entre os que ele alcança |
+| Q2-13 | Cada cena tem uma mutação que a faz falhar no código real, com a ordem, e pelo menos uma ordem em que o trabalho é feito |
+| Q2-14 | Uma regra de domínio que relaxa um invariante do núcleo é achada: um evento a mais no modelo, que repete uma tentativa incerta, quebra a IQ-02 (MQ-13, IQ-10) |
+| Q2-15 | `current.md` diz o que o subpacote passou a fazer. Nada em execução o importa (Q1-11), e a superfície pública não muda |
+
+**Cenas da Q2-12:**
+
+| Cena | Cenários | Mutação no código |
+| --- | --- | --- |
+| Quem pediu contra quem fecha, reabre e tenta na sua geração; a rechecagem de quem pediu aceita ou recusa; a reserva já teve tentativa ou não | CQ-01 a 05, 21 | Geração fora do início; última tentativa lida fora da transação do fechamento |
+| A repetição do exemplo documental, contra quem fecha e reabre | CQ-22 | Não repassar a geração |
+| Duas pessoas decidem sobre uma tentativa incerta, uma encerra e outra recupera, e uma observação chega no meio | CQ-07 e 19. O CQ-06 é dos passos: uma observação não impede o início | Revisão fora da decisão |
+| Duas publicações da mesma execução. A primeira fica como não enviada, ou em dúvida | CQ-17 | Outra chamada depois de uma em dúvida |
+| Dois pedidos pelo mesmo recurso, e uma operação externa registrada antes do início | CQ-07 | Recurso fora do início |
+
+O envio, a credencial e o executor são funções do teste. CQ-16 e o efeito da autorização são do Q3.
+
+### Rastreio dos invariantes
+
+| Invariante | Onde |
+| --- | --- |
+| IQ-01 a IQ-05, IQ-08 | Q2-08, no modelo; Q2-10 e Q2-12, no journal real |
+| IQ-07 | Q2-08: não há sucesso sem uma tentativa com recibo, e uma falha ambígua é `uncertain`, que não é reaberta. Q2-10: a projeção confere que o recibo está gravado. Quem prova que nada foi iniciado é o executor: CQ-12 e CQ-13, no Q3 |
+| IQ-10 | Q2-14 |
+| IQ-06 e IQ-09 | Q3 |
+
+**Identidade, na CQ-19 e na MQ-07.** A cena confere a revisão. Que a tentativa é a última da operação, conferem o modelo (`last_attempt`) e, no journal, a mutação da revisão na Q2-10, em que a recusa passa a ser pela tentativa. A tentativa de outra operação, o despacho já ligado a outra e o recibo que já existe continuam em `test_s1b3_05_recover_receipt_refuses_and_writes_nothing`.
+
+### Não mudam
+
+Módulos existentes de `src/`, os JSON, os `.clp`, `Table`, `compare`, a versão, a superfície pública e o formato do journal. O modelo e as cenas não entram em `src/`.
+
+### Mutações do Q2
+
+Uma por vez, desfazendo cada uma. As de código são feitas numa cópia.
+
+| # | Mutação | Tem de falhar |
+| --- | --- | --- |
+| 1 | `explore` comparar estados com a igualdade do Python | Q2-02 |
+| 2 | Tirar da sequência reconstruída o último evento | Q2-01 |
+| 3 | Um limite atingido dar `approved`, em `explore` e em `interleave` (MQ-11) | Q2-04 |
+| 4 | Perder a violação quando um limite é atingido | Q2-04 |
+| 5 | `interleave` não tentar uma das escolhas de um passo | As 35 ordens |
+| 6 | Aprovar sem invariantes, sem atores ou com um ator parado | Q2-05 |
+| 7 | Tratar um erro técnico como violação, e como aprovação | Q2-05 |
+| 8 | Aceitar `NaN` ou booleano como limite, e um invariante que responde nulo | Q2-06 |
+| 9 | Deixar um ator esperando no fim | Q2-07 |
+| 10 | O digest não mudar quando muda uma transição (MQ-18), e existir numa busca cortada | Q2-07 |
+| 11 | Tirar do modelo cada uma das dez guardas que quebram um invariante, e os dois pares (MQ-01, 02, 06, 07) | Q2-08 |
+| 12 | Proibir outra chamada depois de uma não enviada | Q2-09 |
+| 13 | Tirar do código a geração, a revisão e o recurso | Q2-10 |
+| 14 | A conferência passo a passo aceitar qualquer motivo de recusa | O teste da mutação do recurso. Sem `_hold`, `reserve_refused` e `reopen_refused` continuam recusados, mas pelo índice e não pelo recurso. O teste exige esses dois motivos exatos; só "algo divergiu" não basta, porque as outras mutações viram sucesso e falham de qualquer modo |
+| 15 | Deixar um passo distinto ou um histórico sem fazer; aceitar em silêncio dois passos que diferem | Q2-10 e Q2-10A |
+| 16 | As mutações da tabela de cenas | Q2-13 |
+| 17 | Um domínio repetir uma tentativa incerta (MQ-13) | Q2-14 |
+| 18 | Entregar o estado a `Report` ou a `digest` sem a representação, ou trocar `frozenset` por tupla nela | Q2-07A |
+
+### Tempo
+
+Até 60 s somados de testes novos, medidos um a um, sem contar o paralelismo. O protótipo usa cerca de 53 s, dos quais 20 s em três mutações de código. Se passar, diminui-se a repetição, nunca a cobertura dos passos distintos, e a PR diz o que mudou.
+
+### Quando parar
+
+- O mecanismo inteiro, com o Q1, passa de 450 linhas.
+- Um módulo existente de `src/` precisa mudar, mesmo que só para o teste (D-SEP3-7).
+- O journal real diverge do modelo sem mutação. Pode ser defeito do produto ou do modelo: relate a sequência, sem ajustar o modelo para passar.
+- A projeção precisa de algo que o journal não mostra.
+
+### Limites a declarar na PR
+
+- Dois atores, um concorrente e os limites acima. Nada é dito de três atores, de queda no meio de uma transação nem de defeito do SQLite.
+- Dois históricos por estado não provam que todos se comportam igual.
+- O modelo tem um só efeito e uma só execução por operação. Não tem capacidade, `executor`, autorização, `failed` nem `abandoned` a partir de um worker que terminou, e não confere se um despacho já pertence a outra operação. Os testes que existem continuam a cobrir isso.
+- A escrita do ator que começou é um passo do modelo. O efeito entre o início e o registro é simulado.
 
 ## 5. Lote Q3: o que já se sabe
 
@@ -200,6 +308,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 | `opa check --strict` e `opa test` | limpo, 58/58 | limpo, 58/58 |
 | CI e Compatibility | verdes no merge | não se aplica |
 
+**Para o Q2**, em `b3f7aef`, que tem os mesmos arquivos de `main@f4df25f`: 4.906 passaram e 52 puladas, de 109 a 124 s; Rego 58/58.
+
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
 ## 8. Gates de cada PR
@@ -208,11 +318,13 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 - `git diff --stat main -- src` só mostra `src/sawe/qualification/` (D-SEP3-7);
 - as mutações do lote, com o teste que detectou cada uma;
-- o tempo da suíte, comparado ao do §7;
+- o tempo da suíte, comparado ao do §7 para o lote;
 - no Q3, a wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel).
 
 ## 9. Decisões
 
 As da SEP (D-SEP3-1 a D-SEP3-11) são ratificadas pelo mantenedor no merge da PR que traz esta especificação. A D-SEP3-10 e a D-SEP3-11 ratificam a possibilidade, não a ferramenta: a recomendação do §1A é acompanhada no Q2 e decidida no Q3.
 
-**Aplicar o protótipo:** em `92912f3`, `git apply docs/specs/sep-0003/prototipo.patch` e `python -m pytest -q tests/test_qualification_prototype.py tests/test_qualification_conformity.py`.
+**Aplicar o protótipo do Q2:** em `f4df25f`, `git apply docs/specs/sep-0003/prototipo-q2.patch` e `python -m pytest -q tests/test_q2_prototype.py`.
+
+**Aplicar o primeiro protótipo:** em `92912f3`, `git apply docs/specs/sep-0003/prototipo.patch` e `python -m pytest -q tests/test_qualification_prototype.py tests/test_qualification_conformity.py`.
