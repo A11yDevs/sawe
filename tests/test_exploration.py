@@ -271,6 +271,41 @@ def test_q2_05_nothing_tried_and_a_broken_harness_are_neither_an_approval_nor_a_
     assert found.status == INCONCLUSIVE and not found.violations and why in found.why
 
 
+async def awaited():
+    raise AssertionError("it never runs")
+
+
+def generated():
+    raise AssertionError("it never runs")
+    yield
+
+
+ANSWERS = pytest.mark.parametrize("answer, name", [
+    (lambda: False, "bool"), (lambda: True, "bool"), (lambda: 0, "int"), (awaited, "coroutine"), (generated, "generator")],
+    ids=["false", "true", "0", "a coroutine", "a generator"])
+
+
+@ANSWERS
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+def test_r129_01_whoever_looks_and_answers_did_not_say_that_it_holds(answer, name):
+    found = interleave(lambda stage: ({"A": walker(stage, "A", 1)}, answer))
+    assert (found.status, found.violations) == (INCONCLUSIVE, ())
+    assert found.why == f"what looks after each step answered with {name}, and it answers nothing"
+
+
+@ANSWERS
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+def test_r129_01_an_actor_that_answers_did_not_do_all_that_it_does(answer, name):
+    def scene(stage):
+        def act():
+            stage.gate("one")
+            return answer()
+        return {"A": act, "B": walker(stage, "B", 1)}, lambda: None
+    found = interleave(scene)
+    assert (found.status, found.violations) == (INCONCLUSIVE, ())
+    assert found.why == f"A: TypeError: it answered with {name}, and an actor answers nothing"
+
+
 @pytest.mark.parametrize("gate, order", [(True, ("A.one",)), (False, ())])
 def test_q2_05_an_actor_that_says_it_does_not_hold_is_a_violation_with_its_order(gate, order):
     found = interleave(lambda stage: ({"A": raising(stage, AssertionError("twice \ud800"), gate=gate), "B": walker(stage, "B", 1)}, lambda: None))

@@ -298,7 +298,8 @@ class _Actor:
 
 
 class Stage:
-    """The actors of one order. Each calls ``gate`` right before each of its steps, and waits there for its turn."""
+    """The actors of one order. Each calls ``gate`` right before each of its steps, and waits there for its turn. Only the
+    thread of the actor itself waits: a step that it takes in another thread is not seen, and is in no order."""
 
     def __init__(self) -> None:
         self._mine, self._over = threading.local(), False
@@ -321,7 +322,8 @@ class Stage:
     def _run(self, actor: _Actor) -> None:
         self._mine.actor = actor
         try:
-            actor.act()
+            if (said := actor.act()) is not None:  # as a coroutine, whose body did not run
+                raise TypeError(f"it answered with {type(said).__name__}, and an actor answers nothing")
         except BaseException as exc:  # told by whoever waits for it
             actor.error = exc
         actor.at = None
@@ -358,7 +360,8 @@ class Stage:
             self._taken.append((who, can))
             self._actors[who].go.release()
             self._wait(who, left)
-            after()
+            if (said := after()) is not None:  # nor True: that it holds is said in one way only
+                raise _Fault(f"what looks after each step answered with {type(said).__name__}, and it answers nothing")
 
     def _end(self, seconds: float) -> bool:
         """Whoever waits at its gate leaves it, before what comes after. Whether nobody is left."""
@@ -375,7 +378,8 @@ def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], C
                orders: int = 5_000, step: float = 30, seconds: float = 120) -> Report:
     """Every order of the steps of the actors of ``scene``, each from the beginning, up to the first one that breaks what
     has to hold. ``scene`` makes everything anew: the actors, by name, and what looks after each step. Either of them says
-    with ``AssertionError`` that it does not hold. Any other error is of the harness, and approves nothing. The steps that
+    with ``AssertionError`` that it does not hold, and answers nothing: any other error, and any answer, is of the harness,
+    and approves nothing. The steps that
     an order repeats of another one have to be the same: what only chance changes after them is not seen. ``orders`` and
     ``steps`` count what was run, also of an order that did not get to its end."""
     limits, begun = _limits({"orders": orders}, {"step": step, "seconds": seconds}), monotonic()
