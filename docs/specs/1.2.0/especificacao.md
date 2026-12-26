@@ -14,7 +14,7 @@
 | Uma falha de certificado ao publicar gasta a única chamada | A conexão é aberta antes de reservar a chamada; se falhar, nada se gasta | A |
 | Um despacho que o Orca recusou fica `uncertain`, e só um script o encerra | `operation recover --not-started` o encerra, se o Orca provar que nada iniciou | A |
 | Modelo ou terminal errado só aparece depois da autorização, sem a causa | O que dá para saber é conferido antes, e a recusa traz a causa | B |
-| Falta no perfil, link de skill e tarefa incompleta só aparecem com o agente rodando | Avisos antes do despacho | B |
+| Falta no perfil, link de skill e tarefa incompleta só aparecem com o agente rodando | As duas primeiras são ditas antes, e o SAWE dá o trecho a colar na tarefa | B |
 | No OpenCode, não se sabe se o agente certo iniciou nem o que foi recusado | O acompanhamento diz as duas coisas | C |
 | A sessão que coordena pede uma autorização por comando | As regras dela saem do perfil | C |
 
@@ -26,21 +26,21 @@
 - **Protótipo da PR A** (Linux, Python 3.13, OPA 1.23.2): 19 testes novos passam. A suíte da base falha em 17 casos, todos porque afirmam o comportamento antigo (§5).
 
 - **O caso do modelo indisponível, lido no Orca real (1.4.322).** O dispatch **existe**: `status: "failed"`, worker `failed` e `exited`, `stage: "dispatch_input"`, `brief_fetched_at` e `last_heartbeat_at` nulos, terminal ainda registrado (`owned`). A causa está em `last_failure`, do dispatch, e em `lastError`, do worker: a tarefa não foi entregue ao agente porque o modelo não existe. Não é `not_materialized`, então precisa de uma regra própria (A-27).
-- **Listas de modelos.** `opencode models` imprime um identificador por linha, no mesmo formato do pedido, e o modelo que falhou no piloto não está nela. O agy 1.6.2 tem `agy models`; a forma da resposta ainda não foi lida.
+- **Listas de modelos.** `opencode models` imprime um identificador por linha, no mesmo formato do pedido, e o modelo que falhou no piloto não está nela. A do agy 1.6.2 está no §6.1.
 
 ## 3. Entregas
 
 | PR | Issues | Estado desta especificação |
 | --- | --- | --- |
 | **A** | #114, #115, #117 | Pronta para implementar |
-| **B** | #116, #118 | Rascunho (§6). Depende de uma leitura do Orca e do agy reais |
-| **C** | #119, #120 | Rascunho (§7). Depende de uma leitura do OpenCode real |
+| **B** | #116, #118 | Pronta (§6). Começa depois do merge da A |
+| **C** | #119, #120 | Pronta (§7). Começa depois do merge da B |
 
 Uma PR por vez, na ordem A, B, C. A release é outra PR.
 
-## 4. Decisões propostas
+## 4. Decisões propostas da PR A
 
-O merge de cada PR ratifica as que ela descreve.
+O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 6 e 7.
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |
@@ -133,22 +133,106 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 | 11 | `stage` ignorado, ou `brief_fetched_at` ausente aceito como nulo | A-27 |
 | 12 | Encerrar pela A-27 com dois dispatches novos na tarefa | A-27 |
 
-## 6. PR B, em rascunho (#116 e #118)
+## 6. PR B: conferir antes de despachar (#116 e #118)
 
-Falta ler, na máquina do mantenedor, a forma de `agy models`, `run-current` e `task-list`.
+### 6.1 O que o Orca e o agy reais responderam
 
-- **Terminal.** Recusar antes da reserva um despacho de um terminal que não está ligado ao Run da tarefa. A definir: como o Orca diz isso sem efeito.
-- **Modelo.** Conferir com a lista que o próprio agente dá: `opencode models` e `agy models`. Uma lista que não pôde ser lida é "não conferido", nunca "existe".
-- **Causa.** Na falha do `worker-start`, trazer o `last_failure` do dispatch, cortado, sem caminhos nem segredos.
-- **Perfil.** Dizer, antes da autorização, que a finalidade não tem contrato ou que a política e o `domain.json` não têm a capacidade.
-- **Skill.** `apply` e `check` avisam quando a pasta real de uma skill em `read` não está em `read`, e dizem o caminho a incluir.
-- **Tarefa.** Aviso, nunca recusa, quando a tarefa de parecer não menciona o envelope.
+Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026:
 
-## 7. PR C, em rascunho (#119 e #120)
+| Pergunta | Resposta |
+| --- | --- |
+| `run-current --json`, num terminal sem Run | `result.runId: null`, com código 0 |
+| `task-list --json`, no mesmo terminal | erro `run_required`, com `error.data.effectsApplied: false` |
+| `agy models` | uma linha por modelo: identificador, tabulação e nome |
 
-- **Agente iniciado.** A sessão do OpenCode já traz o perfil de cada mensagem. Se for outro, o acompanhamento diz que as regras do conjunto não valeram; sem sessão, é desconhecido.
-- **Recusas.** `worker permissions log` lista as do OpenCode, lidas da sessão, com a origem indicada.
-- **Coordinator.** Um comando gera as regras do Coordinator a partir do perfil: leitura e acompanhamento liberados; `--live`, `operation close`, `recover` e a escrita de autorizações negados. As regras restringem um agente, não um processo.
+**A lista do agy não serve para recusar.** O piloto rodou com `gemini-helium`, e a lista só tem `gemini-helium-low`, `-medium`, `-high` e `-xhigh`. O agy aceita um nome que a própria lista não mostra. A do OpenCode serve: ela tem o modelo que funcionou e não tem o que falhou.
+
+### 6.2 Decisões propostas
+
+| ID | Decisão | Por quê |
+| --- | --- | --- |
+| **D-120-6** | Modelo fora da lista: recusa no OpenCode, aviso no agy | O que se viu em 6.1 |
+| **D-120-7** | Uma recusa em que o Orca diz `effectsApplied: false` grava `not_committed` na hora | É o próprio Orca dizendo que nada mudou. Evita o `uncertain` e o comando da PR A |
+| **D-120-8** | O que não pôde ser lido nunca vira recusa nova; vira "não conferido" | O Orca continua recusando no `worker-start`. Uma forma nova dele não pode parar todo despacho |
+| **D-120-9** | O SAWE não analisa o texto da tarefa: ele fornece o trecho a colar | Procurar palavras num texto livre erra para os dois lados. O trecho certo evita os dois erros do piloto. Substitui o aviso pedido na #118 |
+
+### 6.3 Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| B-01 | `Orca.current_run()` lê `run-current` com o ambiente e a pasta de quem chama, os mesmos do `worker-start` |
+| B-02 | Fato `terminal_of_run`, falso só quando `runId` está presente e é nulo, ou quando a lista **completa** de tarefas do Run do terminal não tem a tarefa. Razão `TERMINAL_NOT_OF_RUN`. `_recheck` também recusa, para políticas que não conhecem o fato |
+| B-03 | Uma lista de tarefas em forma desconhecida, paginada sem fim ou com erro é "não conferido" (D-120-8). A forma da linha não foi lida num terminal ligado: a linha é reconhecida só se tiver `id` de texto |
+| B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz |
+| B-05 | Em outra falha do `worker-start`, a mensagem traz o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres e tem a pasta pessoal trocada por `~`. Ele não muda o estado, e uma falha nessa leitura não esconde a original |
+| B-06 | O leitor de cada agente pode dizer os modelos: `opencode models`, na pasta da worktree, e `agy models`, só a primeira coluna. Sem leitor, com erro ou com lista vazia: não conferido |
+| B-07 | Fato `model_listed`, falso só pela D-120-6. Razão `MODEL_NOT_LISTED`, e `_recheck` também recusa. A mensagem traz até cinco nomes parecidos |
+| B-08 | `grants review` faz a B-07 antes de pedir `AUTORIZO`. No agy, a tela diz "não está na lista" ou "não conferido", com os parecidos, e deixa seguir |
+| B-09 | `grants review` recusa antes de `AUTORIZO` se o `domain.json` do perfil não declara a capacidade do despacho e `publish_review`, e diz o que acrescentar. A falta de contrato, já recusada hoje, passa a dizer a chave (`operations.contracts`) |
+| B-10 | Quando `contract_supported` é falso porque o perfil não pede o contrato, a resposta do despacho diz a chave que falta |
+| B-11 | `worker permissions apply` e `check` trazem em `warnings` cada link, dentro de uma pasta de `read`, cuja pasta real não está em `read` nem na worktree, com o caminho a incluir. Só o primeiro nível de cada pasta e de `skills/` é lido, com no máximo 20 avisos. No OpenCode o aviso não aparece, porque ele não resolve links |
+| B-12 | `worker permissions show` traz `task_text`: o trecho a colar na tarefa, com o tipo de relatório e o envelope que o contrato da finalidade pede, a ordem de entrega e os comandos que o conjunto permite. Ele não promete nada que o conjunto recuse |
+| B-13 | Nenhum teste chama Orca, agy ou OpenCode de verdade |
+
+| Leitura | `terminal_of_run` |
+| --- | --- |
+| `runId` nulo | **falso** |
+| `runId`, lista completa com a tarefa | verdadeiro |
+| `runId`, lista completa sem a tarefa | **falso** |
+| `runId`, lista incompleta ou desconhecida | verdadeiro, não conferido |
+| erro, ou resposta sem `runId` | verdadeiro, não conferido |
+
+### 6.4 Mutações
+
+| # | Mutação | Tem de falhar |
+| --- | --- | --- |
+| 1 | `runId` ausente tratado como nulo | B-02 |
+| 2 | `run-current` lido sem as variáveis de quem chama | B-01 |
+| 3 | Lista incompleta recusa | B-03 |
+| 4 | `effectsApplied` ausente, ou `0`, tratado como `false` | B-04 |
+| 5 | `effectsApplied: false` de outro comando grava `not_committed` | B-04 |
+| 6 | `last_failure` de um dispatch antigo é mostrado | B-05 |
+| 7 | Modelo fora da lista do agy recusa | D-120-6 |
+| 8 | Lista vazia do OpenCode recusa | B-06 |
+| 9 | Sem a B-07 em `_recheck` | B-07 |
+
+## 7. PR C: OpenCode e Coordinator (#119 e #120)
+
+### 7.1 Decisões propostas
+
+| ID | Decisão | Por quê |
+| --- | --- | --- |
+| **D-120-10** | As permissões do Coordinator são um conjunto do perfil, como as dos outros papéis, com um grupo novo, `coordinate`, só do OpenCode | Reaproveita `show`, `apply`, `check` e `remove`, já revisados na 1.1.0. Substitui o arquivo escrito à mão |
+| **D-120-11** | As recusas do OpenCode são lidas da sessão na hora da pergunta, sem cópia no registro do SAWE | O SAWE não estava presente quando elas ocorreram. Copiá-las criaria um segundo registro, com outra garantia |
+
+### 7.2 Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| C-01 | Numa operação cujo conjunto é do OpenCode, `operation track` diz `permissions_in_force`: `true` se todas as mensagens da sessão são do perfil do conjunto; `false` se alguma é de outro; `null` sem sessão legível ou sem perfil na sessão. Com `false`, a nota diz que as regras do conjunto não valeram e quais agentes atuaram |
+| C-02 | A C-01 informa. A conformidade continua julgada pelas regras de hoje, que já tratam outro perfil como incompatível |
+| C-03 | O leitor do OpenCode guarda, de cada parte com `error.type == "permission.rejected"`, o instante, a ferramenta e o comando ou caminho, cortado em 300 caracteres. O texto de arquivos gravados nunca é guardado nem mostrado |
+| C-04 | `worker permissions log` inclui as recusas das operações do OpenCode, com `source: "opencode_session"`. As do agy ganham `source: "sawe"` só na resposta; o arquivo não muda |
+| C-05 | Uma sessão que não pôde ser lida aparece em `unread`, com a operação e o motivo. Nunca some, nem vira "nenhuma recusa" |
+| C-06 | Grupo `coordinate`: consultas do SAWE (`status`, `doctor`, `next`, `check`, `context`, `plan`, `domain`, `profile`, `operation show`, `register`, `track` e `associate`, `reconcile`, `worker permissions show`, `check` e `log`) e do Orca (`run-current`, `run-list`, `run-show`, `task-list`, `worker-list`, `worker-show`, `worker-read`, `dispatch-show`, `inbox`, `check`) |
+| C-07 | Com `coordinate`, são negados depois de tudo, inclusive de `run`: `--live`, `--authorization`, `--config-dir`, `--state-dir`, `operation close`, `operation recover`, `sawe_orca.grants`, `worker permissions apply` e `remove`, e no Orca `worker-start`, `worker-stop`, `worker-abandon`, `worker-release`, `dispatch` e `reset`. A negação vale também com aspas, barra invertida ou espaço dobrado no meio, até onde a regra enxerga |
+| C-08 | `operations.roles.<papel>.permissions` nomeia o conjunto de um papel sem finalidade. `show`, `apply` e `check` aceitam `--role` no lugar de `--purpose`; os dois juntos são erro. `apply --role` nunca cria autorização nem operação |
+| C-09 | `coordinate` com `commit`, `publish` ou `write` é erro. Um conjunto com `coordinate` numa finalidade de despacho também é |
+| C-10 | O comando de um host próprio entra em `run`, por extenso. A documentação diz que uma regra compara texto: um host que publique sem `--live` não é barrado |
+| C-11 | `integration/opencode/coordinator-sawe.json` continua no pacote e passa a apontar para o comando. Um teste compara: nada do que o arquivo nega é liberado por `coordinate` |
+| C-12 | A documentação diz que as regras restringem um agente, não um processo, e que valem até `remove` |
+
+### 7.3 Mutações
+
+| # | Mutação | Tem de falhar |
+| --- | --- | --- |
+| 1 | Sessão ilegível dá `permissions_in_force: true` | C-01 |
+| 2 | Dois perfis na sessão, um deles certo, dá `true` | C-01 |
+| 3 | Erro comum de ferramenta contado como recusa | C-03 |
+| 4 | Conteúdo de arquivo gravado aparece em `log` | C-03 |
+| 5 | Sessão ilegível some de `log` | C-05 |
+| 6 | `run` libera `--live` com `coordinate` | C-07 |
+| 7 | `coordinate` aceito com `publish` | C-09 |
 
 ## 8. Gates
 

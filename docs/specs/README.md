@@ -8,14 +8,14 @@ O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script 
 
 | Arquivo | O que é |
 | --- | --- |
-| [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-5, testes e limites. A PR A está completa; B e C, em rascunho |
-| [prompt-developer.md](1.2.0/prompt-developer.md) | O que entregar ao Developer para a PR A |
+| [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-11, testes e limites |
+| [prompt-developer.md](1.2.0/prompt-developer.md) | O que entregar ao Developer, com a PR a fazer |
 | [prototipo.patch](1.2.0/prototipo.patch) | Protótipo da PR A sobre `main@70f6d0f` |
 
 | PR | Conteúdo | Issues |
 | --- | --- | --- |
 | A | Publicar depois do `track`, conectar antes de reservar, encerrar o que não iniciou | [#114](https://github.com/A11yDevs/sawe/issues/114), [#115](https://github.com/A11yDevs/sawe/issues/115), [#117](https://github.com/A11yDevs/sawe/issues/117) |
-| B | Conferir modelo, terminal, perfil, skills e tarefa antes do despacho | [#116](https://github.com/A11yDevs/sawe/issues/116), [#118](https://github.com/A11yDevs/sawe/issues/118) |
+| B | Conferir modelo, terminal, perfil e skills antes do despacho, e dar o trecho da tarefa | [#116](https://github.com/A11yDevs/sawe/issues/116), [#118](https://github.com/A11yDevs/sawe/issues/118) |
 | C | Agente e recusas do OpenCode; permissões do Coordinator | [#119](https://github.com/A11yDevs/sawe/issues/119), [#120](https://github.com/A11yDevs/sawe/issues/120) |
 
 ## Publicada: 1.1.0
