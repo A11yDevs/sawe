@@ -72,7 +72,7 @@ class Yard(Press):
         self.grant = path / 'host/authorization.json'
         self.started, self.extra, self.scope = [], [], 'all'
         self.reshape = lambda receipt: receipt
-        self.moved = None  # what the worktree becomes once it was shown, if anything
+        self.moved, self.shows = None, 0  # what the worktree becomes once it was shown to be observed and to be reserved
         self.bound, self.tasks = 'run_1', [TASK]  # the Run of the terminal of the host, and its tasks
         self.serves = 'reviewer'  # the agent profile the started worker is served with
 
@@ -101,7 +101,8 @@ class Yard(Press):
         if call == ['worktree', 'show'] and args[4].partition(':')[0] in ('id', 'identity'):
             self.asked.append(tuple(args[1:]))
             answer = shown(args, self.trees)
-            if self.moved:
+            self.shows += 1
+            if self.moved and self.shows > 1:
                 self.trees = [{**t, **self.moved} for t in self.trees]
             return answer
         return super().orca(args)
@@ -676,7 +677,8 @@ def test_105_a_refusal_says_that_orca_listed_one_run_and_only_then(yard, capabil
     transports = yard.transports()
     monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'orca': Orca(runner=down(OrcaUnreachable('down')))})
     code, out = yard.dispatch(*argv(purpose))
-    assert (code, out) == (2, {'status': 'denied', 'reasons': ['CAPACITY_UNAVAILABLE', 'ORCA_UNAVAILABLE']})
+    assert (code, out['status'], out['reasons']) == (2, 'denied', ['CAPACITY_UNAVAILABLE', 'ORCA_UNAVAILABLE'])
+    assert [n['text'] for n in out['notes']] == ['not verified whether the model exists: Orca did not identify the worktree']
     monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'github': GitHub(runner=down(GitHubError('down')))})
     code, out = yard.dispatch(*argv(purpose))
     assert code == 2 and 'ORCA_UNAVAILABLE' in out['reasons']  # it was not even asked

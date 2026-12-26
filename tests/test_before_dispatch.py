@@ -650,7 +650,7 @@ def test_R124_06_a_list_that_was_read_and_then_cannot_be_is_told_and_dispatched(
     reads = [Knows(MODEL).models, OpenCode(runner=lambda *_: (_ for _ in ()).throw(RuntimeEvidenceError('opencode unavailable: UnicodeDecodeError'))).models]
     monkeypatch.setattr(Early, 'runtime', lambda self, capabilities, real=Early.runtime: reading(real(self, capabilities), reads))
     code, out = yard.live()
-    assert code == 0 and len(yard.started) == 1 and yard.operation()[1:] == ('submitted', 'committed')
+    assert code == 0 and len(yard.started) == 1 and yard.operation()[1:] == ('submitted', 'submitted')
     assert [n['stage'] for n in out['notes']] == ['start'] and 'UnicodeDecodeError' in out['notes'][0]['text']
 
 
@@ -688,7 +688,7 @@ def raises(exc):
 
 def test_R124_06_what_fails_before_the_start_is_closed_and_after_it_is_not(tmp_path, monkeypatch):
     for n, (error, change) in enumerate(((KeyboardInterrupt(), {'recheck': raises(KeyboardInterrupt())}),
-                                         (ValueError(), {'precall': {'executor': 3}}))):
+                                         (JournalError('x'), {'precall': {'executor': 3}}))):
         journal = Journal(tmp_path / f'{n}.db')
         with pytest.raises(type(error)) as failed:
             submits(journal, **change)

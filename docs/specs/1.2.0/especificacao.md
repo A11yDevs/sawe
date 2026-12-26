@@ -86,7 +86,7 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | ID | Exigido |
 | --- | --- |
 | A-10 | `review_transport.connect` abre a conexão TLS com `api.github.com`, com o certificado verificado, e não envia nenhum byte de HTTP nem usa a credencial. A falha diz só o tipo (`SSLCertVerificationError`) |
-| A-11 | `Publishing` abre a conexão antes de `begin_call`. Se falhar, nada é reservado, e a mensagem diz isso |
+| A-11 | `Publishing` abre a conexão antes de `begin_call`. Se falhar, nada é reservado, e a mensagem diz isso. Depois de abrir, e antes de `begin_call`, a validade da autorização é conferida de novo: vencida, nada é reservado nem enviado, e a conexão é fechada (R124-03) |
 | A-12 | O envio usa essa conexão. Uma conexão perdida não é refeita sozinha: `http.client` não pode reabri-la |
 | A-13 | A conexão é fechada em todos os caminhos, também quando `begin_call` recusa ou outro processo já fez a chamada |
 | A-14 | Fato novo `publisher_reachable`, falso só quando a conexão foi tentada e falhou. Razão nova na política de referência: `GITHUB_NOT_REACHABLE`. Uma política da 1.1.0 não o conhece, e a A-11 recusa do mesmo modo |
@@ -102,14 +102,14 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | A-20 | `sawe operation recover OP --not-started --reason TEXTO --authorization ARQUIVO [--dry-run]`. Sem motivo, ou junto de `--dispatch`, é erro. Com `--dry-run`, não pede autorização, mostra o que faria e não grava |
 | A-21 | Só para uma operação `uncertain` cuja última tentativa não tem recibo |
 | A-22 | Grava `not_committed` só se a tabela abaixo disser "encerra" em **duas leituras iguais** e a autorização cobrir `settle_not_started` desta operação (A-31) |
-| A-23 | A operação **e a tentativa** passam a `not_committed` na mesma transação, num método próprio do `Journal`, que recusa outra tentativa que não a última, uma com recibo ou um estado que não seja `uncertain`. O evento guarda a autoridade, o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
+| A-23 | A operação **e a tentativa** passam a `not_committed` na mesma transação, num método próprio do `Journal`, que recusa outra tentativa que não a última, uma com recibo ou um estado que não seja `uncertain`. O evento guarda a autoridade, o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos, nunca o texto da causa (D-120-12). Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
 | A-24 | Depois de qualquer dos dois encerramentos, o mesmo trabalho aceita um despacho com `--supersedes OP`, e a worktree fica livre |
 | A-25 | Uma abstenção termina com código 1 e diz o motivo num código fixo. Em `too_early`, diz quantos segundos faltam |
 | A-26 | A resposta de um despacho que ficou `uncertain` cita o comando da A-30 |
-| A-27 | **Abandono com risco assumido:** `sawe operation close OP --undelivered ID --reason TEXTO --authorization ARQUIVO`. Só vale para uma operação da A-21, depois da janela da D-120-4, quando `ID` é o **único** dispatch da tarefa posterior à chamada e o Orca diz, em duas leituras iguais, tudo isto: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch com `status: "failed"`, e com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. O texto da falha é mostrado e guardado, cortado, mas nunca decide. A autorização cobre `abandon_operation` (A-31) |
-| A-28 | Na A-27, a operação termina `abandoned` e a tentativa **continua `uncertain`**, porque o que ela fez não é sabido. O evento guarda a autoridade, o motivo, o dispatch, a causa e `risk: "execution_not_disproven"`. Nenhuma resposta ou documento chama isso de "não iniciado" |
+| A-27 | **Abandono com risco assumido:** `sawe operation close OP --undelivered ID --reason TEXTO --authorization ARQUIVO`. Só vale para uma operação da A-21, depois da janela da D-120-4, quando `ID` é o **único** dispatch da tarefa posterior à chamada e o Orca diz, em duas leituras iguais, tudo isto: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch com `status: "failed"`, e com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. O texto da falha é mostrado, cortado e sem credenciais reconhecíveis; não é gravado (D-120-12) e nunca decide. A autorização cobre `abandon_operation` (A-31) |
+| A-28 | Na A-27, a operação termina `abandoned` e a tentativa **continua `uncertain`**, porque o que ela fez não é sabido. O evento guarda a autoridade, o motivo, o dispatch e `risk: "execution_not_disproven"`. A causa aparece na resposta e não é gravada (D-120-12). Nenhuma resposta ou documento chama isso de "não iniciado" |
 | A-29 | `--not-started`, nesse mesmo caso, responde `brief_not_delivered`, com o dispatch, a causa e o comando da A-30, e não grava nada |
-| A-30 | `python -m sawe_orca.grants settle OP --profile P --output ARQUIVO [--state-dir PASTA] [--hours N]` cria a autorização. Lê o journal sem escrever nele, faz as leituras da A-22 e mostra operação, alvo, falha, o que o Orca respondeu e o que será gravado. Na A-27, a tela diz que **não está provado** que o agente nada leu e que a pessoa assume esse risco. Só depois de `AUTORIZO`, digitado num terminal, grava o arquivo, com as mesmas garantias de `grants review`, e imprime o comando completo a executar. Se nenhum dos dois encerramentos cabe, recusa e diz o motivo |
+| A-30 | `python -m sawe_orca.grants settle OP --profile P --output ARQUIVO [--state-dir PASTA] [--hours N]` cria a autorização. Lê o journal sem escrever nele, faz as leituras da A-22 e mostra operação, alvo, falha, o que o Orca respondeu e o que será gravado. Na A-27, a tela diz que **não está provado** que o agente nada leu e que a pessoa assume esse risco. Só depois de `AUTORIZO`, digitado num terminal, grava o arquivo, com as mesmas garantias de `grants review`, e imprime o comando completo a executar, com um `--reason` de texto fixo, sem a causa. Se nenhum dos dois encerramentos cabe, recusa e diz o motivo |
 | A-31 | A autorização é exata, vence, e está ligada ao perfil, ao alvo, à operação, à tentativa e à capacidade; na A-27, também ao dispatch. Uma `scoped`, vencida, sem `authority_id`, de outra operação ou da outra capacidade não cobre. O encerramento repete as leituras: a autorização não substitui a prova |
 
 A regra vale sobre os dispatches da tarefa que **não** estavam listados antes da chamada (`precall`). Sem `precall` gravado, vale sobre todos.
@@ -187,6 +187,7 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | **D-120-7** | Uma recusa em que o Orca diz `effectsApplied: false` grava `not_committed` na hora | É o próprio Orca dizendo que nada mudou. Evita o `uncertain` e o comando da PR A |
 | **D-120-8** | O que não pôde ser lido nunca vira recusa nova; vira "não conferido" | O Orca continua recusando no `worker-start`. Uma forma nova dele não pode parar todo despacho |
 | **D-120-9** | O SAWE não analisa o texto da tarefa: ele fornece o trecho a colar | Procurar palavras num texto livre erra para os dois lados. O trecho certo evita os dois erros do piloto. Substitui o aviso pedido na #118 |
+| **D-120-12** | O texto de `last_failure` e de `lastError` é mostrado, nunca gravado. Vale também para os encerramentos da PR A | É texto livre de outro programa, e pode trazer uma credencial. Trocar o que parece credencial por `***` reduz o risco, não o elimina; o journal fica |
 
 ### 6.3 Requisitos
 
@@ -194,25 +195,27 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | --- | --- |
 | B-01 | `Orca.current_run()` lê `run-current` com o ambiente e a pasta de quem chama, os mesmos do `worker-start` |
 | B-02 | Fato `terminal_of_run`, falso só quando `runId` está presente e é nulo, ou quando a lista **completa** de tarefas do Run do terminal não tem a tarefa. Razão `TERMINAL_NOT_OF_RUN`. `_recheck` também recusa, para políticas que não conhecem o fato |
-| B-03 | Uma lista de tarefas em forma desconhecida, paginada sem fim ou com erro é "não conferido" (D-120-8). A linha é reconhecida só se tiver `id` de texto. Sem a chave `page`, que é a forma lida em 26/12/2026 (UTC), a lista, pedida sem filtro, vale como completa, porque o comando não tem limite nem páginas (6.1), mas só se `result.runId` é texto e igual ao que `run-current` acabou de dar; ausente, de outra forma ou diferente, é "não conferido". Com `page`, valem as páginas. Limite: o Orca não declara, na resposta, que a lista sem `page` é completa |
-| B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz |
-| B-05 | Em outra falha do `worker-start`, a mensagem traz o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres e tem a pasta pessoal trocada por `~`. Ele não muda o estado, e uma falha nessa leitura não esconde a original |
-| B-06 | O leitor de cada agente pode dizer os modelos: `opencode models`, na pasta da worktree, e `agy models`, só a primeira coluna. Sem leitor, com erro ou com lista vazia: não conferido |
-| B-07 | Fato `model_listed`, falso só pela D-120-6. Razão `MODEL_NOT_LISTED`, e `_recheck` também recusa. A mensagem traz até cinco nomes parecidos |
+| B-03 | Uma lista de tarefas em forma desconhecida ou com erro é "não conferido" (D-120-8). `result.runId` tem de ser texto e igual ao que `run-current` acabou de dar, com ou sem `page`, antes de olhar qualquer tarefa; senão, é "não conferido", com ou sem a tarefa (R124-05). A linha é reconhecida só se tiver `id` de texto. A leitura é uma só, sem filtro. Uma tarefa ausente recusa só se a resposta não tem a chave `page`, que é a forma lida em 26/12/2026 (UTC): o comando não tem limite nem páginas (6.1). Com `page`, de qualquer valor, a ausência é "não conferido". Limite: o Orca não declara, na resposta, que a lista é completa |
+| B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Do Orca, só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz. Ela leva uma evidência que o núcleo grava no evento sem interpretar: `{"source": "orca", "effects_applied": false, "code"}`. Se uma exceção interrompe a conferência depois da reserva, ou o registro da tentativa, nada foi chamado: a operação termina `not_committed`, só com o tipo da exceção, que segue (R124-06) |
+| B-05 | Em outra falha do `worker-start`, gravada primeiro, a resposta traz `dispatch` e `cause`, o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres, tem a pasta pessoal trocada por `~` e o que parece credencial por `***`. Ele não é gravado (D-120-12): o journal guarda só o ID do dispatch, num evento `dispatch_seen`. Não muda o estado nem a mensagem original, e uma falha nessa leitura não a esconde |
+| B-06 | O leitor de cada agente pode dizer os modelos: `opencode models`, na pasta da worktree, e `agy models`, só a primeira coluna. Sem leitor, com erro, com saída que não é texto ou com lista vazia: não conferido, dito também no despacho |
+| B-07 | Fato `model_listed`, falso só pela D-120-6. Razão `MODEL_NOT_LISTED`, e `_recheck` também recusa. A mensagem traz até cinco nomes parecidos. O que se diz do terminal e do modelo vai em `notes`, cada uma com `stage` (`observation` ou `start`) e `text`; depois de executar, com sucesso ou falha, valem as da última conferência. Uma falha ao lê-las não impede decisão nem efeito (R124-08) |
 | B-08 | `grants review` faz a B-07 antes de pedir `AUTORIZO`. No agy, a tela diz "não está na lista" ou "não conferido", com os parecidos, e deixa seguir |
-| B-09 | `grants review` recusa antes de `AUTORIZO` se o `domain.json` do perfil não declara a capacidade do despacho e `publish_review`, e diz o que acrescentar. A falta de contrato, já recusada hoje, passa a dizer a chave (`operations.contracts`) |
+| B-09 | `grants review` recusa antes de `AUTORIZO` se o `domain.json` do perfil não declara a capacidade do despacho e `publish_review`, cada uma com o adaptador que o host registra, e diz o que encontrou e o que pôr (R124-07). A falta de contrato, já recusada hoje, passa a dizer a chave (`operations.contracts`) |
 | B-10 | Quando `contract_supported` é falso porque o perfil não pede o contrato, a resposta do despacho diz a chave que falta |
 | B-11 | `worker permissions apply` e `check` trazem em `warnings` cada link, dentro de uma pasta de `read`, cuja pasta real não está em `read` nem na worktree, com o caminho a incluir. Só o primeiro nível de cada pasta e de `skills/` é lido, com no máximo 20 avisos. No OpenCode o aviso não aparece, porque ele não resolve links |
 | B-12 | `worker permissions show` traz `task_text`: o trecho a colar na tarefa, com o tipo de relatório e o envelope que o contrato da finalidade pede, a ordem de entrega e os comandos que o conjunto permite. Ele não promete nada que o conjunto recuse |
 | B-13 | Nenhum teste chama Orca, agy ou OpenCode de verdade |
+| B-14 | Terminal e modelo são lidos antes das outras guardas da última conferência, porque podem demorar. A validade da autorização é conferida mais uma vez dentro do início, imediatamente antes do `worker-start`: vencida, nada é chamado, e a tentativa e a operação terminam `not_committed`, com a evidência `{"source": "sawe", "reason": "authorization_expired"}` (R124-03). Vale nos dois despachos |
 
 | Leitura | `terminal_of_run` |
 | --- | --- |
 | `runId` nulo | **falso** |
-| `runId`, lista completa com a tarefa | verdadeiro |
-| `runId`, lista completa sem a tarefa | **falso** |
-| `runId`, lista sem `page` e com `runId` ausente, de outra forma ou de outro Run | verdadeiro, não conferido |
-| `runId`, lista incompleta ou desconhecida | verdadeiro, não conferido |
+| `runId`, lista do mesmo Run com a tarefa | verdadeiro |
+| `runId`, lista do mesmo Run, sem `page` e sem a tarefa | **falso** |
+| `runId`, lista do mesmo Run, com `page` e sem a tarefa | verdadeiro, não conferido |
+| `runId`, lista com `runId` ausente, de outra forma ou de outro Run | verdadeiro, não conferido |
+| `runId`, lista em forma desconhecida | verdadeiro, não conferido |
 | erro, ou resposta sem `runId` | verdadeiro, não conferido |
 
 ### 6.4 Mutações
@@ -221,13 +224,31 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | --- | --- | --- |
 | 1 | `runId` ausente tratado como nulo | B-02 |
 | 2 | `run-current` lido sem as variáveis de quem chama | B-01 |
-| 3 | Lista incompleta recusa | B-03 |
+| 3 | Lista com `page` e sem a tarefa recusa | B-03 |
 | 4 | `effectsApplied` ausente, ou `0`, tratado como `false` | B-04 |
 | 5 | `effectsApplied: false` de outro comando grava `not_committed` | B-04 |
 | 6 | `last_failure` de um dispatch antigo é mostrado | B-05 |
 | 7 | Modelo fora da lista do agy recusa | D-120-6 |
 | 8 | Lista vazia do OpenCode recusa | B-06 |
 | 9 | Sem a B-07 em `_recheck` | B-07 |
+| 10 | Sem a última conferência da validade, em cada um dos dois despachos e na publicação | B-14, A-11 |
+| 11 | A causa volta para o que é gravado, no despacho ou nos encerramentos da PR A | D-120-12 |
+| 12 | O Run da lista conferido só quando não há `page` | B-03 |
+| 13 | A reserva não é fechada quando a conferência levanta uma exceção | B-04 |
+| 14 | `grants review` confere só o nome da capacidade | B-09 |
+| 15 | As notas da observação continuam depois da execução, ou uma exceção ao lê-las se propaga | B-07 |
+
+### 6.5 O que a revisão da PR #124 mudou
+
+| Achado | Mudança |
+| --- | --- |
+| R124-01 | Teste da B-04: uma resposta que não é `ok: false` |
+| R124-02 e R124-05 | B-03 e a tabela do 6.3: a forma real da lista, e o Run conferido antes de tudo |
+| R124-03 | B-14 e A-11: a validade conferida por último |
+| R124-04 | D-120-12, B-05, A-23, A-27, A-28 e A-30: a causa é mostrada, nunca gravada |
+| R124-06 | B-04 e B-06: saída ilegível, e nenhuma reserva órfã |
+| R124-07 | B-09: o par capacidade e adaptador |
+| R124-08 | B-06 e B-07: notas da última conferência, com o estágio |
 
 ## 7. PR C: OpenCode e Coordinator (#119 e #120)
 
