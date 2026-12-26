@@ -47,7 +47,7 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 | Peça | Recebe | Responde |
 | --- | --- | --- |
 | **Matriz** | dimensões finitas; linhas com condições, exclusivas ou por precedência declarada | a linha de cada combinação; contagem por linha; lacunas, sobreposições, valores fora da dimensão, IDs repetidos e linhas que nada alcança |
-| **Comparação** | cada caso, com o esperado e o observado | divergências, cada uma com o caso, o esperado e o observado. `false`, `0` e nulo são diferentes |
+| **Comparação** | os casos obrigatórios, com o esperado; todas as respostas observadas, com o caso de cada uma | divergências: resposta diferente, ausente, repetida ou de um caso que não foi pedido. `false`, `0` e nulo são diferentes |
 | **Exploração** | estado inicial, função de transição, invariantes, limites | estados e transições vistos; se terminou dentro dos limites; violações, com a sequência que leva a elas |
 | **Intercalação** | atores que chamam o código real e param em pontos marcados; o que conferir depois de cada passo; limite de ordens | quantas ordens executou; se foram todas; a primeira ordem que viola |
 
@@ -55,7 +55,7 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 
 **Estratégia.** A exploração pode ser a busca simples ou um verificador externo; a matriz pode ser conferida por enumeração ou, além dela, por um solver. A escolha é por propriedade e por evidência. Não há registro de ferramentas, formato comum nem conversor: o que se compartilha é o significado dos eventos e do resultado.
 
-**Resultado.** Só há três: `approved`, `violated` e `inconclusive`. Um limite atingido, um ator que não responde ou nenhum caso comparado é `inconclusive`. O gate só aceita `approved`. Uma falha do motor de regras ou do harness é erro e também reprova. Uma violação comprovada continua violação, mesmo que outro limite seja atingido.
+**Resultado.** Só há três: `approved`, `violated` e `inconclusive`. Um limite atingido, um ator que não responde ou nenhum caso comparado é `inconclusive`. O gate só aceita `approved`. Um harness em que algum ator não fez nada também é `inconclusive`. Uma falha do motor de regras ou do harness reprova, e nunca é relatada como violação de um invariante. Uma violação comprovada continua violação, mesmo que outro limite seja atingido.
 
 **Resultado de uma ferramenta externa.** Guarda o que ela disse, a pergunta feita e o que a resposta significa para a propriedade. O código de saída sozinho não basta. `sat` é bom quando se pergunta se uma linha é alcançada, e ruim quando se pergunta se há lacuna. `unknown`, tempo esgotado, ferramenta ausente ou saída que não se entende é `inconclusive`. Antes de uma propriedade universal, confere-se que o universo não é vazio.
 
@@ -63,7 +63,11 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 
 **Classes de uma combinação.** Toda combinação é de uma linha. A linha pode concluir que ela é impossível, com o motivo; se um dado de fora pode produzi-la, a recusa também é testada. Desconhecido é um valor declarado da dimensão, com resultado conservador próprio, e nunca é contado como falso. Não explorado nunca é contado como aprovado.
 
-**Identidade.** O resultado leva a versão e o digest da tabela ou do modelo, o traço das regras e os limites. De uma execução externa, também a ferramenta, a versão, o comando, a propriedade e as hipóteses. A exploração é em largura e em ordem fixa, sem sorteio; por isso, o primeiro contraexemplo é um dos mais curtos do modelo.
+**Identidade.** O resultado leva a versão e o digest da tabela ou do modelo, o traço das regras e os limites. De uma execução externa, também a ferramenta, a versão, o comando, a propriedade, as hipóteses e a base do código; quem reaproveita um resultado confere essa identidade antes. Um digest identifica, não prova. A exploração é em largura e em ordem fixa, sem sorteio; por isso, o primeiro contraexemplo é um dos mais curtos do modelo.
+
+A decisão e a identidade saem da mesma cópia, que ninguém altera depois. Dois estados só são o mesmo se todos os valores forem iguais, com o tipo.
+
+**O que uma peça aprova.** Só o que recebeu. A comparação aprova os casos pedidos; que eles são todos os do universo é a matriz que diz. O gate exige os dois.
 
 **Lugar.** Um subpacote `sawe.qualification`, experimental, que nenhum módulo do SAWE importa em execução. As tabelas e os modelos ficam com os testes de cada dono.
 
@@ -73,7 +77,7 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 2. Se CLIPS é o julgado, a tabela é o oráculo. Se CLIPS é o oráculo, há exemplos escritos à mão e mutações dos dois lados.
 3. Uma tabela convertida mecanicamente em regras não prova as regras que gerou.
 4. Projeção, regras, transição e escrita são testadas separadamente.
-5. Uma transição atômica no modelo é uma hipótese. A intercalação a confere no código, com duas instâncias do journal no mesmo arquivo, sem espera por relógio, e só aceita estados que o modelo também alcança. Isso não basta: também se confere, transição por transição, que o código termina onde o modelo diz, porque dois passos errados podem terminar em estados permitidos.
+5. Uma transição atômica no modelo é uma hipótese. A intercalação a confere no código, com duas instâncias do journal no mesmo arquivo, sem espera por relógio, e só aceita estados que o modelo também alcança. Isso não basta: também se confere, transição por transição, que o código termina onde o modelo diz, porque dois passos errados podem terminar em estados permitidos. Cada evento do modelo diz a ação real que lhe corresponde, ou que não há nenhuma, e a recusa é conferida pelo motivo. Um passo que diverge é relatado, e nada parte dele.
 6. Um modelo certo não prova o código. O contraexemplo de uma ferramenta externa é repetido no código real, com a guarda e sem ela. Se não puder ser repetido, diz-se por quê.
 7. Dois artefatos gerados da mesma fonte não se confirmam um ao outro.
 
@@ -131,8 +135,8 @@ Cada fronteira tem a sua matriz pequena. Não há matriz única: as interações
 | QS-02 | Mecanismo no núcleo, sem dependência reversa nem palavra de domínio, e sem ser importado em execução |
 | QS-03 | Matriz com cobertura, exclusividade ou precedência, valores inválidos e linhas inalcançáveis, cada falha com teste |
 | QS-04 | CLIPS só por `sawe.rules`, com os mesmos limites, versões e digests |
-| QS-05 | Exploração limitada, sem repetir estados, que acha uma violação que nenhuma linha isolada mostra. O modelo pode ser confrontado com uma ferramenta externa, sem tradução automática |
-| QS-06 | Contraexemplo com caso, regra ou invariante, esperado e observado; `inconclusive` reprova; o que a ferramenta disse é distinto do veredito |
+| QS-05 | Exploração limitada, sem repetir estados nem confundir dois diferentes, que acha uma violação que nenhuma linha isolada mostra. O modelo pode ser confrontado com uma ferramenta externa, sem tradução automática |
+| QS-06 | Cada caso obrigatório respondido uma vez, e nenhum outro. Contraexemplo com caso, regra ou invariante, esperado e observado; `inconclusive` reprova; o que a ferramenta disse é distinto do veredito |
 | QS-07 | IQ-01 a IQ-10 e CQ-01 a CQ-22 rastreados a testes; os de concorrência, no journal real com duas conexões |
 | QS-08 | Todas as tabelas normativas versionadas conferidas pelo mecanismo, com os IDs e resultados atuais; um recorte do F03 de software com dimensões declaradas |
 | QS-09 | Uso real no software, numa fronteira do Orca e no exemplo documental. O último consumidor entra sem mudar o núcleo |
@@ -174,8 +178,8 @@ Uma por vez, em cópia descartável.
 | MQ-14 | Escolher a linha com a igualdade do Python, em que `false` é `0` | a matriz |
 | MQ-15 | Tirar, repetir, sobrepor ou sombrear uma linha | o solver e a enumeração, com os mesmos achados |
 | MQ-16 | Tirar a guarda de geração do modelo externo | o verificador, e o código real sem a guarda |
-| MQ-17 | Tratar `unknown`, tempo esgotado ou universo vazio como aprovação | a leitura do resultado externo |
-| MQ-18 | Mudar o modelo ou a configuração sem mudar a identidade, ou comparar um resultado com ele mesmo | a identidade; a contraprova |
+| MQ-17 | Tratar `unknown`, tempo esgotado, ferramenta ausente, saída ilegível ou universo vazio como aprovação, ou como violação | a leitura do resultado externo |
+| MQ-18 | Mudar a tabela, o modelo ou a configuração sem mudar a identidade, usar um resultado de outro modelo, ou comparar um resultado com ele mesmo | a identidade; a contraprova |
 
 Uma mutação equivalente é justificada, não contada como detectada. A mesma mutação achada por duas ferramentas é um defeito só.
 

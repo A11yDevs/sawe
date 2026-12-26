@@ -1,14 +1,18 @@
 """SEP-0003, Q0. The questions that a decision table has to answer, asked to Z3 and to the enumeration.
 
-    PYTHONPATH=src python smt.py tests/fixtures      (a checkout with the prototype applied, and z3-solver)
+    PYTHONPATH=src python smt.py tests/fixtures [OUT.json]      (a checkout with the prototype applied, and z3-solver)
 
-Each question says what its answer means: ``sat`` is good of a row that has to be reached, and bad of a gap."""
-import hashlib, json, sys, time
+Each question says what its answer means: ``sat`` is good of a row that has to be reached, and bad of a gap. That the
+rows are well written (ids, dimensions, values) is for ``Table.check``, and is not asked here."""
+import json, sys, time
 from pathlib import Path
 
 import z3
 
-from sawe.qualification import Table
+from sawe.qualification import INCONCLUSIVE, Table
+
+LIMIT = 10_000  # ms of each question
+BASE = "main@92912f36fd6860cedb68ef8726bac250794ff87a"
 
 SAID = lambda value: json.dumps(value, sort_keys=True)  # false is neither 0 nor null
 
@@ -24,9 +28,10 @@ def asked(solver, *terms):
 
 
 def questions(table, universe=None, solver=None):
-    """{"verdict", "found": {(kind, rows)}, "asked", "digest"}, with a witness of each. ``universe``: of what cases."""
+    """{"verdict", "found": {(kind, rows): witness}, "undecided", "table": its digest, "asked": of each question, what
+    Z3 said, what would be bad, and the witness}. ``universe``: of what cases, if not of all."""
     solver = solver or z3.Solver()
-    solver.set("timeout", 10_000)
+    solver.set("timeout", LIMIT)
     context, sorts, at = z3.main_ctx(), {}, {}
     for n, (name, values) in enumerate(table.dims.items()):
         sort, members = z3.EnumSort(f"D{n}_{time.time_ns()}", [f"d{n}v{m}_{time.time_ns()}" for m in range(len(values))], context)
@@ -40,16 +45,16 @@ def questions(table, universe=None, solver=None):
         return {k: back[k][str(witness.eval(at[k], model_completion=True))] for k in at}
     if universe is not None:
         solver.add(universe(at, sorts))
-    rows, found, undecided, count = [of(r) for r in table.rows], {}, [], 0
+    rows, found, undecided, every = [of(r) for r in table.rows], {}, [], []
 
     def ask(kind, ids, bad, *terms):
-        nonlocal count
-        count += 1
         said, witness = asked(solver, *terms)
+        witness = case(witness) if witness is not None else None
+        every.append({"question": kind, "rows": ids, "said": said, "bad": bad, "witness": witness})
         if said == "unknown":
             undecided.append((kind, ids))
         elif said == bad:
-            found[kind, ids] = case(witness) if witness is not None else None
+            found[kind, ids] = witness
     ask("empty_universe", (), "unsat")
     ask("gap", (), "sat", z3.Not(z3.Or(rows)))
     for i, row in enumerate(rows):
@@ -61,13 +66,15 @@ def questions(table, universe=None, solver=None):
             for j in range(i):
                 ask("overlap", (table.rows[j]["id"], name), "sat", rows[j], row)
     return {"verdict": "violated" if found else "inconclusive" if undecided else "approved", "found": found,
-            "undecided": undecided, "asked": count}
+            "undecided": undecided, "asked": every, "table": table.identity, "universe": "all" if universe is None else "restricted"}
 
 
 def enumerated(table):
-    """The same, of ``Table.check``."""
-    found = set()
-    for v in table.check().violations:
+    """The same, of ``Table.check``: only if it looked at all of it."""
+    report, found = table.check(), set()
+    if report.status == INCONCLUSIVE:
+        raise ValueError(f"nothing to compare with: {report.why}")
+    for v in report.violations:
         if v["kind"] == "overlap":
             found |= {("overlap", (a, b)) for n, b in enumerate(v["rows"]) for a in v["rows"][:n]}
         else:
@@ -95,7 +102,7 @@ def changed(table, rows, first=None):
 
 
 if __name__ == "__main__":
-    all_of_them, bad = tables(sys.argv[1]), 0
+    all_of_them, bad, kept = tables(sys.argv[1]), 0, {}
     s, m = all_of_them["S"], all_of_them["M"]
     typed = {"x": [False, 0, None, "unknown"]}
     one = lambda v: {"id": SAID(v), "when": {"x": [v]}}
@@ -121,7 +128,8 @@ if __name__ == "__main__":
         same = set(z["found"]) == e
         ok = same and (z["verdict"] == "approved") == whole
         bad += not ok
-        print(f"{'ok ' if ok else 'BAD'} {name}: Z3 {z['verdict']}, {z['asked']} questions, {middle - start:.3f} s; "
+        kept[name] = {k: z[k] for k in ("verdict", "table", "universe", "asked")}
+        print(f"{'ok ' if ok else 'BAD'} {name}: Z3 {z['verdict']}, {len(z['asked'])} questions, {middle - start:.3f} s; "
               f"enumeration {end - middle:.3f} s; same findings: {same}; e.g. {next(iter(z['found'].items()), None)}"
               + ("" if same else f" ENUM {sorted(e)[:6]} Z3 {sorted(z['found'])[:6]}"))
     empty = questions(s, lambda at, sorts: z3.And(at["identity"] == sorts["identity"]['"match"'], at["identity"] != sorts["identity"]['"match"']))
@@ -129,5 +137,8 @@ if __name__ == "__main__":
     never = questions(s, solver=Undecided())
     print("a solver that does not decide:", never["verdict"], len(never["undecided"]))
     bad += (empty["verdict"], never["verdict"]) != ("violated", "inconclusive")
-    print("z3", z3.get_version_string(), "model", hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16])
+    print("z3", z3.get_version_string())
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(json.dumps({"base": BASE, "tool": f"z3 {z3.get_version_string()}", "limit_ms": LIMIT,
+                                                 "tables": kept}, default=dict))
     sys.exit(bool(bad))

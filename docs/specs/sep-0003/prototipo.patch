@@ -1,9 +1,9 @@
 diff --git a/src/sawe/qualification/__init__.py b/src/sawe/qualification/__init__.py
 new file mode 100644
-index 0000000..5f1cad2
+index 0000000..b3484e7
 --- /dev/null
 +++ b/src/sawe/qualification/__init__.py
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,300 @@
 +"""Prototype of SEP-0003 (Q0). Whether what was decided holds: experimental, and nothing that runs imports it.
 +
 +``Table`` says what is expected of every combination of a few finite dimensions. ``compare`` puts what is expected next to
@@ -19,11 +19,20 @@ index 0000000..5f1cad2
 +import threading
 +from collections import deque
 +from dataclasses import dataclass, field
-+from functools import cached_property
 +from hashlib import sha256
++from types import MappingProxyType
 +from typing import Any, Callable, Iterable, Mapping, Sequence
 +
 +APPROVED, VIOLATED, INCONCLUSIVE = "approved", "violated", "inconclusive"
++
++
++def _kept(value: Any) -> Any:
++    """The same, copied, and that nobody changes any more."""
++    if isinstance(value, Mapping):
++        return MappingProxyType({k: _kept(v) for k, v in value.items()})
++    if type(value) in (list, tuple):
++        return tuple(map(_kept, value))
++    return frozenset(value) if type(value) is set else value
 +
 +
 +@dataclass(frozen=True)
@@ -34,10 +43,20 @@ index 0000000..5f1cad2
 +    why: str | None = None  # of an inconclusive one
 +    identity: str | None = None  # of the table
 +
++    def __post_init__(self) -> None:
++        for name in ("counts", "violations"):
++            object.__setattr__(self, name, _kept(getattr(self, name)))
++
 +
 +def _said(value: Any) -> str:
 +    """As JSON, where ``false`` is not 0: in Python they are equal."""
-+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
++    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=_plain)
++
++
++def _plain(value: Any) -> dict:
++    if isinstance(value, Mapping):
++        return dict(value)
++    raise TypeError(f"{type(value).__name__} is no value of a table nor of a case")
 +
 +
 +def digest(value: Any) -> str:
@@ -51,17 +70,22 @@ index 0000000..5f1cad2
 +@dataclass(frozen=True)
 +class Table:
 +    """Rows ``{"id", "when": {dimension: [values]}, ...}`` over ``dims``. Each combination is of exactly one row or, with
-+    ``first``, of the first one that has it."""
++    ``first``, of the first one that has it. What it is given is copied: what it decides and its identity are of the same
++    rows, whatever is done later to those."""
 +    dims: Mapping[str, Sequence[Any]]
 +    rows: Sequence[Mapping[str, Any]]
 +    first: bool = False
++    identity: str = field(init=False)
++    _when: Sequence[Mapping[str, frozenset[str]]] = field(init=False, repr=False)
++
++    def __post_init__(self) -> None:
++        for name, value in (("dims", _kept(self.dims)), ("rows", _kept(self.rows))):
++            object.__setattr__(self, name, value)
++        object.__setattr__(self, "identity", digest([self.dims, self.rows, self.first]))
++        object.__setattr__(self, "_when", _kept([{k: set(map(_said, v)) for k, v in r["when"].items()} for r in self.rows]))
 +
 +    def combinations(self) -> Iterable[dict[str, Any]]:
 +        return (dict(zip(self.dims, values)) for values in itertools.product(*self.dims.values()))
-+
-+    @cached_property
-+    def _when(self) -> list[dict[str, set[str]]]:
-+        return [{k: set(map(_said, values)) for k, values in r["when"].items()} for r in self.rows]
 +
 +    def matching(self, case: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 +        if set(case) != set(self.dims) or not all(_known([v], self.dims[k]) for k, v in case.items()):
@@ -94,7 +118,7 @@ index 0000000..5f1cad2
 +        total, size = 0, math.prod(map(len, self.dims.values()))
 +        if not wrong and size > limit:
 +            return Report(INCONCLUSIVE, {"combinations": size, "limit": limit}, why=f"more than {limit} combinations",
-+                          identity=digest([self.dims, self.rows, self.first]))
++                          identity=self.identity)
 +        if not wrong:
 +            for case in self.combinations():
 +                total += 1
@@ -105,48 +129,71 @@ index 0000000..5f1cad2
 +                    hits[name] += 1
 +            wrong += [{"kind": "unreachable", "row": name} for name, n in hits.items() if not n]
 +        return Report(VIOLATED if wrong else APPROVED, {"combinations": total, "by_row": hits}, wrong,
-+                      identity=digest([self.dims, self.rows, self.first]))
++                      identity=self.identity)
 +
 +
-+def compare(judged: Iterable[tuple[Any, Any, Any]]) -> Report:
-+    """Of each (case, expected, observed), whether they are the same. Of no case, nothing is said."""
++def compare(expected: Iterable[tuple[Any, Any]], observed: Iterable[tuple[Any, Any]]) -> Report:
++    """(case, answer) of each. ``expected`` has every case there has to be, once; ``observed``, one answer to each of
++    them and to no other. It approves those cases: that they are all there are is for ``Table.check`` to say."""
++    due: dict[str, tuple[Any, Any]] = {}
++    given: dict[str, tuple[Any, list[Any]]] = {}
 +    total, wrong = 0, []
-+    for case, expected, observed in judged:
++    for case, answer in expected:
 +        total += 1
-+        if _said(expected) != _said(observed):
-+            wrong.append({"case": case, "expected": expected, "observed": observed})
++        if _said(case) in due:
++            wrong.append({"kind": "expected_twice", "case": case})
++        due[_said(case)] = case, answer
++    for case, answer in observed:
++        given.setdefault(_said(case), (case, []))[1].append(answer)
++    for name, (case, answer) in due.items():
++        got = given.pop(name, (case, []))[1]
++        if len(got) != 1 or _said(got[0]) != _said(answer):
++            kind = "different" if len(got) == 1 else "repeated" if got else "missing"
++            wrong.append({"kind": kind, "case": case, "expected": answer, "observed": got[0] if len(got) == 1 else got})
++    wrong += [{"kind": "stranger", "case": case, "observed": got} for case, got in given.values()]
 +    return Report(VIOLATED if wrong else APPROVED if total else INCONCLUSIVE, {"cases": total}, wrong,
 +                  None if total else "no case")
 +
 +
++def _key(state: Any) -> Any:
++    """What makes a state the one it is, with the type of each value: in Python ``(False,)`` and ``(0,)`` are the same."""
++    if isinstance(state, (tuple, frozenset)):
++        return type(state), (tuple if isinstance(state, tuple) else frozenset)(map(_key, state))
++    if state is None or type(state) in (bool, int, str):
++        return type(state), state
++    raise TypeError(f"{type(state).__name__} cannot be in a state")
++
++
 +def explore(initial: Any, moves: Callable[[Any], Iterable[tuple[str, Any]]],
 +            invariants: Mapping[str, Callable[[Any], bool]], *, states: int = 100_000, depth: int = 50
-+            ) -> tuple[Report, set[Any]]:
++            ) -> tuple[Report, list[Any]]:
 +    """Every state that ``moves`` (state -> (event, next state)) reach, the nearest first, in one fixed order. The first
 +    sequence that breaks each invariant is one of the shortest."""
-+    before: dict[Any, tuple[Any, str] | None] = {initial: None}
++    before: dict[Any, tuple[Any, str] | None] = {_key(initial): None}
++    found = [initial]
 +    queue, seen, cut, broken = deque([(initial, 0)]), 0, None, {}
 +    while queue:
 +        state, far = queue.popleft()
 +        for name, holds in invariants.items():
 +            if name not in broken and not holds(state):
 +                path, at = [], state
-+                while before[at] is not None:
-+                    at, event = before[at]
++                while before[_key(at)] is not None:
++                    at, event = before[_key(at)]
 +                    path.append(event)
 +                broken[name] = {"invariant": name, "events": path[::-1], "state": state}
 +        for event, after in moves(state):
 +            seen += 1
-+            if after in before:
++            if (key := _key(after)) in before:
 +                continue
 +            if far >= depth or len(before) >= states:
 +                cut = f"more than {depth} events" if far >= depth else f"more than {states} states"
 +                continue
-+            before[after] = (state, event)
++            before[key] = (state, event)
++            found.append(after)
 +            queue.append((after, far + 1))
 +    return Report(VIOLATED if broken else INCONCLUSIVE if cut else APPROVED,
 +                  {"states": len(before), "transitions": seen, "limits": {"states": states, "depth": depth}},
-+                  list(broken.values()), cut), set(before)
++                  list(broken.values()), cut), found
 +
 +
 +@dataclass
@@ -158,20 +205,29 @@ index 0000000..5f1cad2
 +    error: BaseException | None = None
 +
 +
++class _Over(BaseException):
++    """The run ended: whoever is still waiting for its turn leaves."""
++
++
 +class Stage:
 +    """The actors of one run. Each stops at ``gate``, called in its own thread, until it is its turn."""
 +
 +    def __init__(self) -> None:
 +        self._actors: dict[str, _Actor] = {}
 +        self._mine = threading.local()
++        self._over = False
++        self._threads: list[threading.Thread] = []
 +        self.taken: list[tuple[str, str, list[str]]] = []
 +
 +    def gate(self, step: str) -> None:
 +        actor = getattr(self._mine, "actor", None)
 +        if actor is not None:  # whoever only looks, from outside, is never stopped
-+            actor.at = step
-+            actor.came.release()
-+            actor.go.acquire()
++            if not self._over:
++                actor.at = step
++                actor.came.release()
++                actor.go.acquire()
++            if self._over:
++                raise _Over
 +
 +    def _run(self, actor: _Actor) -> None:
 +        self._mine.actor = actor
@@ -187,12 +243,15 @@ index 0000000..5f1cad2
 +        """[(who, step, who else could)]: as ``prefix`` says, and then the first one that can."""
 +        self._actors = {name: _Actor(act) for name, act in actors.items()}
 +        for actor in self._actors.values():
-+            threading.Thread(target=self._run, args=(actor,), daemon=True).start()
++            self._threads.append(threading.Thread(target=self._run, args=(actor,), daemon=True))
++            self._threads[-1].start()
 +            if not actor.came.acquire(timeout=seconds):
 +                raise TimeoutError("an actor did not get to its first step")
 +        taken = self.taken
 +        while can := [name for name, a in self._actors.items() if a.at is not None]:
 +            who = prefix[len(taken)] if len(taken) < len(prefix) else can[0]
++            if who not in can:
++                raise RuntimeError(f"{who} cannot take the step that it took before: the scene is not always the same")
 +            actor = self._actors[who]
 +            taken.append((who, actor.at, [name for name in can if name != who]))
 +            actor.go.release()
@@ -201,14 +260,27 @@ index 0000000..5f1cad2
 +            after()
 +        for name, actor in self._actors.items():
 +            if actor.error is not None:
-+                raise AssertionError(f"{name}: {type(actor.error).__name__}: {actor.error}") from actor.error
++                kind = AssertionError if isinstance(actor.error, AssertionError) else RuntimeError
++                raise kind(f"{name}: {type(actor.error).__name__}: {actor.error}") from actor.error
++        if idle := [name for name in actors if name not in {who for who, _, _ in taken}] or (["nobody"] if not actors else []):
++            raise RuntimeError(f"{', '.join(idle)} took no step: nothing was tried")
 +        return taken
++
++    def end(self, seconds: float) -> bool:
++        """Whoever is still at its gate leaves, before it opens anything. Whether they all did."""
++        self._over = True
++        for actor in self._actors.values():
++            actor.go.release()
++        for thread in self._threads:
++            thread.join(seconds)
++        return not any(thread.is_alive() for thread in self._threads)
 +
 +
 +def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], Callable[[], None]]], *,
 +               runs: int = 5_000, seconds: float = 30.0) -> Report:
 +    """Every order of the steps of the actors of ``scene``, each from its beginning. ``scene`` makes them anew, with what
-+    looks after each step and raises ``AssertionError`` if something does not hold."""
++    looks after each step and raises ``AssertionError`` if something does not hold. Any other error is of the harness, and
++    each actor has to take a step: neither is an approval."""
 +    pending: list[list[str]] = [[]]
 +    done, steps, wrong = 0, 0, []
 +    while pending:
@@ -218,11 +290,16 @@ index 0000000..5f1cad2
 +        actors, after = scene(stage)
 +        try:
 +            taken = stage.play(actors, prefix, after, seconds)
-+        except TimeoutError as exc:
-+            return Report(INCONCLUSIVE, {"orders": done, "steps": steps}, wrong, str(exc))
 +        except AssertionError as exc:
 +            wrong.append({"order": [f"{who}.{step}" for who, step, _ in stage.taken], "broken": str(exc)})
++        except Exception as exc:  # of the harness: it says nothing of the invariants
++            return Report(INCONCLUSIVE, {"orders": done, "steps": steps}, wrong, f"{type(exc).__name__}: {exc}")
++        finally:
++            gone = stage.end(seconds)
++        if wrong:
 +            return Report(VIOLATED, {"orders": done + 1, "steps": steps}, wrong)
++        if not gone:
++            return Report(INCONCLUSIVE, {"orders": done, "steps": steps}, wrong, "an actor did not end")
 +        done, steps = done + 1, steps + len(taken)
 +        for n in range(len(prefix), len(taken)):
 +            pending += [[who for who, _, _ in taken[:n]] + [other] for other in taken[n][2]]
@@ -400,35 +477,61 @@ index 0000000..e89926e
 +    return quietly(act)
 diff --git a/tests/test_qualification_conformity.py b/tests/test_qualification_conformity.py
 new file mode 100644
-index 0000000..7ef7bac
+index 0000000..cde8807
 --- /dev/null
 +++ b/tests/test_qualification_conformity.py
-@@ -0,0 +1,145 @@
-+"""Prototype of SEP-0003 (Q0): each transition of the model is done by the real journal, and ends where the model says.
+@@ -0,0 +1,212 @@
++"""Prototype of SEP-0003 (Q0): each step of the model is asked of the real journal, and ends where the model says.
 +
 +That what is seen is among the states of the model is weaker: two wrong steps may each end in a state that is allowed.
++Of each state of the model one file is kept, the first that got there: other histories that end in it are not tried.
 +With ``SAWE_TLC`` (what ``tlc.py`` wrote), the sequences that TLC found are repeated too."""
 +import json
 +import os
 +import shutil
++from collections import Counter
 +from contextlib import closing
++from hashlib import sha256
 +from pathlib import Path
 +
 +import pytest
 +
 +import qualification_kernel as K
-+from sawe.journal import Journal, JournalError
++from sawe.journal import Journal, JournalError, StaleError
 +from sawe.qualification import explore
 +
++CONTROL = {"refuse"}  # the check of who asks says no: nothing is asked of the journal, so nothing is proven of it here
++READS = {"take"}
 +
-+def unguarded(journal):
++
++def nominal(journal):
++    return journal
++
++
++def begins_unguarded(journal):
 +    begin = journal.begin_attempt
 +    journal.begin_attempt = lambda op, *, generation=None, **how: begin(op, **how)
 +    return journal
 +
 +
-+def does(path, event, actor, change=lambda journal: journal):
-+    """One event of the model, in the real one. ``actor``: who does it, as it was before. Whether it was refused."""
++def releases_without(guard):
++    """``Journal.release`` with one of its guards out, in one transaction as the real one."""
++    def change(journal):
++        def release(op, detail, *, generation):
++            with journal.transaction() as connection:
++                [state] = connection.execute("select state from operations where operation_id=?", (op,)).fetchone()
++                if (state != "intended" or (guard != "generation" and journal._generation(connection, op) != generation)
++                        or (guard != "attempt" and journal._begun(connection, op) is not None)):
++                    return False
++                connection.execute("update operations set state='not_committed' where operation_id=?", (op,))
++                return True
++        journal.release = release
++        return journal
++    return change
++
++
++def does(path, event, actor, change=nominal):
++    """One event of the model, in the real one. ``actor``: who does it, as it was before. Why it was refused, or None."""
 +    journal = change(Journal(path))
 +    name = event.split(".")[-1]
 +    row = journal.by_key("k")
@@ -437,7 +540,11 @@ index 0000000..7ef7bac
 +        generations = [r[0] for r in connection.execute("select id from events where kind in ('intended', 'reopened') order by id")]
 +    mine = generations[actor.generation - 1] if actor.generation else None
 +    attempts = [a["attempt_id"] for a in journal.attempts(op)] if op else []
-+    if name == "reserve":
++    if name in CONTROL:
++        return None
++    if name in READS:
++        assert journal.generation(op) == generations[-1]
++    elif name == "reserve":
 +        journal.reserve(operation_key="k", capability="c", target="t")
 +    elif name == "close":
 +        journal.mark(op, "not_committed")
@@ -449,116 +556,154 @@ index 0000000..7ef7bac
 +    elif name in ("begin", "begin_refused"):
 +        try:
 +            journal.begin_attempt(op, generation=mine)
-+        except JournalError:
-+            return True
++        except StaleError:
++            return "generation"
++        except JournalError as exc:
++            return "attempt" if str(exc).startswith("attempt ") else "state" if " is " in str(exc) else str(exc)
 +    elif name in ("release", "release_refused"):
-+        return not journal.release(op, "x", generation=mine)
++        return None if journal.release(op, "x", generation=mine) else "not said"
 +    elif name == "submitted":
 +        journal.record_receipt(op, attempts[actor.attempt], {"id": "d"}, dispatch_id="d")
 +    elif name == "not_committed":
 +        journal.record_not_started(op, attempts[actor.attempt], "x")
 +    elif name == "uncertain":
 +        journal.record_failure(op, attempts[actor.attempt], "x")
-+    return False
++    else:
++        raise AssertionError(f"{event} has nothing that does it")
++    return None
 +
 +
-+def differ(tmp_path, change=lambda journal: journal, guards=K.GUARDS):
-+    """(transitions, those that the real one does otherwise): each is done from a copy of the file of its state."""
-+    moves, first = K.moves(guards), K.State()
-+    files, queue, done, wrong = {first: tmp_path / "0.db"}, [first], 0, []
++def reason(state, event):
++    """Why the model refuses it. The journal looks at them in this order; ``release`` does not say which."""
++    if event.endswith(".release_refused"):
++        return "not said"
++    if not event.endswith("_refused"):
++        return None
++    actor = state.actors["AB".index(event[0])]
++    return "generation" if actor.generation != state.generation else "state" if state.operation != "intended" else "attempt"
++
++
++def differ(tmp_path, change=nominal):
++    """(how many steps of each kind, states with a file, those that the real one does otherwise). Each is done from a copy
++    of the file of its state. One that ends elsewhere is told, and nothing goes on from it."""
++    first = K.State()
++    files, queue, done, wrong = {first: tmp_path / "0.db"}, [first], Counter(), []
 +    Journal(files[first])
 +    for state in queue:
-+        for event, after in moves(state):
-+            done += 1
-+            path = tmp_path / f"{done}.db"
++        for n, (event, after) in enumerate(K.moves()(state)):
++            path = tmp_path / f"{len(files)}-{n}-{sum(done.values())}.db"
 +            shutil.copyfile(files[state], path)
-+            refused = does(path, event, state.actors["AB".index(event[0])], change)
++            why = does(path, event, state.actors["AB".index(event[0])], change)
++            name = event.split(".")[1]
++            done["control" if name in CONTROL else "read" if name in READS else f"refused: {why}" if name.endswith("_refused") else "written"] += 1
 +            seen = K.look(Journal(path))
-+            if refused != event.endswith("_refused") or seen != K.projected(after):
-+                wrong.append((state, event, after, seen))
-+            if after not in files:
++            if why != reason(state, event) or seen != K.projected(after):
++                wrong.append((state, event, after, seen, why))
++            elif after not in files:
 +                files[after] = path
 +                queue.append(after)
-+            else:
-+                path.unlink()
++                continue
++            path.unlink()
 +    return done, len(files), wrong
 +
 +
-+def test_the_real_one_does_every_transition_of_the_model(tmp_path):
++def test_the_real_one_ends_each_step_where_the_model_does(tmp_path):
 +    done, states, wrong = differ(tmp_path)
-+    print(done, states)
-+    assert (done, states) == (2502, 1012) and not wrong, wrong[:3]
++    print(dict(done), sum(done.values()), states)
++    assert (sum(done.values()), states, done["control"], done["read"]) == (2502, 1012, 558, 78) and not wrong, wrong[:3]
 +
 +
-+def test_without_the_guard_the_real_one_does_what_the_model_refuses(tmp_path):
-+    _, _, wrong = differ(tmp_path, unguarded)
-+    print(len(wrong))
-+    assert wrong and {event.split(".")[1] for _, event, _, _ in wrong} == {"begin_refused"}
++@pytest.mark.parametrize("change, event", [(begins_unguarded, "begin_refused"), (releases_without("generation"), "release_refused"),
++                                           (releases_without("attempt"), "release_refused")])
++def test_without_a_guard_the_real_one_does_what_the_model_refuses(tmp_path, change, event):
++    done, states, wrong = differ(tmp_path, change)
++    print(event, len(wrong), states)
++    assert wrong and {w[1].split(".")[1] for w in wrong} == {event}
 +
++
++# What TLC found -------------------------------------------------------------------------------------------------------
 +
 +TLC = os.environ.get("SAWE_TLC")
++MODEL = "c99e521f857b3b53c787522e4f8d9326f887480cda081ac7620251252e0bcf89"  # of Generation.tla: a sequence of another model is not taken for one of this
 +NAMES = {"Reserve": "reserve", "Take": "take", "Close": "close", "Settle": "settle", "Reopen": "reopen", "Refuse": "refuse",
 +         "Begin": "begin", "BeginRefused": "begin_refused", "Release": "release", "ReleaseRefused": "release_refused"}
++needs_tlc = pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
++GUARDS = {"BeginGeneration": ("IQ03_BeginsInItsGeneration", begins_unguarded, "generation"),
++          "ReleaseGeneration": ("IQ03_ClosesItsGeneration", releases_without("generation"), "not said"),
++          "ReleaseAttempt": ("IQ04_WhatBeganIsNotClosed", releases_without("attempt"), "not said")}
 +
 +
-+def told(name):
-+    """[(event, the actor before, what the journal keeps after)] of a sequence of TLC."""
-+    found = json.loads(Path(TLC).read_text())[name]["trace"]["counterexample"]["action"]
-+    for (_, before), action, (_, after) in found:
++def told(name, broken, found=None):
++    """[(event, the actor before, what the journal keeps after)] of a sequence of TLC, if it is of this model, and of the
++    configuration and the property that it is said to be."""
++    found = found or json.loads(Path(TLC).read_text())
++    check = found["checks"][name]
++    assert found["model_sha256"] == MODEL and sha256(check["config"].encode()).hexdigest() == check["config_sha256"]
++    off = [line.split()[0] for line in check["config"].splitlines() if line.endswith("= FALSE")]
++    assert off == ([name.removeprefix("without ")] if name.startswith("without ") else [])
++    assert (check["verdict"], check["broken"]) == ("violated", broken)
++    steps = []
++    for (_, before), action, (_, after) in check["trace"]["counterexample"]["action"]:
 +        who = action["context"]["a"]
-+        yield (f"{who}.{NAMES.get(action['name']) or action['context']['outcome']}",
-+               K.Actor(before["at"][who], before["held"][who], before["mine"][who] - 1),
-+               (None if after["op"] == "none" else after["op"], after["generation"], tuple(after["attempts"])))
++        steps.append((f"{who}.{NAMES.get(action['name']) or action['context']['outcome']}",
++                      K.Actor(before["at"][who], before["held"][who], before["mine"][who] - 1),
++                      (None if after["op"] == "none" else after["op"], after["generation"], tuple(after["attempts"]))))
++    return steps
 +
 +
-+@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
-+def test_MQ16_the_sequence_of_TLC_is_refused_by_the_real_one_and_done_without_the_guard(tmp_path):
-+    for change in (lambda journal: journal, unguarded):
-+        path, starts = tmp_path / f"{change.__name__}.db", []
-+        for event, actor, after in told("without BeginGeneration"):
-+            before = K.look(Journal(path))
-+            refused = does(path, event, actor, change)
-+            if event.endswith(".begin") and not refused:
-+                starts.append((actor.generation, before[1]))
-+            if not refused:
-+                assert K.look(Journal(path)) == after
-+        print([e for e, _, _ in told("without BeginGeneration")], starts, before, K.look(Journal(path)))
-+        if change is unguarded:
-+            assert starts == [(1, 2)]
-+        else:  # refused, and the new reservation is as it was: its owner begins it once
-+            assert starts == [] and K.look(Journal(path)) == before == ("intended", 2, ())
-+            assert not does(path, "B.begin", K.Actor("held", 2)) and does(path, "B.begin", K.Actor("held", 2))
++@needs_tlc
++@pytest.mark.parametrize("guard", GUARDS)
++def test_MQ16_the_last_step_is_refused_by_the_real_one_and_done_without_the_guard(tmp_path, guard):
++    broken, change, why = GUARDS[guard]
++    *ways, last = told(f"without {guard}", broken)
++    print([event for event, _, _ in ways], last)
++    for n, changed in enumerate((nominal, change)):
++        path = tmp_path / f"{n}.db"
++        for event, actor, after in ways:
++            assert does(path, event, actor, changed) is None and K.look(Journal(path)) == after
++        before = K.look(Journal(path))
++        if changed is change:
++            assert does(path, *last[:2], changed) is None and K.look(Journal(path)) == last[2] != before
++        else:
++            assert does(path, *last[:2]) == why and K.look(Journal(path)) == before
++    if guard == "BeginGeneration":  # the new reservation is as it was: its owner begins it, once
++        path = tmp_path / "0.db"
++        assert K.look(Journal(path)) == ("intended", 2, ())
++        assert does(path, "B.begin", K.Actor("held", 2)) is None and does(path, "B.begin", K.Actor("held", 2)) == "attempt"
 +
 +
-+@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
-+@pytest.mark.parametrize("name", ["without ReleaseGeneration", "without ReleaseAttempt"])
-+def test_the_last_step_of_the_others_is_refused_too(tmp_path, name):
-+    *ways, last = told(name)
-+    for event, actor, after in ways:
-+        assert not does(tmp_path / "j.db", event, actor) and K.look(Journal(tmp_path / "j.db")) == after
-+    before = K.look(Journal(tmp_path / "j.db"))
-+    assert last[0].endswith(".release") and does(tmp_path / "j.db", *last[:2]) and K.look(Journal(tmp_path / "j.db")) == before
++@needs_tlc
++@pytest.mark.parametrize("name, broken", [("it begins after a reopening", "Never_ItBeginsAfterAReopening"),
++                                          ("a receipt is possible", "Never_AReceipt")])
++def test_what_is_admissible_is_done_by_the_real_one(tmp_path, name, broken):
++    for event, actor, after in told(name, broken):
++        assert does(tmp_path / "j.db", event, actor) is None and K.look(Journal(tmp_path / "j.db")) == after
 +
 +
-+@pytest.mark.skipif(not TLC, reason="SAWE_TLC: the file that tlc.py writes")
-+@pytest.mark.parametrize("name", ["it begins after a reopening", "a receipt is possible"])
-+def test_what_is_admissible_is_done_by_the_real_one(tmp_path, name):
-+    for event, actor, after in told(name):
-+        assert not does(tmp_path / "j.db", event, actor) and K.look(Journal(tmp_path / "j.db")) == after
++@needs_tlc
++@pytest.mark.parametrize("change", [lambda f: f.update(model_sha256="0"), lambda f: f["checks"]["without ReleaseAttempt"].update(broken="TypeOK"),
++                                    lambda f: f["checks"].update({"without ReleaseAttempt": f["checks"]["without BeginGeneration"]}),
++                                    lambda f: f["checks"]["without ReleaseAttempt"].update(config="other")])
++def test_MQ18_a_sequence_of_something_else_is_not_taken(change):
++    found = json.loads(Path(TLC).read_text())
++    change(found)
++    with pytest.raises(AssertionError):
++        told("without ReleaseAttempt", "IQ04_WhatBeganIsNotClosed", found)
 +
 +
 +def test_the_model_has_the_states_that_this_one_counts():
 +    assert len(explore(K.State(), K.moves(), {})[1]) == 1012
 diff --git a/tests/test_qualification_prototype.py b/tests/test_qualification_prototype.py
 new file mode 100644
-index 0000000..11b3a55
+index 0000000..a824116
 --- /dev/null
 +++ b/tests/test_qualification_prototype.py
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,397 @@
 +"""Prototype of SEP-0003 (Q0): what the mechanism finds, on what there is today. It is thrown away with it."""
 +import itertools
 +import json
 +import tempfile
++import threading
 +from pathlib import Path
 +
 +import pytest
@@ -603,19 +748,20 @@ index 0000000..11b3a55
 +
 +def test_a_row_that_no_case_reaches_is_found():
 +    rows = [{"id": "1", "when": {}}, {"id": "2", "when": {"a": [1]}}]
-+    assert Table({"a": [1, 2]}, rows, first=True).check().violations == [{"kind": "unreachable", "row": "2"}]
++    assert Table({"a": [1, 2]}, rows, first=True).check().violations == ({"kind": "unreachable", "row": "2"},)
 +
 +
 +def judged(rules):
 +    op = {"state": "submitted", "identity": "attempt_receipt", "revision_changed": "false", "observer": "readings"}
 +    cases = list(S.combinations())
 +    found = rules.conclude([f for i, r in enumerate(cases) for f in parity.facts(f"op{i}", op, [r], None)], reconciliation.WANTED)
-+    said = {v["operation"]: (v["row"], v["verdict"], v["code"]) for v in found["source-verdict"]}
++    reading = {f"op{i}": r for i, r in enumerate(cases)}
 +
 +    def expected(reading):  # what the table has as the code of a row that cannot happen is why it cannot: no code
 +        row = S.row(reading)
 +        return row["id"], row["verdict"], None if row["verdict"] == "impossible" else row["code"]
-+    return compare((r, expected(r), said.get(f"op{i}")) for i, r in enumerate(cases))
++    return compare(((r, expected(r)) for r in cases),  # every conclusion, as many as there are and of whoever they are
++                   ((reading.get(v["operation"], v["operation"]), (v["row"], v["verdict"], v["code"])) for v in found["source-verdict"]))
 +
 +
 +def test_the_rules_say_what_the_table_says():
@@ -631,12 +777,50 @@ index 0000000..11b3a55
 +    assert found.status == VIOLATED and {v["expected"][0] for v in found.violations} == {"S06"}
 +
 +
++def test_R126_02_a_verdict_said_twice_is_found_though_the_last_one_is_right(tmp_path):
++    text = reconciliation.MODULE.file.read_text() + """
++(defrule again (declare (salience 100)) (reading (operation ?o) (source ?s) (identity "conflict"))
++  => (assert (source-verdict (operation ?o) (source ?s) (row "S06") (verdict "reason") (code "source_stale"))))
++"""
++    (tmp_path / "twice.clp").write_text(text)
++    found = judged(Rules(Module("sawe.reconciliation", 1, tmp_path / "twice.clp")))
++    assert found.status == VIOLATED and {v["kind"] for v in found.violations} == {"repeated"} and len(found.violations) == 24
++
++
++@pytest.mark.parametrize("expected, observed, kind", [
++    ("AB", "A", "missing"), ("AB", "ABB", "repeated"), ("AB", "ABC", "stranger"), ("AA", "A", "expected_twice")])
++def test_R126_02_each_case_is_answered_once(expected, observed, kind):
++    found = compare([(c, True) for c in expected], [(c, True) for c in observed])
++    assert found.status == VIOLATED and [v["kind"] for v in found.violations] == [kind]
++
++
++@pytest.mark.parametrize("change", [
++    lambda dims, rows: rows[0]["when"]["x"].append(2), lambda dims, rows: rows[0]["when"].clear(),
++    lambda dims, rows: dims["x"].append(3), lambda dims, rows: rows.pop()])
++def test_R126_01_a_table_is_what_it_was_given(change):
++    dims, rows = {"x": [1, 2]}, [{"id": "one", "when": {"x": [1]}}, {"id": "two", "when": {"x": [2]}}]
++    table = Table(dims, rows)
++    before = table.check()
++    change(dims, rows)
++    assert table.check() == before and before.status == APPROVED and before.identity == table.identity
++    fresh = Table(dims, rows)
++    assert fresh.check().status == VIOLATED and fresh.identity != table.identity
++    for changes in (lambda: table.rows[0].update(id="x"), lambda: table.dims.update(y=[1]), lambda: before.counts.update(x=1),
++                    lambda: before.counts["by_row"].update(one=9)):
++        with pytest.raises(AttributeError):
++            changes()
++
++
++def test_R126_01_the_precedence_is_of_the_identity():
++    assert Table(S.dims, S.rows).identity != Table(S.dims, S.rows, first=True).identity
++
++
 +def test_nothing_compared_is_no_approval():
-+    assert compare(()).status == INCONCLUSIVE
++    assert compare((), ()).status == INCONCLUSIVE
 +
 +
 +def test_false_is_neither_0_nor_nothing():
-+    assert [compare([("x", (False,), (v,))]).status for v in (False, 0, None)] == [APPROVED, VIOLATED, VIOLATED]
++    assert [compare([("x", (False,))], [("x", (v,))]).status for v in (False, 0, None)] == [APPROVED, VIOLATED, VIOLATED]
 +    assert Table({"a": [False, True]}, [{"id": "1", "when": {"a": [0, 1]}}]).check().violations[0]["kind"] == "unknown"
 +
 +
@@ -645,8 +829,8 @@ index 0000000..11b3a55
 +    rows = [{"id": str(n), "when": {"a": [v]}} for n, v in enumerate(values)]
 +    table = Table({"a": values}, rows)
 +    assert table.check().status == APPROVED and [table.row({"a": v})["id"] for v in values] == ["0", "1", "2", "3", "4", "5"]
-+    assert Table({"a": values}, [r for r in rows if r["id"] != "1"]).check().violations == [
-+        {"kind": "gap", "case": {"a": 0}, "rows": []}]
++    assert Table({"a": values}, [r for r in rows if r["id"] != "1"]).check().violations == (
++        {"kind": "gap", "case": {"a": 0}, "rows": ()},)
 +
 +
 +def test_more_combinations_than_the_limit_are_no_approval():
@@ -705,6 +889,16 @@ index 0000000..11b3a55
 +def test_the_guard_of_the_reopening_is_a_second_one():
 +    """No sequence gets to need it while the others hold: taking it out is not found, and that is said instead of counted."""
 +    assert explore(K.State(), K.moves(K.GUARDS - {"reopen_attempt"}), K.INVARIANTS)[0].status == APPROVED
++
++
++def test_R126_03_states_that_python_takes_for_one_are_visited():
++    values = [False, 0, None, (False,), (0,), frozenset({False}), frozenset({0})]
++    for bad in values:
++        found, states = explore(("init",), lambda s: [(repr(v), (v,)) for v in values] if s == ("init",) else [],
++                                {"never": lambda s: repr(s[0]) != repr(bad)})
++        assert found.status == VIOLATED and len(states) == 8 and found.violations[0]["events"] == (repr(bad),)
++    with pytest.raises(TypeError):
++        explore(([],), lambda s: [], {})
 +
 +
 +def test_MQ11_a_limit_is_no_approval():
@@ -791,6 +985,31 @@ index 0000000..11b3a55
 +    assert interleave(made).counts["orders"] == 35 == len(set(map(tuple, seen)))  # 7 steps, 3 of them of A
 +
 +
++def test_R126_06_nothing_tried_and_a_broken_harness_are_no_approval_and_no_violation():
++    def scene_of(**actors):
++        return lambda stage: ({name: (lambda act=act: act(stage)) for name, act in actors.items()}, lambda: None)
++
++    def breaks(stage):
++        stage.gate("one")
++        raise OSError("disk")
++
++    def steps(stage):
++        stage.gate("one")
++        stage.gate("two")
++    for actors, why in (({}, "nobody"), ({"A": steps, "B": lambda stage: None}, "B took no step"), ({"A": breaks, "B": steps}, "disk")):
++        found = interleave(scene_of(**actors))
++        assert found.status == INCONCLUSIVE and not found.violations and why in found.why
++    turn = iter("ab" * 9)
++    changing = interleave(lambda stage: scene_of(**({"A": steps, "B": steps} if next(turn) == "a" else {"A": steps, "C": steps}))(stage))
++    assert changing.status == INCONCLUSIVE and "not always the same" in changing.why
++
++
++def test_R126_06_nobody_is_left_waiting():
++    before = threading.active_count()
++    assert interleave(scene(True, False, begins_without_generation)).status == VIOLATED
++    assert threading.active_count() == before
++
++
 +def test_too_many_orders_are_no_approval():
 +    assert interleave(scene(True), runs=3).status == INCONCLUSIVE
 +
@@ -873,6 +1092,7 @@ index 0000000..11b3a55
 +def test_the_judgement_of_a_review_is_the_one_of_its_tables():
 +    assert REALIZED.check().status == ABOUT.check().status == APPROVED
 +    whole = list(itertools.product(REALIZED.combinations(), ABOUT.combinations(), ABOUT.combinations()))
-+    found = compare((c, (REALIZED.row(c[0])["is"], ABOUT.row(c[1])["is"], SAID[ABOUT.row(c[2])["is"]]), seen(*c)) for c in whole)
++    found = compare(((c, (REALIZED.row(c[0])["is"], ABOUT.row(c[1])["is"], SAID[ABOUT.row(c[2])["is"]])) for c in whole),
++                    ((c, seen(*c)) for c in whole))
 +    print(found.counts)
 +    assert found.status == APPROVED, found.violations[:3]

@@ -8,7 +8,9 @@
 
 ## 1. O que o protótipo provou
 
-50 testes novos, cerca de 30 s com três processos. O mecanismo tem 223 linhas, e nenhum módulo existente mudou. A suíte inteira passou com ele (§7).
+69 testes novos, cerca de 25 s com quatro processos. O mecanismo tem 300 linhas, das quais 151 são a parte do Q1, e nenhum módulo existente mudou. A suíte inteira passou com ele (§7).
+
+São evidências de viabilidade sobre `92912f3`. Não qualificam o produto nem os modelos que o Q2 e o Q3 ainda vão escrever.
 
 | Pergunta | Resposta |
 | --- | --- |
@@ -23,13 +25,23 @@
 
 **Como a intercalação funciona.** Todo acesso do `Journal` ao arquivo abre a conexão em `_connect`. Uma subclasse, só nos testes, para ali cada ator até a sua vez. Assim, cada transação e cada leitura avulsa é um passo, e uma leitura feita fora da transação aparece como um passo a mais. Não há `sleep` nem mudança no produto.
 
-**Transição por transição.** Cada uma das 2.502 transições do modelo foi feita no journal real, a partir de uma cópia do arquivo do estado anterior: todas terminam onde o modelo diz. Sem a guarda de geração, 72 divergem, todas em `begin_refused`. É mais forte do que só pertencer aos estados alcançáveis, e leva 14 s.
+**Passo a passo.** O modelo tem 2.502 arestas entre 1.012 estados. Cada uma foi conferida a partir de uma cópia do arquivo do estado anterior, e em todas o journal termina onde o modelo diz. Elas não são todas transações:
+
+| Arestas | O que se fez no journal real |
+| --- | --- |
+| 1.050 | Uma escrita |
+| 816 | Um pedido recusado. O motivo foi conferido em 408 (geração, 252; estado, 130; tentativa, 26). Nos outros 408, `release` só diz que não fechou |
+| 78 | Uma leitura da geração (`take`) |
+| 558 | Nada: é a recusa da rechecagem (`refuse`), que ainda não chega ao journal. Quem a exercita é a intercalação, com `submit` |
+
+Tirando cada guarda do código, as divergências aparecem só na recusa correspondente: 252 no início, 72 e 26 no fechamento.
 
 ### O que ele não prova
 
 - **É um recorte.** Dois atores, três gerações. Não cobre três atores, queda do processo no meio de uma transação nem defeito do SQLite.
 - **O modelo não tem** revisão, chamada de publicação nem recurso ocupado. Isso é do Q2.
 - **Uma guarda não é exercitada.** `reopen` recusa uma tentativa `started`, mas nenhuma sequência chega a precisar disso enquanto as outras guardas existem. No modelo, a mutação que a retira é equivalente. Só um journal que já sofreu a corrida antiga chega ali (M-5 da #125).
+- **De cada estado do modelo há um só arquivo,** o do primeiro caminho que chegou a ele. Outros históricos que terminam no mesmo estado não são tentados. A projeção compara estado, geração e tentativas; não compara revisão, recibo nem eventos. Isso não prova que todo histórico se comporta igual.
 - **As fronteiras do Orca e da publicação** não foram prototipadas. São do Q3.
 - **O exemplo documental** entrou pela intercalação. Ele ainda não tem tabela própria.
 
@@ -37,9 +49,20 @@
 
 A SEP previa três peças e um harness. O harness genérico, que roda todas as ordens, serviu sem mudança ao núcleo e ao documental. Por isso ele é a quarta peça, **intercalação** (D-SEP3-2).
 
-### Um defeito do protótipo, corrigido
+### Defeitos do protótipo, corrigidos
 
 `Table` conferia os valores com o tipo, mas escolhia a linha com a igualdade do Python, em que `False` é `0`. Numa tabela sintética sem a linha do `0`, ela aprovava uma lacuna. O Z3, com a mesma tabela, a acusou. Nenhuma tabela atual mistura os dois valores. O patch já traz a correção e o limite de combinações; ambos são da Q1-14.
+
+A revisão da PR achou mais seis modos de aprovar sem ter conferido. O patch os corrige, com um teste para cada um:
+
+| Achado | O que acontecia | Lote que o exige |
+| --- | --- | --- |
+| R126-01 | Alterar uma tabela já avaliada dava digest novo com a decisão antiga | Q1-06 |
+| R126-02 | Uma conclusão do CLIPS em dobro, ou de um caso não pedido, sumia antes da comparação | Q1-05, Q1-08, Q1-09 |
+| R126-03 | A exploração tomava `(False,)` e `(0,)` pelo mesmo estado e não visitava o segundo | Q2 |
+| R126-04 | Um passo divergente servia de origem aos seguintes, e a recusa era aceita por qualquer motivo | Q2 |
+| R126-05 | Uma mutação que quebrasse outra propriedade contava como achada, e um resultado antigo do TLC era aceito | Q2 e Q3 |
+| R126-06 | Um harness sem atores aprovava, e um erro do harness virava violação | Q2 |
 
 ## 1A. TLC e Z3
 
@@ -49,9 +72,9 @@ Os modelos, os scripts e os resultados estão em [verificacao/](verificacao/READ
 | --- | --- | --- |
 | Concorda com o Python? | Sim: 1.012 estados nos dois. São dois textos do mesmo autor, com a mesma abstração: a coincidência confere a escrita, não a intenção | Sim: os mesmos achados em 12 tabelas, íntegras e alteradas |
 | Mutações | As três guardas retiradas são achadas. A da geração, com os mesmos quatro eventos | Linha tirada, repetida, sobreposta e sombreada |
-| No código real | A sequência do TLC é recusada com a guarda e feita sem ela | Não se aplica |
-| O que acrescenta | Progresso com hipótese declarada, e acusar um impasse não previsto. O explorador não faz nenhum dos dois | Uma segunda leitura, independente, que confirmou o defeito acima. Um exemplo de caso para cada achado |
-| Custo | Menos de 1 s por propriedade; Java e um segundo modelo a manter | Tempo irrelevante nos dois: S, 0,012 s contra 0,002 s da enumeração; O, 0,020 s contra 0,114 s; C, 0,7 s contra 0,02 s. Não dá as contagens por linha, e é mais uma codificação a manter |
+| No código real | As três sequências do TLC são recusadas com a guarda e feitas sem ela | Não se aplica |
+| O que acrescenta | Progresso com hipótese declarada, e acusar um impasse não previsto. O explorador não faz nenhum dos dois. O progresso provado é só que quem foi conferido recebe resposta, inclusive uma recusa; não que o trabalho termina | Uma segunda leitura, independente, que confirmou o defeito acima. Um exemplo de caso para cada achado |
+| Custo | Menos de 1 s por propriedade; Java e um segundo modelo a manter | Tempo irrelevante nos dois: O, 0,03 s contra 0,10 s da enumeração; C, 1,2 s contra 0,02 s. Não dá as contagens por linha, e é mais uma codificação a manter |
 
 **Recomendação (QS-20, a rever no Q3):**
 
@@ -80,11 +103,11 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | Q1-02 | `Table(dims, rows, first=False)`: cada combinação é de exatamente uma linha ou, com `first`, da primeira que a aceita |
 | Q1-03 | `check` acusa, cada um com teste: lacuna, sobreposição, linha que nada alcança, ID repetido, dimensão vazia ou com valor repetido, e linha que cita dimensão ou valor não declarado |
 | Q1-04 | Pedir a linha de um caso fora das dimensões é erro. Um caso sem linha única também |
-| Q1-05 | `compare` recebe (caso, esperado, observado) e devolve cada divergência com os três. `false`, `0` e nulo são diferentes, também dentro de listas. Nenhum caso é `inconclusive` |
-| Q1-06 | O resultado traz estado (`approved`, `violated` ou `inconclusive`), contagens, violações, motivo e, na matriz, o digest da tabela. O digest muda se mudar uma dimensão, uma linha ou a precedência |
+| Q1-05 | `compare(esperado, observado)` recebe pares (caso, resposta) e os junta pelo caso. O esperado traz cada caso obrigatório uma vez. É violação: resposta diferente, ausente, repetida, de um caso não pedido, e caso repetido no esperado. `false`, `0` e nulo são diferentes, também dentro de listas. Nenhum caso é `inconclusive`. Ela aprova só os casos recebidos; que são todos, quem prova é a cobertura da tabela (Q1-07) |
+| Q1-06 | O resultado traz estado (`approved`, `violated` ou `inconclusive`), contagens, violações, motivo e, na matriz, o digest da tabela. O digest muda se mudar uma dimensão, uma linha ou a precedência. A tabela copia o que recebe, por inteiro, e a cópia não muda: a decisão e o digest saem dela. O que o chamador altera depois não a afeta, e o que ela ou um resultado expõem não pode ser alterado |
 | Q1-07 | Um teste cobre S, O, H, V/Q, C, K, M e G com `Table`, lendo os JSON de hoje. As contagens são 72, 2160, 8, 216, 144, 288, 36 e 1296. A G não declara dimensões: elas são declaradas no teste, à mão, com o sentido de cada uma. Deduzi-las dos casos esconderia um valor que falta em todos |
-| Q1-08 | S, O e H usam `Table` e `compare` na paridade com o CLIPS. Continuam os 77.852 casos e as contagens por linha gravadas no JSON |
-| Q1-09 | C e K também, com os 144 e 288 casos, juntos e um a um, como hoje |
+| Q1-08 | S, O e H usam `Table` e `compare` na paridade com o CLIPS. Continuam os 77.852 casos e as contagens por linha gravadas no JSON. Toda conclusão do CLIPS entra no observado, sem dicionário que guarde só a última: exatamente um `source-verdict` por leitura e um `outcome` por operação. O `settle` é comparado à parte, com os casos em que se espera um: um a mais é um caso não pedido |
+| Q1-09 | C e K também, com os 144 e 288 casos, juntos e um a um, como hoje, com a mesma exigência de uma resposta por caso |
 | Q1-10 | `tests/reconciliation_tables.py` perde `matches` e `check`. A agregação de leituras fica: é do assunto, não do mecanismo |
 | Q1-11 | Nenhum módulo de `sawe`, `sawe_dev`, `sawe_orca` ou `examples` importa `sawe.qualification`. Um teste confere, e outro confere que a wheel a contém e que ela não aparece na superfície pública |
 | Q1-12 | `current.md` ganha um parágrafo: o que é, que é experimental e que nada em execução a usa |
@@ -115,6 +138,10 @@ Uma por vez, desfazendo cada uma.
 | 12 | `check` ignorar a linha que nada alcança | O teste dela |
 | 13 | Escolher a linha com `in`, sem o tipo (MQ-14) | O teste de uma tabela com `false` e `0` |
 | 14 | Passar do limite de combinações dar `approved` | O teste do limite |
+| 15 | A tabela guardar a referência em vez da cópia (MQ-18) | O teste que altera valor, condição, dimensão e linha depois da primeira avaliação |
+| 16 | Uma regra a mais que conclui duas vezes, com a resposta certa por último | Paridade |
+| 17 | Tirar um caso do observado, e trocar um por outro repetido | Paridade |
+| 18 | Uma conclusão de uma operação que não existe | Paridade |
 
 ### Quando parar
 
@@ -126,12 +153,15 @@ Uma por vez, desfazendo cada uma.
 ## 4. Lote Q2: o que já se sabe
 
 - **Modelo.** Parte do protótipo e ganha a revisão (CQ-06, CQ-19), a chamada (CQ-17), o recurso ocupado e a recuperação de recibo. Cada evento é uma transação. As transições são escritas a partir das IQ, não lidas do `Journal`.
+- **Identidade do estado (R126-03).** Dois estados são o mesmo só se todos os valores forem iguais, com o tipo. Só entram tipos fechados: texto, inteiro, booleano, nulo, tupla e conjunto. Testes com `False`, `0`, nulo e valores compostos, e com a sequência reconstruída de cada um. Um estado que omita uma variável relevante para uma propriedade é um modelo errado, não uma redução.
 - **Ligação entre os dois.** Todo estado visto no journal real tem de estar entre os alcançáveis do modelo. O contrário não é exigido, e o que o real não alcançou é contado e dito.
 - **Intercalação.** Um teste próprio prova que ela executa cada ordem uma vez: dois atores de 3 e 4 passos são 35 ordens.
-- **Transições.** A conferência transição por transição (§1) entra no lote: o evento, o estado antes e depois, a geração de quem age e o número de inícios.
+- **Transições (R126-04).** A conferência passo a passo (§1) entra no lote: o evento, o estado antes e depois, a geração de quem age e o número de inícios. Uma tabela diz, para cada evento, a ação real, ou que é um passo de controle, o que ele preserva e qual teste o exercita. A recusa é conferida pelo motivo. O relatório separa escritas, leituras, recusas e passos de controle.
+- **Representantes.** Um passo divergente é relatado, e nada parte dele. Um arquivo por estado só basta se o que a projeção omite não muda a decisão seguinte. Com revisão, recibo, autorização ou recurso no modelo, ou o estado os inclui, ou mais de um histórico é tentado. O lote diz qual e por quê.
+- **Mutações no código.** Cada guarda retirada do modelo é também retirada do código, e a mesma sequência passa a ser feita.
 - **Limites.** 100.000 estados, 50 eventos e 5.000 ordens por cenário, mais um limite de transições e um de tempo total, que o protótipo não tem. Uma violação achada antes de um limite é mantida.
-- **Encerrar o harness.** Quando uma ordem viola ou estoura o tempo, o protótipo deixa parados os outros atores, em threads. O Q2 os solta e confere que nenhum ficou.
-- **TLC.** O modelo do Q2 é confrontado com um em TLA+, fora da CI, e as sequências dele são repetidas no journal real. Se isso não puder ser feito, fica dito, e o lote não depende disso.
+- **Harness (R126-06).** Cada cenário declara os atores e o que tem de acontecer nele, com pelo menos uma sequência em que o trabalho é feito. Um ator que não deu passo, um prefixo que não se repete ou um erro técnico é `inconclusive`, com a causa. No fim de cada ordem, quem espera é solto fora de transação, e confere-se que ninguém ficou. O número de ordens não é o de situações diferentes.
+- **TLC.** O modelo do Q2 é confrontado com um em TLA+, fora da CI, e as sequências dele são repetidas no journal real. Uma mutação só conta se quebrar a propriedade esperada, com a sequência. Se isso não puder ser feito, fica dito, e o lote não depende disso.
 - **Tempo.** É medido, e o orçamento de CI é fixado na PR (QS-13).
 - **Compatibilidade (M-3).** Só entra se o formato do journal mudar. Não está previsto.
 
@@ -141,6 +171,7 @@ Uma por vez, desfazendo cada uma.
 - **Relógio, credencial, transporte e executor** são simulados. Nenhum worker, GitHub ou credencial real.
 - **CQ-18** respeita o contrato de cada canal. O texto em observações continua sendo a M-1, da PR C.
 - **O documental entra por último**, com uma tabela própria e a intercalação. O diff não pode tocar `sawe.qualification` (QS-09).
+- **Resultado externo usado como aceite, no Q2 ou no Q3 (R126-05).** Leva um manifesto: propriedade ou pergunta, ferramenta com versão e digest, modelo ou tabela, configuração, base do código, comando, recorte, hipóteses, limites, o que a ferramenta disse e o veredito. Quem o reaproveita confere essa identidade. Há testes com ferramenta ausente, saída ilegível, tempo esgotado e resultado de outro modelo (MQ-17 e MQ-18). A comparação com a enumeração exige que ela tenha terminado. A falta de uma ferramenta opcional não reprova a CI, e o que ela provaria fica como não provado.
 - **TLC ou Z3 numa fronteira** só onde houver uma propriedade que a matriz e a intercalação não confiram. O lote registra a decisão final sobre as duas (QS-20).
 
 ## 6. Rastreio
@@ -160,7 +191,7 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 | Medida | `main@92912f3` | Com o protótipo |
 | --- | --- | --- |
-| Suíte, com OPA obrigatório | 4759 passaram, 52 puladas, 85 s | 4804 passaram, 57 puladas, 114 s. As cinco a mais são as que repetem as sequências do TLC; passam com `SAWE_TLC` |
+| Suíte, com OPA obrigatório | 4759 passaram, 52 puladas, 85 s | 4819 passaram, 61 puladas, 113 s. As nove a mais dependem do resultado do TLC; passam com `SAWE_TLC` |
 | `opa check --strict` e `opa test` | limpo, 58/58 | limpo, 58/58 |
 | CI e Compatibility | verdes no merge | não se aplica |
 

@@ -20,11 +20,14 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q1**: uma pe�
 | `docs/architecture/current.md` | Um parágrafo |
 | `docs/architecture/sep/`, `docs/architecture/roadmap.md` | O registro da ratificação (Q1-13) |
 
-**Do protótipo,** aproveite só `Table`, `compare`, `Report` e `digest`. `explore`, `Stage` e `interleave` são do Q2: não os traga. Os três arquivos de `tests/` do patch não entram. TLC, Z3 e a pasta `verificacao/` também não: nada do Q1 os instala, importa ou chama.
+**Do protótipo,** aproveite só `Table`, `compare`, `Report` e `digest`, com o que usam. `explore`, `_key`, `Stage` e `interleave` são do Q2: não os traga. Os três arquivos de `tests/` do patch não entram. TLC, Z3 e a pasta `verificacao/` também não: nada do Q1 os instala, importa ou chama.
 
 **Pontos em que é fácil errar:**
 - Em Python, `False == 0`. A comparação, a conferência de valores **e a escolha da linha** não podem aceitar um pelo outro (Q1-14).
 - O limite de combinações não troca a cobertura das tabelas de hoje por amostra: todas cabem nele.
+- `frozen=True` não congela o que está dentro. A tabela copia tudo ao ser criada, e a decisão e o digest saem dessa cópia (Q1-06).
+- Não ponha as conclusões do CLIPS num dicionário por operação antes de comparar: a última apaga as outras. Entregue todas a `compare` (Q1-05, Q1-08).
+- Uma contagem certa não prova cobertura: um caso pode ter tomado o lugar de outro. Confira os casos, não só o número.
 - O esperado vem do JSON. Nunca o derive do que o CLIPS respondeu, nem gere a tabela a partir das regras.
 - As dimensões da G são escritas à mão, com o sentido de cada uma, não deduzidas dos casos.
 - Um valor `unknown` é um valor da dimensão. Ele nunca some da contagem.
@@ -33,8 +36,8 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q1**: uma pe�
 
 **Não mude:** os JSON das tabelas, os `.clp`, módulos existentes de `src/`, a versão do pacote, a superfície pública.
 
-**Gates e mutações:** §8 e as catorze do §3, uma por vez, desfazendo cada uma.
+**Gates e mutações:** §8 e as dezoito do §3, uma por vez, desfazendo cada uma.
 
 **Proibições:** merge, tag, release, force-push, review ou comentário em issue; worker real, endpoint vivo, credencial em log; acesso a `~/.local/state/sawe/`, `~/.config/sawe/`, journals ou hosts de piloto.
 
-**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q1-01 a Q1-14 com o teste que o prova; as catorze mutações e o que falhou em cada uma; os testes que mudaram e por quê; linhas do mecanismo e tempo da suíte, antes e depois; as diferenças em relação à especificação; o que ficou sem verificar. A descrição da PR tem de bater com o último commit.
+**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q1-01 a Q1-14 com o teste que o prova; as dezoito mutações e o que falhou em cada uma; os testes que mudaram e por quê; linhas do mecanismo e tempo da suíte, antes e depois; as diferenças em relação à especificação; o que ficou sem verificar. A descrição da PR tem de bater com o último commit.
