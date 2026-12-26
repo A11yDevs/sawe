@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 
 from sawe_orca import review_transport
+from sawe_orca.antigravity import Antigravity
 from sawe_orca.github import GitHub
+from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
 
 # ``acp_fixtures`` is shared by test modules; tests/ is not a package.
@@ -21,8 +23,8 @@ def _no_operational_state(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_services(monkeypatch):
-    """Nor ask the Orca or the GitHub of whoever runs it: a test says what they answer."""
-    for service in (Orca, GitHub):
+    """Nor ask the Orca, the GitHub, the OpenCode or the agy of whoever runs it: a test says what they answer (B-13)."""
+    for service in (Orca, GitHub, OpenCode, Antigravity):
         _, *rest = service.__init__.__defaults__
         monkeypatch.setattr(service.__init__, '__defaults__', ('/nonexistent', *rest))
     # Nor connect to GitHub to publish: where it would, nobody listens, and no name is asked of anybody (A-18).

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 
@@ -25,12 +27,58 @@ def ended(liveness: Any) -> bool | None:
     return {"exited": True, "live": False, "running": False}.get(liveness) if isinstance(liveness, str) else None
 
 
-class OrcaError(RuntimeError):
-    """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any."""
+def one_line(text: Any) -> str | None:
+    """What a failure says, for whoever reads it: one line, of a length to read, that a terminal shows as it is. It
+    decides nothing."""
+    if not isinstance(text, str):
+        return None
+    return "".join(c if c.isprintable() else "?" for c in " ".join(text.split())[:300]) or None
 
-    def __init__(self, message: str, code: str | None = None):
+
+def homeless(text: Any) -> Any:
+    """The same text without the home of the user, which it may have in a path; anything else as it is."""
+    home = str(Path.home())
+    return re.sub(re.escape(home) + r"(?![\w-])", "~", text) if isinstance(text, str) and home != os.sep else text
+
+
+_SECRET = (
+    (re.compile(r"(\w+://)[^/\s@]+@"), r"\1***@"),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s,;\"']+"), r"\1 ***"),
+    (re.compile(r"(?i)([\w-]*(?:token|secret|password|passwd|key|credential|authorization|sig|signature)s?[\\\"']*\s*[=:]\s*)"
+                r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1***"),
+    (re.compile(r"\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[-\w.]{8,}"), "***"))
+
+
+def shown_text(text: Any) -> str | None:
+    """A text of somebody else, for a screen or an answer: one line, without the home nor what looks like a credential.
+    That lowers the risk and does not end it, so such a text is never recorded (D-120-12)."""
+    text = homeless(text)
+    if isinstance(text, str):
+        for form, instead in _SECRET:
+            text = form.sub(instead, text)
+    return one_line(text)
+
+
+# The codes that were read of Orca. Any other is a text like any other: it is shown, and not recorded.
+_CODES = frozenset({"another_resource", "busy", "consumer_fenced", "dispatch_not_found", "run_required", "runtime_unavailable",
+                    "selector_not_found", "task_not_found"})
+
+
+def known_code(code: Any) -> str | None:
+    """The code, if it may be recorded; that it is not known, if it may not; None if there is none."""
+    return None if code is None else code if isinstance(code, str) and code in _CODES else "not known"
+
+
+class OrcaError(RuntimeError):
+    """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
+
+    ``untouched``: it refused, and said itself that the command changed nothing. ``recorded``: all that the journal keeps
+    of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14)."""
+
+    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False, recorded: str | None = None):
         super().__init__(message)
-        self.code = code
+        self.code, self.untouched = code, untouched
+        self.recorded = known_code(code) if recorded is None else recorded
 
 
 class OrcaMismatch(OrcaError):
@@ -131,6 +179,12 @@ def _part(found: Any, name: str) -> Mapping[str, Any]:
     return part if isinstance(part, Mapping) else {}
 
 
+def _untouched(answer: Any) -> bool:
+    """Whether an answer of Orca is a refusal that says that nothing changed: only the ``false`` of JSON says it."""
+    return (isinstance(answer, Mapping) and answer.get("ok") is False
+            and _part(_part(answer, "error"), "data").get("effectsApplied") is False)
+
+
 # A dispatch never materialized holds nothing only once it ended without running.
 _NOT_MATERIALIZED_STATES = frozenset({"failed", "cancelled", "stopped"})
 
@@ -223,7 +277,7 @@ class Orca:
             try:
                 args = [os.path.abspath(args[0]), *args[1:]]
             except OSError as exc:  # the directory it was called from is no longer there
-                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
         kept = {k: v for k, v in os.environ.items() if k not in _CALLER_ENV}
         raw = ""
         for listing in (dict(first),) if "--cursor" in args else _LISTINGS:
@@ -238,22 +292,24 @@ class Orca:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env, cwd=cwd)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
+        except UnicodeDecodeError:
+            raise OrcaMismatch("Orca answered what is not text") from None
         if proc.returncode != 0:
-            code, detail = None, (proc.stderr or "").strip()
+            code, detail, untouched = None, shown_text(proc.stderr), False
             try:  # the same envelope tells why; of what it answered, only its code and message are said
                 payload = json.loads(proc.stdout)
                 error = payload.get("error") if isinstance(payload, dict) else None
+                untouched = _untouched(payload)
                 if isinstance(error, dict):
                     if isinstance(error.get("code"), str) and error["code"]:
                         code = error["code"]
-                    message = error.get("message")
-                    if not detail and isinstance(message, str) and message.strip():
-                        detail = message.strip()
+                    detail = detail or shown_text(error.get("message"))
             except (ValueError, TypeError):
                 pass
-            suffix = f" ({code})" if code else ""
-            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}{suffix}: {detail[:300]}", code)
+            asked, ended = " ".join(args[1:3]), f"exited {proc.returncode}"
+            raise OrcaError(f"{os.path.basename(args[0])} {asked} {ended}{f' ({shown_text(code)})' if code else ''}: {detail or ''}",
+                            code, untouched=untouched, recorded=f"{asked} {ended}{f' ({known_code(code)})' if code else ''}")
         return proc.stdout
 
     def _json(self, args: list[str], runner: Runner | None = None) -> dict[str, Any]:
@@ -265,7 +321,8 @@ class Orca:
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
-            raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code)
+            raise OrcaError(f"unconfirmed Orca response{f': {shown_text(str(code))}' if code else ''}", code, untouched=_untouched(data),
+                            recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaMismatch("Orca answered in no form a confirmation or an error has")
         return data["result"]
@@ -452,6 +509,34 @@ class Orca:
     def terminals(self) -> list[dict[str, Any]]:
         result = self._json(["terminal", "list", "--json"])
         return result.get("terminals") or []
+
+    def current_run(self) -> str | None:
+        """The Run that the calling terminal is bound to, as ``worker-start`` would find it; None only if Orca says none."""
+        result = self._json(["orchestration", "run-current", "--json"])
+        if "runId" not in result:
+            raise OrcaMismatch("Orca does not say whether this terminal has a Run")
+        run = result["runId"]
+        if run is not None and (not isinstance(run, str) or not run):
+            raise OrcaMismatch("Orca answered of the Run of this terminal in no form one has")
+        return run
+
+    def has_task(self, task: str, run: str) -> bool:
+        """Whether ``run``, that of the calling terminal, has a task. What is not known raises.
+
+        The list has to say that it is of that very Run, before anything of it is believed. Orca 1.4.322 answers it with no
+        ``page``, and its command has no limit: only then a task that is not there is not of the Run. Orca does not say that
+        the list is whole."""
+        result = self._json(["orchestration", "task-list", "--json"])
+        tasks = result.get("tasks")
+        if not isinstance(result.get("runId"), str) or result["runId"] != run:
+            raise OrcaMismatch("Orca does not say that the tasks it listed are those of the Run of this terminal")
+        if not isinstance(tasks, list) or not all(isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
+            raise OrcaMismatch("Orca listed the tasks in a form that is not known")
+        if any(t["id"] == task for t in tasks):
+            return True
+        if "page" in result:
+            raise OrcaMismatch("Orca listed the tasks in pages, and the task may be in another one")
+        return False
 
     def worker_start(self, *, task: str, worktree: str, agent: str, model: str | None = None) -> dict[str, Any]:
         args = ["orchestration", "worker-start", "--task", task, "--worktree", worktree, "--agent", agent]

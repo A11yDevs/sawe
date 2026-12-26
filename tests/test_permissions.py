@@ -317,8 +317,10 @@ def state_of(ruled):
 def test_C08_only_apply_and_remove_write(ruled):
     ruled.exact()
     before = state_of(ruled)
-    assert ruled.command('show') == (0, {'status': 'shown', 'permissions': {'ref': REF, 'set': SET},
-                                         'told': permissions.described({'ref': REF, 'set': SET})})
+    code, out = ruled.command('show')
+    assert out.pop('task_text')  # since #118: ``test_before_dispatch`` says what it has
+    assert (code, out) == (0, {'status': 'shown', 'permissions': {'ref': REF, 'set': SET},
+                               'told': permissions.described({'ref': REF, 'set': SET})})
     assert ruled.command('check')[0] == 2
     assert ruled.command('log') == (0, {'requests': []})
     assert ruled.dispatch(*ruled.argv())[0] == ruled.dispatch(*ruled.argv(live=False))[0] == 2

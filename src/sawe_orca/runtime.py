@@ -47,7 +47,7 @@ from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
-from . import publishing, review_transport
+from . import preflight, publishing, review_transport
 from . import recovery as recovery_module
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
@@ -274,13 +274,16 @@ class OrcaRuntime:
                  capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None,
                  publisher: Any = None, allow_dispatch: bool = True,
                  execution_observer: stateful_observation.Observer | None = None,
-                 reach: Callable[[], Any] | None = None):
+                 reach: Callable[[], Any] | None = None, model_readers: Mapping[str, Any] | None = None):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
         # Agent runtimes whose own records say what a dispatch did, by Orca agent id.
         self.runtimes = ({"opencode": OpenCode(), "pi": Pi(), "claude": ClaudeCode()} if runtimes is None
                          else dict(runtimes))
+        # Who says the models of an agent, by the same id: the default ones, or those of the runtimes that were given.
+        self.model_readers = (dict(model_readers) if model_readers is not None else preflight.model_readers() if runtimes is None else
+                         {agent: reader for agent, reader in self.runtimes.items() if hasattr(reader, "models")})
         # What can be executed, by adapter and name. Nothing else is, whatever a domain declares.
         # ``allow_dispatch=False``: a host that composes this runtime for something else, such as publishing, only.
         self.capabilities = {**({(EXECUTOR, "dispatch_developer"): self._dispatcher} if allow_dispatch else {}),
@@ -341,7 +344,7 @@ class OrcaRuntime:
         capacity = self._authorize(name, profile, authorization, effective)
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
-                          worker_limit=capacity, profile=profile.name).capability(name)
+                          worker_limit=capacity, profile=profile.name, model_readers=self.model_readers).capability(name)
 
     def purposed(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
                  parameters: Mapping[str, Any], journal: Journal, *, repository: str) -> Capability:
@@ -828,7 +831,8 @@ class OrcaRuntime:
     def _by_contract(self, journal: Journal, profile: ProjectProfile, repository: str, operation: Mapping[str, Any],
                 expectation: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
         """The same as ``_produced``, by the contract of the operation: its calls and the PR, read by itself. No session is asked."""
-        calls, read = journal.calls(operation["operation_id"]), None
+        every, read = journal.calls(operation["operation_id"]), None
+        calls = [c for c in every if c["unsent"] is None]  # one that was not sent published nothing (R124-13)
         try:
             read = self.read(profile, expectation["pr"], repository)
         except GitHubError as exc:  # what is known of the calls stays, and nothing is concluded of what was not read
@@ -853,8 +857,9 @@ class OrcaRuntime:
         return {**strengths, "effects": {}, "evidence": {}, "proofs": [], "lapsed": [], "unread": look["unread"],
                 **({"integrity": integrity} if integrity else {}), **({"unsupported": problem} if problem else {}),
                 "evaluation": evaluation, "calls": [{**{k: c[k] for k in ("call_id", "effect", "answer", "doubts")},
+                                                     **({"unsent": c["unsent"]} if c["unsent"] is not None else {}),
                                                      **({"unresolved": pending[c["call_id"]]} if c["call_id"] in pending else {})}
-                                                    for c in calls],
+                                                    for c in every],
                 "snapshots": {"initial": expectation["snapshot"], "delivered": delivered, "current": current,
                               "applies_to_current": None if delivered is None else matches(
                                   {k: delivered[k] for k in ("head", "base")}, current)}}

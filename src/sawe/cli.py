@@ -131,6 +131,9 @@ class Context:
             if operation is not None and (command := self.settling(operation)) is not None:
                 exc.advice = (f"{operation} is uncertain. If the executor says that nothing started, or that the task was not"
                               f" delivered, a human authorizes closing it with: {command}")
+            if (operation := getattr(exc, "not_committed", None)) is not None:
+                exc.advice = (f"{operation} is not_committed: nothing was started, so there is nothing to close."
+                              " Another attempt of its work has to supersede it")
             raise
 
 
@@ -277,6 +280,7 @@ def _step(ctx: Context) -> Mapping[str, Any]:
         }
     if performed.get("status") == "denied":
         return {"guided": True, "status": "denied", "reasons": list(performed.get("reasons") or ()),
+                **({"notes": performed["notes"]} if "notes" in performed else {}),
                 "proposal": prop, "proposal_sha256": digest}
     op_id = (performed.get("operation_id")
              or (performed.get("receipt") or {}).get("operation_id")
@@ -617,7 +621,9 @@ def _failed(exc: Exception) -> int:
     # Never retry a possibly dispatched action. Check the journal and the executor.
     print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                       "note": " ".join(["Inspect the journal and the executor before retrying.",
-                                        *([exc.advice] if hasattr(exc, "advice") else [])])}))
+                                        *([exc.advice] if hasattr(exc, "advice") else [])]),
+                      **({"notes": exc.notes} if getattr(exc, "notes", None) else {}),
+                      **getattr(exc, "told", {})}))  # what is shown and not recorded
     return 1
 
 

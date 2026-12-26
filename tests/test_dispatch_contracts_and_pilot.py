@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acp_fixtures import BASE, H1, H2, H3, PR, REPO, finding
-from orca_fixtures import not_materialized, retained, shown, transferred, worker, workers_answer
+from orca_fixtures import Knows, not_materialized, of_run, retained, shown, transferred, worker, workers_answer
 from sawe import coordination
 from sawe.authorization import parameters_digest
 from sawe.effect_verification import RULES as KERNEL
@@ -72,7 +72,8 @@ class Yard(Press):
         self.grant = path / 'host/authorization.json'
         self.started, self.extra, self.scope = [], [], 'all'
         self.reshape = lambda receipt: receipt
-        self.moved = None  # what the worktree becomes once it was shown, if anything
+        self.moved, self.shows = None, 0  # what the worktree becomes once it was shown to be observed and to be reserved
+        self.bound, self.tasks = 'run_1', [TASK]  # the Run of the terminal of the host, and its tasks
         self.serves = 'reviewer'  # the agent profile the started worker is served with
 
     def orca(self, args):
@@ -82,6 +83,9 @@ class Yard(Press):
             listed = [worker(d, w['worker']['state'], w['projection']['liveness']['verdict'], w['dispatch']['taskId'])
                       for d, w in self.host.workers.items()] + self.extra
             return workers_answer(args, listed, scope=self.scope)
+        if call in (['orchestration', 'run-current'], ['orchestration', 'task-list']):
+            self.asked.append(tuple(args[1:]))
+            return of_run(args, self.bound, self.tasks)
         if call == ['orchestration', 'worker-start']:
             self.asked.append(tuple(args[1:]))
             self.started.append(args)
@@ -97,7 +101,8 @@ class Yard(Press):
         if call == ['worktree', 'show'] and args[4].partition(':')[0] in ('id', 'identity'):
             self.asked.append(tuple(args[1:]))
             answer = shown(args, self.trees)
-            if self.moved:
+            self.shows += 1
+            if self.moved and self.shows > 1:
                 self.trees = [{**t, **self.moved} for t in self.trees]
             return answer
         return super().orca(args)
@@ -109,9 +114,14 @@ class Yard(Press):
         grant.update(change)
         self.grant.write_text(json.dumps({k: v for k, v in grant.items() if v is not DROP}))
 
+    def runtime(self, capabilities=dispatch_pilot.CAPABILITIES):
+        """With agents that list the model that is asked for: one whose list is not read is told of (#116)."""
+        found = pilot_runtime(REPO, capabilities=capabilities, **self.transports(), validator=self.validate, runtimes={})
+        found.model_readers = dict.fromkeys((AGENT, 'claude', 'antigravity'), Knows(MODEL))
+        return found
+
     def dispatch(self, *args, capabilities=dispatch_pilot.CAPABILITIES, runtime=None):
-        runtime = runtime or pilot_runtime(REPO, capabilities=capabilities, **self.transports(), validator=self.validate,
-                                           runtimes={})
+        runtime = runtime or self.runtime(capabilities)
         code = pilot_main(list(args), config_dir=self.path, state_dir=self.path / 'state', authorization=self.grant,
                           profile='p', repository=REPO, runtime=runtime)
         return code, json.loads(self.capsys.readouterr().out)
@@ -667,7 +677,8 @@ def test_105_a_refusal_says_that_orca_listed_one_run_and_only_then(yard, capabil
     transports = yard.transports()
     monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'orca': Orca(runner=down(OrcaUnreachable('down')))})
     code, out = yard.dispatch(*argv(purpose))
-    assert (code, out) == (2, {'status': 'denied', 'reasons': ['CAPACITY_UNAVAILABLE', 'ORCA_UNAVAILABLE']})
+    assert (code, out['status'], out['reasons']) == (2, 'denied', ['CAPACITY_UNAVAILABLE', 'ORCA_UNAVAILABLE'])
+    assert [n['text'] for n in out['notes']] == ['not verified whether the model exists: Orca did not identify the worktree']
     monkeypatch.setattr(yard, 'transports', lambda: {**transports, 'github': GitHub(runner=down(GitHubError('down')))})
     code, out = yard.dispatch(*argv(purpose))
     assert code == 2 and 'ORCA_UNAVAILABLE' in out['reasons']  # it was not even asked
@@ -1001,10 +1012,11 @@ def test_55_T5_the_architect_is_decided_on_the_facts_of_a_reviewer():
     assert adapter.PURPOSES['dispatch_architect'] == {'architectural_review', 'reassessment'}
     assert adapter.FACTS['dispatch_architect'] == adapter.FACTS['dispatch_reviewer']
     # 11 facts of #55, and since V08-R1 of #68 the 12th, authorized_scoped, which a developer never has.
-    # Since #105 inventory_of_all_runs too, and since #107 permissions_applied, for the three of them.
-    assert len(adapter.FACTS['dispatch_architect']) == 14 and 'issue_open' not in adapter.FACTS['dispatch_architect']
+    # Since #105 inventory_of_all_runs too, and since #107 permissions_applied, for the three of them. Since #116, terminal_of_run and
+    # model_listed as well.
+    assert len(adapter.FACTS['dispatch_architect']) == 16 and 'issue_open' not in adapter.FACTS['dispatch_architect']
     assert 'authorized_scoped' in adapter.FACTS['dispatch_architect']
-    assert len(adapter.FACTS['dispatch_developer']) == 11 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
+    assert len(adapter.FACTS['dispatch_developer']) == 13 and 'authorized_scoped' not in adapter.FACTS['dispatch_developer']
 
 
 # T6 of #55: the same work, the same key; another purpose or another HEAD is other work

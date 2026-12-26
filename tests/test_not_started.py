@@ -23,6 +23,7 @@ from sawe_orca.orca import Orca, OrcaError, OrcaMismatch
 from sawe_orca.runtime import OrcaRuntime
 from sawe_orca.recovery import RISK
 from test_dispatch_contracts_and_pilot import Yard, argv, known_finding, material
+from test_before_dispatch import SECRET_TEXT, SECRETS
 from test_documents import needs_opa
 from test_grants import Typed
 from test_recovery import uncertain
@@ -212,7 +213,7 @@ def test_the_event_keeps_why_and_what_was_read(journal):
     detail = json.loads(last["detail"])
     assert last["kind"] == "not_committed" and detail == {
         "attempt_id": journal.attempts(op)[-1]["attempt_id"], "reason": WHY, "authority": HUMAN, "evidence": {
-            "source": "orca", "failure": "TimeoutExpired: worker-start", "at": detail["evidence"]["at"],
+            "source": "orca", "at": detail["evidence"]["at"],
             "read": {"task": "task_1", "dispatch": "d0", "workers": 2, "of_task": []}}}
 
 
@@ -272,8 +273,10 @@ def test_one_whose_brief_was_not_delivered_is_given_up_and_never_called_not_star
     last = journal.events(op)[-1]
     detail = json.loads(last["detail"])
     assert (last["kind"], detail["authority"], detail["reason"]) == ("abandoned", HUMAN, WHY)
-    assert {k: detail["evidence"][k] for k in ("dispatch", "cause", "risk")} == {
-        "dispatch": "d1", "cause": told["cause"], "risk": RISK}
+    assert {k: detail["evidence"][k] for k in ("dispatch", "risk")} == {"dispatch": "d1", "risk": RISK}
+    # D-120-12: the cause is a text of somebody else, shown and never recorded.
+    assert done["cause"] == told["cause"] and "cause" not in detail["evidence"]
+    assert "model not found" not in json.dumps([journal.get(op), journal.attempts(op), journal.events(op)])
 
 
 def test_what_started_nothing_is_not_given_up(journal):
@@ -365,6 +368,7 @@ class Refuses(Yard):
     """A pilot whose Orca refuses ``worker-start``: with nothing made of it, or with a dispatch that got no brief."""
 
     refuses, undelivered = True, False
+    causes = FAILURE, FAILURE  # what the dispatch, and what its worker, say of the failure
 
     def orca(self, args):
         if args[1:3] == ["orchestration", "dispatch-show"]:
@@ -375,6 +379,7 @@ class Refuses(Yard):
             self.started.append(args)
             if self.undelivered:
                 self.case = failed(task=args[args.index("--task") + 1])
+                self.case["record"]["last_failure"], self.case["full"]["worker"]["lastError"] = self.causes
                 self.extra.append(self.case["listed"])
             raise OrcaError("orca orchestration worker-start exited 1 (consumer_fenced)", "consumer_fenced")
         return super().orca(args)
@@ -498,9 +503,38 @@ def test_a_brief_that_was_not_delivered_is_given_up_by_the_command_a_human_autho
     wrong = shlex.split(given["command"])
     wrong[wrong.index("d1")] = "d9"
     assert yard.pasted(shlex.join(wrong), code=1)["code"] == "dispatch_not_candidate"
+    assert shlex.split(given["command"])[-2:] == ["--reason", "the task was not delivered"]  # the reason is recorded: no cause in it
     done = yard.pasted(given["command"])
     assert (done["kind"], done["state"], done["risk"]) == ("abandoned", "abandoned", RISK)
+    assert "model not found" not in json.dumps([yard.journal.get(op), yard.journal.attempts(op), yard.journal.events(op)])
     assert states(yard.journal, op) == ("abandoned", "uncertain")
+
+
+@needs_opa
+@pytest.mark.parametrize("causes", [(SECRET_TEXT, "another text"), (None, SECRET_TEXT)], ids=["last_failure", "lastError"])
+def test_R124_09_what_orca_says_of_an_undelivered_brief_is_shown_without_credentials(yard, causes):
+    """D-120-12, in each of the two places where Orca says it. Every value here is made up."""
+    yard.undelivered, yard.causes = True, causes
+    op, _ = yard.refused()
+    yard.older()
+    lacking = yard.run(*closing(yard, "close", op, "--undelivered", "d1"), code=1)
+    code, given, shown = yard.settle(op)
+    done = yard.pasted(given["command"])
+    assert code == 0 and lacking["code"] == "authorization_required" and done["kind"] == "abandoned"
+    for told in (lacking["cause"], shown):
+        assert "model not found: x/y; token=***" in told and "\x1b" not in told
+    kept = [yard.journal.get(op), yard.journal.attempts(op), yard.journal.events(op)]
+    for told in (shown, *(json.dumps(x) for x in (lacking, given, done, kept))):
+        assert not [x for x in SECRETS if x in told]
+
+
+@needs_opa
+def test_R124_11_the_command_to_paste_does_not_repeat_the_failure(yard):
+    op, _ = yard.refused()
+    yard.older()
+    code, given, shown = yard.settle(op)
+    assert code == 0 and shlex.split(given["command"])[-2:] == ["--reason", "nothing started"]
+    assert "consumer_fenced" in shown and "consumer_fenced" not in given["command"]
 
 
 @needs_opa

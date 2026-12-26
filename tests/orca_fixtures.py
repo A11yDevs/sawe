@@ -77,6 +77,25 @@ def workers_answer(args, workers=(), *, size=100, scope='all', page=lambda numbe
                  'nextCursor': str(start + size) if more else None}}})
 
 
+def of_run(args, run='run_1', tasks=()):
+    """``run-current`` of a terminal, and ``task-list`` of its Run, as Orca 1.4.322 answers them (read on 25 and 26/12/2026)."""
+    if args[2] == 'run-current':
+        return {'ok': True, 'result': {'runId': run, **({} if run is None else {'objective': 'an objective'})}}
+    if run is None:
+        return {'ok': False, 'error': {'code': 'run_required', 'data': {'effectsApplied': False}}}
+    return {'ok': True, 'result': {'tasks': [{'id': t, 'status': 'completed', 'title': 'a title'} for t in tasks], 'runId': run}}
+
+
+class Knows:
+    """An agent that lists these models, wherever it is asked."""
+
+    def __init__(self, *models):
+        self.listed = list(models)
+
+    def models(self, directory):
+        return self.listed
+
+
 def listing(workers=(), calls=None, **how):
     def run(args):
         if calls is not None:

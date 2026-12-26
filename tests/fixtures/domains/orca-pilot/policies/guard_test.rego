@@ -222,6 +222,23 @@ test_permissions_applied_or_not_told_change_nothing if {
   }
 }
 
+# #116: what was seen before the start, of the terminal and of the model. A host that does not send the facts decides as before.
+test_terminal_or_model_seen_wrong_is_refused if {
+  every case in [valid, reviewer, architect] {
+    every fact, reason in {"terminal_of_run": "TERMINAL_NOT_OF_RUN", "model_listed": "MODEL_NOT_LISTED"} {
+      d := decision with input as object.union(case, {"facts": object.union(case.facts, {fact: false})})
+      d == {"allow": false, "reasons": [reason]}
+    }
+  }
+}
+test_terminal_and_model_right_or_not_told_change_nothing if {
+  every case in [valid, reviewer, architect] {
+    every facts in [{}, {"terminal_of_run": true}, {"model_listed": true}] {
+      allow with input as object.union(case, {"facts": object.union(case.facts, facts)})
+    }
+  }
+}
+
 # #115: no connection to GitHub could be made before the call. A host that does not send the fact decides as before.
 test_publish_not_reachable_is_refused if {
   d := decision with input as object.union(publication, {"facts": object.union(publication.facts, {"publisher_reachable": false})})

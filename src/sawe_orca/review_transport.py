@@ -48,6 +48,10 @@ class TransportRefused(_Said, ValueError):
     """Not sent: what was asked is not the one request this transport makes, or it has no credential to make it."""
 
 
+class NotAllowed(TransportRefused):
+    """Not sent: whoever asked for it said, right before, that it may not be sent any more (``proceed``)."""
+
+
 class TransportFailed(_Said, RuntimeError):
     """Sent, or perhaps sent, and no answer that says what was made: the review may be there."""
 
@@ -126,7 +130,10 @@ class ReviewTransport:
     """``post(path, payload)`` for the reviews of the PRs of ``repository``, with ``credential()`` for each request.
 
     ``connect()`` opens the connection to give back as ``ready``; whoever simulates ``send`` may simulate it too, and
-    without it there is none."""
+    without it there is none. ``proceed()``, if given, is asked last, with the credential and the request at hand: if it
+    is false, nothing is sent. Whatever is refused before the request is a ``TransportRefused``, and nothing else is."""
+
+    guarded = True  # it takes ``proceed``
 
     def __init__(self, repository: str, credential: Callable[[], str], *, send: Send = _send, timeout: float = 30.0,
                  api: str = API, connect: Callable[[], Any] | None = None):
@@ -140,7 +147,8 @@ class ReviewTransport:
     def _connect(self) -> http.client.HTTPSConnection:
         return connect(self.timeout)
 
-    def __call__(self, path: str, payload: Mapping[str, Any], ready: Any = None) -> dict[str, Any]:
+    def __call__(self, path: str, payload: Mapping[str, Any], ready: Any = None,
+                 proceed: Callable[[], bool] | None = None) -> dict[str, Any]:
         found = _PATH.fullmatch(path or "")
         if found is None or found[1].casefold() != self.repository.casefold():
             raise TransportRefused("only a review of a PR of the repository this transport is for")
@@ -156,6 +164,8 @@ class ReviewTransport:
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": VERSION,
                    "Content-Type": "application/json", "Authorization": f"Bearer {token}"}
         body = json.dumps({k: payload[k] for k in ("commit_id", "event", "body")}).encode()
+        if proceed is not None and not proceed():
+            raise NotAllowed("not allowed any more")
         failed: str | None = None
         try:
             status, answer = self._send("POST", f"{self.api}/{path}", headers, body, self.timeout,
