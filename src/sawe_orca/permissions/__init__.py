@@ -27,7 +27,7 @@ from sawe.journal import JournalReading
 from ..orca import directory as path_of
 from ..transcript import RuntimeEvidenceError
 from . import rules
-from .judge import refused
+from .judge import Judge, refused
 
 SCHEMA = "sawe.permissions@1"
 MAX_HOURS = 8
@@ -36,6 +36,7 @@ LOG = "permissions.jsonl"
 PROBE = "sawe.probe"  # what ``apply`` asks the hook as: no tool of any agent, and not logged
 _TIMEOUT = 20
 _TRIES = 10
+_WARNINGS = 20
 _FIELDS = {"schema", "other", "hours", "groups", "read", "write", "run", "must"}
 # Every group there is. What each one allows is in ``judge``, and to change it is another version of SCHEMA.
 GROUPS = {"inspect": "read the worktree, and read with git and GitHub",
@@ -300,6 +301,28 @@ def remove(directory: str | Path, agent: str) -> tuple[Path, bool]:
         raise ValueError(f"{path} is not of SAWE: nothing was removed")
     path.unlink()
     return path, True
+
+
+def linked_out(found: Mapping[str, Any], directory: str | Path, agent: str) -> list[str]:
+    """The links in the folders of ``read`` that lead to what the set does not let read, each with the path to add (B-11).
+
+    Only the first level of each folder, and of ``skills`` in it, is looked at. OpenCode follows no link: of it, none is told."""
+    if agent == OPENCODE:
+        return []
+    judge, told = Judge(directory, found["set"]), {}
+    covered = [judge.root, *judge.read]
+    for root in judge._roots(found["set"].get("read", ())):
+        skills = root / "skills"
+        for folder in (root, *([skills] if judge._inside(Path(os.path.realpath(skills)), covered) else [])):
+            try:
+                links = sorted(e.path for e in os.scandir(folder) if e.is_symlink())
+            except OSError:  # a file, or what cannot be listed: nothing is known of it
+                continue
+            for link in links:
+                real = Path(os.path.realpath(link))
+                if real.exists() and not judge._inside(real, covered):
+                    told[link] = f"{link} is a link to {real}, which the agent may not read: add {json.dumps(str(real), ensure_ascii=False)} to read"
+    return list(told.values())[:_WARNINGS]
 
 
 def left_behind(directory: str | Path, state_dir: Path, now: float) -> str | None:

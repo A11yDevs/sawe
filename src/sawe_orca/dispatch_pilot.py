@@ -27,6 +27,7 @@ from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
 from . import permissions, publishing
+from .permissions.brief import task_text
 from .adapter import EXECUTOR, PURPOSES
 from .github import GitHubError
 from .orca import OrcaError, same_execution
@@ -113,11 +114,13 @@ class DispatchPilotExtension:
 
     @staticmethod
     def _show(ctx: cli.Context) -> Mapping[str, Any]:
-        """The set of a purpose and its reference, which an exact authorization has in its material as ``permissions``."""
+        """The set of a purpose and its reference, which an exact authorization has in its material as ``permissions``, and
+        ``task_text``: what to paste in the task, so that it asks for the report and for nothing the set refuses (B-12)."""
         found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
         if found is None:
             return {"status": "not_covered", "permissions": uncovered} if uncovered else {"status": "no_set"}
-        return {"status": "shown", "permissions": found, "told": permissions.described(found, ctx.args.agent)}
+        return {"status": "shown", "permissions": found, "told": permissions.described(found, ctx.args.agent),
+                "task_text": task_text(ctx.profile.config, purpose_of(ctx.profile.config, ctx.args.purpose), found, ctx.args.agent)}
 
     @staticmethod
     def _of_worktree(ctx: cli.Context) -> tuple[dict[str, Any], str]:
@@ -131,17 +134,20 @@ class DispatchPilotExtension:
         found, directory = DispatchPilotExtension._of_worktree(ctx)
         path = permissions.apply(found, directory, ctx.args.agent, ctx.journal_path.parent,
                                  ctx.runtime.runtimes.get(permissions.OPENCODE))
-        return {"status": "applied", "file": str(path), "permissions": found["ref"]}
+        warnings = permissions.linked_out(found, directory, ctx.args.agent)
+        return {"status": "applied", "file": str(path), "permissions": found["ref"], **({"warnings": warnings} if warnings else {})}
 
     @staticmethod
     def _check(ctx: cli.Context) -> Mapping[str, Any]:
         found, directory = DispatchPilotExtension._of_worktree(ctx)
-        why, warning = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent), None
+        why = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent)
+        warnings = permissions.linked_out(found, directory, ctx.args.agent)
         if ctx.args.agent == permissions.OPENCODE:  # a dispatch compares the file; here OpenCode is asked too
             why = why or permissions.in_use(found, directory, ctx.runtime.runtimes.get(permissions.OPENCODE))
             warning = permissions.left_behind(directory, ctx.journal_path.parent, time.time())
+            warnings += [warning] if warning is not None else []
         return {"status": "applied" if why is None else "refused", "permissions": found["ref"],
-                **({"reasons": [why]} if why is not None else {}), **({"warnings": [warning]} if warning is not None else {})}
+                **({"reasons": [why]} if why is not None else {}), **({"warnings": warnings} if warnings else {})}
 
     @staticmethod
     def _log(ctx: cli.Context) -> Mapping[str, Any]:
@@ -215,7 +221,7 @@ class GuidedRuntime(OrcaRuntime):
         return {"possible": possible, "reasons": reasons, "authorization": given}
 
     def guided_operations(self, journal, operations):
-        """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8),
+        """Orient review operations with a contract and no publish call that was, or may have been, sent to publish before tracking (D-G2-8),
         unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1).
 
         One already tracked (``worker_completed``) is still published if its worker is known to have ended well
@@ -225,7 +231,8 @@ class GuidedRuntime(OrcaRuntime):
         for op in operations:
             record = journal.get(op["operation_id"])
             expected = json.loads(record["expectation"] or "{}") if record else {}
-            if record and expected.get("writes") is False and expected.get("contract") and not journal.calls(op["operation_id"]):
+            if record and expected.get("writes") is False and expected.get("contract") and all(
+                    c["unsent"] is not None for c in journal.calls(op["operation_id"])):
                 if op["state"] == "submitted":
                     worker = self._worker_told(record, expected)
                     if worker in ("failed", "cancelled"):

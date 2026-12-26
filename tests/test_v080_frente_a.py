@@ -276,6 +276,7 @@ def _executed(facts):
     examined = Publishing = publishing.Publishing.__new__(publishing.Publishing)
     binding = {'execution': 'orca:d', 'repository': REPO, 'pr': PR, 'snapshot': {'head': H1, 'base': BASE}}
     Publishing.journal, Publishing.publisher = _Journal(), None
+    Publishing.authorization = {'approved': True, 'expires_at': '2999-01-01T00:00:00Z'}
     Publishing._asked = lambda action: ({'operation_id': 'op_1'}, {'contract': {'binding': binding}}, {'id': 'e'}, 'b')
     Publishing._examined = lambda action: (facts, {}, [])
     Publishing._call = lambda *args: None

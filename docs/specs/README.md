@@ -8,7 +8,7 @@ O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script 
 
 | Arquivo | O que é |
 | --- | --- |
-| [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-11, testes e limites |
+| [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-12, testes e limites |
 | [prompt-developer.md](1.2.0/prompt-developer.md) | O que entregar ao Developer, com a PR a fazer |
 | [prototipo.patch](1.2.0/prototipo.patch) | Protótipo da PR A sobre `main@70f6d0f` |
 
