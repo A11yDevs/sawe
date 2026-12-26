@@ -58,7 +58,7 @@ class Early(Scoped):
             return self.made
         if args[1:3] == ['orchestration', 'worker-start'] and self.refusal is not None:
             self.started.append(args)
-            return self.refusal
+            return self.refusal(args) if callable(self.refusal) else self.refusal
         return super().orca(args)
 
     def models(self, args, directory=None):
@@ -290,6 +290,21 @@ def test_B04_the_answer_is_read_whatever_the_program_exits_with(tmp_path, code, 
     with pytest.raises(OrcaError) as failed:
         Orca(str(program)).worker_start(task='t', worktree='w', agent='a')
     assert (failed.value.code, failed.value.untouched) == ('c', untouched)
+
+
+@needs_opa
+@pytest.mark.parametrize('ok', [None, 'null', '0', 'true', '"false"'], ids=str)
+def test_B04_an_answer_that_is_no_refusal_stays_uncertain_whatever_it_says_was_not_changed(yard, ok):
+    """R124-01: the program failed, and only ``ok: false`` makes a refusal of what it printed."""
+    program = yard.path / 'orca'
+    said = ', '.join([*([] if ok is None else [f'"ok": {ok}']), '"error": {"code": "c", "data": {"effectsApplied": false}}'])
+    program.write_text(f"#!/bin/sh\necho '{{{said}}}'\nexit 1\n")
+    program.chmod(0o755)
+    yard.refusal = lambda args: Orca(str(program)).worker_start(task=TASK, worktree='w', agent=AGENT)
+    yard.made = {'ok': True, 'result': {'dispatch': None}}
+    code, out = yard.live()
+    op, *states = yard.operation()
+    assert code == 1 and 'exited 1 (c)' in out['message'] and states == ['uncertain', 'uncertain'] and f'settle {op}' in json.dumps(out)
 
 
 def test_B04_the_operation_and_its_attempt_end_together_or_not_at_all(tmp_path, monkeypatch):
