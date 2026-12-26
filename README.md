@@ -11,7 +11,7 @@ Where to go next:
 
 ## Versions
 
-The package in `main` is `1.1.0`: over `v1.0.0`, a dispatch from inside an Orca worktree, one authorization per review, and permissions by purpose for agy and OpenCode, all experimental. What it brings, what was demonstrated and **what was not** are in the [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.1.0.md). A version in `main` is not a release: the [tags](https://github.com/A11yDevs/sawe/tags) say what is published.
+The latest release is [`v1.1.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.1.0) (annotated `940ae50`, on `03fb488`, the merge of [#113](https://github.com/A11yDevs/sawe/pull/113)): over `v1.0.0`, a dispatch from inside an Orca worktree, one authorization per review, and permissions by purpose for agy and OpenCode, all experimental. What it brings, what was demonstrated and **what was not** are in the [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.1.0.md). A version in `main` is not a release: the [tags](https://github.com/A11yDevs/sawe/tags) say what is published.
 
 `v1.0.0` brought guided steps, the opt-in catalog `dev.review-cycle@2` and a stable public surface ([public-surface.md](docs/architecture/public-surface.md)) over `v0.9.0` ([release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.0.0.md)). Its package code is the one of the candidate `1.0.0rc1` (`f21146e`), byte for byte.
 

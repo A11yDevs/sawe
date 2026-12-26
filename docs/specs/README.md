@@ -2,9 +2,9 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
-## Em andamento: 1.1.0
+## Publicada: 1.1.0
 
-Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os testes M1 a M4 passaram em 25/12/2026, o M2 e o M4 na segunda tentativa e o M2 com ressalva. Falta a publicação ([notas](../releases/1.1.0.md)).
+Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os testes M1 a M4 passaram em 25/12/2026, o M2 e o M4 na segunda tentativa e o M2 com ressalva. A release [`v1.1.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.1.0) saiu no mesmo dia ([notas](../releases/1.1.0.md)). Nenhum incremento está em especificação agora.
 
 | Arquivo | O que é |
 | --- | --- |
@@ -22,11 +22,23 @@ Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os 
 
 **Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. Feito em 25/12/2026: o resultado e os limites achados estão nas [notas](../releases/1.1.0.md).
 
-A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0.
+A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0 e continua aberta.
+
+**O que o piloto da 1.1.0 mostrou**, ainda sem especificação nem prioridade:
+
+| Issue | Melhoria |
+| --- | --- |
+| [#114](https://github.com/A11yDevs/sawe/issues/114) | Encerrar um despacho que o Orca recusou antes de iniciar |
+| [#115](https://github.com/A11yDevs/sawe/issues/115) | Não perder a publicação de um parecer por uma falha antes do envio |
+| [#116](https://github.com/A11yDevs/sawe/issues/116) | Conferir modelo e terminal antes do despacho, e mostrar o erro do Orca |
+| [#117](https://github.com/A11yDevs/sawe/issues/117) | Impedir que o acompanhamento feche um parecer ainda não publicado |
+| [#118](https://github.com/A11yDevs/sawe/issues/118) | Avisar antes do despacho o que falta no perfil, nas skills e na tarefa |
+| [#119](https://github.com/A11yDevs/sawe/issues/119) | OpenCode: conferir qual agente iniciou e registrar as recusas |
+| [#120](https://github.com/A11yDevs/sawe/issues/120) | Gerar as permissões da sessão que coordena o trabalho |
 
 ## Lições do piloto da 1.0.0
 
-Valem para o teste M2 a M4 e para a #103. O registro completo está na [#93](https://github.com/A11yDevs/sawe/issues/93#issuecomment-7977276061).
+Valem para a #103. O registro completo está na [#93](https://github.com/A11yDevs/sawe/issues/93#issuecomment-7977276061).
 
 - **Skill travada.** As skills `acessilia-*` têm `disable-model-invocation`. O Claude Code recusa invocá-las sozinho, e o worker fica parado até a pessoa invocar. O OpenCode 2.6.7 as carrega mesmo assim. O agy 1.6.2 as esconde do modelo, mas lê o arquivo quando a tarefa manda.
 - **Worker que não encerra.** A entrega pode estar provada com o worker ainda `running` no Orca. O `track` só chega a `committed` depois que ele encerra; `orca orchestration worker-release --dispatch <id>` resolve.
@@ -36,7 +48,7 @@ Valem para o teste M2 a M4 e para a #103. O registro completo está na [#93](htt
 
 ## Qualificação da wheel
 
-Os scripts usados na `1.0.0rc1` e na `1.0.0`, sem mudança. A ordem e os critérios estão na [preparação da 1.0.0](anteriores/v1-preparacao-release.md), §5.
+Os scripts usados na `1.0.0rc1`, na `1.0.0` e na `1.1.0`, sem mudança. A ordem e os critérios estão na [preparação da 1.0.0](anteriores/v1-preparacao-release.md), §5.
 
 | Script | Uso |
 | --- | --- |
