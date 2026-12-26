@@ -187,13 +187,21 @@ def test_s1b3_03_the_pilot_records_every_listed_dispatch(tmp_path, capsys):
 # --- S1B3-04 · parity of sawe.recovery with tables C and K ------------------------------------------------------------
 
 def judged(rules, *, together=True):
-    """Every candidate and every operation of the tables, and all that ``rules`` conclude, of whoever it is."""
-    cs, ks = ({f"{name}{i}": case for i, case in enumerate(table.combinations())} for name, table in (("c", C), ("k", K)))
-    facts = [("candidate", {"id": i, **c}) for i, c in cs.items()] + [("operation", {"id": i, **k}) for i, k in ks.items()]
-    runs = [rules.conclude(batch, ("judged", "decided")) for batch in ([facts] if together else [[f] for f in facts])]
-    return [compare(((case, tuple(table.row(case)["says"][k] for k in ("row", what, "code"))) for case in of.values()),
-                    ((of.get(d["id"], d["id"]), (d["row"], d[what], d["code"])) for found in runs for d in found[template]))
-            for table, of, template, what in ((C, cs, "judged", "verdict"), (K, ks, "decided", "kind"))]
+    """Every candidate and every operation of the tables, and all that ``rules`` conclude, of whoever it is.
+
+    An answer is of the run that gave it: what one says of a fact that only another was given is of nobody."""
+    given = [(template, table, f"{name}{i}", case) for template, table, name in (("candidate", C, "c"), ("operation", K, "k"))
+             for i, case in enumerate(table.combinations())]
+    kinds = {"judged": ("candidate", "verdict"), "decided": ("operation", "kind")}
+    due, told = ({wanted: [] for wanted in kinds} for _ in range(2))
+    for run, batch in enumerate([given] if together else [[one] for one in given]):
+        found = rules.conclude([(template, {"id": i, **case}) for template, _, i, case in batch], tuple(kinds))
+        of = {i: case for _, _, i, case in batch}
+        for wanted, (asked, what) in kinds.items():
+            due[wanted] += [([run, i, case], [table.row(case)["says"][k] for k in ("row", what, "code")])
+                            for template, table, i, case in batch if template == asked]
+            told[wanted] += [([run, d["id"], of.get(d["id"])], [d["row"], d[what], d["code"]]) for d in found[wanted]]
+    return [compare(due[wanted], told[wanted]) for wanted in kinds]
 
 
 @pytest.mark.parametrize("together", [False, True])
@@ -220,6 +228,29 @@ def test_q1_09_a_rule_that_says_something_else_is_found(tmp_path, old, new, wron
     (tmp_path / "changed.clp").write_text(text.replace(old, new), encoding="utf-8")
     found = judged(Rules(Module("sawe.recovery", 1, tmp_path / "changed.clp")))
     assert [{(v["kind"], v["expected"][0] if "expected" in v else None) for v in f.violations} for f in found] == wrong
+
+
+def test_r127_01_an_answer_of_another_run_is_of_nobody(tmp_path):
+    """Two candidates of C01, each with the ID of the other. Together nothing tells them apart: their answers are equal."""
+    one, other = [f"c{i}" for i, case in enumerate(C.combinations()) if C.row(case)["says"]["row"] == "C01"][:2]
+    text, old = recovery.MODULE.file.read_text(encoding="utf-8"), '(judged (id ?x) (row "C01")'
+    assert text.count(old) == 1
+    swapped = f'(judged (id (if (eq ?x "{one}") then "{other}" else (if (eq ?x "{other}") then "{one}" else ?x))) (row "C01")'
+    (tmp_path / "changed.clp").write_text(text.replace(old, swapped), encoding="utf-8")
+    rules = Rules(Module("sawe.recovery", 1, tmp_path / "changed.clp"))
+    assert [f.status for f in judged(rules)] == [APPROVED, APPROVED]
+    c, k = judged(rules, together=False)
+    assert sorted(v["kind"] for v in c.violations) == ["missing", "missing", "stranger", "stranger"] and k.status == APPROVED
+
+
+@pytest.mark.parametrize("together", [False, True])
+def test_r127_01_a_conclusion_that_the_run_did_not_ask_for_is_of_nobody(tmp_path, together):
+    text, old = recovery.MODULE.file.read_text(encoding="utf-8"), '(assert (judged (id ?x) (row "C10")'
+    assert text.count(old) == 1
+    (tmp_path / "changed.clp").write_text(text.replace(old, '(assert (decided (id ?x) (row "K05") (kind "list")) (judged (id ?x) (row "C10")'),
+                                          encoding="utf-8")
+    c, k = judged(Rules(Module("sawe.recovery", 1, tmp_path / "changed.clp")), together=together)
+    assert c.status == APPROVED and {v["kind"] for v in k.violations} == {"stranger"}
 
 
 def test_s1b3_04_k05_lists_and_never_recovers():

@@ -100,19 +100,19 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | ID | Exigido |
 | --- | --- |
 | Q1-01 | Subpacote `sawe.qualification`, só com a matriz, a comparação e o resultado. Nada de exploração nem intercalação ainda |
-| Q1-02 | `Table(dims, rows, first=False)`: cada combinação é de exatamente uma linha ou, com `first`, da primeira que a aceita |
+| Q1-02 | `Table(dims, rows, first=False)`: cada combinação é de exatamente uma linha ou, com `first`, da primeira que a aceita. Uma dimensão ou condição que não é lista, uma linha sem `id` de texto ou sem `when`, e um `first` que não é booleano são erro. |
 | Q1-03 | `check` acusa, cada um com teste: lacuna, sobreposição, linha que nada alcança, ID repetido, dimensão vazia ou com valor repetido, e linha que cita dimensão ou valor não declarado |
 | Q1-04 | Pedir a linha de um caso fora das dimensões é erro. Um caso sem linha única também |
 | Q1-05 | `compare(esperado, observado)` recebe pares (caso, resposta) e os junta pelo caso. O esperado traz cada caso obrigatório uma vez. É violação: resposta diferente, ausente, repetida, de um caso não pedido, e caso repetido no esperado. `false`, `0` e nulo são diferentes, também dentro de listas. Nenhum caso é `inconclusive`. Ela aprova só os casos recebidos; que são todos, quem prova é a cobertura da tabela (Q1-07) |
-| Q1-06 | O resultado traz estado (`approved`, `violated` ou `inconclusive`), contagens, violações, motivo e, na matriz, o digest da tabela. O digest muda se mudar uma dimensão, uma linha ou a precedência. A tabela copia o que recebe, por inteiro, e a cópia não muda: a decisão e o digest saem dela. O que o chamador altera depois não a afeta, e o que ela ou um resultado expõem não pode ser alterado |
+| Q1-06 | O resultado traz estado (`approved`, `violated` ou `inconclusive`), contagens, violações, motivo e, na matriz, o digest da tabela. O digest muda se mudar uma dimensão, uma linha ou a precedência. A tabela copia o que recebe, por inteiro, e a cópia não muda: a decisão e o digest saem dela. O que o chamador altera depois não a afeta, e o que ela ou um resultado expõem não pode ser alterado. O que não é JSON estrito é erro, em qualquer profundidade: `NaN`, infinito, chave que não é texto e texto que não cabe em UTF-8. |
 | Q1-07 | Um teste cobre S, O, H, V/Q, C, K, M e G com `Table`, lendo os JSON de hoje. As contagens são 72, 2160, 8, 216, 144, 288, 36 e 1296. A G não declara dimensões: elas são declaradas no teste, à mão, com o sentido de cada uma. Deduzi-las dos casos esconderia um valor que falta em todos |
-| Q1-08 | S, O e H usam `Table` e `compare` na paridade com o CLIPS. Continuam os 77.852 casos e as contagens por linha gravadas no JSON. Toda conclusão do CLIPS entra no observado, sem dicionário que guarde só a última: exatamente um `source-verdict` por leitura e um `outcome` por operação. O `settle` é comparado à parte, com os casos em que se espera um: um a mais é um caso não pedido |
-| Q1-09 | C e K também, com os 144 e 288 casos, juntos e um a um, como hoje, com a mesma exigência de uma resposta por caso |
+| Q1-08 | S, O e H usam `Table` e `compare` na paridade com o CLIPS. Continuam os 77.852 casos e as contagens por linha gravadas no JSON. Toda conclusão do CLIPS entra no observado, sem dicionário que guarde só a última: exatamente um `source-verdict` por leitura e um `outcome` por operação. O `settle` é comparado à parte, com os casos em que se espera um: um a mais é um caso não pedido. Cada caso é identificado também pela chamada: a resposta de uma não vale para outra. |
+| Q1-09 | C e K também, com os 144 e 288 casos, juntos e um a um, como hoje, com a mesma exigência de uma resposta por caso. Cada caso é identificado também pela chamada: a resposta de uma não vale para outra. |
 | Q1-10 | `tests/reconciliation_tables.py` perde `matches` e `check`. A agregação de leituras fica: é do assunto, não do mecanismo |
 | Q1-11 | Nenhum módulo de `sawe`, `sawe_dev`, `sawe_orca` ou `examples` importa `sawe.qualification`. Um teste confere, e outro confere que a wheel a contém e que ela não aparece na superfície pública |
 | Q1-12 | `current.md` ganha um parágrafo: o que é, que é experimental e que nada em execução a usa |
 | Q1-13 | Registra o que o merge desta especificação ratificou: estado da SEP-0003 e das decisões dela, no arquivo e no índice, e as notas "proposta" na SEP-0002 e no roadmap |
-| Q1-14 | A escolha da linha distingue `false`, `0` e nulo, como a comparação e a conferência, também dentro de listas. `check` tem um limite de combinações, 100.000 por omissão: acima dele, o resultado é `inconclusive`, sem perder o que já se sabe errado nas linhas. Nada de TLC, Z3, formato de consulta ou ponto de extensão |
+| Q1-14 | A escolha da linha distingue `false`, `0` e nulo, como a comparação e a conferência, também dentro de listas. `check` tem um limite de combinações, 100.000 por omissão: acima dele, o resultado é `inconclusive`, sem perder o que já se sabe errado nas linhas. Nada de TLC, Z3, formato de consulta ou ponto de extensão. Uma linha com condição vazia é acusada mesmo acima do limite. |
 
 **Um detalhe da tabela S.** Na linha S04, impossível, o campo `code` do JSON guarda a explicação, e a regra CLIPS não emite código. O teste traduz isso (o protótipo mostra como). O JSON não muda.
 
@@ -142,6 +142,9 @@ Uma por vez, desfazendo cada uma.
 | 16 | Uma regra a mais que conclui duas vezes, com a resposta certa por último | Paridade |
 | 17 | Tirar um caso do observado, e trocar um por outro repetido | Paridade |
 | 18 | Uma conclusão de uma operação que não existe | Paridade |
+| 19 | Tirar a chamada da chave, em C e K e nos lotes da reconciliação | As contraprovas de R127-01 |
+| 20 | Aceitar um texto no lugar da lista de valores, e `NaN` | Os testes de entrada inválida |
+| 21 | Acusar a condição vazia só depois do limite | O teste de R127-03 |
 
 ### Quando parar
 

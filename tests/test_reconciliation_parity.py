@@ -51,14 +51,16 @@ def judged_readings(rules):
     """Table S: each single reading, of an operation that is read."""
     of = {f"op{i}": reading for i, reading in enumerate(SINGLES)}
     found = rules.conclude([f for oid, r in of.items() for f in facts(oid, READ, [r], None)], reconciliation.WANTED)
-    return compare(((reading, T.verdict(reading)) for reading in SINGLES),
-                   ((of.get(v["operation"], v["operation"]), (v["row"], v["verdict"], v["code"])) for v in found["source-verdict"]))
+    return compare((([0, oid, "s0", reading], T.verdict(reading)) for oid, reading in of.items()),
+                   (([0, v["operation"], v["source"], of.get(v["operation"])], (v["row"], v["verdict"], v["code"]))
+                    for v in found["source-verdict"]))
 
 
 def judged_operations(rules, every, batch=400):
     """Tables O and H, and S of each reading: the verdicts, the outcomes and what is settled, each on its own.
 
-    An operation goes by its place in ``every``, ``op<n>``, which is the case that a violation names."""
+    A case is the run, by the place in ``every`` where it starts, and the operation, by its own: ``op<n>``. What a run says
+    of an operation that only another was given is of nobody."""
     due, told = ({template: [] for template in reconciliation.WANTED} for _ in range(2))
     for start in range(0, len(every), batch):
         given = []
@@ -66,14 +68,15 @@ def judged_operations(rules, every, batch=400):
             oid = f"op{n}"
             given += facts(oid, op, readings, host)
             outcome, state = T.expected(op, readings, host)
-            due["outcome"].append((oid, outcome))
-            due["source-verdict"] += [([oid, f"s{i}"], T.verdict(r)) for i, r in enumerate(readings)]
+            due["outcome"].append(([start, oid], outcome))
+            due["source-verdict"] += [([start, oid, f"s{i}"], T.verdict(r)) for i, r in enumerate(readings)]
             if state is not None:
-                due["settle"].append((oid, (outcome[0], state)))
+                due["settle"].append(([start, oid], (outcome[0], state)))
         found = rules.conclude(given, reconciliation.WANTED)
-        told["outcome"] += [(o["operation"], (o["row"], o["kind"], o["code"])) for o in found["outcome"]]
-        told["source-verdict"] += [([v["operation"], v["source"]], (v["row"], v["verdict"], v["code"])) for v in found["source-verdict"]]
-        told["settle"] += [(s["operation"], (s["row"], s["state"])) for s in found["settle"]]
+        told["outcome"] += [([start, o["operation"]], (o["row"], o["kind"], o["code"])) for o in found["outcome"]]
+        told["source-verdict"] += [([start, v["operation"], v["source"]], (v["row"], v["verdict"], v["code"]))
+                                   for v in found["source-verdict"]]
+        told["settle"] += [([start, s["operation"]], (s["row"], s["state"])) for s in found["settle"]]
     return {template: compare(due[template], told[template]) for template in reconciliation.WANTED}
 
 
@@ -86,7 +89,9 @@ def test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h():
     every = cases()
     assert len({repr(case) for case in every}) == len(every) == 77852  # none is there in the place of another
     found = judged_operations(BOTH, every)
-    assert {k: (v.status, v.violations[:3]) for k, v in found.items()} == dict.fromkeys(found, (APPROVED, ()))
+    wrong = [(template, v, every[int(v["case"][1][2:])] if v["case"][1][2:].isdigit() else None)
+             for template, report in found.items() for v in report.violations[:3]]  # with the case that it is of
+    assert not wrong and {report.status for report in found.values()} == {APPROVED}, wrong
     assert found["outcome"].counts == {"cases": 77852}
 
 
@@ -142,6 +147,19 @@ def test_q1_08_a_rule_that_says_something_else_of_a_reading_is_found(tmp_path, o
 def test_q1_08_a_rule_that_says_something_else_of_an_operation_is_found(tmp_path, module, old, new, template, wrong):
     found = judged_operations(changed(tmp_path, old, new, module), cases(pairs=False))[template]
     assert found.status == VIOLATED and told(found) == wrong
+
+
+@pytest.mark.parametrize("template, conclusion", [
+    ("outcome", '(outcome (operation ?o) (row "O13")'), ("settle", '(settle (operation ?o) (row "O13")'),
+    ("source-verdict", '(source-verdict (operation ?o) (source ?s) (row "S07")')])
+def test_r127_01_an_answer_of_another_batch_is_of_nobody(tmp_path, template, conclusion):
+    """Two operations with the same answer, each with the ID of the other: only apart are they told from one another."""
+    ended = {"identity": "match", "complete": "true", "current": "true", "worker": "ended"}
+    every = [({**READ, "state": state}, [ended], None) for state in T.ACTIVE]
+    rules = changed(tmp_path, conclusion, conclusion.replace("?o", '(if (eq ?o "op0") then "op1" else "op0")'))
+    assert judged_operations(rules, every, batch=2)[template].status == APPROVED
+    found = judged_operations(rules, every, batch=1)[template]
+    assert sorted(v["kind"] for v in found.violations) == ["missing", "missing", "stranger", "stranger"]
 
 
 def test_s1b2_24_a_host_that_asks_anything_but_failed_settles_nothing(tmp_path):

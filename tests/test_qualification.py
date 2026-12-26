@@ -168,6 +168,37 @@ def test_q1_06_what_cannot_be_kept_nor_told_apart_is_refused(value):
             made()
 
 
+@pytest.mark.parametrize("dims, rows, first", [
+    (DIMS, [{"id": "all", "when": {"y": "ab"}}], False), ({**DIMS, "y": "ab"}, ROWS, False),
+    ({**DIMS, "y": {"a": 1, "b": 2}}, ROWS, False), (DIMS, [{"id": "all", "when": {"y": {"a": 1, "b": 2}}}], False),
+    ({**DIMS, "y": 1}, ROWS, False), (DIMS, [{"id": "all", "when": {"x": None}}], False), (["x"], ROWS, False),
+    (DIMS, [{"id": "all", "when": ["x"]}], False), (DIMS, [{"id": "all"}], False), (DIMS, [{"when": {}}], False),
+    (DIMS, [{"id": 1, "when": {}}], False), (DIMS, ["all"], False), (DIMS, {"id": "all", "when": {}}, False),
+    (DIMS, ROWS, 1), (DIMS, ROWS, None)])
+def test_r127_02_what_has_not_the_form_of_a_table_is_refused(dims, rows, first):
+    with pytest.raises(TypeError):
+        Table(dims, rows, first)
+
+
+@pytest.mark.parametrize("inside", [lambda v: v, lambda v: [[v]], lambda v: {"a": [v]}], ids=["alone", "in a list", "deeper"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), "\ud800", {"\ud800": 1}],
+                         ids=["nan", "inf", "-inf", "surrogate", "surrogate in a key"])
+def test_r127_02_what_json_cannot_say_is_refused(value, inside):
+    value = inside(value)
+    for made in (lambda: Table({"x": [value]}, [{"id": "all", "when": {}}]), lambda: Table(DIMS, [{**ROWS[0], "says": value}]),
+                 lambda: Table(DIMS, ROWS).row({"x": value, "y": "a"}), lambda: compare([("c", value)], [("c", value)]),
+                 lambda: compare([(value, 1)], [(value, 1)]), lambda: digest(value)):
+        with pytest.raises(ValueError):
+            made()
+
+
+def test_r127_02_what_json_can_say_is_kept():
+    values = [False, 0, None, 0.5, -1e300, "é", "\U0001f600", [], [[]], {}, {"é": [False, 0, None]}]
+    table = Table({"x": values}, [{"id": str(n), "when": {"x": [v]}} for n, v in enumerate(values)])
+    assert table.check().status == APPROVED
+    assert compare([(v, v) for v in values], [(v, v) for v in values]).status == APPROVED
+
+
 # --- Q1-14 · types, and the limit -------------------------------------------------------------------------------------
 
 VALUES = [False, 0, None, "unknown", [False], [0], [None]]
@@ -200,3 +231,10 @@ def test_q1_14_more_combinations_than_the_limit_are_no_approval():
 def test_q1_14_what_is_wrong_in_the_rows_is_not_lost_in_the_limit():
     found = Table(DIMS, [*ROWS, {"id": "odd", "when": {"colour": ["red"]}}]).check(limit=1)
     assert found.status == VIOLATED and kinds(found) == ["unknown"]
+
+
+def test_r127_03_a_row_without_a_value_to_take_is_not_lost_in_the_limit():
+    table = Table(DIMS, [*ROWS, {"id": "never", "when": {"x": [], "y": []}}])
+    for limit in (1, 4):  # and it is told once
+        found = table.check(limit)
+        assert (found.status, found.violations) == (VIOLATED, ({"kind": "unreachable", "row": "never"},))

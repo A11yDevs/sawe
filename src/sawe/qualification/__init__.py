@@ -24,15 +24,19 @@ def _kept(value: Any) -> Any:
     if isinstance(value, Mapping):
         if not all(isinstance(k, str) for k in value):  # as JSON, 1 and "1" would be the same key
             raise TypeError("a key that is not a text")
-        return MappingProxyType({k: _kept(v) for k, v in value.items()})
+        return MappingProxyType({_kept(k): _kept(v) for k, v in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(map(_kept, value))
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{value} is no value of JSON")
+    if isinstance(value, str):
+        value.encode()  # half of a surrogate pair is no text: an error
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     raise TypeError(f"{type(value).__name__} is no value of a table nor of a case")
 
 
-_encoded = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=dict).encode
+_encoded = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=dict).encode
 
 
 def _said(value: Any) -> str:
@@ -57,6 +61,13 @@ class Report:
             object.__setattr__(self, name, _kept(getattr(self, name)))
 
 
+def _lists(value: Any, what: str) -> Mapping[str, Sequence[Any]]:
+    """``{dimension: [values]}``, of what was kept. A text is no list of its letters."""
+    if not isinstance(value, Mapping) or not all(isinstance(values, tuple) for values in value.values()):
+        raise TypeError(f"{what} is not a list of values for each dimension")
+    return value
+
+
 @dataclass(frozen=True)
 class Table:
     """Rows ``{"id", "when": {dimension: [values]}, ...}`` over ``dims``. Each combination is of exactly one row or, with
@@ -72,9 +83,12 @@ class Table:
     def __post_init__(self) -> None:
         def said(lists: Mapping[str, Sequence[Any]]) -> Mapping[str, frozenset[str]]:
             return MappingProxyType({k: frozenset(map(_said, values)) for k, values in lists.items()})
-        dims, rows = _kept(self.dims), _kept(self.rows)
+        dims, rows = _lists(_kept(self.dims), "dims"), _kept(self.rows)
+        if type(self.first) is not bool or not isinstance(rows, tuple) or not all(
+                isinstance(r, Mapping) and isinstance(r.get("id"), str) for r in rows):
+            raise TypeError("a table is of a list of rows, each with a text as its id, and first is true or false")
         for name, value in (("dims", dims), ("rows", rows), ("identity", digest([dims, rows, self.first])),
-                            ("_values", said(dims)), ("_when", tuple(said(r["when"]) for r in rows))):
+                            ("_values", said(dims)), ("_when", tuple(said(_lists(r.get("when"), f"when of {r['id']}")) for r in rows))):
             object.__setattr__(self, name, value)
 
     def combinations(self) -> Iterable[dict[str, Any]]:
@@ -96,7 +110,7 @@ class Table:
 
     def check(self, limit: int = 100_000) -> Report:
         """A gap, an overlap, a row that nothing reaches, or one that names what the table does not have. Of more than
-        ``limit`` combinations, none is looked at: what is wrong in the rows is still told."""
+        ``limit`` combinations, none is looked at: what is wrong in the rows by themselves is still told."""
         wrong: list[dict[str, Any]] = [{"kind": "dimension", "dimension": k} for k, values in self.dims.items()
                                        if not values or len(self._values[k]) != len(values)]
         hits: dict[str, int] = {}
@@ -106,6 +120,8 @@ class Table:
             hits[r["id"]] = 0
             wrong += [{"kind": "unknown", "row": r["id"], "dimension": k} for k, values in when.items()
                       if not values <= self._values.get(k, frozenset()) or k not in self.dims]
+            if any(k in self.dims and not values for k, values in when.items()):  # whatever the limit
+                wrong.append({"kind": "unreachable", "row": r["id"]})
         size = math.prod(map(len, self.dims.values()))
         if wrong:  # the combinations of such a table mean nothing: they are not counted
             return Report(VIOLATED, {"combinations": size}, wrong, identity=self.identity)
