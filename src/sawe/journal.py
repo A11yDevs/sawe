@@ -960,11 +960,21 @@ class Journal:
         """Persist an uncertain outcome for the attempt and the operation atomically."""
         return self._ended(operation_id, attempt_id, "uncertain", detail)
 
-    def record_not_started(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
-        """The same of an attempt that its executor, as it answered, said to have started nothing: ``not_committed``."""
-        return self._ended(operation_id, attempt_id, "not_committed", detail)
+    def record_not_started(self, operation_id: str, attempt_id: str, detail: str, *,
+                           evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The same of an attempt that is known to have started nothing: ``not_committed``. ``evidence``: who says it."""
+        return self._ended(operation_id, attempt_id, "not_committed", detail, evidence)
 
-    def _ended(self, operation_id: str, attempt_id: str, state: str, detail: str) -> dict[str, Any]:
+    def record_seen(self, operation_id: str, attempt_id: str, dispatch_id: str) -> None:
+        """What the executor was seen to have made, after an attempt that failed. It proves nothing and changes no state."""
+        with self.transaction() as connection:
+            attempt = connection.execute("select operation_id from attempts where attempt_id=?", (attempt_id,)).fetchone()
+            if attempt is None or attempt["operation_id"] != operation_id:
+                raise JournalError("unknown operation or attempt")
+            self._event(connection, operation_id, "dispatch_seen", {"attempt_id": attempt_id, "dispatch_id": dispatch_id})
+
+    def _ended(self, operation_id: str, attempt_id: str, state: str, detail: str,
+               evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         with self.transaction() as connection:
             operation = connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
@@ -987,7 +997,8 @@ class Journal:
                 "update operations set state=?, detail=?, updated_at=? where operation_id=?",
                 (state, detail[:500], now, operation_id),
             )
-            self._event(connection, operation_id, state, {"attempt_id": attempt_id, "detail": detail[:500]})
+            self._event(connection, operation_id, state, {
+                "attempt_id": attempt_id, "detail": detail[:500], **({"evidence": dict(evidence)} if evidence is not None else {})})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())

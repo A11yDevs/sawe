@@ -29,7 +29,7 @@ class OpenCode:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, cwd=directory,
                                   stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
             raise RuntimeEvidenceError(f"opencode unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
             raise RuntimeEvidenceError(f"{' '.join(args[:3])} exited {proc.returncode}")

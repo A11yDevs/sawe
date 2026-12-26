@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import suppress
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .journal import SLOT_STATES, Journal, JournalError, OperationExistsError, ResourceBusyError
@@ -16,7 +17,23 @@ from .managed import PROVEN, UNKNOWN, unaccepted
 
 
 class NotStarted(RuntimeError):
-    """Raised by ``start`` when the executor knows that nothing was started. In any doubt it is another exception."""
+    """Raised by ``start`` when it is known that nothing was started. In any doubt it is another exception.
+
+    ``evidence``: who says it and how, recorded as it is with the event. Here it is not read."""
+
+    def __init__(self, message: str, evidence: Mapping[str, Any] | None = None):
+        super().__init__(message)
+        self.evidence = evidence
+
+
+def _not_begun(journal: Journal, operation_id: str, exc: BaseException, what: str) -> None:
+    """Close a reservation whose start was never called, and say so in ``exc``. Only the type of ``exc`` is recorded: its
+    text is of whatever failed. An attempt that somebody else began is not touched, and ``exc`` is never hidden."""
+    with suppress(Exception):
+        attempts = journal.attempts(operation_id)
+        if not attempts or attempts[-1]["state"] not in ("started", "uncertain"):
+            journal.mark(operation_id, "not_committed", detail=f"{what}: {type(exc).__name__}")
+            exc.not_committed = operation_id
 
 
 def operation_key(capability: str, target: str, parameters: Mapping[str, Any]) -> str:
@@ -71,9 +88,13 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
     the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
     What is raised of an attempt left without a receipt names its operation, as ``uncertain``; or as ``not_committed``,
-    if ``start`` said, with ``NotStarted``, that it started nothing.
+    if ``start`` said, with ``NotStarted``, that it started nothing, or if what comes before ``start`` failed.
     """
-    problems = list(recheck())
+    try:
+        problems = list(recheck())
+    except BaseException as exc:
+        _not_begun(journal, operation_id, exc, "the checks before the start failed")
+        raise
     if problems:
         journal.mark(operation_id, "not_committed", detail="; ".join(problems)[:500])
         raise JournalError("preconditions failed: " + "; ".join(problems))
@@ -82,10 +103,13 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
     except ResourceBusyError as exc:  # nothing was started: it keeps nobody else out
         journal.mark(operation_id, "not_committed", detail=str(exc)[:500])
         raise
+    except BaseException as exc:
+        _not_begun(journal, operation_id, exc, "the attempt was not recorded")
+        raise
     try:
         receipt = start(attempt_id)
     except NotStarted as exc:
-        journal.record_not_started(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
+        journal.record_not_started(operation_id, attempt_id, f"{type(exc).__name__}: {exc}", evidence=exc.evidence)
         exc.not_committed = operation_id
         raise
     except BaseException as exc:

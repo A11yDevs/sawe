@@ -17,7 +17,7 @@ class Antigravity:
     def _run(self, args: list[str]) -> str:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
             raise RuntimeEvidenceError(f"agy unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
             raise RuntimeEvidenceError(f"agy models exited {proc.returncode}")

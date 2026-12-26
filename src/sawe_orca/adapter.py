@@ -102,12 +102,12 @@ class OrcaDomain:
         return Capability(self.observe, self.execute, lambda: self.notes)
 
     def _model(self) -> preflight.Checked:
-        if self.cfg["agent"] not in self.model_readers:
-            return preflight.Checked()
-        try:
-            directory = self.orca.worktree(self.cfg["worktree"])["directory"]
-        except OrcaError:
-            return preflight.Checked()  # nothing is started in a worktree that is not identified
+        directory = None
+        if self.cfg["agent"] in self.model_readers:
+            try:
+                directory = self.orca.worktree(self.cfg["worktree"])["directory"]
+            except OrcaError:
+                pass  # nothing is started in a worktree that is not identified
         return preflight.model(self.model_readers, self.cfg["agent"], self.cfg["model"], directory)
 
     def observe(self, action: Action) -> dict:
@@ -132,7 +132,7 @@ class OrcaDomain:
             return facts
         terminal, model = preflight.terminal(self.orca, cfg["task_id"]), self._model()
         facts["terminal_of_run"], facts["model_listed"] = terminal.refusal is None, model.refusal is None
-        self.notes = [*terminal.told, *model.told]
+        self.notes = preflight.told("observation", terminal, model)
         expires = datetime.fromisoformat(cfg["expires_at"])
         facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
                                and datetime.now(timezone.utc) < expires)
@@ -150,15 +150,17 @@ class OrcaDomain:
 
     def _recheck(self, action: Action, resource: ResourceRef) -> list[str]:
         """Critical preconditions, again, immediately before the side effect."""
-        problems = []
+        # Also for a policy that does not know these facts (B-02, B-07). They come first, because they may take a minute:
+        # everything else is read after them, and whether the authorization expired once more in ``start`` (R124-03).
+        terminal, model = preflight.terminal(self.orca, self.cfg["task_id"]), self._model()
+        self.notes = preflight.told("start", terminal, model)
+        problems = [why for why in (terminal.refusal, model.refusal) if why is not None]
         if self.cfg.get("approved") is not True:
             problems.append("not approved")
         if action.target != self.target:
             problems.append(f"target mismatch: {action.target} != {self.target}")
         if action.name not in self.SUPPORTED:
             problems.append(f"unsupported capability: {action.name}")
-        if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
-            problems.append("authorization expired")
         try:
             if self.github.issue(self.cfg["repository"], self.cfg["issue"]).get("state") != "OPEN":
                 problems.append("issue not open")
@@ -178,8 +180,9 @@ class OrcaDomain:
                 problems.append(f"{self.cfg['worktree']} is no longer the reserved worktree")
         except OrcaError as exc:
             problems.append(f"worktree not identified: {exc}")
-        # Also for a policy that does not know these facts (B-02, B-07).
-        return [*problems, *filter(None, (preflight.terminal(self.orca, self.cfg["task_id"]).refusal, self._model().refusal))]
+        if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
+            problems.append("authorization expired")
+        return problems
 
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
@@ -196,17 +199,18 @@ class OrcaDomain:
         except OrcaError as exc:
             raise JournalError(f"worktree not identified: {exc}") from None
         unit = units.observe(self.journal, cfg["repository"], issue=cfg["issue"], profile=self.profile)
-        return coordination.submit(
-            self.journal, key=operation_key(cfg, action.name, action.parameters),
-            capability=action.name, target=action.target, parameters=action.parameters,
-            recheck=lambda: self._recheck(action, resource),
-            start=lambda _: preflight.start(
-                self.orca, precall["dispatch_ids"], task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
-            identify=lambda receipt: receipt.get("dispatchId"),
-            profile=self.profile, resource=resource, executor=EXECUTOR,
-            expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
-            unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
-            capacity_limit=self.worker_limit, observed_dispatch_ids=observed, precall=precall)
+        with preflight.explained(self.orca, self.journal, precall["dispatch_ids"], cfg["task_id"]):
+            return coordination.submit(
+                self.journal, key=operation_key(cfg, action.name, action.parameters),
+                capability=action.name, target=action.target, parameters=action.parameters,
+                recheck=lambda: self._recheck(action, resource),
+                start=lambda _: preflight.start(
+                    self.orca, lambda: datetime.now(timezone.utc) < datetime.fromisoformat(cfg["expires_at"]), task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+                identify=lambda receipt: receipt.get("dispatchId"),
+                profile=self.profile, resource=resource, executor=EXECUTOR,
+                expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
+                unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
+                capacity_limit=self.worker_limit, observed_dispatch_ids=observed, precall=precall)
 
     def reconcile(self) -> list[dict]:
         return reconcile_operations(self.journal, self.orca)
@@ -538,7 +542,8 @@ class PurposedDispatch:
             facts["pr_open"], facts["snapshot_current"] = kind == "pr" and open_, kind == "pr" and at_frozen
             try:
                 if not contracted_effects.contracted(self.profile.config, self.spec):
-                    self.notes.append(f"the profile does not ask for the contract of {self.spec['purpose']}: add it to operations.contracts")
+                    self.notes.append({"stage": "observation", "text":
+                                       f"the profile does not ask for the contract of {self.spec['purpose']}: add it to operations.contracts"})
                 facts["contract_supported"] = kind == "pr" and admissible and self._contract(
                     kind, number, action.target, key=self._key(kind, action.target), unit="unit",
                     execution=f"{EXECUTOR}:dispatch") is not None
@@ -566,23 +571,21 @@ class PurposedDispatch:
         if facts["orca_available"]:
             terminal = preflight.terminal(self.orca, self.given["task_id"])
             facts["terminal_of_run"] = terminal.refusal is None
-            self.notes += terminal.told
+            self.notes += preflight.told("observation", terminal)
+        directory = None
         if self.permissions is not None or self.given["agent"] in self.model_readers:
             try:
                 worktree = self.orca.worktree_info(self.given["worktree"])
-                facts["permissions_applied"] = self._not_applied(worktree) is None
-                model = self._model(worktree)
-                facts["model_listed"] = model.refusal is None
-                self.notes += model.told
+                facts["permissions_applied"], directory = self._not_applied(worktree) is None, worktree["directory"]
             except OrcaError:
                 pass  # not seen: ``execute`` starts nothing in a worktree that is not identified
+        model = self._model(directory)
+        facts["model_listed"] = model.refusal is None
+        self.notes += preflight.told("observation", model)
         return facts
 
-    def _model(self, worktree: Mapping[str, str]) -> preflight.Checked:
-        """What the agent says of the model in this worktree; nothing if it is one whose list SAWE does not read."""
-        if self.given["agent"] not in self.model_readers:
-            return preflight.Checked()
-        return preflight.model(self.model_readers, self.given["agent"], self.given["model"], worktree["directory"])
+    def _model(self, directory: str | None) -> preflight.Checked:
+        return preflight.model(self.model_readers, self.given["agent"], self.given["model"], directory)
 
     def _not_applied(self, worktree: Mapping[str, str]) -> str | None:
         """Why the agent would not find its permission set in this worktree; None if it would, or if it has none."""
@@ -592,14 +595,15 @@ class PurposedDispatch:
 
     def _recheck(self, action: Action, kind: str, number: int, worktree: Mapping[str, str]) -> list[str]:
         """Critical preconditions, again, immediately before the worker is started."""
-        problems = []
+        # First what may take a minute, also for a policy that does not know these facts (B-02, B-07). Everything else is
+        # read after it, and whether the authorization expired once more in ``start`` (R124-03).
+        terminal, model = preflight.terminal(self.orca, self.given["task_id"]), self._model(worktree["directory"])
+        self.notes = preflight.told("start", terminal, model)
+        problems = [why for why in (terminal.refusal, model.refusal) if why is not None]
         if action.name != self.name or action.name not in PURPOSES:
             problems.append(f"unsupported capability: {action.name}")
         if self._number(action.target) != number:
             problems.append(f"target mismatch: {action.target}")
-        authorized, why, _ = self._authorized(kind, number, action.target)
-        if not authorized:
-            problems.append(f"not authorized: {why}")
         if self.supersedes is not None:
             superseding, why = self._supersedes_state(kind, number, action.target)
             if not superseding:
@@ -628,8 +632,10 @@ class PurposedDispatch:
             problems.append(f"worktree not identified: {exc}")
         if why := self._not_applied(worktree):  # also for a policy that does not know the fact (C-07)
             problems.append(f"permissions not applied: {why}")
-        # And so are these two (B-02, B-07).
-        return [*problems, *filter(None, (preflight.terminal(self.orca, self.given["task_id"]).refusal, self._model(worktree).refusal))]
+        authorized, why, _ = self._authorized(kind, number, action.target)
+        if not authorized:
+            problems.append(f"not authorized: {why}")
+        return problems
 
     def execute(self, action: Action) -> dict:
         number = self._number(action.target)
@@ -701,16 +707,17 @@ class PurposedDispatch:
                 contract=self._contract(kind, number, action.target, key=key, unit=unit_id,
                                         execution=f"{EXECUTOR}:{dispatch}") if contracted else None)
 
-        return coordination.submit(
-            self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
-            recheck=lambda: self._recheck(action, kind, number, worktree),
-            start=lambda _: preflight.start(self.orca, precall["dispatch_ids"], task=given["task_id"], worktree=given["worktree"],
-                                            agent=given["agent"], model=given["model"]),
-            identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
-            profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
-            resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,
-            authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
-            observed_dispatch_ids=observed, precall=precall, basis=action.basis)
+        with preflight.explained(self.orca, self.journal, precall["dispatch_ids"], given["task_id"]):
+            return coordination.submit(
+                self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
+                recheck=lambda: self._recheck(action, kind, number, worktree),
+                start=lambda _: preflight.start(self.orca, lambda: self._valid()[0], task=given["task_id"],
+                                                worktree=given["worktree"], agent=given["agent"], model=given["model"]),
+                identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
+                profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
+                resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,
+                authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
+                observed_dispatch_ids=observed, precall=precall, basis=action.basis)
 
 def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
     """``sawe reconcile`` of Orca: see ``sawe_orca.reconciliation``."""

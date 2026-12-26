@@ -272,8 +272,10 @@ def test_one_whose_brief_was_not_delivered_is_given_up_and_never_called_not_star
     last = journal.events(op)[-1]
     detail = json.loads(last["detail"])
     assert (last["kind"], detail["authority"], detail["reason"]) == ("abandoned", HUMAN, WHY)
-    assert {k: detail["evidence"][k] for k in ("dispatch", "cause", "risk")} == {
-        "dispatch": "d1", "cause": told["cause"], "risk": RISK}
+    assert {k: detail["evidence"][k] for k in ("dispatch", "risk")} == {"dispatch": "d1", "risk": RISK}
+    # D-120-12: the cause is a text of somebody else, shown and never recorded.
+    assert done["cause"] == told["cause"] and "cause" not in detail["evidence"]
+    assert "model not found" not in json.dumps([journal.get(op), journal.attempts(op), journal.events(op)])
 
 
 def test_what_started_nothing_is_not_given_up(journal):
@@ -498,8 +500,10 @@ def test_a_brief_that_was_not_delivered_is_given_up_by_the_command_a_human_autho
     wrong = shlex.split(given["command"])
     wrong[wrong.index("d1")] = "d9"
     assert yard.pasted(shlex.join(wrong), code=1)["code"] == "dispatch_not_candidate"
+    assert shlex.split(given["command"])[-2:] == ["--reason", "the task was not delivered"]  # the reason is recorded: no cause in it
     done = yard.pasted(given["command"])
     assert (done["kind"], done["state"], done["risk"]) == ("abandoned", "abandoned", RISK)
+    assert "model not found" not in json.dumps([yard.journal.get(op), yard.journal.attempts(op), yard.journal.events(op)])
     assert states(yard.journal, op) == ("abandoned", "uncertain")
 
 

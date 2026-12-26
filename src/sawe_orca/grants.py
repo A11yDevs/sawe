@@ -110,13 +110,16 @@ def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
 
 
 def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str) -> None:
-    """Refused if the domain does not declare both things that the grant is for: they would fail once it was typed (B-09)."""
+    """Refused if the domain does not declare both things that the grant is for, each with the adapter that serves it: they
+    would fail once it was typed (B-09)."""
     domain = resolve_domain(profile, layout.domains_dir)
-    missing = {name: {"adapter": adapter} for name, adapter in ((capability, EXECUTOR), (PUBLISH, PUBLISHER))
-               if name not in domain.capabilities}
-    if missing:
-        raise Refused(f"the domain of the profile does not declare {' nor '.join(missing)}. Add to capabilities, in"
-                      f" {domain.directory / 'domain.json'}: {json.dumps(missing)[1:-1]}")
+    needed, found = {capability: EXECUTOR, PUBLISH: PUBLISHER}, domain.capabilities
+    wrong = {name: {"adapter": adapter} for name, adapter in needed.items() if name not in found or found[name]["adapter"] != adapter}
+    if wrong:
+        said = " nor ".join(name if name not in found else f"{name} with that adapter (it has {json.dumps(found[name]['adapter'])})"
+                            for name in wrong)
+        raise Refused(f"the domain of the profile does not declare {said}. Put in capabilities, in"
+                      f" {domain.directory / 'domain.json'}: {json.dumps(wrong)[1:-1]}")
 
 
 def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
@@ -281,7 +284,7 @@ def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: Text
         says = f"nothing of this attempt started ({read['workers']} workers read, twice; none of the task that may have run)"
         ends = "the operation and its attempt end not_committed"
         warning = "Orca proves that nothing started. With the word you decide that the operation is closed."
-        closing_it, why = ["recover", args.operation, "--profile", profile.name, "--not-started"], f"nothing started: {failure}"
+        closing_it, why = ["recover", args.operation, "--profile", profile.name, "--not-started"], "nothing started"
     else:
         _shown("dispatch", dispatch)
         cause = said["cause"] or "not said"
@@ -289,7 +292,7 @@ def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: Text
         ends = "the operation ends abandoned; its attempt stays uncertain"
         warning = ("It is NOT proven that the agent read nothing: Orca only says that the delivery failed and that the worker\n"
                    "ended. With the word you give the operation up and take that risk.")
-        closing_it, why = ["close", args.operation, "--profile", profile.name, "--undelivered", dispatch], f"not delivered: {cause}"
+        closing_it, why = ["close", args.operation, "--profile", profile.name, "--undelivered", dispatch], "the task was not delivered"
     given = [x for option, value, default in (("--config-dir", args.config_dir, ConfigLayout().root),
                                               ("--state-dir", args.state_dir, default_state_root()))
              if value != default for x in (option, str(value))]

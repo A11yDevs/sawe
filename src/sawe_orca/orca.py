@@ -41,6 +41,24 @@ def homeless(text: Any) -> Any:
     return re.sub(re.escape(home) + r"(?![\w-])", "~", text) if isinstance(text, str) and home != os.sep else text
 
 
+_SECRET = (
+    (re.compile(r"(\w+://)[^/\s@]+@"), r"\1***@"),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s,;\"']+"), r"\1 ***"),
+    (re.compile(r"(?i)([\w-]*(?:token|secret|password|passwd|key|credential|authorization|sig|signature)s?[\\\"']*\s*[=:]\s*)"
+                r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1***"),
+    (re.compile(r"\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[-\w.]{8,}"), "***"))
+
+
+def shown_text(text: Any) -> str | None:
+    """A text of somebody else, for a screen or an answer: one line, without the home nor what looks like a credential.
+    That lowers the risk and does not end it, so such a text is never recorded (D-120-12)."""
+    text = homeless(text)
+    if isinstance(text, str):
+        for form, instead in _SECRET:
+            text = form.sub(instead, text)
+    return one_line(text)
+
+
 class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
 
@@ -263,6 +281,8 @@ class Orca:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env, cwd=cwd)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+        except UnicodeDecodeError:
+            raise OrcaMismatch("Orca answered what is not text") from None
         if proc.returncode != 0:
             code, detail, untouched = None, (proc.stderr or "").strip(), False
             try:  # the same envelope tells why; of what it answered, only its code and message are said
@@ -489,39 +509,22 @@ class Orca:
         return run
 
     def has_task(self, task: str, run: str) -> bool:
-        """Whether ``run``, that of the calling terminal, has a task. False only of the whole list: one that is not known
-        to be whole, or has an entry in another form, raises.
+        """Whether ``run``, that of the calling terminal, has a task. What is not known raises.
 
-        Orca 1.4.322 answers one list with the Run it is of, and no ``page``. It is taken for the whole list only of that
-        very Run. Orca does not say that it is whole."""
-        seen: set[str] = set()
-        cursor, cursors, total, deadline = None, set(), None, time.monotonic() + self.SECONDS
-        for _ in range(self.PAGES):
-            result = self._json(["orchestration", "task-list", *(["--cursor", cursor] if cursor else []), "--json"])
-            tasks, page = result.get("tasks"), _part(result, "page")
-            if not isinstance(tasks, list) or not all(
-                    isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
-                raise OrcaMismatch("Orca listed the tasks in a form that is not known")
-            seen |= {t["id"] for t in tasks}
-            if "page" not in result and cursor is None:
-                if not isinstance(result.get("runId"), str) or result["runId"] != run:
-                    raise OrcaMismatch("Orca does not say that the tasks it listed are those of the Run of this terminal")
-                return task in seen
-            if task in seen:
-                return True
-            following = page.get("nextCursor")
-            if (type(page.get("total")) is not int or type(page.get("hasMore")) is not bool or total not in (None, page["total"])
-                    or page["hasMore"] != (isinstance(following, str) and bool(following))):
-                raise OrcaMismatch("Orca does not say whether it listed every task")
-            if not page["hasMore"]:
-                if len(seen) != page["total"]:
-                    raise OrcaMismatch(f"{len(seen)} tasks were listed of {page['total']}")
-                return False
-            if following in cursors or time.monotonic() > deadline:
-                break
-            total, cursor = page["total"], following
-            cursors.add(following)
-        raise OrcaMismatch("the list of tasks does not end")
+        The list has to say that it is of that very Run, before anything of it is believed. Orca 1.4.322 answers it with no
+        ``page``, and its command has no limit: only then a task that is not there is not of the Run. Orca does not say that
+        the list is whole."""
+        result = self._json(["orchestration", "task-list", "--json"])
+        tasks = result.get("tasks")
+        if not isinstance(result.get("runId"), str) or result["runId"] != run:
+            raise OrcaMismatch("Orca does not say that the tasks it listed are those of the Run of this terminal")
+        if not isinstance(tasks, list) or not all(isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
+            raise OrcaMismatch("Orca listed the tasks in a form that is not known")
+        if any(t["id"] == task for t in tasks):
+            return True
+        if "page" in result:
+            raise OrcaMismatch("Orca listed the tasks in pages, and the task may be in another one")
+        return False
 
     def worker_start(self, *, task: str, worktree: str, agent: str, model: str | None = None) -> dict[str, Any]:
         args = ["orchestration", "worker-start", "--task", task, "--worktree", worktree, "--agent", agent]

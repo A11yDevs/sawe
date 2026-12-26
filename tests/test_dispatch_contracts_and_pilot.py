@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acp_fixtures import BASE, H1, H2, H3, PR, REPO, finding
-from orca_fixtures import not_materialized, of_run, retained, shown, transferred, worker, workers_answer
+from orca_fixtures import Knows, not_materialized, of_run, retained, shown, transferred, worker, workers_answer
 from sawe import coordination
 from sawe.authorization import parameters_digest
 from sawe.effect_verification import RULES as KERNEL
@@ -113,9 +113,14 @@ class Yard(Press):
         grant.update(change)
         self.grant.write_text(json.dumps({k: v for k, v in grant.items() if v is not DROP}))
 
+    def runtime(self, capabilities=dispatch_pilot.CAPABILITIES):
+        """With agents that list the model that is asked for: one whose list is not read is told of (#116)."""
+        found = pilot_runtime(REPO, capabilities=capabilities, **self.transports(), validator=self.validate, runtimes={})
+        found.model_readers = dict.fromkeys((AGENT, 'claude', 'antigravity'), Knows(MODEL))
+        return found
+
     def dispatch(self, *args, capabilities=dispatch_pilot.CAPABILITIES, runtime=None):
-        runtime = runtime or pilot_runtime(REPO, capabilities=capabilities, **self.transports(), validator=self.validate,
-                                           runtimes={})
+        runtime = runtime or self.runtime(capabilities)
         code = pilot_main(list(args), config_dir=self.path, state_dir=self.path / 'state', authorization=self.grant,
                           profile='p', repository=REPO, runtime=runtime)
         return code, json.loads(self.capsys.readouterr().out)

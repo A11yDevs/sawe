@@ -30,8 +30,9 @@ class DecisionEngine(Protocol):
 class Capability:
     observe: Callable[[Action], Mapping[str, Any]]
     execute: Callable[[Action], Mapping[str, Any]]
-    # What the last ``observe`` has to tell whoever asked, in words. It decides nothing: the facts do.
-    notes: Callable[[], Sequence[str]] | None = None
+    # What the last check has to tell whoever asked, each ``{"stage", "text"}``: that of ``observe`` (``observation``), or the
+    # one that ``execute`` made right before its effect (``start``). It decides nothing: the facts do.
+    notes: Callable[[], Sequence[Mapping[str, str]]] | None = None
 
 
 class Engine:
@@ -59,11 +60,23 @@ class Engine:
 
     def run(self, action: Action, *, execute: bool = False) -> dict:
         decision = self._check(action)
-        tell = self.capabilities[action.name].notes if action.name in self.capabilities else None
-        notes = {"notes": told} if tell is not None and (told := list(tell())) else {}
         if not decision.allowed:
-            return {"status": "denied", "reasons": list(decision.reasons), **notes}
+            return {"status": "denied", "reasons": list(decision.reasons), **self._notes(action)}
         if not execute:
-            return {"status": "observed", "allowed": True, **notes}
+            return {"status": "observed", "allowed": True, **self._notes(action)}
         # A failed side effect can be ambiguous. The caller must reconcile, not retry.
-        return {"status": "submitted", "receipt": dict(self.capabilities[action.name].execute(action)), **notes}
+        try:
+            receipt = dict(self.capabilities[action.name].execute(action))
+        except Exception as exc:
+            exc.notes = self._notes(action, "start").get("notes", [])
+            raise
+        return {"status": "submitted", "receipt": receipt, **self._notes(action, "start")}
+
+    def _notes(self, action: Action, stage: str = "observation") -> dict:
+        """Asked once everything is decided and done, so that failing to tell it changes nothing."""
+        tell = self.capabilities[action.name].notes if action.name in self.capabilities else None
+        try:
+            told = [{"stage": str(n["stage"]), "text": str(n["text"])} for n in tell()] if tell is not None else []
+        except Exception:
+            told = [{"stage": stage, "text": "the notes of this check could not be read"}]
+        return {"notes": told} if told else {}

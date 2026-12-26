@@ -86,6 +86,16 @@ def of_run(args, run='run_1', tasks=()):
     return {'ok': True, 'result': {'tasks': [{'id': t, 'status': 'completed', 'title': 'a title'} for t in tasks], 'runId': run}}
 
 
+class Knows:
+    """An agent that lists these models, wherever it is asked."""
+
+    def __init__(self, *models):
+        self.listed = list(models)
+
+    def models(self, directory):
+        return self.listed
+
+
 def listing(workers=(), calls=None, **how):
     def run(args):
         if calls is not None:

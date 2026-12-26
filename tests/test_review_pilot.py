@@ -9,6 +9,8 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
+from datetime import datetime, timezone
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -547,6 +549,27 @@ def test_the_connection_is_there_before_the_call_is_reserved(press, monkeypatch)
     monkeypatch.setattr(Journal, 'begin_call', begun)
     press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())
     assert line.log[2:] == [('open', 2), ('reserved', None), ('sent', 2), ('closed', 2)]
+
+
+@pytest.mark.parametrize('late', [0, 7200])
+def test_R124_03_an_authorization_that_expires_as_it_connects_publishes_nothing(press, monkeypatch, late):
+    dispatch, body = press.starts(), written()
+    line, now, real = Line(press), [0], time.time
+    limit = datetime.fromtimestamp(real() + 3600, timezone.utc).isoformat()
+    monkeypatch.setattr(time, 'time', lambda: real() + now[0])
+    connect = line.connect
+
+    def slowly():
+        made = connect()
+        now[0] += late if made.number == 2 else 0  # the first one is of the observation
+        return made
+    line.connect = slowly
+    if not late:
+        assert press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher(), expires_at=limit)['status'] == 'submitted'
+        return
+    with pytest.raises(JournalError, match='nothing was reserved or sent: the authorization expired'):
+        press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher(), expires_at=limit)
+    assert calls(press, dispatch) == [] and press.posted == line.wire.sent == [] and line.all_closed()
 
 
 @pytest.mark.parametrize('how', ['refused', 'taken', 'interrupted'])

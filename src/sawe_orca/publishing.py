@@ -260,6 +260,8 @@ class Publishing:
                 if lacking:
                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
+                if not valid_at(self.authorization, time.time()):  # connecting may have taken what was left of it (R124-03)
+                    raise JournalError("not published, and nothing was reserved or sent: the authorization expired")
                 call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"],
                                                      effect=leaf["id"], intent=intent)
             if not mine:

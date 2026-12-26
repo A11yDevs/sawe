@@ -34,7 +34,7 @@ from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import moment
 
 from .adapter import EXECUTOR, bound_expectation, worktree_ref
-from .orca import Orca, OrcaError, directory, one_line
+from .orca import Orca, OrcaError, directory, one_line, shown_text
 
 RECOVER = "recover_receipt"
 # What settles an attempt without a receipt, by what Orca says of it: that it started nothing, or that its brief did not
@@ -263,7 +263,7 @@ def _undelivered(orca: Orca, task: str, listed: Mapping[str, Any], shown: Mappin
         return False, None
     ending = orca.ending(listed["dispatchId"])
     return (ending["task"], ending["state"], ending["liveness"], ending["stage"]) == (
-        task, "failed", "exited", "dispatch_input"), one_line(shown.get("last_failure")) or one_line(ending["error"])
+        task, "failed", "exited", "dispatch_input"), shown_text(shown.get("last_failure")) or shown_text(ending["error"])
 
 
 def _became(orca: Orca, task: str, before: set[str]) -> tuple[str | None, dict[str, Any], str | None]:
@@ -337,7 +337,8 @@ def _settled(journal: Journal, op: str, state: str, said: Mapping[str, Any], *, 
              authority: Mapping[str, Any], **more: Any) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """(the operation as it was closed or None, what the answer says)."""
     attempt = said["attempt"]
-    evidence = {"source": "orca", "failure": attempt["detail"], **_shown(said), "at": now, **more}
+    seen = {k: v for k, v in _shown(said).items() if k != "cause"}  # shown and never recorded: a text of anybody (D-120-12)
+    evidence = {"source": "orca", "failure": attempt["detail"], **seen, "at": now, **more}
     try:
         return journal.settle(op, attempt["attempt_id"], state, reason=reason, evidence=evidence, authority=authority,
                               revision=said["revision"]), {}

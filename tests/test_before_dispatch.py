@@ -8,19 +8,21 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from acp_fixtures import BASE, H1, PR, REPO
-from orca_fixtures import of_run, worker, worktree
+from orca_fixtures import Knows, of_run, worker, worktree
 from sawe import Action, coordination
-from sawe.engine import Capability, Engine
+from sawe.engine import Capability, Decision, Engine
 from sawe.journal import Journal, JournalError
 from sawe_dev.operations import purpose
-from sawe_orca import permissions, preflight
+from sawe_orca import adapter, permissions, preflight, publishing
 from sawe_orca.antigravity import Antigravity
-from sawe_orca.dispatch_pilot import CAPABILITIES, pilot_runtime
+from sawe_orca.dispatch_pilot import CAPABILITIES
 from sawe_orca.evidence import collect_reports, structural_reasons
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca, OrcaError, OrcaMismatch, homeless
@@ -70,7 +72,7 @@ class Early(Scoped):
     def live(self, *args, agent=AGENT, live=True, **change):
         """The dispatch of the review, authorized for that agent."""
         self.authorize(asked=material(agent=agent, **{k: v for k, v in change.items() if k in ('supersedes',)}))
-        runtime = pilot_runtime(REPO, capabilities=CAPABILITIES, **self.transports(), validator=self.validate, runtimes={})
+        runtime = self.runtime(CAPABILITIES)
         if self.listed is not None:
             runtime.model_readers = {OPENCODE: OpenCode(runner=self.models), AGY: Antigravity(runner=self.models)}
         return self.dispatch(*argv(live=live, **{'--agent': agent}), *args, runtime=runtime)
@@ -124,22 +126,12 @@ def test_B01_only_a_null_run_is_no_run(result, run):
 
 # B-02 and B-03: the table of the specification --------------------------------------------------------------------
 
-def pages(*lists, total=None, **last):
-    """``task-list`` in pages. ``last`` changes how the last one says where it is."""
-    total = sum(map(len, lists)) if total is None else total
-
-    def run(args):
-        if args[2] == 'run-current':
-            return of_run(args)
-        number = int(args[args.index('--cursor') + 1]) if '--cursor' in args else 1
-        more = number < len(lists)
-        page = {'total': total, 'hasMore': more, 'nextCursor': str(number + 1) if more else None, **({} if more else last)}
-        return {'ok': True, 'result': {'tasks': [t if isinstance(t, dict) else {'id': t} for t in lists[number - 1]], 'page': page}}
-    return run
-
-
 def shaped(result):
     return lambda args: of_run(args) if args[2] == 'run-current' else {'ok': True, 'result': result}
+
+
+def lists(*tasks, run='run_1', **more):
+    return shaped({'tasks': [t if isinstance(t, dict) else {'id': t} for t in tasks], 'runId': run, **more})
 
 
 def failing(command):
@@ -150,33 +142,27 @@ def failing(command):
     return run
 
 
-WHOLE = {'total': 1, 'hasMore': False, 'nextCursor': None}
+PAGE = {'total': 1, 'hasMore': False, 'nextCursor': None}
 RIGHT = {
-    'the only page has it': pages([TASK]), 'a later page has it': pages(['task_1'], ['task_2', TASK]),
     'the list of the Run has it': lambda args: of_run(args, tasks=['task_1', TASK]),
-    'a page that is not the last has it': pages([TASK], total=9, hasMore=True)}
+    'a page of the Run has it': lists(TASK, page={'total': 9, 'hasMore': True, 'nextCursor': '2'}),
+    'a page that says nothing has it': lists(TASK, page={})}
 WRONG = {
     'no Run': lambda args: of_run(args, None), 'the list of the Run is without it': lambda args: of_run(args, tasks=['task_1']),
-    'the list of the Run is empty': of_run, 'the whole list is without it': pages(['task_1']),
-    'no page of the whole list has it': pages(['task_1'], ['task_2']), 'a Run without tasks': pages([])}
+    'the list of the Run is empty': of_run}
 UNKNOWN = {
     'run-current failed': failing('run-current'), 'task-list failed': failing('task-list'),
     'no runId': lambda args: {'ok': True, 'result': {}},
-    'tasks is no list': shaped({'tasks': {'task_1': {}}, 'page': WHOLE}), 'no tasks': shaped({'page': WHOLE}),
-    'an entry without an id': pages(['task_1', {'taskId': TASK}]), 'an id that is no text': pages([{'id': 7}]),
-    'an entry that is no object': shaped({'tasks': ['task_1'], 'page': WHOLE}),
-    'no page, and not of what Run': shaped({'tasks': [{'id': 'task_1'}]}),
-    'no page, and of another Run': shaped({'tasks': [{'id': 'task_1'}], 'runId': 'run_2'}),
-    'no page, and another Run has it': shaped({'tasks': [{'id': TASK}], 'runId': 'run_2'}),
-    'no page, and a Run in another form': shaped({'tasks': [{'id': 'task_1'}], 'runId': {'id': 'run_1'}}),
-    'no page, and an entry without an id': shaped({'tasks': [{'taskId': 'task_1'}], 'runId': 'run_1'}),
-    'a page that says nothing': shaped({'tasks': [{'id': 'task_1'}], 'runId': 'run_1', 'page': None}),
-    'no page after the first': lambda args: (
-        shaped({'tasks': [{'id': 'task_2'}], 'runId': 'run_1'}) if '--cursor' in args else pages(['task_1'], ['task_2']))(args),
-    'fewer than there are': pages(['task_1'], total=2),
-    'more, and not where': pages(['task_1'], hasMore=True),
-    'it says it is whole and where the next one is': pages(['task_1'], nextCursor='2'),
-    'a page repeats': pages(['task_1'], hasMore=True, nextCursor='1')}
+    'tasks is no list': shaped({'tasks': {'task_1': {}}, 'runId': 'run_1'}), 'no tasks': shaped({'runId': 'run_1'}),
+    'an entry without an id': lists('task_1', {'taskId': TASK}), 'an id that is no text': lists({'id': 7}),
+    'an entry that is no object': shaped({'tasks': ['task_1'], 'runId': 'run_1'}),
+    'not of what Run': shaped({'tasks': [{'id': 'task_1'}]}), 'not of what Run, and it has it': shaped({'tasks': [{'id': TASK}]}),
+    'a Run in another form': lists('task_1', run={'id': 'run_1'}), 'a Run in another form has it': lists(TASK, run={'id': 'run_1'}),
+    'another Run': lists('task_1', run='run_2'), 'another Run has it': lists(TASK, run='run_2'),
+    # R124-05: with a page, the Run has to be the same too, and a task that is not there may be in another page.
+    'a page of another Run': lists('task_1', run='run_2', page=PAGE), 'a page of another Run has it': lists(TASK, run='run_2', page=PAGE),
+    'a page of no Run has it': shaped({'tasks': [{'id': TASK}], 'page': PAGE}),
+    'a page without it': lists('task_1', page=PAGE), 'a page that says nothing': lists('task_1', page=None)}
 
 
 @pytest.mark.parametrize('answers, of_the_run, verified', [
@@ -189,26 +175,13 @@ def test_B02_B03_only_what_was_seen_says_that_the_terminal_is_of_another_run(ans
     assert HOME not in str(said) and (verified or said.note.startswith('not verified'))
 
 
-def test_B03_a_list_that_never_ends_is_left(monkeypatch):
-    monkeypatch.setattr(Orca, 'PAGES', 3)
-    asked = []
-
-    def endless(args):
-        if args[2] == 'run-current':
-            return of_run(args)
-        asked.append(args)
-        return {'ok': True, 'result': {'tasks': [{'id': f'task_{len(asked)}'}], 'page': {
-            'total': 99, 'hasMore': True, 'nextCursor': str(len(asked))}}}
-    assert preflight.terminal(Orca(runner=endless), TASK).note and len(asked) == 3
-
-
 @needs_opa
 @pytest.mark.parametrize('bound, tasks, why', [(None, [], 'bound to no Run'), ('run_2', ['task_1'], 'is not a task of the Run')])
 def test_B02_a_terminal_of_another_run_dispatches_nothing_and_nothing_is_recorded(yard, bound, tasks, why):
     yard.bound, yard.tasks = bound, tasks
     for live in (False, True):
         code, out = yard.live(live=live)
-        assert (code, out['status'], out['reasons']) == (2, 'denied', ['TERMINAL_NOT_OF_RUN']) and why in out['notes'][0], out
+        assert (code, out['status'], out['reasons']) == (2, 'denied', ['TERMINAL_NOT_OF_RUN']) and why in out['notes'][0]['text'], out
     assert nothing_recorded(yard)
 
 
@@ -228,16 +201,15 @@ def test_B03_what_could_not_be_verified_is_told_and_dispatched(yard, monkeypatch
     monkeypatch.setattr(Orca, 'current_run', another_form)
     code, out = yard.live()
     assert code == 0 and out['status'] == 'submitted' and len(yard.started) == 1
-    assert out['notes'] == ['not verified whether this terminal is of the Run of the task: a new form']
+    assert out['notes'] == [{'stage': 'start', 'text': 'not verified whether this terminal is of the Run of the task: a new form'}]
 
 
 def test_B02_B07_the_dispatch_without_a_purpose_checks_the_same(tmp_path, cfg):  # noqa: F811
-    from sawe_orca.adapter import OrcaDomain
     calls = []
     orca, github = clients(cfg, calls=calls)
     others, terminal = orca.runner, {'run': None, 'tasks': []}
     orca.runner = lambda args: of_run(args, **terminal) if args[2] in ('run-current', 'task-list') else others(args)
-    domain = OrcaDomain({**cfg, 'agent': OPENCODE}, Journal(tmp_path / 'j.db'), orca, github,
+    domain = adapter.OrcaDomain({**cfg, 'agent': OPENCODE}, Journal(tmp_path / 'j.db'), orca, github,
                         model_readers={OPENCODE: OpenCode(runner=lambda args, directory: 'other/model\n')})
     action = Action('dispatch_developer', domain.target)
     facts = domain.observe(action)
@@ -266,6 +238,7 @@ def test_B04_what_orca_says_it_did_not_start_is_not_committed_and_its_work_dispa
     events = yard.journal.events(op)
     assert [e['kind'] for e in events] == ['intended', 'attempt', 'not_committed']
     assert json.loads(events[-1]['detail'])['attempt_id'] == yard.journal.attempts(op)[-1]['attempt_id']
+    assert json.loads(events[-1]['detail'])['evidence'] == {'source': 'orca', 'effects_applied': False, 'code': 'consumer_fenced'}
     yard.refusal = None
     code, out = yard.live('--supersedes', op, supersedes=op)
     assert code == 0 and out['status'] == 'submitted' and len(yard.started) == 2
@@ -355,17 +328,47 @@ def test_B05_a_start_that_failed_tells_what_orca_says_of_its_dispatch(yard):
     yard.refusal, yard.made = said_no(), made()
     code, out = yard.live()
     assert code == 1 and out['type'] == 'OrcaError' and 'consumer_fenced' in out['message']
-    assert 'Orca says of ctx_new: model not found: x/y in ~/work' in out['message'] and HOME not in out['message']
+    assert (out['dispatch'], out['cause']) == ('ctx_new', 'model not found: x/y in ~/work') and 'model not found' not in out['message']
     op, *states = yard.operation()
     assert states == ['uncertain', 'uncertain']  # it tells, and decides nothing
-    assert 'model not found' in yard.journal.get(op)['detail'] and HOME not in yard.journal.get(op)['detail']
+    assert [e['kind'] for e in yard.journal.events(op)] == ['intended', 'attempt', 'uncertain', 'dispatch_seen']  # recorded first
+    assert json.loads(yard.journal.events(op)[-1]['detail']) == {
+        'attempt_id': yard.journal.attempts(op)[-1]['attempt_id'], 'dispatch_id': 'ctx_new'}
+
+
+SECRETS = ['ghp_ONLYSYNTHETIC0000', 'sk-ONLYSYNTHETIC0000', 'github_pat_ONLYSYNTHETIC00', 'MARKERONE', 'MARKERTWO', 'MARKERTHREE',
+           'MARKERFOUR', 'MARKERFIVE', 'MARKERSIX', 'MARKERSEVEN']
+SECRET_TEXT = ('model not found: x/y; token=MARKERONE API_KEY: "MARKERTWO" {"client_secret":"MARKERTHREE"} Authorization: Bearer MARKERFOUR'
+               ' https://me:MARKERFIVE@host/a?signature=MARKERSIX&b=1 password = \'MARKERSEVEN\' ghp_ONLYSYNTHETIC0000'
+               ' sk-ONLYSYNTHETIC0000 github_pat_ONLYSYNTHETIC00 /opt/other/place \x1b[2J end')
+
+
+@needs_opa
+def test_R124_04_the_text_of_orca_is_shown_without_credentials_and_never_recorded(yard):
+    """D-120-12. Every value here is made up."""
+    yard.refusal, yard.made = said_no(), made(failure=SECRET_TEXT)
+    code, out = yard.live()
+    op = yard.operation()[0]
+    assert code == 1 and out['cause'].startswith('model not found: x/y; token=***') and '\x1b' not in out['cause']
+    assert not [x for x in SECRETS if x in json.dumps(out)]
+    kept = json.dumps([yard.journal.get(op), yard.journal.attempts(op), yard.journal.events(op)])
+    assert not [x for x in (*SECRETS, 'model not found', '/opt/other', '\\u001b') if x in kept]
+
+
+@needs_opa
+def test_R124_04_an_id_that_is_none_is_not_recorded(yard):
+    yard.refusal, yard.made = said_no(), made('token=MARKERONE and more')
+    code, out = yard.live()
+    assert code == 1 and 'cause' not in out and 'dispatch' not in out
+    assert 'MARKERONE' not in json.dumps(yard.journal.events(yard.operation()[0]))
 
 
 @needs_opa
 def test_B05_what_was_there_before_the_call_is_no_cause_of_it(yard):
     yard.extra.append(worker('ctx_old', 'failed', 'exited', TASK))
     yard.refusal, yard.made = said_no(), made('ctx_old')
-    assert 'model not found' not in yard.live()[1]['message']
+    out = yard.live()[1]
+    assert out['type'] == 'OrcaError' and 'cause' not in out and 'dispatch' not in out
 
 
 @needs_opa
@@ -374,13 +377,14 @@ def test_B05_what_was_there_before_the_call_is_no_cause_of_it(yard):
                          ids=str)
 def test_B05_without_a_cause_the_first_failure_is_told_as_it_was(yard, answer):
     yard.refusal, yard.made = said_no(), answer
-    assert yard.live()[1]['message'] == 'unconfirmed Orca response: consumer_fenced'
+    out = yard.live()[1]
+    assert out['message'] == 'unconfirmed Orca response: consumer_fenced' and 'cause' not in out
 
 
 @needs_opa
 def test_B05_a_long_cause_is_cut_once_the_home_is_out_of_it(yard):
     yard.refusal, yard.made = said_no(), made(failure=f'{HOME}/' + 'x' * 400)
-    assert yard.live()[1]['message'].endswith(': ~/' + 'x' * 298)
+    assert yard.live()[1]['cause'] == '~/' + 'x' * 298
 
 
 def test_B05_only_the_home_is_taken_out(monkeypatch):
@@ -423,7 +427,7 @@ def test_B06_a_program_that_fails_or_is_not_there_verifies_nothing(tmp_path):
     for reader in (OpenCode, Antigravity):
         for executable, why in ((str(program), 'exited 3'), (str(tmp_path / 'none'), 'unavailable')):
             assert why in preflight.model({'x': reader(executable)}, 'x', 'a/b', str(tmp_path)).note
-    assert 'does not know' in preflight.model({}, 'pi', 'a/b', '/').note
+    assert 'no list of the models of pi' in preflight.model({}, 'pi', 'a/b', '/').note
 
 
 def test_B07_at_most_five_similar_names_are_told():
@@ -437,7 +441,7 @@ def test_B07_at_most_five_similar_names_are_told():
 def test_B07_a_model_that_opencode_does_not_list_is_not_dispatched(yard):
     yard.listed = '\n'.join(SIMILAR)
     code, out = yard.live()
-    assert (code, out['reasons']) == (2, ['MODEL_NOT_LISTED']) and SIMILAR[0] in out['notes'][0]
+    assert (code, out['reasons']) == (2, ['MODEL_NOT_LISTED']) and SIMILAR[0] in out['notes'][0]['text']
     assert nothing_recorded(yard) and yard.models_asked == [(('models',), TREE)]  # in the worktree
     yard.listed += f'\n{MODEL}'
     code, out = yard.live()
@@ -459,7 +463,8 @@ def test_B07_agy_is_warned_of_and_dispatched(yard):
     yard.listed = '\n'.join(f'{name}\tA name' for name in SIMILAR)
     code, out = yard.live(agent=AGY)
     assert code == 0 and len(yard.started) == 1
-    note, = out['notes']
+    note = {n['text'] for n in out['notes'] if n['stage'] == 'start'}.pop()
+    assert len(out['notes']) == 1
     assert 'is not in the list of models' in note and SIMILAR[0] in note
 
 
@@ -468,7 +473,7 @@ def test_B07_agy_is_warned_of_and_dispatched(yard):
 def test_B06_a_model_that_could_not_be_verified_is_dispatched(yard, listed):
     yard.listed = listed
     code, out = yard.live()
-    assert code == 0 and len(yard.started) == 1 and out['notes'][0].startswith('not verified whether the model exists')
+    assert code == 0 and len(yard.started) == 1 and out['notes'][0]['text'].startswith('not verified whether the model exists')
 
 
 # B-08 and B-09: before a human types ------------------------------------------------------------------------------
@@ -493,7 +498,7 @@ def test_B08_a_model_that_opencode_does_not_list_is_not_authorized(yard, desk, s
     (AGENT, MODEL, 'it is in the list of models of opencode'), (AGENT, '', 'not verified whether the model exists'),
     (AGY, f'{MODEL}\tX', 'it is in the list of models of antigravity'), (AGY, f'{SIMILAR[0]}\tX', f'similar: {SIMILAR[0]}'),
     (AGY, f'{SIMILAR[0]}\tX', 'is not in the list'), (AGY, RuntimeEvidenceError('agy unavailable'), 'not verified whether the model exists'),
-    ('pi', '', 'SAWE does not know how pi lists its models')])
+    ('pi', '', 'no list of the models of pi is read here')])
 def test_B08_the_screen_says_what_is_known_of_the_model(screen, agent, listed, said):
     code, out, shown = screen(listed, agent)
     assert code == 0 and out['status'] == 'written' and said in shown
@@ -523,9 +528,9 @@ def test_B10_a_dispatch_without_its_contract_says_the_key(yard, monkeypatch):
     yard.with_config(operations={**OPERATIONS, 'contracts': []})
     code, out = yard.live()
     assert (code, out['reasons']) == (2, ['CONTRACT_UNSUPPORTED']) and nothing_recorded(yard)
-    assert out['notes'] == ['the profile does not ask for the contract of technical_review: add it to operations.contracts']
+    assert out['notes'] == [{'stage': 'observation', 'text':
+                             'the profile does not ask for the contract of technical_review: add it to operations.contracts'}]
     yard.with_config(operations={**OPERATIONS, 'contracts': ['technical_review']})
-    from sawe_orca import adapter
     monkeypatch.setattr(adapter.contracted_effects, 'unsupported', lambda contract: 'rules_not_supported')
     code, out = yard.live()
     assert out['reasons'] == ['CONTRACT_UNSUPPORTED'] and 'notes' not in out  # for another reason, that key is not blamed
@@ -537,14 +542,238 @@ def test_the_notes_of_a_capability_are_told_whatever_is_decided_and_decide_nothi
             self.allowed = allowed
 
         def evaluate(self, action, facts):
-            from sawe.engine import Decision
             return Decision(self.allowed, () if self.allowed else ('NO',))
-    for notes, told in ((lambda: ['n'], {'notes': ['n']}), (list, {}), (None, {})):
+    note = {'stage': 'observation', 'text': 'n'}
+    for notes, told in ((lambda: [note], {'notes': [note]}), (list, {}), (None, {})):
         capability = {'c': Capability(lambda _: {}, lambda _: {'done': 1}, notes)}
         assert Engine(Says(False), capability).run(Action('c', 't')) == {'status': 'denied', 'reasons': ['NO'], **told}
         assert Engine(Says(True), capability).run(Action('c', 't')) == {'status': 'observed', 'allowed': True, **told}
         assert Engine(Says(True), capability).run(Action('c', 't'), execute=True) == {'status': 'submitted', 'receipt': {'done': 1}, **told}
     assert Engine(Says(True), {}).run(Action('c', 't')) == {'status': 'denied', 'reasons': ['UNKNOWN_CAPABILITY']}
+
+
+# R124-03: an authorization that expires while it is all being checked -----------------------------------------------
+
+class Clock:
+    """The time of whoever asks, which goes on two hours when something slow happens."""
+
+    def __init__(self, monkeypatch):
+        self.late, real = 0, time.time
+        monkeypatch.setattr(time, 'time', lambda: real() + self.late)
+
+        class Then(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(time.time(), tz)
+        monkeypatch.setattr(adapter, 'datetime', Then)
+        self.limit = datetime.fromtimestamp(real() + 3600, timezone.utc).isoformat()
+
+    def slow(self, call, times=1):
+        """``call``, which takes two hours the ``times``-th time."""
+        left = [times]
+
+        def run(*args, **kwargs):
+            left[0] -= 1
+            if left[0] == 0:
+                self.late += 7200
+            return call(*args, **kwargs)
+        return run
+
+
+@needs_opa
+@pytest.mark.parametrize('what, attempts', [('models', 0), ('task-list', 0), ('begin', 1), (None, 1)])
+def test_R124_03_nothing_starts_with_an_authorization_that_expired_meanwhile(yard, monkeypatch, what, attempts):
+    clock = Clock(monkeypatch)
+    yard.listed = MODEL
+    if what == 'models':
+        yard.models = clock.slow(yard.models, 2)  # the first one is of the observation
+    elif what == 'task-list':
+        monkeypatch.setattr(Orca, 'has_task', clock.slow(Orca.has_task, 2))
+    elif what == 'begin':
+        monkeypatch.setattr(Journal, 'begin_attempt', clock.slow(Journal.begin_attempt))
+    real, limit = yard.authorize, clock.limit
+    yard.authorize = lambda **kwargs: real(**kwargs, expires_at=limit)
+    code, out = yard.live()
+    row, = yard.journal.every()
+    assert len(yard.journal.attempts(row['operation_id'])) == attempts
+    if what is None:
+        assert code == 0 and row['state'] == 'submitted' and len(yard.started) == 1
+        return
+    assert code == 1 and yard.started == [] and row['state'] == 'not_committed' and row['receipt'] is None and 'expired' in out['message']
+    if attempts:  # the last look, once the attempt is recorded: SAWE says it, and not Orca
+        assert yard.journal.attempts(row['operation_id'])[-1]['state'] == 'not_committed'
+        assert json.loads(yard.journal.events(row['operation_id'])[-1]['detail'])['evidence'] == {
+            'source': 'sawe', 'reason': 'authorization_expired'}
+
+
+@pytest.mark.parametrize('what', ['models', 'task-list', 'begin', None])
+def test_R124_03_nor_without_a_purpose(tmp_path, cfg, monkeypatch, what):  # noqa: F811
+    clock, calls = Clock(monkeypatch), []
+    cfg = {**cfg, 'agent': OPENCODE, 'expires_at': clock.limit}
+    orca, github = clients(cfg, calls=calls)
+    others = orca.runner
+    orca.runner = lambda args: of_run(args, tasks=[cfg['task_id']]) if args[2] in ('run-current', 'task-list') else others(args)
+    reader = Knows(cfg['model'])
+    if what == 'models':
+        reader.models = clock.slow(reader.models)
+    elif what == 'task-list':
+        orca.has_task = clock.slow(orca.has_task)
+    elif what == 'begin':
+        monkeypatch.setattr(Journal, 'begin_attempt', clock.slow(Journal.begin_attempt))
+    journal = Journal(tmp_path / 'j.db')
+    domain = adapter.OrcaDomain(cfg, journal, orca, github, model_readers={OPENCODE: reader})
+    started, orca.worker_start = [], lambda **asked: started.append(asked) or {'dispatchId': 'd1'}
+    if what is None:
+        assert domain.execute(Action('dispatch_developer', domain.target))['dispatchId'] == 'd1' and len(started) == 1
+        return
+    with pytest.raises((JournalError, coordination.NotStarted), match='authorization expired'):
+        domain.execute(Action('dispatch_developer', domain.target))
+    assert started == [] and journal.every()[-1]['state'] == 'not_committed'
+
+
+# R124-06: what cannot be read, and a check that fails ------------------------------------------------------------
+
+@pytest.mark.parametrize('stream', ['', ' >&2'])
+def test_R124_06_what_is_not_text_verifies_nothing(tmp_path, stream):
+    program = tmp_path / 'any'
+    program.write_text(f"#!/bin/sh\nprintf 'a/b\\tB\\n\\377'{stream}\n")
+    program.chmod(0o755)
+    for reader in (OpenCode, Antigravity):
+        said = preflight.model({'x': reader(str(program))}, 'x', 'a/b', str(tmp_path))
+        assert said.refusal is None and 'UnicodeDecodeError' in said.note
+    said = preflight.terminal(Orca(str(program)), TASK)
+    assert said.refusal is None and 'not text' in said.note
+
+
+@needs_opa
+def test_R124_06_a_list_that_was_read_and_then_cannot_be_is_told_and_dispatched(yard, monkeypatch):
+    reads = [Knows(MODEL).models, OpenCode(runner=lambda *_: (_ for _ in ()).throw(RuntimeEvidenceError('opencode unavailable: UnicodeDecodeError'))).models]
+    monkeypatch.setattr(Early, 'runtime', lambda self, capabilities, real=Early.runtime: reading(real(self, capabilities), reads))
+    code, out = yard.live()
+    assert code == 0 and len(yard.started) == 1 and yard.operation()[1:] == ('submitted', 'committed')
+    assert [n['stage'] for n in out['notes']] == ['start'] and 'UnicodeDecodeError' in out['notes'][0]['text']
+
+
+def reading(runtime, reads):
+    """The runtime, whose agent lists its models as each of ``reads`` does, in order."""
+    class Reads:
+        def models(self, directory):
+            return reads.pop(0)(directory)
+    runtime.model_readers = {OPENCODE: Reads()}
+    return runtime
+
+
+@needs_opa
+def test_R124_06_a_check_that_fails_leaves_no_reservation_behind(yard, monkeypatch):
+    def breaks(*_):
+        raise KeyError('token=MARKERONE')
+    monkeypatch.setattr(adapter.PurposedDispatch, '_recheck', breaks)
+    code, out = yard.live()
+    row, = yard.journal.every()
+    assert code == 1 and out['type'] == 'KeyError' and yard.started == [] and yard.journal.attempts(row['operation_id']) == []
+    assert (row['state'], row['detail']) == ('not_committed', 'the checks before the start failed: KeyError')
+    assert f"{row['operation_id']} is not_committed" in out['note'] and 'MARKERONE' not in json.dumps(yard.journal.events(row['operation_id']))
+
+
+def submits(journal, **change):
+    asked = {'recheck': list, 'start': lambda _: {'id': 'x'}, 'identify': lambda r: r['id'], **change}
+    return coordination.submit(journal, key='k', capability='c', target='t', parameters={}, **asked)
+
+
+def raises(exc):
+    def run(*_, **__):
+        raise exc
+    return run
+
+
+def test_R124_06_what_fails_before_the_start_is_closed_and_after_it_is_not(tmp_path, monkeypatch):
+    for n, (error, change) in enumerate(((KeyboardInterrupt(), {'recheck': raises(KeyboardInterrupt())}),
+                                         (ValueError(), {'precall': {'executor': 3}}))):
+        journal = Journal(tmp_path / f'{n}.db')
+        with pytest.raises(type(error)) as failed:
+            submits(journal, **change)
+        assert journal.by_key('k')['state'] == 'not_committed' and failed.value.not_committed == journal.by_key('k')['operation_id']
+    journal = Journal(tmp_path / 'started.db')
+    with pytest.raises(KeyError):
+        submits(journal, start=raises(KeyError()))
+    assert journal.by_key('k')['state'] == 'uncertain'
+    journal = Journal(tmp_path / 'broken.db')  # and what could not even be recorded does not hide why
+    monkeypatch.setattr(Journal, 'mark', raises(OSError('disk')))
+    with pytest.raises(KeyError):
+        submits(journal, recheck=raises(KeyError()))
+
+
+def test_R124_06_an_attempt_that_somebody_else_began_is_not_closed(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    op = journal.reserve(operation_key='k', capability='c', target='t', parameters={})[0]['operation_id']
+    journal.begin_attempt(op)
+    with pytest.raises(JournalError, match='reconcile before'):
+        coordination.attempt(journal, op, recheck=list, start=dict, identify=str)
+    assert journal.get(op)['state'] == 'intended' and journal.attempts(op)[-1]['state'] == 'started'
+
+
+# R124-07: a capability with the adapter of another ----------------------------------------------------------------
+
+@pytest.mark.parametrize('wrong', [['dispatch_reviewer'], ['publish_review'], ['dispatch_reviewer', 'publish_review']])
+def test_R124_07_a_capability_with_another_adapter_is_not_authorized(yard, desk, wrong):  # noqa: F811
+    path = yard.path / 'domains/d/domain.json'
+    domain = json.loads(path.read_text())
+    whole = domain['capabilities']
+    path.write_text(json.dumps({**domain, 'capabilities': {**whole, **{k: {'adapter': 'other'} for k in wrong}}}))
+    code, out, shown = desk()
+    assert code == 1 and shown == '' and not desk.output.exists() and out['message'].count('(it has "other")') == len(wrong)
+    assert json.loads('{' + out['message'].partition('domain.json: ')[2] + '}') == {k: whole[k] for k in wrong}
+    runtime = yard.runtime()  # and they are those that the hosts register
+    assert (whole['dispatch_reviewer']['adapter'], 'dispatch_reviewer') in runtime.capabilities
+    assert whole['publish_review']['adapter'] == publishing.ADAPTER
+
+
+# R124-08: the notes are of the last check -------------------------------------------------------------------------
+
+@needs_opa
+def test_R124_08_what_was_not_known_at_first_and_then_was_is_not_told(yard, monkeypatch):
+    reads = [raises(RuntimeEvidenceError('later')), Knows(MODEL).models]
+    monkeypatch.setattr(Early, 'runtime', lambda self, capabilities, real=Early.runtime: reading(real(self, capabilities), reads))
+    code, out = yard.live()
+    assert code == 0 and reads == [] and 'notes' not in out
+
+
+@needs_opa
+def test_R124_08_a_start_that_failed_tells_the_notes_of_its_check(yard):
+    yard.listed, yard.refusal = '', said_no(effectsApplied=False)
+    code, out = yard.live()
+    assert code == 1 and [n['stage'] for n in out['notes']] == ['start'] and 'model' in out['notes'][0]['text']
+
+
+@needs_opa
+@pytest.mark.parametrize('live, stage', [(False, 'observation'), (True, 'start')])
+def test_R124_08_an_agent_whose_models_are_not_read_is_told_of(yard, live, stage):
+    code, out = yard.live(agent='pi', live=live)
+    assert code == 0 and out['notes'] == [
+        {'stage': stage, 'text': 'not verified whether the model exists: no list of the models of pi is read here'}]
+
+
+@pytest.mark.parametrize('notes', [raises(ValueError('x')), lambda: ['no mapping'], lambda: 7, lambda: [{'text': 'x'}]])
+def test_R124_08_notes_that_cannot_be_told_change_nothing(notes):
+    class Says:
+        def __init__(self, *reasons):
+            self.reasons = reasons
+
+        def evaluate(self, action, facts):
+            return Decision(not self.reasons, self.reasons)
+    done, asked = [], Action('c', 't')
+    capability = {'c': Capability(lambda _: {}, lambda _: done.append(1) or {'done': 1}, notes)}
+
+    def lost(stage):
+        return [{'stage': stage, 'text': 'the notes of this check could not be read'}]
+    assert Engine(Says('NO'), capability).run(asked, execute=True) == {'status': 'denied', 'reasons': ['NO'], 'notes': lost('observation')}
+    assert done == []
+    assert Engine(Says(), capability).run(asked, execute=True) == {'status': 'submitted', 'receipt': {'done': 1}, 'notes': lost('start')}
+    assert done == [1]
+    failing = {'c': Capability(lambda _: {}, raises(KeyError('first')), notes)}
+    with pytest.raises(KeyError, match='first') as failed:
+        Engine(Says(), failing).run(asked, execute=True)
+    assert failed.value.notes == lost('start')
 
 
 # B-11: links out of what may be read ------------------------------------------------------------------------------
