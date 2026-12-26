@@ -2,7 +2,19 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
-## Em andamento: 1.2.0
+## Em andamento: SEP-0003
+
+Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrência ([SEP-0003](../architecture/sep/sep-0003-qualificacao-simbolica.md), *proposta*). Vem antes da PR C da 1.2.0. A versão em que sai não foi decidida; por isso, a pasta não tem número de versão.
+
+| Arquivo | O que é |
+| --- | --- |
+| [especificacao.md](sep-0003/especificacao.md) | O que o protótipo provou, lotes Q1 a Q3, requisitos, mutações e gates |
+| [prompt-developer.md](sep-0003/prompt-developer.md) | O que entregar ao Developer: só o lote Q1 |
+| [prototipo.patch](sep-0003/prototipo.patch) | Protótipo sobre `main@92912f3`; descartável |
+
+## Suspensa: 1.2.0
+
+As PRs A e B estão em `main`. A PR C e a release esperam a SEP-0003 ([#125](https://github.com/A11yDevs/sawe/issues/125)).
 
 O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script quando algo falhava.
 

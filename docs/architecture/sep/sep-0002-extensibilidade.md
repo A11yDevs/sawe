@@ -105,6 +105,8 @@ Esse tema é distinto da jornada guiada da SEP-0001, que é um passo por vez sob
 
 Nenhuma etapa é promessa de release.
 
+**Dependência proposta, ainda não ratificada:** pela D-SEP3-1 da [SEP-0003](sep-0003-qualificacao-simbolica.md), a expansão a novos domínios esperaria a infraestrutura de qualificação.
+
 ## 8. Questões para amadurecimento
 
 1. Que interface mínima os dois domínios demonstram sem dependência reversa no núcleo?

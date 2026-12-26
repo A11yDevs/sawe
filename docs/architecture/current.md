@@ -209,6 +209,8 @@ Está em `main` desde a [#123](https://github.com/A11yDevs/sawe/pull/123) (`c072
 
 **Uma reserva é fechada numa transação só (desde a 1.2.0, R124-12).** O que falha antes do início fecha a operação como `not_committed` por `Journal.release`, só se ela ainda está `intended`, na mesma geração em que foi reservada ou reaberta, e nenhum processo começou uma tentativa. `mark` recusa a mesma passagem com uma tentativa que começou, e `reopen` recusa com uma `started`. Uma tentativa `uncertain` reaberta passa ao estado provado da operação, `failed` ou `not_committed`. Uma tentativa só começa na reserva para a qual foi conferida: se outro processo reabriu a operação nesse meio-tempo, `begin_attempt` recusa com `StaleError`, sem gravar nada (R124-15).
 
+Está em `main` desde a [#124](https://github.com/A11yDevs/sawe/pull/124) (`92912f3`), com o que é conferido antes do despacho, abaixo. O merge dela, em 26/12/2026 (UTC), ratificou as decisões D-120-6 a D-120-9 e D-120-12.
+
 <a id="antes-do-despacho"></a>
 **O que é conferido antes do despacho (desde a 1.2.0, [#116](https://github.com/A11yDevs/sawe/issues/116) e [#118](https://github.com/A11yDevs/sawe/issues/118), B-01 a B-14), testado em fixtures.** Dois fatos novos, nos três despachos. Só ficam falsos pelo que foi visto. O que não pôde ser lido é dito em `notes`, como `not verified …`, e não recusa nada (D-120-8): o Orca ainda recusa sozinho.
 
