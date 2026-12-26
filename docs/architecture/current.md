@@ -188,7 +188,7 @@ Invariantes preservadas (F17 I01–I10): o fim do worker não prova entrega, e a
 | Superfície | Comandos | O que faz |
 | --- | --- | --- |
 | Observação | `next`, `context`, `status`, `doctor`, `reconcile`, `check`, `operation register/track/associate/show` | Lê Orca, GitHub e agentes; só o journal local é escrito. `check` avalia a política sem executar. |
-| Execução supervisionada, só humana | `dispatch --live`; `operation close`; `operation recover` | Só depois da política e de autorização vinculada. `dispatch` sem `--live` observa. Um agente (Coordinator) não recebe essas permissões. |
+| Execução supervisionada, só humana | `dispatch --live`; `operation close`; `operation recover` | Só depois da política e de autorização vinculada. `dispatch` sem `--live` observa; `operation recover` só grava com autorização: sem `--dispatch` nem `--not-started`, lista, e com `--dry-run`, mostra o que faria. Um agente (Coordinator) não recebe essas permissões. |
 
 `integration/opencode/coordinator-sawe.json` traz as regras do Coordinator para o OpenCode: permite `register`, `track`, `associate` e `show`; nega `close` e todo `sawe dispatch` (uma regra vê o comando como foi escrito, e o shell ainda poderia transformar `--li""ve` em `--live`). Isso restringe um agente, não um processo. O piloto fica somente leitura por padrão, nenhum teste ou CI lança worker real, e a integração com o Orca real não é exercitada no empacotamento. Habilitar execução autônoma continua adiado até haver configuração confiável, inventário, autorização e fronteiras de runtime implementados e testados.
 

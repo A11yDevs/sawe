@@ -190,12 +190,15 @@ def test_a05_what_is_still_possible_is_told_of_the_pr_as_it_is_now(desk, monkeyp
 
 
 @needs_opa
+@pytest.mark.parametrize("tracked", [False, True], ids=["submitted", "worker_completed"])
 @pytest.mark.parametrize("expires_at, given", [
     ("2000-01-01T00:00:00Z", "expired"), (None, "unknown"), ("2000-01-01T00:00:00", "unknown"), ("soon", "unknown")])
-def test_a05_an_authorization_that_expired_makes_nothing_impossible(desk, expires_at, given):
+def test_a05_an_authorization_that_expired_makes_nothing_impossible(desk, tracked, expires_at, given):
     corrected(desk)
     out = desk.live()[1]
     desk.host.finish(out["receipt"]["dispatchId"], "succeeded", "exited")
+    if tracked:
+        assert desk.track(out["receipt"]["dispatchId"])["state"] == "worker_completed"
     recorded = json.loads(desk.journal.get(out["operation_id"])["expectation"])
     recorded["authority"]["expires_at"] = expires_at
     with desk.journal.transaction() as connection:
