@@ -12,6 +12,11 @@ are asked of Orca; nothing is started or written there.
 The recovered expectation is made by ``adapter.bound_expectation`` from what the reservation recorded and the record
 of the dispatch (D-S1b3-5): nothing read of the PR now enters it. A contract is bound from the recorded purpose,
 Work Unit, PR and frozen revisions; one that cannot be is ``unbindable`` (K07).
+
+``--not-started`` (#114) is for the attempt that left nothing to name. A human gives the reason, and Orca the proof: two
+equal readings of the whole list of workers and of ``dispatch-show --task``, once a start still on its way would have
+been seen (D-120-4), without a dispatch of the task that may have run. One that ended before its brief was delivered
+counts too, if the human names it (D-120-5). In any doubt it writes nothing.
 """
 from __future__ import annotations
 
@@ -239,6 +244,101 @@ def recover(journal: Journal, orca: Orca, row: Mapping[str, Any], *, config: Map
     except JournalError as exc:
         return {**answer, "kind": "refused", "code": "journal_refused", "detail": str(exc)}
     return {**answer, "evidence": evidence}
+
+
+def _cut(text: Any) -> str | None:
+    """What a failure says, for whoever reads it: one line, of a length to read. It decides nothing."""
+    return " ".join(text.split())[:300] or None if isinstance(text, str) else None
+
+
+def _undelivered(orca: Orca, task: str, listed: Mapping[str, Any], shown: Mapping[str, Any]) -> tuple[bool, str | None]:
+    """(whether the dispatch failed as its brief was being delivered, what the failure says) (A-27).
+
+    Only fields decide, and all of them have to be there: one that was not sent is no proof that it is null."""
+    if (listed["state"], listed["liveness"], shown.get("task_id"), shown.get("status")) != ("failed", "exited", task, "failed"):
+        return False, None
+    if not all(key in shown and shown[key] is None for key in ("brief_fetched_at", "last_heartbeat_at")):
+        return False, None
+    ending = orca.ending(listed["dispatchId"])
+    return (ending["task"], ending["state"], ending["liveness"], ending["stage"]) == (
+        task, "failed", "exited", "dispatch_input"), _cut(shown.get("last_failure")) or _cut(ending["error"])
+
+
+def _nothing(orca: Orca, task: str, before: set[str], named: str | None) -> tuple[str | None, dict[str, Any], str | None]:
+    """(why it is not proven that nothing of the attempt started, what was read, what its failure says).
+
+    The table of 1.2.0, §5.3. Only the dispatches of the task that were not listed ``before`` the call count. One that
+    ended without having been materialized started nothing. One whose brief was not delivered counts only if it is alone
+    and a human ``named`` it (D-120-5). Any other may have run, and is for ``recover --dispatch``."""
+    try:
+        inventory, shown = orca.inventory(), orca.dispatched(task)
+        if inventory.incomplete is not None:
+            return "inventory_incomplete", {"detail": inventory.incomplete}, None
+        mine = {w["dispatchId"]: w for w in inventory.workers if w["taskId"] == task and w["dispatchId"] not in before}
+        there = shown["id"] if shown is not None else None
+        read = {"task": task, "dispatch": there, "workers": len(inventory.workers), "of_task": sorted(mine)}
+        if named is not None and named not in mine:
+            return "dispatch_not_candidate", read, None
+        if there is not None and there not in mine and there not in before:  # one that nobody listed
+            return "may_have_started", read, None
+        if all(inventory.non_occupying.get(d) == "not_materialized" for d in mine):
+            return None, read, None
+        if len(mine) == 1 and there in mine:
+            undelivered, cause = _undelivered(orca, task, mine[there], shown)
+            if undelivered:
+                return None if named == there else "brief_not_delivered", {**read, "undelivered": there}, cause
+        return "may_have_started", read, None
+    except OrcaError as exc:
+        return "orca_unavailable", {"detail": str(exc)[:300]}, None
+
+
+def not_started(journal: Journal, orca: Orca, row: Mapping[str, Any], *, reason: str, now: float,
+                dispatch: str | None = None, reading: Journal | None = None) -> dict[str, Any]:
+    """Settle ``not_committed`` an attempt without a receipt, only if Orca proves, twice, that it started nothing.
+
+    ``dispatch``: the one a human names as failed before its brief was delivered. ``reading``: decide on it, write nothing."""
+    source = reading or journal
+    op = row["operation_id"]
+    current, revision = source.current(op)
+    attempts = source.attempts(op)
+    attempt = attempts[-1] if attempts else None
+    answer: dict[str, Any] = {"operation": op, "candidates": []}
+
+    def abstained(code: str, **more: Any) -> dict[str, Any]:
+        return {**answer, "kind": "abstain", "code": code, **more}
+
+    if (state := state_of(current, attempt)) != "uncertain_no_receipt":
+        return abstained(state)
+    events = _events(source, op)
+    bounds = window(events, attempt["attempt_id"])
+    if bounds is None:
+        return abstained("attempt_undated")
+    if now <= bounds[1]:  # a start that timed out may still be on its way
+        return abstained("too_early", seconds=int(bounds[1] - now) + 1)
+    task = (json.loads(current["expectation"] or "{}").get("execution") or {}).get("task")
+    if not isinstance(task, str) or not task:
+        return abstained("task_unknown")
+    before = precall(events, attempt["attempt_id"]) or set()
+    readings = []
+    for _ in range(2):
+        why, read, cause = _nothing(orca, task, before, dispatch)
+        if why == "brief_not_delivered":
+            return abstained(why, read=read, dispatch=read["dispatch"], cause=cause)
+        if why is not None:
+            return abstained(why, read=read)
+        readings.append(read)
+    if readings[0] != readings[1]:
+        return abstained("reading_changed")
+    told = {"read": readings[1], **({"cause": cause} if cause is not None else {})}
+    if reading is not None:
+        return {**answer, "kind": "would_settle", **told}
+    try:
+        journal.mark(op, "not_committed", detail="nothing was started", revision=revision, evidence={
+            "source": "orca", "attempt_id": attempt["attempt_id"], "failure": attempt["detail"], **told,
+            "at": now, "reason": reason})
+    except StaleError:
+        return abstained("journal_changed")
+    return {**answer, "kind": "not_started", "state": "not_committed", **told}
 
 
 def ok(answer: Mapping[str, Any]) -> bool:

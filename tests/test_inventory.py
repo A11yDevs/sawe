@@ -8,6 +8,7 @@ from sawe import Action
 from sawe.journal import Journal, JournalError
 from sawe_orca.adapter import OrcaDomain, reconcile_operations
 from sawe_orca.orca import _IDENTITY, Inventory, Orca, OrcaError, ended
+from sawe_orca.review_transport import TransportRefused
 from sawe_orca.runtime import OrcaRuntime
 from test_reliability import GitHub, cfg, github_runner
 
@@ -299,6 +300,26 @@ def test_Q7_the_same_proof_listed_twice_is_one():
     inventory = Orca(runner=listing([transferred('t1'), *MANY], page=broken(2, lambda a: a['result']['workers'].append(
         row(transferred('t1')))))).inventory()
     assert inventory.incomplete is None and inventory.non_occupying == {'t1': 'transferred'}
+
+
+def test_doctor_tells_whether_a_publication_could_reach_github(tmp_path):
+    """A-16 of 1.2.0 (#115): it opens the connection a publication would, closes it, and says what a failure means."""
+    closed = []
+
+    class Connection:
+        def close(self):
+            closed.append(1)
+
+    def check(reach):
+        runtime = OrcaRuntime(orca=Orca(runner=listing([])), github=GitHub(runner=github_runner), reach=reach)
+        return next(c for c in runtime.doctor(None) if c['check'] == 'github-tls')
+
+    def untrusted():
+        raise TransportRefused('SSLCertVerificationError')
+    assert check(Connection) == {'check': 'github-tls', 'ok': True} and closed == [1]
+    told = check(untrusted)
+    assert told['ok'] is False and 'not trusted by this Python' in told['detail']
+    assert check(None)['detail'] == 'ConnectionRefusedError: no connection to 127.0.0.1:1'  # the default, as conftest has it
 
 
 def test_Q8_status_and_doctor_tell_what_holds_no_slot(tmp_path):

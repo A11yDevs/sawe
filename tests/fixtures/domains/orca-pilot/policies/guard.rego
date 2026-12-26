@@ -81,6 +81,7 @@ publish contains "EXECUTION_NOT_PUBLISHABLE" if { not input.facts.execution_publ
 publish contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
 publish contains "REPORT_NOT_ADMISSIBLE" if { not input.facts.report_admissible == true }
 publish contains "PUBLISHER_OUT_OF_SCOPE" if { not input.facts.publisher_in_scope == true }
+publish contains "GITHUB_NOT_REACHABLE" if { input.facts.publisher_reachable == false }
 # Only a new publication: a call already reserved is followed by track, and never made again.
 publish contains "ALREADY_CALLED" if { not input.facts.already_called == false }
 

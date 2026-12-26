@@ -58,6 +58,7 @@ OPTIONAL_RUNTIME = (
     "track",
     "close",
     "recover",
+    "not_started",
     "plan",
     "guided_parameters",
     "guided_operations",
@@ -386,6 +387,36 @@ def test_sp02_sp03_every_table_row_and_item_list_exercised_through_main(tmp_path
     )
     record("operation recover", r_done, c, (unc_op, "--profile", "p", "--dispatch", unc_disp, "--reason", "matched"), software=True)
 
+    # operation recover --not-started (code 1: too early; code 0: would_settle, not_started), of a start that Orca refused
+    sw_not = _sw_yard(tmp_path / "sw_not", capsys, planning_catalog="dev.review-cycle@2")
+    blocking(sw_not)
+    answers_orca = sw_not.orca
+
+    def _refused(args):
+        if args[1:3] == ["orchestration", "worker-start"]:
+            raise OrcaError("consumer_fenced")
+        if args[1:3] == ["orchestration", "dispatch-show"]:
+            return {"ok": True, "result": {"dispatch": None}}
+        return answers_orca(args)
+
+    _, prop_not = sw_not.step(*CORRECT)
+    sw_not.serves = "developer"
+    sw_not.authorize("dispatch_developer", asked=material("correction", findings=prop_not["proposal"]["parameters"]["findings"]))
+    sw_not.orca = _refused
+    try:
+        c, lost = sw_not.step("--confirm", prop_not["proposal_sha256"], "--live", *CORRECT)
+        record("step", lost, c, allow_error=True)
+        not_op = _sw_cli(sw_not, "status")[1]["pending"][0]["operation_id"]
+        asked = (not_op, "--profile", "p", "--not-started", "--reason", "Orca refused it")
+        for kind, extra in (("abstain", ()), ("would_settle", ("--dry-run",)), ("not_started", ())):
+            c, r_not = _sw_cli(sw_not, "operation", "recover", *asked, *extra)
+            assert r_not["kind"] == kind
+            record("operation recover", r_not, c, (*asked, *extra), software=True)
+            with sw_not.journal.transaction() as connection:  # as if the attempt had been made long ago
+                connection.execute("update events set at = at - 1000")
+    finally:
+        del sw_not.orca
+
     # Software guided step: denied (code 2), submitted (0), blocked with awaits + worker (0), goal_satisfied (0)
     sw_step = _sw_yard(tmp_path / "sw_step", capsys, planning_catalog="dev.review-cycle@2")
     corrected(sw_step)
@@ -477,6 +508,9 @@ def test_sp04_closed_value_lists_match_code_constants():
     cli_src = (ROOT / "src/sawe/cli.py").read_text(encoding="utf-8")
     assert '("list", "would_recover", "recover")' in cli_src
     assert set(_values("operation recover", "answered", "kind")) == {"list", "would_recover", "recover"}
+    # and, only with --not-started (1.2.0, #114), a closed list of its own: the one of 1.0.0 did not grow
+    assert '("would_settle", "not_started") if args.not_started else' in cli_src
+    assert _values("operation recover", "with --not-started", "kind") == ["would_settle", "not_started"]
 
     # comparison.result, bindings_status, next_kind, worker/delivery status, awaits
     assert _values("plan", "answer", "comparison.result") == ["agree", "diverge", "abstain"]

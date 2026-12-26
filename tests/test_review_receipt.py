@@ -594,13 +594,85 @@ def test_V5_one_that_ended_well_is_still_of_its_execution_and_its_open_operation
     assert facts['execution_publishable'] is True and facts['execution_verified'] is False
     with pytest.raises(JournalError, match='execution_verified'):
         press.publishes(dispatch, body, decision=Says(True))
-    other, body = press.starts(2), written()
-    press.ends(other)  # worker_completed: no longer open
-    facts = asked_on(press, other, body)
-    assert facts['execution_publishable'] is True and facts['operation_open'] is False
-    with pytest.raises(JournalError, match='operation_open'):
-        press.publishes(other, body, decision=Says(True))
     assert not press.posted
+
+
+# #117: what was tracked before it was published ---------------------------------------------------
+
+@pytest.mark.parametrize('state, liveness, open_', [
+    ('succeeded', 'exited', True), ('failed', 'exited', False), ('cancelled', 'exited', False), ('ready', 'live', False),
+    ('succeeded', 'live', False), ('succeeded', 'unverifiable', False), (None, None, False)])
+def test_a_tracked_operation_is_open_only_while_its_worker_is_known_to_have_ended_well(press, state, liveness, open_):
+    """A-01, the rows of ``worker_completed``."""
+    dispatch, body = press.starts(), written()
+    assert press.ends(dispatch)['state'] == 'worker_completed'
+    if state is None:
+        press.broken['orca'] = OrcaError('down')
+    else:
+        press.host.finish(dispatch, state, liveness)
+    assert asked_on(press, dispatch, body)['operation_open'] is open_
+    if not open_:
+        with pytest.raises(JournalError, match='operation_open'):
+            press.publishes(dispatch, body, decision=Says(True))
+        assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
+
+
+@pytest.mark.parametrize('state', ['ready', 'succeeded', 'failed'])
+def test_a_submitted_operation_is_open_whatever_its_worker_is(press, state):
+    dispatch, body = press.starts(), written()
+    press.host.finish(dispatch, state, 'exited')
+    assert asked_on(press, dispatch, body)['operation_open'] is True
+
+
+@pytest.mark.parametrize('state', ['uncertain', 'committed', 'failed', 'abandoned', 'not_committed', 'intended'])
+def test_no_other_state_is_open_or_takes_a_call(press, state):
+    """A-01 and A-02: the worker ended well, and that alone opens nothing."""
+    dispatch, body = press.starts(), written()
+    operation = press.operation(dispatch)['operation_id']
+    press.host.finish(dispatch, 'succeeded', 'exited')
+    with press.journal.transaction() as connection:
+        connection.execute('update operations set state=? where operation_id=?', (state, operation))
+    assert asked_on(press, dispatch, body)['operation_open'] is False
+    with pytest.raises(JournalError, match='operation_open'):
+        press.publishes(dispatch, body, decision=Says(True))
+    with pytest.raises(JournalError, match='not the execution'):
+        press.journal.begin_call(operation, execution=f'orca:{dispatch}', effect='e', intent={})
+    assert not press.posted and not press.journal.calls(operation)
+
+
+def test_the_worker_that_ended_well_has_to_be_its_own(press):
+    dispatch, body = press.starts(), written()
+    press.ends(dispatch)
+    press.host.workers[dispatch]['dispatch']['runId'] = 'run_2'
+    facts = asked_on(press, dispatch, body)
+    assert facts['operation_open'] is False and facts['execution_verified'] is False
+
+
+def test_a_review_tracked_before_it_was_published_is_still_published_once_and_committed(press):
+    """A-02, A-04 and A-06."""
+    dispatch, body = press.starts(), written()
+    assert press.ends(dispatch)['state'] == 'worker_completed'
+    for _ in range(2):  # the second only reads what the first recorded
+        assert press.publishes(dispatch, body, decision=Says(True))['status'] == 'submitted' and len(press.posted) == 1
+    assert press.operation(dispatch)['state'] == 'worker_completed'  # publishing moves no state: track does
+    assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
+    with press.journal.transaction() as connection:
+        assert connection.execute('pragma user_version').fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('change, lacking', [
+    (lambda press: setattr(press.pull, 'head', H2), 'snapshot_current'), (lambda press: setattr(press.pull, 'base', H3), 'snapshot_current'),
+    (lambda press: setattr(press, 'validate', lambda report: False), 'report_admissible')])
+def test_everything_else_is_still_asked_of_one_that_was_tracked(press, change, lacking):
+    """A-03"""
+    dispatch, body = press.starts(), written()
+    press.ends(dispatch)
+    with pytest.raises(JournalError, match='authorized'):
+        press.publishes(dispatch, body, decision=Says(True), approved=False)
+    change(press)
+    with pytest.raises(JournalError, match=lacking):
+        press.publishes(dispatch, body, decision=Says(True))
+    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
 
 
 def test_an_operation_that_is_over_publishes_nothing_whatever_its_worker_says_now(press):
@@ -807,8 +879,12 @@ def test_a_call_is_of_the_execution_in_progress(press):
             journal.record_call(operation, call['call_id'], **wrong)
     press.ends(dispatch)
     with pytest.raises(JournalError, match='not the execution'):
-        journal.begin_call(operation, execution=f'orca:{dispatch}', effect='another', intent={})
+        journal.begin_call(operation, execution='orca:ctx_other', effect='another', intent={})
     assert journal.begin_call(operation, execution=f'orca:{dispatch}', effect='e', intent={})[1] is False
+    assert journal.begin_call(operation, execution=f'orca:{dispatch}', effect='another', intent={})[1] is True  # it ended (#117)
+    journal.abandon(operation, 'no', authority={'id': 'me'})
+    with pytest.raises(JournalError, match='not the execution'):
+        journal.begin_call(operation, execution=f'orca:{dispatch}', effect='a third', intent={})
 
 
 # A8: what was not read ----------------------------------------------------------------------------

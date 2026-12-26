@@ -3,7 +3,8 @@
     python -m sawe_orca.grants review OWNER/REPO#PR --profile P --purpose U --agent A --model M --output FILE [--hours N]
 
 It reads the profile and the PR, shows on the terminal what would be authorized, and writes a new file only after
-``AUTORIZO`` is typed there. It starts no worker, publishes nothing and opens no journal. The file is what the pilot
+``AUTORIZO`` is typed there. It starts no worker, publishes nothing and opens no journal. It opens a connection to
+GitHub as a publication would, and sends nothing through it: a review that could not be published is not authorized. The file is what the pilot
 hosts take as ``authorization``: ``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to
 be kept between the two: no host removes it.
 
@@ -20,7 +21,7 @@ import termios
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence, TextIO
+from typing import Any, Callable, Mapping, Sequence, TextIO
 
 from sawe.authorization import parameters_digest
 from sawe.layout import ConfigLayout
@@ -28,7 +29,7 @@ from sawe.profile import ProjectProfile, load_profile
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions
+from . import permissions, review_transport
 from .adapter import ATTESTATIONS, SCOPED
 from .github import GitHub, GitHubError
 from .publishing import CAPABILITY as PUBLISH
@@ -124,7 +125,17 @@ def _write_new(path: Path, grant: Mapping[str, Any]) -> None:
         raise
 
 
-def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
+def _reached(reach: Callable[[], Any]) -> None:
+    """Refused if the connection of the publication cannot be made now (A-17, #115)."""
+    try:
+        reach().close()
+        return
+    except Exception as exc:
+        why = review_transport.unreachable(exc)
+    raise Refused(f"the report could not be published from here: {why}")
+
+
+def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO, reach: Callable[[], Any]) -> dict[str, Any]:
     if not (terminal.isatty() and screen.isatty()):
         raise Refused("an authorization is typed by a human on a terminal, and there is none")
     if not 1 <= args.hours <= MAX_HOURS:
@@ -152,6 +163,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
         raise Refused(f"{repository}#{number} is not open")
     if not all(isinstance(sha, str) and _SHA.fullmatch(sha) for sha in (head, base)):
         raise Refused(f"GitHub did not tell the revisions of {repository}#{number}")
+    _reached(reach)
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=args.hours)).astimezone().replace(microsecond=0)
     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
                          expires_at=expires_at, permission_set=allowed)
@@ -185,10 +197,11 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
             "expires_at": grant["expires_at"], **({"permissions": allowed["ref"]} if allowed is not None else {})}
 
 
-def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
+         reach: Callable[[], Any] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
-        told = _review(args, github or GitHub(), sys.stdin, sys.stderr)
+        told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect)
     except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                           "note": "Nothing was authorized or written."}))

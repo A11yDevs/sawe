@@ -195,7 +195,10 @@ class GuidedRuntime(OrcaRuntime):
 
     def guided_operations(self, journal, operations):
         """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8),
-        unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1)."""
+        unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1).
+
+        One already tracked (``worker_completed``) is still published if its worker is known to have ended well
+        (D-120-1, #117); otherwise it takes another attempt. It may be closed in both cases."""
         told = []
         for op in operations:
             record = journal.get(op["operation_id"])
@@ -208,7 +211,9 @@ class GuidedRuntime(OrcaRuntime):
                     else:
                         op = {**op, "commands": [], "awaits": "publication", "worker": worker}
                 elif op["state"] == "worker_completed":
-                    op = {**op, "commands": ["operation close"], "awaits": "another_attempt"}
+                    worker = self._worker_told(record, expected)
+                    op = {**op, "worker": worker, "commands": ["operation close"],
+                          "awaits": "publication" if worker == "succeeded" else "another_attempt"}
             told.append(op)
         return told
 

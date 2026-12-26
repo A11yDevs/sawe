@@ -3,8 +3,10 @@
 Nothing composes it by default. It sends exactly one request, of one kind: a review that only comments, on the PR of
 the one repository it was made for, about a commit, with a text. Anything else is refused before a byte is sent. It
 follows no redirect, which could send the request again, and never retries: after a failure the review may be
-there, and the publisher records that nobody knows. The credential is asked for each request from whoever composes
-it, and is never kept, logged or said in an error: it is the host's, never the worker's.
+there, and the publisher records that nobody knows. What can fail before that, the connection and its certificate, is
+apart: ``connect`` makes it and sends nothing, and the request goes through that very connection. The credential is
+asked for each request from whoever composes it, and is never kept, logged or said in an error: it is the host's, never
+the worker's.
 
 It only speaks to GitHub.com (``https://api.github.com``): the host hands its credential to no other origin. What it
 says when it fails is made here, of fixed words and an HTTP status at most, and carries no exception of the
@@ -12,13 +14,14 @@ credential or of the request with it: neither as a message, nor as a cause or a 
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
-import urllib.error
-import urllib.request
+import ssl
 from typing import Any, Callable, Mapping
 
-API = "https://api.github.com"
+HOST = "api.github.com"
+API = f"https://{HOST}"
 VERSION = "2022-11-28"
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PATH = re.compile(r"repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]{0,18})/reviews")
@@ -29,8 +32,8 @@ _KIND = re.compile(r"[A-Za-z][A-Za-z0-9]{0,39}")
 _STATUS = {401: "not authenticated", 403: "permission refused", 404: "not found", 409: "conflict", 422: "not accepted",
            429: "rate limited"}
 
-# (method, url, headers, body, timeout) -> (status, body of the answer)
-Send = Callable[[str, str, Mapping[str, str], bytes, float], tuple[int, bytes]]
+# (method, url, headers, body, timeout) -> (status, body of the answer); and ``ready=``, the connection, if there is one
+Send = Callable[..., tuple[int, bytes]]
 
 
 class _Said(Exception):
@@ -58,6 +61,15 @@ def _kind(exc: BaseException) -> str:
     return name if _KIND.fullmatch(name) else "error"
 
 
+def unreachable(exc: BaseException) -> str:
+    """Why there is no connection, for whoever reads it: the kind of the failure, and what it means if it is known."""
+    kind = exc.diagnostic if isinstance(exc, _Said) else _kind(exc)
+    if kind == "SSLCertVerificationError":
+        return (f"{kind}: the certificate of {HOST} is not trusted by this Python;"
+                " install its CA certificates, or name them in SSL_CERT_FILE")
+    return f"{kind}: no connection to {HOST}"
+
+
 def usable_credential(credential: Callable[[], str]) -> str:
     """The credential, if it has the form of one header value; otherwise a refusal that says nothing of it."""
     try:
@@ -75,39 +87,60 @@ def _said(status: int) -> str:
     return f"HTTP {status}" + (f" ({reason})" if reason else "")
 
 
-def _opener() -> urllib.request.OpenerDirector:
-    """HTTPS, and every status that is not a success as an error: no redirect is followed, nothing is asked again."""
-    opener = urllib.request.OpenerDirector()
-    for handler in (urllib.request.HTTPSHandler(), urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
-        opener.add_handler(handler)
-    return opener
-
-
-def _send(method: str, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> tuple[int, bytes]:
-    request, failed = urllib.request.Request(url, data=body, method=method, headers=dict(headers)), None
+def connect(timeout: float = 30.0) -> http.client.HTTPSConnection:
+    """An open connection to GitHub, its certificate verified. No request was sent: a failure here published nothing."""
+    connection = failed = None
     try:
-        with _opener().open(request, timeout=timeout) as answer:
-            return answer.status, answer.read()
-    except urllib.error.HTTPError as exc:  # an answer, if not the one wanted: its status, and nothing it said
-        exc.close()
-        return exc.code, b""
+        connection = http.client.HTTPSConnection(HOST, timeout=timeout, context=ssl.create_default_context())
+        connection.connect()
+        return connection
+    except Exception as exc:
+        failed = _kind(exc)
+    if connection is not None:
+        connection.close()
+    raise TransportRefused(failed)  # out of the handler: no context is kept
+
+
+def _send(method: str, url: str, headers: Mapping[str, str], body: bytes, timeout: float,
+          ready: http.client.HTTPSConnection | None = None) -> tuple[int, bytes]:
+    """One request over ``ready``. A redirect is an answer like any other: ``http.client`` follows none."""
+    connection, failed = ready, None
+    try:
+        if connection is None:
+            connection = connect(timeout)
+        connection.auto_open = 0  # a connection that was lost is not made again by itself, which could send it twice
+        connection.request(method, url.removeprefix(API), body=body, headers=dict(headers))
+        with connection.getresponse() as answer:
+            return answer.status, answer.read() if 200 <= answer.status < 300 else b""
+    except TransportRefused as exc:  # of ``connect``, which said its kind
+        failed = exc.diagnostic
     except Exception as exc:  # its kind, never what it says: the request holds the credential
         failed = _kind(exc)
+    finally:
+        if connection is not None:
+            connection.close()
     raise _Unsent(failed)  # out of the handler: no context is kept
 
 
 class ReviewTransport:
-    """``post(path, payload)`` for the reviews of the PRs of ``repository``, with ``credential()`` for each request."""
+    """``post(path, payload)`` for the reviews of the PRs of ``repository``, with ``credential()`` for each request.
+
+    ``connect()`` opens the connection to give back as ``ready``; whoever simulates ``send`` may simulate it too, and
+    without it there is none."""
 
     def __init__(self, repository: str, credential: Callable[[], str], *, send: Send = _send, timeout: float = 30.0,
-                 api: str = API):
+                 api: str = API, connect: Callable[[], Any] | None = None):
         if not _REPOSITORY.fullmatch(repository or ""):
             raise ValueError(f"not a repository: {repository!r}")
         if str(api).rstrip("/") != API:  # another installation is a decision of its own
             raise ValueError(f"only {API} is reached")
         self.repository, self._credential, self._send, self.timeout, self.api = repository, credential, send, timeout, api.rstrip("/")
+        self.connect = connect or (self._connect if send is _send else None)
 
-    def __call__(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def _connect(self) -> http.client.HTTPSConnection:
+        return connect(self.timeout)
+
+    def __call__(self, path: str, payload: Mapping[str, Any], ready: Any = None) -> dict[str, Any]:
         found = _PATH.fullmatch(path or "")
         if found is None or found[1].casefold() != self.repository.casefold():
             raise TransportRefused("only a review of a PR of the repository this transport is for")
@@ -125,7 +158,8 @@ class ReviewTransport:
         body = json.dumps({k: payload[k] for k in ("commit_id", "event", "body")}).encode()
         failed: str | None = None
         try:
-            status, answer = self._send("POST", f"{self.api}/{path}", headers, body, self.timeout)
+            status, answer = self._send("POST", f"{self.api}/{path}", headers, body, self.timeout,
+                                         **({"ready": ready} if ready is not None else {}))
         except _Unsent as exc:  # said by _send, of the kind of its failure
             failed = exc.diagnostic
         except Exception as exc:  # of any other, its kind only

@@ -24,6 +24,7 @@ from sawe.authorization import parameters_digest
 from sawe_orca import grants
 from sawe_orca.adapter import ATTESTATIONS
 from sawe_orca.github import GitHub
+from sawe_orca.review_transport import TransportRefused
 from test_dispatch_contracts_and_pilot import AGENT, DROP, ISSUE_TARGET, architect, argv
 from test_documents import needs_opa
 from test_managed import MODEL, TARGET
@@ -207,6 +208,15 @@ class Typed:
         pass
 
 
+class Reached:
+    """A connection to GitHub that can be made, and has only to be closed."""
+
+    closed = 0
+
+    def close(self):
+        Reached.closed += 1
+
+
 @pytest.fixture(autouse=True)
 def unflushed(monkeypatch):
     """A simulated terminal has nothing to discard; the process on a pseudo-terminal does it for real."""
@@ -223,9 +233,9 @@ def desk(yard, monkeypatch):
         monkeypatch.setattr(sys, 'stdin', Typed(line, terminal, before))
         monkeypatch.setattr(sys, 'stderr', seen)
         code = grants.main(['review', target, *(x for k, v in asked.items() if v is not DROP for x in (k, v)), *extra],
-                           github=GitHub(runner=yard.gh))
+                           github=GitHub(runner=yard.gh), reach=ask.reach)
         return code, json.loads(yard.capsys.readouterr().out), seen.shown
-    ask.output = yard.path / 'host/review.json'
+    ask.output, ask.reach = yard.path / 'host/review.json', Reached
     return ask
 
 
@@ -262,7 +272,7 @@ def test_B05_an_architect_is_authorized_the_same_way(office, monkeypatch):
     monkeypatch.setattr(sys, 'stderr', Typed())
     output = office.path / 'host/review.json'
     assert grants.main(['review', TARGET, '--profile', 'p', '--purpose', 'architectural_review', '--agent', AGENT, '--model', MODEL,
-                        '--output', str(output), '--config-dir', str(office.path)], github=GitHub(runner=office.gh)) == 0
+                        '--output', str(output), '--config-dir', str(office.path)], github=GitHub(runner=office.gh), reach=Reached) == 0
     office.capsys.readouterr()
     grant = json.loads(output.read_text())
     assert (grant['capabilities'], grant['purposes']) == (['dispatch_architect', 'publish_review'], ['architectural_review'])
@@ -352,6 +362,19 @@ def test_B05_only_an_open_pr_with_its_revisions_is_authorized(desk, yard):
     refused(desk, why='revisions')
 
 
+def test_without_a_connection_to_publish_through_nothing_is_asked_nor_written(desk):
+    """A-17 of 1.2.0 (#115): what could not be published from here is not authorized, and the reason is said."""
+    def untrusted():
+        raise TransportRefused('SSLCertVerificationError')
+    desk.reach = untrusted
+    assert refused(desk, why='not trusted by this Python') == ''
+    desk.reach, Reached.closed = Reached, 0
+    assert desk()[0] == 0 and Reached.closed == 1
+    desk.output.unlink()
+    desk.reach = None  # by default it asks the transport itself, which no test lets reach GitHub
+    assert refused(desk, why='no connection to 127.0.0.1:1') == ''
+
+
 def shown_until(terminal, text, seconds=60):
     """What the process shows on the terminal, up to ``text``."""
     seen, end = b'', time.monotonic() + seconds
@@ -359,6 +382,15 @@ def shown_until(terminal, text, seconds=60):
         assert select.select([terminal], [], [], max(0, end - time.monotonic()))[0], seen
         seen += os.read(terminal, 4096)
     return seen
+
+
+# ``python -m sawe_orca.grants``, with a connection to GitHub that is simulated: the process is not of these tests.
+MODULE = '''
+import io, runpy
+from sawe_orca import review_transport
+review_transport.connect = io.BytesIO
+runpy.run_module('sawe_orca.grants', run_name='__main__', alter_sys=True)
+'''
 
 
 @pytest.mark.parametrize('early, line, code', [('', 'AUTORIZO\n', 0), ('', 'no\n', 1), ('AUTORIZO\n', '\n', 1)],
@@ -377,7 +409,7 @@ def test_B05_the_module_runs_on_a_real_terminal(yard, early, line, code):
     try:
         os.write(ours, early.encode())
         with subprocess.Popen(
-                [sys.executable, '-m', 'sawe_orca.grants', 'review', TARGET, '--profile', 'p', '--purpose', 'technical_review',
+                [sys.executable, '-c', MODULE, 'review', TARGET, '--profile', 'p', '--purpose', 'technical_review',
                  '--agent', AGENT, '--model', MODEL, '--output', str(output), '--config-dir', str(yard.path)],
                 stdin=theirs, stderr=theirs, stdout=subprocess.PIPE, text=True,
                 env={**os.environ, 'PATH': f'{program.parent}{os.pathsep}{os.environ["PATH"]}', 'PYTHONPATH': str(SRC)}) as process:

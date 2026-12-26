@@ -376,6 +376,7 @@
    "options": [
     "--profile",
     "--dispatch",
+    "--not-started",
     "--reason",
     "--dry-run"
    ],
@@ -398,6 +399,28 @@
         "list",
         "would_recover",
         "recover"
+       ]
+      },
+      "candidates": "array"
+     }
+    },
+    {
+     "name": "with --not-started",
+     "code": 0,
+     "when": {
+      "kind": [
+       "would_settle",
+       "not_started"
+      ],
+      "--not-started": true
+     },
+     "fields": {
+      "operation": "string",
+      "kind": {
+       "type": "string",
+       "values": [
+        "would_settle",
+        "not_started"
        ]
       },
       "candidates": "array"

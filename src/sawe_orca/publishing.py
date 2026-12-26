@@ -49,19 +49,24 @@ class ReviewPublisher:
     ``post(path, payload)`` makes one request to the REST API and returns its answer as an object. It must not
     repeat it by itself: after a failure the review may be there. ``repository``, if given, is the only one it
     publishes on: an operation on another one is refused before anything is reserved or sent.
+
+    ``post.connect()``, if it has one, opens the connection its request goes through, and sends nothing: ``Publishing``
+    asks it before the call is reserved, and gives it back as ``post(path, payload, ready=connection)`` (#115).
     """
 
     name = "github-review@1"
 
     def __init__(self, post: Callable[[str, Mapping[str, Any]], Any], repository: str | None = None):
         self._post, self.repository = post, repository
+        self.connect: Callable[[], Any] | None = getattr(post, "connect", None)
 
     def covers(self, repository: str) -> bool:
         return self.repository is None or str(repository).casefold() == self.repository.casefold()
 
-    def publish(self, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
+    def publish(self, repository: str, pr: int, commit: str, body: str, ready: Any = None) -> dict[str, Any]:
         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
-        told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body})
+        told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body},
+                          **({"ready": ready} if ready is not None else {}))
         number = told.get("id") if isinstance(told, Mapping) else None
         if type(number) is not int or not 0 < number < 2 ** 63:  # as every reading of a publication has it
             raise PublisherError("the answer does not say which review it made")
@@ -129,7 +134,18 @@ class Publishing:
         self.authorization, self.journal = authorization, journal
 
     def capability(self) -> Capability:
-        return Capability(lambda action: self._examined(action)[0], self._execute)
+        return Capability(self._observe, self._execute)
+
+    def _observe(self, action: Action) -> dict[str, Any]:
+        """The facts, and whether the connection a call would need can be made now. One already made needs none."""
+        facts = self._examined(action)[0]
+        if not facts["already_called"]:
+            try:
+                if (ready := self._ready()) is not None:
+                    ready.close()
+            except JournalError:
+                facts["publisher_reachable"] = False
+        return facts
 
     def _asked(self, action: Action) -> tuple[Mapping[str, Any], dict[str, Any], Mapping[str, Any], str]:
         """(operation, what it expects, what its contract asks for, the text), all of what was recorded and not of who asks."""
@@ -143,7 +159,9 @@ class Publishing:
         return operation, expectation, leaf, body
 
     def _examined(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
-        """(facts for the policy, the call there would be, why not). Everything is read again each time."""
+        """(facts for the policy, the call there would be, why not). Everything is read again each time.
+
+        ``publisher_reachable`` is False only of a connection that was tried and failed: none is tried here."""
         operation, expectation, leaf, body = self._asked(action)
         binding, notes = expectation["contract"]["binding"], []
         asked = material(operation, expectation, body)
@@ -178,14 +196,15 @@ class Publishing:
             authorized_scoped = False
             if scoped:
                 notes.append(str(exc))
-        running = publishable = own = current = admissible = False
+        running = publishable = own = current = admissible = over_well = False
         try:
             worker = self.runtime.worker(operation["dispatch_id"])
             own = same_execution(worker, expectation["execution"])
             running = is_over(worker["liveness"]) is False
             # A report is also of a worker that ended well: one known to have exited, and to have succeeded. Its
             # resource may have been released while a human authorized it. Anything else Orca says is no such end.
-            publishable = running or (worker.get("liveness") == "exited" and worker.get("state") == "succeeded")
+            over_well = worker.get("liveness") == "exited" and worker.get("state") == "succeeded"
+            publishable = running or over_well
         except OrcaError as exc:
             notes.append(str(exc))
         try:
@@ -203,12 +222,15 @@ class Publishing:
                         "head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")} == binding["snapshot"]
         except GitHubError as exc:
             notes.append(str(exc))
-        facts = {"authorized": authorized, "authorized_scoped": authorized_scoped, "operation_open": operation["state"] == "submitted",
+        # What was tracked before it was published ended all the same: it is open while its own worker ended well (D-120-1).
+        open_ = operation["state"] == "submitted" or (operation["state"] == "worker_completed" and own and over_well)
+        facts = {"authorized": authorized, "authorized_scoped": authorized_scoped, "operation_open": open_,
                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
                  "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
                  "execution_verified": own, "execution_running": running, "execution_publishable": publishable,
                  "snapshot_current": current, "report_admissible": admissible,
-                 "already_called": self._call(operation, binding, leaf) is not None}
+                 "already_called": self._call(operation, binding, leaf) is not None,
+                 "publisher_reachable": True}
         return facts, intent, notes
 
     def _call(self, operation: Mapping[str, Any], binding: Mapping[str, Any], leaf: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -219,36 +241,51 @@ class Publishing:
         operation, expectation, leaf, body = self._asked(action)
         binding = expectation["contract"]["binding"]
         facts, intent, notes = self._examined(action)  # again, right before the effect
-        call = self._call(operation, binding, leaf)
-        if call is None:
-            # That it runs is told to the policy; what has to hold is that what it made may be published. It is
-            # authorized by an exact grant or by a scoped one: either is enough, and neither is lacking alone.
-            lacking = sorted([k for k, v in facts.items() if not v and k not in (
-                "already_called", "execution_running", "authorized", "authorized_scoped")]
-                + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
-            if lacking:
-                raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
-            call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
-        else:
-            mine = False
-        if not mine:
-            # Who authorized it may have changed; what is published, no.
-            if different := sorted(k for k in ("version", "head", "base", "repository", "pr", "kind", "publisher")
-                                   if call["intent"].get(k) != intent[k]):
-                raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
-            return _told(call)
+        call, mine, ready = self._call(operation, binding, leaf), False, None
         try:
-            answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body)
-        except Exception as exc:  # it may have been published: what is recorded is that nobody knows
-            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
-        return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+            if call is None:
+                # That it runs is told to the policy; what has to hold is that what it made may be published. It is
+                # authorized by an exact grant or by a scoped one: either is enough, and neither is lacking alone.
+                lacking = sorted([k for k, v in facts.items() if not v and k not in (
+                    "already_called", "execution_running", "authorized", "authorized_scoped")]
+                    + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
+                if lacking:
+                    raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
+                ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
+                call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"],
+                                                     effect=leaf["id"], intent=intent)
+            if not mine:
+                # Who authorized it may have changed; what is published, no.
+                if different := sorted(k for k in ("version", "head", "base", "repository", "pr", "kind", "publisher")
+                                       if call["intent"].get(k) != intent[k]):
+                    raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
+                return _told(call)
+            try:
+                answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body,
+                                                **({"ready": ready} if ready is not None else {}))
+            except Exception as exc:  # it may have been published: what is recorded is that nobody knows
+                return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
+            return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+        finally:
+            if ready is not None:
+                ready.close()
+
+    def _ready(self) -> Any:
+        """The connection a call goes through, if the publisher makes one: without it nothing is reserved, and nothing spent."""
+        if (connect := getattr(self.publisher, "connect", None)) is None:
+            return None
+        try:
+            return connect()
+        except Exception as exc:
+            why = _doubt(exc)
+        raise JournalError(f"not published, and nothing was reserved or sent: no connection to GitHub ({why})")
 
 
 # What a transport may say of a failure, and nothing else: a status in fixed words, a fixed reason, a known kind.
 _DIAGNOSTIC = re.compile(r"HTTP [1-5][0-9]{2}(?: \((?:[a-z]+(?: [a-z]+)?|redirected: not followed)\))?|no usable credential|no status")
 _KINDS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException)) | {
     "URLError", "SSLError", "SSLCertVerificationError", "SSLEOFError", "RemoteDisconnected", "IncompleteRead", "BadStatusLine",
-    "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
+    "CannotSendRequest", "NotConnected", "gaierror", "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
 
 
 def _doubt(exc: BaseException) -> str:

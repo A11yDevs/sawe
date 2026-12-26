@@ -46,7 +46,7 @@ from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
-from . import publishing
+from . import publishing, review_transport
 from . import recovery as recovery_module
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
@@ -272,7 +272,8 @@ class OrcaRuntime:
                  runtimes: Mapping[str, Any] | None = None,
                  capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None,
                  publisher: Any = None, allow_dispatch: bool = True,
-                 execution_observer: stateful_observation.Observer | None = None):
+                 execution_observer: stateful_observation.Observer | None = None,
+                 reach: Callable[[], Any] | None = None):
         # ``validator`` stands in for the one configured in the profile (tests, embedding).
         self.validator = validator
         self.orca, self.github = orca or Orca(), github or GitHub()
@@ -291,6 +292,8 @@ class OrcaRuntime:
         self.worker_limit = worker_limit
         # What reads, and only reads, the state of a recorded execution for ``plan``; installed in code, or none.
         self.execution_observer = execution_observer
+        # Opens, and nothing else, the connection a publication would use: ``doctor`` asks it.
+        self.reach = reach or review_transport.connect
 
     def binding_registries(self) -> dict[str, Any]:
         """What this runtime declares of its pairs to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version
@@ -983,6 +986,16 @@ class OrcaRuntime:
         return recovery_module.recover(journal, self.orca, operation, config=profile.config, authorize=authorize,
                                        dispatch=dispatch, reason=reason, dry_run=dry_run, reading=reading)
 
+    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str, *,
+                    dispatch: str | None = None, reading: JournalReading | None = None) -> Mapping[str, Any]:
+        """Settle an attempt ``uncertain`` without a receipt that Orca proves to have started nothing (#114)."""
+        if (operation.get("executor") or "") not in ("", EXECUTOR):
+            raise ValueError(f"{operation['operation_id']} is not of Orca")
+        if not (reason or "").strip():
+            raise ValueError("--not-started needs a reason")
+        return recovery_module.not_started(journal, self.orca, operation, reason=reason, now=time.time(),
+                                           dispatch=dispatch, reading=reading)
+
     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:
         """Logical state and next transition of one PR, whose Work Unit is kept as it was seen."""
@@ -1396,6 +1409,11 @@ class OrcaRuntime:
             checks.append({"check": "gh-auth", "ok": True})
         except GitHubError as exc:
             checks.append({"check": "gh-auth", "ok": False, "detail": str(exc)})
+        try:
+            self.reach().close()  # as a publication would, and nothing is sent
+            checks.append({"check": "github-tls", "ok": True})
+        except Exception as exc:  # said by its kind alone
+            checks.append({"check": "github-tls", "ok": False, "detail": review_transport.unreachable(exc)})
         try:
             summary = self.orca.inventory().summary()
             checks.append({"check": "orca-workers", "ok": summary["complete"], "count": summary["total"],

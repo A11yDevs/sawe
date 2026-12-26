@@ -124,7 +124,27 @@ def test_g3_04_reassessment_submitted_worker_cancelled_and_close_guidance(desk):
     _, after_track = desk.step()
     held, = after_track["operations"]
     assert held["state"] == "worker_completed" and held["commands"] == ["operation close"]
-    assert held["awaits"] == "another_attempt" and "worker" not in held
+    assert held["awaits"] == "another_attempt" and held["worker"] == "cancelled"
+
+
+# --- A-05 of 1.2.0 (#117) · A review already tracked: published if its worker ended well, another attempt if not --------
+
+@needs_opa
+@pytest.mark.parametrize("state, liveness, worker, awaits", [
+    ("succeeded", "exited", "succeeded", "publication"), ("failed", "exited", "failed", "another_attempt"),
+    ("cancelled", "exited", "cancelled", "another_attempt"), ("ready", "live", "running", "another_attempt"),
+    ("succeeded", "unverifiable", "unknown", "another_attempt")])
+def test_a05_a_tracked_review_awaits_what_its_worker_allows(desk, state, liveness, worker, awaits):
+    corrected(desk)
+    out = desk.live()[1]
+    dispatch = out["receipt"]["dispatchId"]
+    assert desk.ends(dispatch)["state"] == "worker_completed"
+    desk.host.finish(dispatch, state, liveness)
+    before = desk.counts()
+    op, = desk.step()[1]["operations"]
+    assert op == {"operation_id": out["operation_id"], "state": "worker_completed", "commands": ["operation close"],
+                  "awaits": awaits, "worker": worker}
+    assert desk.counts() == before
 
 
 # --- G3-05 · Orca unavailable, other execution, or unclear liveness -> unknown, never track ----------------------
@@ -163,10 +183,10 @@ def test_g3_05_worker_unknown_on_orca_error_other_execution_or_unclear_liveness(
     assert desk.counts() == before
 
 
-# --- G3-06 · Correction, worker_completed, and published review: no worker field and no worker-show --------------
+# --- G3-06 · Correction and published review: no worker field and no worker-show; worker_completed asks once (#117) -
 
 @needs_opa
-def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_completed_or_published(tmp_path, capsys):
+def test_g3_06_no_worker_field_and_no_worker_show_for_correction_or_published(tmp_path, capsys):
     # 1. Correction (writes=True) in submitted
     d_dev = architect(GuidedYard(tmp_path / "dev", capsys))
     d_dev.with_config(planning="dev.review-cycle@2")
@@ -183,7 +203,7 @@ def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_complete
     assert "worker" not in op_dev and "awaits" not in op_dev and "operation track" in op_dev["commands"]
     assert not any(call[:2] == ("orchestration", "worker-show") for call in d_dev.asked)
 
-    # 2. Review in worker_completed (no publish call)
+    # 2. Review in worker_completed (no publish call): since 1.2.0 only its worker says whether it may still be published
     d_wc = architect(GuidedYard(tmp_path / "wc", capsys))
     d_wc.with_config(planning="dev.review-cycle@2")
     d_wc.grant.write_text("{}")
@@ -195,9 +215,8 @@ def test_g3_06_no_worker_field_and_no_worker_show_for_correction_worker_complete
     _, blk_wc = d_wc.step()
     op_wc, = blk_wc["operations"]
     assert op_wc == {"operation_id": out_wc["operation_id"], "state": "worker_completed",
-                     "commands": ["operation close"], "awaits": "another_attempt"}
-    assert "worker" not in op_wc
-    assert not any(call[:2] == ("orchestration", "worker-show") for call in d_wc.asked)
+                     "commands": ["operation close"], "awaits": "publication", "worker": "succeeded"}
+    assert [call[:2] for call in d_wc.asked if call[0] == "orchestration"] == [("orchestration", "worker-show")]
 
     # 3. Review with recorded publish call
     d_pub = architect(GuidedYard(tmp_path / "pub", capsys))

@@ -75,7 +75,10 @@ for command, spec in TABLE["commands"].items():
 for command in ("domain list", "profile list", "status", "reconcile"):
     run(command)
 run("reconcile", "--dry-run")
-run("doctor", code=(0, 1))
+# Its default would open, and close, a connection to GitHub (1.2.0, #115): here, to where nobody listens.
+OFFLINE = [sys.executable, "-I", "-c", "import sys; from sawe_orca import cli, review_transport as t; t.HOST = '127.0.0.1:1';"
+           " sys.exit(cli.main(sys.argv[1:]))"]
+run("doctor", host=OFFLINE, code=1)
 run("next", "a/b#1", code=1, error=True)  # usage error: missing --profile
 run("status", "--bogus", code=1, error=True)  # usage error: unknown option
 for command in ("next", "context", "plan", "step", "check", "dispatch"):

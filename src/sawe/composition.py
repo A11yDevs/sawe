@@ -81,6 +81,12 @@ class Runtime(Protocol):
                 reason: str | None, authorization: Mapping[str, Any], *, dry_run: bool = False,
                 reading: JournalReading | None = None) -> Mapping[str, Any]: ...
 
+    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str, *,
+                    dispatch: str | None = None, reading: JournalReading | None = None) -> Mapping[str, Any]:
+        """Settle an ``uncertain`` attempt that the executor proves to have started nothing. With ``reading``, only say it.
+
+        ``dispatch``: the one a human names. An answer that is not settled for want of it says it as ``dispatch``."""
+
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None, limits: Any,
              **parameters: Any) -> Mapping[str, Any]:
         """``declared``, ``bindings`` and ``include_qualified`` are only given to one that ``supports_bindings``."""

@@ -65,6 +65,7 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
 
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
     the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
+    What is raised of an attempt left without a receipt names its operation, as ``uncertain``.
     """
     problems = list(recheck())
     if problems:
@@ -79,12 +80,15 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         receipt = start(attempt_id)
     except BaseException as exc:
         journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
+        exc.uncertain = operation_id
         raise
     identity = identify(receipt) if isinstance(receipt, Mapping) else None
     if not isinstance(identity, str) or not identity:
         detail = "invalid receipt: the executor did not identify the execution"
         journal.record_failure(operation_id, attempt_id, detail)
-        raise JournalError(detail)
+        lost = JournalError(detail)
+        lost.uncertain = operation_id
+        raise lost
     if bind_expectation is None:
         journal.record_receipt(operation_id, attempt_id, receipt, dispatch_id=identity)
         return dict(receipt)

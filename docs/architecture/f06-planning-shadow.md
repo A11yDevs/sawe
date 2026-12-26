@@ -234,6 +234,17 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 - **O que não é.** Não escolhe um dispatch, não conclui fim nem efeito, não roda sozinha (nem em `sawe reconcile`, `plan`, `next` ou `context`), e não recupera um `uncertain` com recibo (que é da S-1b2).
 - **Limites.** Tentativas antigas sem `precall` são, no melhor caso, C09. Um `dispatch_pilot` com contrato cuja reserva não gravou as revisões congeladas fica K07. A janela depende do relógio do Orca. Se a reserva pediu contrato é decidido pela configuração do perfil na hora da recuperação, porque a reserva não grava essa decisão; a decisão aparece na saída (`expectation.contract`, em K05 e K08) e na evidência gravada, com `decided_by: "profile_at_recovery"`, `asked` e a lista `operations.contracts` do perfil (`null` para uma operação sem propósito).
 
+<a id="nao-iniciou"></a>
+### Encerrar o que não iniciou (desde a 1.2.0)
+
+`sawe operation recover OP --not-started --reason TEXTO [--dispatch ID] [--dry-run]` ([#114](https://github.com/A11yDevs/sawe/issues/114), A-20 a A-28) é o contrário da recuperação: não há recibo a nomear, porque nada iniciou. Pede um motivo, mas não uma autorização, porque quem decide é a prova lida do Orca, e outro despacho continua exigindo a sua (D-120-3).
+
+- **De quê e quando.** Só de uma operação `uncertain` cuja última tentativa não tem recibo, e só 210 s depois da falha (D-120-4): antes disso, `too_early`, com os segundos que faltam em `seconds`.
+- **Prova.** Duas leituras iguais da lista completa de workers e de `dispatch-show --task`. Contam os dispatches da tarefa que não estavam no inventário pré-chamada; sem ele, todos. Encerra se não há nenhum, ou se todos são `not_materialized` (Q03-R2). Um que pode ter rodado, ou que o `dispatch-show` mostra e ninguém listou, dá `may_have_started`, e o caminho é a recuperação do recibo, acima, sem `--not-started`. Lista incompleta dá `inventory_incomplete`; Orca sem resposta, com erro ou em forma desconhecida, `orca_unavailable`; leituras diferentes, `reading_changed`; algo gravado na operação enquanto era julgada, `journal_changed`.
+- **Tarefa que não chegou ao agente (D-120-5).** É o caso do modelo que não existe: o dispatch existe, mas falhou na entrega. Encerra só se for o único dispatch novo da tarefa, se a pessoa o nomear com `--dispatch` e se os campos disserem tudo isto, nas duas leituras: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch `failed`, com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. Sem o nome, a resposta é `brief_not_delivered`, com o dispatch, a causa e o comando completo em `command`. O texto da falha é mostrado e guardado, cortado em 300 caracteres, e nunca decide. Um nome que não é de um dispatch novo da tarefa dá `dispatch_not_candidate`.
+- **O que grava.** `not_committed`, com o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Uma abstenção não grava nada e termina com código 1; `--dry-run` decide sobre uma cópia do journal.
+- **Limite.** Que o agente não leu nada, no caso da tarefa não entregue, é quase certo, não demonstrado: por isso a pessoa confirma qual é.
+
 <a id="s2b"></a>
 ## Implementações, verificadores e observadores no vínculo (S-2b)
 

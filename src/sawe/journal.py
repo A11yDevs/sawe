@@ -541,6 +541,8 @@ class Journal:
                    intent: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
         """Take the only call that this execution may make for this effect: (call, whether it was taken now).
 
+        The execution may have ended (``worker_completed``): what it made may still be waiting for its call (#117).
+
         Whoever did not take it does not make it, however long ago it was and whatever came of it.
         """
         with self.transaction() as connection:
@@ -550,7 +552,7 @@ class Journal:
             for known in self._calls(connection, operation_id):
                 if (known["execution"], known["effect"]) == (execution, effect):
                     return known, False
-            if row["state"] != "submitted" or execution != f"{row['executor']}:{row['dispatch_id']}":
+            if row["state"] not in ("submitted", "worker_completed") or execution != f"{row['executor']}:{row['dispatch_id']}":
                 raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
             self._event(connection, operation_id, "call_begun", {
                 "call_id": "call_" + uuid.uuid4().hex, "execution": execution, "effect": effect, "intent": dict(intent)})
