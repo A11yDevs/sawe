@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: 1.1.0
 
-Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`; faltam os testes M1 a M4 e a publicação ([notas](../releases/1.1.0.md)).
+Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os testes M1 a M4 passaram em 25/12/2026, o M2 e o M4 na segunda tentativa e o M2 com ressalva. Falta a publicação ([notas](../releases/1.1.0.md)).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -20,7 +20,7 @@ Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`; falta
 | C | Permissões por finalidade, com agy | B | [#107](https://github.com/A11yDevs/sawe/issues/107) | [#111](https://github.com/A11yDevs/sawe/pull/111) |
 | D | Permissões do Developer no OpenCode | C | [#108](https://github.com/A11yDevs/sawe/issues/108) | [#112](https://github.com/A11yDevs/sawe/pull/112) |
 
-**Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. O resultado entra nas notas, na PR de preparação da release, antes do merge dela.
+**Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. Feito em 25/12/2026: o resultado e os limites achados estão nas [notas](../releases/1.1.0.md).
 
 A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0.
 
