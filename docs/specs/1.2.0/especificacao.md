@@ -2,7 +2,7 @@
 
 **Data:** 25/12/2026. **Autor:** agente Arquiteto. **Destinatários:** agente Developer (implementação) e mantenedor (decisões, teste no Mac, merge).
 
-**Base:** `main@70f6d0f`, igual à `v1.1.0` em `src/`. **Protótipo da PR A:** [`prototipo.patch`](prototipo.patch), sobre essa base.
+**Base:** `main@70f6d0f`, igual à `v1.1.0` em `src/`. **Protótipo da PR A:** [`prototipo.patch`](prototipo.patch), sobre essa base. Ele é anterior à revisão da PR #122: onde diferir, vale esta especificação (§5.6).
 
 **Origem:** o piloto da 1.1.0 ([notas](../../releases/1.1.0.md)), issues [#114](https://github.com/A11yDevs/sawe/issues/114) a [#120](https://github.com/A11yDevs/sawe/issues/120).
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `track` antes de publicar fecha a publicação, e o parecer pronto se perde | O parecer continua publicável enquanto valer | A |
 | Uma falha de certificado ao publicar gasta a única chamada | A conexão é aberta antes de reservar a chamada; se falhar, nada se gasta | A |
-| Um despacho que o Orca recusou fica `uncertain`, e só um script o encerra | `operation recover --not-started` o encerra, se o Orca provar que nada iniciou | A |
+| Um despacho que o Orca recusou fica `uncertain`, e só um script o encerra | Uma pessoa o encerra pelo SAWE: como não iniciado, se o Orca provar; como abandonado, se a tarefa não chegou ao agente e ela assumir o risco | A |
 | Modelo ou terminal errado só aparece depois da autorização, sem a causa | O que dá para saber é conferido antes, e a recusa traz a causa | B |
 | Falta no perfil, link de skill e tarefa incompleta só aparecem com o agente rodando | As duas primeiras são ditas antes, e o SAWE dá o trecho a colar na tarefa | B |
 | No OpenCode, não se sabe se o agente certo iniciou nem o que foi recusado | O acompanhamento diz as duas coisas | C |
@@ -25,7 +25,7 @@
 - **"Não iniciou" é demonstrável** com o que o SAWE já lê: a lista completa de workers, com a prova estrutural `not_materialized` (Q03-R2, [#60](https://github.com/A11yDevs/sawe/issues/60)), e `dispatch-show --task`. No piloto, com `consumer_fenced`, este último respondeu `dispatch: null` no Orca 1.4.322.
 - **Protótipo da PR A** (Linux, Python 3.13, OPA 1.23.2): 19 testes novos passam. A suíte da base falha em 17 casos, todos porque afirmam o comportamento antigo (§5).
 
-- **O caso do modelo indisponível, lido no Orca real (1.4.322).** O dispatch **existe**: `status: "failed"`, worker `failed` e `exited`, `stage: "dispatch_input"`, `brief_fetched_at` e `last_heartbeat_at` nulos, terminal ainda registrado (`owned`). A causa está em `last_failure`, do dispatch, e em `lastError`, do worker: a tarefa não foi entregue ao agente porque o modelo não existe. Não é `not_materialized`, então precisa de uma regra própria (A-27).
+- **O caso do modelo indisponível, lido no Orca real (1.4.322).** O dispatch **existe**: `status: "failed"`, worker `failed` e `exited`, `stage: "dispatch_input"`, `brief_fetched_at` e `last_heartbeat_at` nulos, terminal ainda registrado (`owned`). A causa está em `last_failure`, do dispatch, e em `lastError`, do worker: a tarefa não foi entregue ao agente porque o modelo não existe. Não é `not_materialized`, e o Orca não prova que o agente nada leu. Por isso nunca vira `not_committed`: é um abandono com risco assumido (A-27).
 - **Listas de modelos.** `opencode models` imprime um identificador por linha, no mesmo formato do pedido, e o modelo que falhou no piloto não está nela. A do agy 1.6.2 está no §6.1.
 
 ## 3. Entregas
@@ -46,9 +46,9 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | --- | --- | --- |
 | **D-120-1** | Um parecer é publicável também em `worker_completed`, se o worker terminou com sucesso. Muda a regra da R21 que o G-2 deixou para o mantenedor | É a mudança menor: não cria estado nem adia o fim da operação. A issue sugeria manter a operação aberta; o efeito para quem usa é o mesmo |
 | **D-120-2** | A conexão com o GitHub é aberta antes da reserva, e o envio usa essa mesma conexão | Uma conferência separada deixaria um intervalo entre conferir e enviar. A regra de não repetir um efeito incerto não muda |
-| **D-120-3** | `--not-started` pede um motivo, mas não um arquivo de autorização | Quem decide é a prova, lida do Orca. A autorização não protegeria nada: outro despacho continua exigindo a sua |
+| **D-120-3** | Encerrar pede uma autorização exata, com `authority_id`, criada num terminal por quem digita `AUTORIZO` (A-30). Um `--reason` sozinho não basta | Qualquer processo que chame a CLI pode escrever um motivo e liberar a worktree. A prova do Orca diz que nada iniciou; a autorização diz que uma pessoa decidiu |
 | **D-120-4** | `--not-started` só vale depois da janela da tentativa (S-1b3): 210 s depois da falha | Um `worker-start` que estourou o tempo pode ainda estar a caminho |
-| **D-120-5** | Um dispatch que falhou ao receber a tarefa também conta como não iniciado, mas só se a pessoa o nomear | O Orca prova que o worker acabou e que a falha foi na entrega. Que o agente não leu nada é quase certo, não demonstrado: por isso a pessoa confirma qual é |
+| **D-120-5** | Um dispatch que falhou ao receber a tarefa **não** conta como não iniciado. A pessoa pode abandoná-lo, assumindo o risco, e a operação termina `abandoned` | O Orca prova que o worker acabou e que a falha foi na entrega, não que o agente nada leu. O que não se sabe não pode ser gravado como não executado |
 
 ## 5. PR A
 
@@ -60,7 +60,7 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | A-02 | `Journal.begin_call` aceita `submitted` e `worker_completed`. Continua a ser uma chamada por execução e efeito |
 | A-03 | Todos os outros fatos continuam exigidos: autorização, execução, revisões atuais, relatório admissível, nenhuma chamada anterior |
 | A-04 | Depois de publicado, `track` leva a operação de `worker_completed` a `committed` |
-| A-05 | O passo guiado, em `worker_completed` sem chamada gravada, consulta o Orca: com `succeeded`, `awaits: "publication"`; senão, `awaits: "another_attempt"`. `operation close` aparece nos dois |
+| A-05 | O passo guiado, num parecer sem chamada gravada e com o worker `exited` e `succeeded`, diz em `publication` se publicar ainda é possível, pela tabela abaixo. Vale em `submitted` e em `worker_completed`. Com outro worker, fica como na tabela da D-G3-1 e, em `worker_completed`, `awaits: "another_attempt"` |
 | A-06 | Nenhum estado novo, e `user_version` continua 1. Um journal com uma chamada feita em `worker_completed` é lido pela `v1.1.0` |
 
 | Estado | Worker no Orca | `operation_open` |
@@ -70,6 +70,16 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | `worker_completed` | `exited`, `failed` ou `cancelled` | falso |
 | `worker_completed` | `live`, `unverifiable` ou sem resposta | falso |
 | `uncertain`, `committed`, `failed`, `abandoned`, `not_committed`, `intended` | qualquer | falso |
+
+**O que o passo guiado diz (A-05)**, com o worker terminado com sucesso. As revisões são comparadas pela mesma função que `Publishing` usa:
+
+| HEAD e base da PR, agora | `publication.possible` | `awaits` | `commands` |
+| --- | --- | --- | --- |
+| os do parecer | `true` | `publication` | `submitted`: nenhum. `worker_completed`: `operation close` |
+| outros | `false`, com `reasons: ["SNAPSHOT_CHANGED"]` | `another_attempt` | `submitted`: `operation track`. `worker_completed`: `operation close` |
+| não puderam ser lidos | `null`, com `reasons: ["GITHUB_UNAVAILABLE"]` | `publication` | como na primeira linha |
+
+`publication.authorization` diz só o que o registro do despacho mostra: `in_time`, `expired` ou `unknown` (sem data gravada). Uma autorização vencida não torna a publicação impossível, porque a pessoa pode dar outra, exata: a resposta mantém `possible` e acrescenta a razão `AUTHORIZATION_EXPIRED`. O passo guiado não promete que a publicação será aceita: a A-03 é conferida ao publicar.
 
 ### 5.2 Conectar antes de reservar (#115)
 
@@ -89,15 +99,18 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 
 | ID | Exigido |
 | --- | --- |
-| A-20 | `sawe operation recover OP --not-started --reason TEXTO [--dry-run]`. Sem motivo, é erro. Junto de `--dispatch ID`, vale a A-27. Com `--dry-run`, mostra o que faria e não grava |
+| A-20 | `sawe operation recover OP --not-started --reason TEXTO --authorization ARQUIVO [--dry-run]`. Sem motivo, ou junto de `--dispatch`, é erro. Com `--dry-run`, não pede autorização, mostra o que faria e não grava |
 | A-21 | Só para uma operação `uncertain` cuja última tentativa não tem recibo |
-| A-22 | Grava `not_committed` só se a tabela abaixo disser "encerra" em **duas leituras iguais** |
-| A-23 | O evento guarda o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
-| A-24 | Depois, o mesmo trabalho aceita um despacho com `--supersedes OP`, e a worktree fica livre |
+| A-22 | Grava `not_committed` só se a tabela abaixo disser "encerra" em **duas leituras iguais** e a autorização cobrir `settle_not_started` desta operação (A-31) |
+| A-23 | A operação **e a tentativa** passam a `not_committed` na mesma transação, num método próprio do `Journal`, que recusa outra tentativa que não a última, uma com recibo ou um estado que não seja `uncertain`. O evento guarda a autoridade, o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
+| A-24 | Depois de qualquer dos dois encerramentos, o mesmo trabalho aceita um despacho com `--supersedes OP`, e a worktree fica livre |
 | A-25 | Uma abstenção termina com código 1 e diz o motivo num código fixo. Em `too_early`, diz quantos segundos faltam |
-| A-26 | A resposta de um despacho que ficou `uncertain` cita este comando |
-| A-27 | Com `--dispatch ID`, encerra também quando esse é o **único** dispatch da tarefa posterior à chamada e o Orca diz, nas duas leituras, tudo isto: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch com `status: "failed"`, e com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. O texto da falha é mostrado e guardado, cortado, mas nunca decide |
-| A-28 | Sem `--dispatch`, nesse mesmo caso, a resposta é `brief_not_delivered`, com o dispatch, a causa e o comando completo para repetir |
+| A-26 | A resposta de um despacho que ficou `uncertain` cita o comando da A-30 |
+| A-27 | **Abandono com risco assumido:** `sawe operation close OP --undelivered ID --reason TEXTO --authorization ARQUIVO`. Só vale para uma operação da A-21, depois da janela da D-120-4, quando `ID` é o **único** dispatch da tarefa posterior à chamada e o Orca diz, em duas leituras iguais, tudo isto: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch com `status: "failed"`, e com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. O texto da falha é mostrado e guardado, cortado, mas nunca decide. A autorização cobre `abandon_operation` (A-31) |
+| A-28 | Na A-27, a operação termina `abandoned` e a tentativa **continua `uncertain`**, porque o que ela fez não é sabido. O evento guarda a autoridade, o motivo, o dispatch, a causa e `risk: "execution_not_disproven"`. Nenhuma resposta ou documento chama isso de "não iniciado" |
+| A-29 | `--not-started`, nesse mesmo caso, responde `brief_not_delivered`, com o dispatch, a causa e o comando da A-30, e não grava nada |
+| A-30 | `python -m sawe_orca.grants settle OP --profile P --output ARQUIVO [--state-dir PASTA] [--hours N]` cria a autorização. Lê o journal sem escrever nele, faz as leituras da A-22 e mostra operação, alvo, falha, o que o Orca respondeu e o que será gravado. Na A-27, a tela diz que **não está provado** que o agente nada leu e que a pessoa assume esse risco. Só depois de `AUTORIZO`, digitado num terminal, grava o arquivo, com as mesmas garantias de `grants review`, e imprime o comando completo a executar. Se nenhum dos dois encerramentos cabe, recusa e diz o motivo |
+| A-31 | A autorização é exata, vence, e está ligada ao perfil, ao alvo, à operação, à tentativa e à capacidade; na A-27, também ao dispatch. Uma `scoped`, vencida, sem `authority_id`, de outra operação ou da outra capacidade não cobre. O encerramento repete as leituras: a autorização não substitui a prova |
 
 A regra vale sobre os dispatches da tarefa que **não** estavam listados antes da chamada (`precall`). Sem `precall` gravado, vale sobre todos.
 
@@ -105,9 +118,8 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 | --- | --- | --- | --- |
 | completa | nenhum | `null`, ou um que já existia | **encerra** |
 | completa | todos `not_materialized` | `null`, um deles, ou um que já existia | **encerra** |
-| completa | algum que não é `not_materialized` | qualquer | `may_have_started`: use `--dispatch` |
-| completa | um só, nas condições da A-27, nomeado pela pessoa | ele | **encerra** |
-| completa | um só, nas condições da A-27, não nomeado | ele | `brief_not_delivered` |
+| completa | algum que não é `not_materialized` | qualquer | `may_have_started`: use `recover --dispatch`, sem `--not-started` |
+| completa | um só, nas condições da A-27 | ele | `brief_not_delivered`: só o abandono da A-27 |
 | completa | nenhum | um que ninguém listou | `may_have_started` |
 | incompleta, de um Run só, ou sem resposta | — | — | `inventory_incomplete` ou `orca_unavailable` |
 | qualquer | qualquer | forma desconhecida ou erro | `orca_unavailable` |
@@ -132,6 +144,23 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 | 10 | `dispatch-show` ignorado | A-22 |
 | 11 | `stage` ignorado, ou `brief_fetched_at` ausente aceito como nulo | A-27 |
 | 12 | Encerrar pela A-27 com dois dispatches novos na tarefa | A-27 |
+| 13 | Encerrar sem autorização, ou com a de outra operação | A-31 |
+| 14 | `grants settle` aceita a palavra fora de um terminal | A-30 |
+| 15 | A tentativa continua `uncertain` depois de `not_committed` | A-23 |
+| 16 | A A-27 grava `not_committed`, ou muda a tentativa | A-28 |
+| 17 | Revisões diferentes, e o passo guiado diz `publication` | A-05 |
+| 18 | GitHub sem resposta, e o passo guiado diz `possible: false` | A-05 |
+
+### 5.6 O que a revisão da PR #122 mudou
+
+| Ponto da revisão | Mudança |
+| --- | --- |
+| "Não iniciado" sem prova de que nada executou | D-120-5, A-27 a A-29: vira abandono com risco assumido |
+| A pessoa não é identificada nem autoriza | D-120-3, A-30 e A-31 |
+| A tentativa continuava `uncertain` depois de encerrar | A-23. O protótipo tem esse defeito |
+| O passo guiado podia anunciar uma publicação impossível | A-05, com a tabela |
+
+**Limite.** A palavra digitada num terminal mostra que alguém estava nele; não autentica quem. É a mesma garantia de `grants review`, e o que fica no journal é o `authority_id`.
 
 ## 6. PR B: conferir antes de despachar (#116 e #118)
 

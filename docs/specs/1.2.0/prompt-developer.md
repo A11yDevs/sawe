@@ -12,7 +12,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). A 1.2.0 tem **três PRs, uma por
 | B | #116, #118 | `feat(orca): check the terminal, the model and the profile before a dispatch` |
 | C | #119, #120 | `feat(permissions): refusals of OpenCode, and a set for the coordinator` |
 
-**O protótipo é só da PR A**, e cobre as regras das três partes dela. B e C não têm protótipo. **Falta nele:** A-05 com o texto da resposta revisto, A-16 (texto para quem lê), A-17, A-18 em todos os pontos, A-26, **A-27 e A-28 inteiras** (o protótipo recusa `--not-started` com `--dispatch`), os testes que mudam (§5.4), a superfície pública e a documentação. `tests/test_v120_prototype.py` deve ser distribuído por assunto.
+**O protótipo é só da PR A**, e cobre as regras das três partes dela. B e C não têm protótipo. **Falta nele:** A-05 com o texto da resposta revisto, A-16 (texto para quem lê), A-17, A-18 em todos os pontos, A-26, **A-05 com a tabela, A-23 (o protótipo grava só a operação, não a tentativa) e A-27 a A-31 inteiras**, os testes que mudam (§5.4), a superfície pública e a documentação. `tests/test_v120_prototype.py` deve ser distribuído por assunto.
 
 **Pontos em que é fácil errar, na PR A:**
 - `worker_completed` não basta para publicar: o worker tem de ter terminado com sucesso, lido agora.
@@ -20,7 +20,8 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). A 1.2.0 tem **três PRs, uma por
 - Uma falha depois de aberta a conexão continua em dúvida. Não a trate como "não enviada".
 - A credencial não aparece em mensagem, causa nem contexto de exceção. Os testes de hoje sobre isso continuam valendo.
 - Uma lista de workers incompleta nunca prova ausência.
-- Na A-27, quem decide são os campos, nunca o texto da falha.
+- Na A-27, quem decide são os campos, nunca o texto da falha. Ela termina em `abandoned`, nunca em `not_committed`, e a tentativa continua `uncertain`.
+- A autorização não substitui a prova, nem a prova substitui a autorização: o encerramento exige as duas.
 - `sawe` e `sawe_dev` não conhecem Orca nem GitHub: a prova fica em `sawe_orca`.
 
 **Na PR B:** o que não pôde ser lido é "não conferido", nunca recusa; `effectsApplied` só vale se for o `false` do JSON; o agy avisa e não recusa.
