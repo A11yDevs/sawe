@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,8 @@ class DecisionEngine(Protocol):
 class Capability:
     observe: Callable[[Action], Mapping[str, Any]]
     execute: Callable[[Action], Mapping[str, Any]]
+    # What the last ``observe`` has to tell whoever asked, in words. It decides nothing: the facts do.
+    notes: Callable[[], Sequence[str]] | None = None
 
 
 class Engine:
@@ -57,9 +59,11 @@ class Engine:
 
     def run(self, action: Action, *, execute: bool = False) -> dict:
         decision = self._check(action)
+        tell = self.capabilities[action.name].notes if action.name in self.capabilities else None
+        notes = {"notes": told} if tell is not None and (told := list(tell())) else {}
         if not decision.allowed:
-            return {"status": "denied", "reasons": list(decision.reasons)}
+            return {"status": "denied", "reasons": list(decision.reasons), **notes}
         if not execute:
-            return {"status": "observed", "allowed": True}
+            return {"status": "observed", "allowed": True, **notes}
         # A failed side effect can be ambiguous. The caller must reconcile, not retry.
-        return {"status": "submitted", "receipt": dict(self.capabilities[action.name].execute(action))}
+        return {"status": "submitted", "receipt": dict(self.capabilities[action.name].execute(action)), **notes}

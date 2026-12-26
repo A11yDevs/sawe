@@ -118,17 +118,25 @@ def _quoted(heads: Sequence[str], command: str) -> list[tuple[str, bool]]:
     return found
 
 
+def _word(word: str, at: str, double: bool) -> str:
+    """One word as a shell reads it. ``at``: how the home is written."""
+    rest = next((word[len(h):] for h in ("~", str(Path.home())) if word == h or word.startswith(f"{h}/")), None)
+    told, before = (word, "") if rest is None else (rest, at)
+    if double and not re.search(r'["$`!]', told) and (before or told != shlex.quote(told)):
+        return f'"{before}{told}"' if before != "~" else f'~/"{told[1:]}"'
+    return before + (shlex.quote(told) if told or rest is None else "")
+
+
 def _exact(words: Sequence[str]) -> list[str]:
     """The ways to write one command, word by word: with each quote, and with each name of the home."""
-    home = str(Path.home())
+    return list(dict.fromkeys(" ".join(_word(w, at, double) for w in words)
+                              for at in ("~", "$HOME", str(Path.home())) for double in (False, True)))
 
-    def written(word: str, at: str, double: bool) -> str:
-        rest = next((word[len(h):] for h in ("~", home) if word == h or word.startswith(f"{h}/")), None)
-        told, before = (word, "") if rest is None else (rest, at)
-        if double and not re.search(r'["$`!]', told) and (before or told != shlex.quote(told)):
-            return f'"{before}{told}"' if before != "~" else f'~/"{told[1:]}"'
-        return before + (shlex.quote(told) if told or rest is None else "")
-    return list(dict.fromkeys(" ".join(written(w, at, double) for w in words) for at in ("~", "$HOME", home) for double in (False, True)))
+
+def typed(words: Sequence[str]) -> str:
+    """The way to tell somebody: one that these rules allow, and where the shell still reads the ``~``."""
+    plain = " ".join(_word(w, "~", False) for w in words)
+    return plain if not re.search(r"""~['"]""", plain) else " ".join(_word(w, "~", True) for w in words)
 
 
 def _kept(*names: str) -> list[str]:

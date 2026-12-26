@@ -24,7 +24,7 @@ from sawe_dev import DOMAIN, effects as contracted_effects, units
 from sawe_dev.operations import moment
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions
+from . import permissions, preflight
 from .github import GitHub, GitHubError
 from .orca import Orca, OrcaError, OrcaScope
 from .reconciliation import reconcile_operations as reconciled
@@ -86,8 +86,10 @@ def precall_of(inventory: Any) -> dict[str, Any]:
 
 class OrcaDomain:
     def __init__(self, config, journal: Journal, orca: Orca | None = None,
-                 github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None):
+                 github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None,
+                 model_readers: Mapping[str, Any] | None = None):
         self.cfg, self.journal = config, journal
+        self.model_readers, self.notes = model_readers or {}, []
         self.orca, self.github = orca or Orca(), github or GitHub()
         self.worker_limit, self.profile = worker_limit, profile
         self.target = f'{config["repository"]}#{config["issue"]}'
@@ -97,14 +99,24 @@ class OrcaDomain:
     def capability(self, name: str) -> Capability:
         if name not in self.SUPPORTED:
             raise ValueError(f"unsupported capability: {name}")
-        return Capability(self.observe, self.execute)
+        return Capability(self.observe, self.execute, lambda: self.notes)
+
+    def _model(self) -> preflight.Checked:
+        if self.cfg["agent"] not in self.model_readers:
+            return preflight.Checked()
+        try:
+            directory = self.orca.worktree(self.cfg["worktree"])["directory"]
+        except OrcaError:
+            return preflight.Checked()  # nothing is started in a worktree that is not identified
+        return preflight.model(self.model_readers, self.cfg["agent"], self.cfg["model"], directory)
 
     def observe(self, action: Action) -> dict:
-        cfg = self.cfg
+        cfg, self.notes = self.cfg, []
         facts = {"authorized": False, "issue_open": False, "orca_available": False,
                  "unused": False, "capacity_available": False, "no_duplicate": False,
                  "budget_attested": False, "profile_attested": False, "prerequisites_attested": False,
-                 "inventory_of_all_runs": True}  # false only of an answer of one Run: it says why, and opens nothing
+                 # False only of what was seen, and then they say why. Not asked yet, or not known, is no reason.
+                 "inventory_of_all_runs": True, "terminal_of_run": True, "model_listed": True}
         try:
             facts["issue_open"] = self.github.issue(cfg["repository"], cfg["issue"]).get("state") == "OPEN"
         except GitHubError:
@@ -118,6 +130,9 @@ class OrcaDomain:
         except OrcaError as exc:
             facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
             return facts
+        terminal, model = preflight.terminal(self.orca, cfg["task_id"]), self._model()
+        facts["terminal_of_run"], facts["model_listed"] = terminal.refusal is None, model.refusal is None
+        self.notes = [*terminal.told, *model.told]
         expires = datetime.fromisoformat(cfg["expires_at"])
         facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
                                and datetime.now(timezone.utc) < expires)
@@ -163,7 +178,8 @@ class OrcaDomain:
                 problems.append(f"{self.cfg['worktree']} is no longer the reserved worktree")
         except OrcaError as exc:
             problems.append(f"worktree not identified: {exc}")
-        return problems
+        # Also for a policy that does not know these facts (B-02, B-07).
+        return [*problems, *filter(None, (preflight.terminal(self.orca, self.cfg["task_id"]).refusal, self._model().refusal))]
 
     def execute(self, action: Action) -> dict:
         cfg = self.cfg
@@ -184,8 +200,8 @@ class OrcaDomain:
             self.journal, key=operation_key(cfg, action.name, action.parameters),
             capability=action.name, target=action.target, parameters=action.parameters,
             recheck=lambda: self._recheck(action, resource),
-            start=lambda _: self.orca.worker_start(
-                task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+            start=lambda _: preflight.start(
+                self.orca, precall["dispatch_ids"], task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
             identify=lambda receipt: receipt.get("dispatchId"),
             profile=self.profile, resource=resource, executor=EXECUTOR,
             expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
@@ -210,17 +226,18 @@ PURPOSED_OPERATIONAL = (*PURPOSED_MATERIAL, "worker_limit")
 # They may also be authorized by one grant scoped to the PR at its revisions (V08-R1, #68): ``authorized_scoped``, a
 # fact of its own, which a developer never has. ``inventory_of_all_runs`` only says why Orca could not be used: it is
 # false when it listed the workers of one Run alone, and ``orca_available`` is then false too. ``permissions_applied`` is
-# false when the purpose has a permission set and the worktree was seen without it (C-06, #107).
+# false when the purpose has a permission set and the worktree was seen without it (C-06, #107). ``terminal_of_run`` and
+# ``model_listed`` are false when Orca, or the agent, was seen to say so before anything was started (#116).
 _REVIEW_FACTS = ("authorized", "pr_open", "snapshot_current", "contract_supported", "orca_available", "unused",
                  "capacity_available", "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                 "authorized_scoped", "inventory_of_all_runs", "permissions_applied")
+                 "authorized_scoped", "inventory_of_all_runs", "permissions_applied", "terminal_of_run", "model_listed")
 # Who may be authorized by a scoped grant, and in what states a dispatch may be superseded by another (V08-R2, #68).
 SCOPED = ("dispatch_reviewer", "dispatch_architect")
 _SUPERSEDABLE = ("failed", "not_committed", "abandoned")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 FACTS = {"dispatch_developer": ("authorized", "issue_open", "orca_available", "unused", "capacity_available",
                                 "no_duplicate", "budget_attested", "profile_attested", "prerequisites_attested",
-                                "inventory_of_all_runs", "permissions_applied"),
+                                "inventory_of_all_runs", "permissions_applied", "terminal_of_run", "model_listed"),
          "dispatch_reviewer": _REVIEW_FACTS,
          "dispatch_architect": _REVIEW_FACTS}
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -348,9 +365,10 @@ class PurposedDispatch:
         self.supersedes = supersedes
         # The set of this purpose, if the agent has an adapter for it; if it has none, what has to be said of it (C-04).
         self.permissions, self.uncovered = permissions.of(profile.config, purpose, given["agent"])
+        self.model_readers, self.notes = runtime.model_readers, []
 
     def capability(self) -> Capability:
-        return Capability(self.observe, self.execute)
+        return Capability(self.observe, self.execute, lambda: self.notes)
 
     # --- what it is about -----------------------------------------------------------------
 
@@ -497,9 +515,9 @@ class PurposedDispatch:
 
     def observe(self, action: Action) -> dict:
         """Facts for the policy. It reads, and writes nothing: not the journal, not a Work Unit."""
-        facts = dict.fromkeys(FACTS[self.name], False)
+        facts, self.notes = dict.fromkeys(FACTS[self.name], False), []
         # False only of what was seen: an answer of one Run, a worktree without its set. Not asked yet, it is no reason.
-        facts["inventory_of_all_runs"] = facts["permissions_applied"] = True
+        facts.update(dict.fromkeys(("inventory_of_all_runs", "permissions_applied", "terminal_of_run", "model_listed"), True))
         number = self._number(action.target)
         if number is None:
             return facts
@@ -519,6 +537,8 @@ class PurposedDispatch:
         else:
             facts["pr_open"], facts["snapshot_current"] = kind == "pr" and open_, kind == "pr" and at_frozen
             try:
+                if not contracted_effects.contracted(self.profile.config, self.spec):
+                    self.notes.append(f"the profile does not ask for the contract of {self.spec['purpose']}: add it to operations.contracts")
                 facts["contract_supported"] = kind == "pr" and admissible and self._contract(
                     kind, number, action.target, key=self._key(kind, action.target), unit="unit",
                     execution=f"{EXECUTOR}:dispatch") is not None
@@ -543,12 +563,26 @@ class PurposedDispatch:
                                            self.journal.occupied_slots(observed, EXECUTOR) < self.worker_limit)
         except OrcaError as exc:
             facts["inventory_of_all_runs"] = not isinstance(exc, OrcaScope)
-        if self.permissions is not None:
+        if facts["orca_available"]:
+            terminal = preflight.terminal(self.orca, self.given["task_id"])
+            facts["terminal_of_run"] = terminal.refusal is None
+            self.notes += terminal.told
+        if self.permissions is not None or self.given["agent"] in self.model_readers:
             try:
-                facts["permissions_applied"] = self._not_applied(self.orca.worktree_info(self.given["worktree"])) is None
+                worktree = self.orca.worktree_info(self.given["worktree"])
+                facts["permissions_applied"] = self._not_applied(worktree) is None
+                model = self._model(worktree)
+                facts["model_listed"] = model.refusal is None
+                self.notes += model.told
             except OrcaError:
                 pass  # not seen: ``execute`` starts nothing in a worktree that is not identified
         return facts
+
+    def _model(self, worktree: Mapping[str, str]) -> preflight.Checked:
+        """What the agent says of the model in this worktree; nothing if it is one whose list SAWE does not read."""
+        if self.given["agent"] not in self.model_readers:
+            return preflight.Checked()
+        return preflight.model(self.model_readers, self.given["agent"], self.given["model"], worktree["directory"])
 
     def _not_applied(self, worktree: Mapping[str, str]) -> str | None:
         """Why the agent would not find its permission set in this worktree; None if it would, or if it has none."""
@@ -594,7 +628,8 @@ class PurposedDispatch:
             problems.append(f"worktree not identified: {exc}")
         if why := self._not_applied(worktree):  # also for a policy that does not know the fact (C-07)
             problems.append(f"permissions not applied: {why}")
-        return problems
+        # And so are these two (B-02, B-07).
+        return [*problems, *filter(None, (preflight.terminal(self.orca, self.given["task_id"]).refusal, self._model(worktree).refusal))]
 
     def execute(self, action: Action) -> dict:
         number = self._number(action.target)
@@ -669,8 +704,8 @@ class PurposedDispatch:
         return coordination.submit(
             self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
             recheck=lambda: self._recheck(action, kind, number, worktree),
-            start=lambda _: self.orca.worker_start(task=given["task_id"], worktree=given["worktree"],
-                                                   agent=given["agent"], model=given["model"]),
+            start=lambda _: preflight.start(self.orca, precall["dispatch_ids"], task=given["task_id"], worktree=given["worktree"],
+                                            agent=given["agent"], model=given["model"]),
             identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
             profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
             resource=worktree_ref(worktree["host"], worktree["directory"]) if self.spec["writes"] else None,

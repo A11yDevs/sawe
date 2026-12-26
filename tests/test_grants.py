@@ -384,11 +384,13 @@ def shown_until(terminal, text, seconds=60):
     return seen
 
 
-# ``python -m sawe_orca.grants``, with a connection to GitHub that is simulated: the process is not of these tests.
+# ``python -m sawe_orca.grants``, with a connection to GitHub that is simulated and no agent to ask of its models: the
+# process is not of these tests.
 MODULE = '''
 import io, runpy
-from sawe_orca import review_transport
+from sawe_orca import preflight, review_transport
 review_transport.connect = io.BytesIO
+preflight.model_readers = dict
 runpy.run_module('sawe_orca.grants', run_name='__main__', alter_sys=True)
 '''
 

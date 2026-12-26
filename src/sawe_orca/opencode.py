@@ -70,6 +70,13 @@ class OpenCode:
             raise RuntimeEvidenceError(f"opencode does not describe the profile {profile}")
         return rules
 
+    def models(self, directory: str) -> list[str]:
+        """What ``opencode models`` lists in this directory: an identifier by line, ``PROVIDER/MODEL`` as it is asked for."""
+        found = [line.strip() for line in str(self.runner([self.executable, "models"], directory)).splitlines() if line.strip()]
+        if not found or not all(name.isprintable() and " " not in name and "/" in name for name in found):
+            raise RuntimeEvidenceError("opencode listed its models in a form that is not known, or listed none")
+        return found
+
     def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> dict[str, str]:
         """What the configuration of ``profile`` says now about each required action."""
         return evaluate(self.rules(directory, profile), required)

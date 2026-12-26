@@ -958,6 +958,13 @@ class Journal:
 
     def record_failure(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
         """Persist an uncertain outcome for the attempt and the operation atomically."""
+        return self._ended(operation_id, attempt_id, "uncertain", detail)
+
+    def record_not_started(self, operation_id: str, attempt_id: str, detail: str) -> dict[str, Any]:
+        """The same of an attempt that its executor, as it answered, said to have started nothing: ``not_committed``."""
+        return self._ended(operation_id, attempt_id, "not_committed", detail)
+
+    def _ended(self, operation_id: str, attempt_id: str, state: str, detail: str) -> dict[str, Any]:
         with self.transaction() as connection:
             operation = connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
@@ -969,18 +976,18 @@ class Journal:
                 raise JournalError("unknown operation or attempt")
             if attempt["state"] != "started":
                 raise JournalError(f"attempt already finished: {attempt_id}")
-            if "uncertain" not in _TRANSITIONS[operation["state"]]:
-                raise JournalError(f"invalid transition {operation['state']} -> uncertain")
+            if state not in _TRANSITIONS[operation["state"]]:
+                raise JournalError(f"invalid transition {operation['state']} -> {state}")
             now = time.time()
             connection.execute(
-                "update attempts set state='uncertain', detail=?, updated_at=? where attempt_id=?",
-                (detail[:500], now, attempt_id),
+                "update attempts set state=?, detail=?, updated_at=? where attempt_id=?",
+                (state, detail[:500], now, attempt_id),
             )
             connection.execute(
-                "update operations set state='uncertain', detail=?, updated_at=? where operation_id=?",
-                (detail[:500], now, operation_id),
+                "update operations set state=?, detail=?, updated_at=? where operation_id=?",
+                (state, detail[:500], now, operation_id),
             )
-            self._event(connection, operation_id, "uncertain", {"attempt_id": attempt_id, "detail": detail[:500]})
+            self._event(connection, operation_id, state, {"attempt_id": attempt_id, "detail": detail[:500]})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())

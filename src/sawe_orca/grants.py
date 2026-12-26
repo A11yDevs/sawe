@@ -7,7 +7,8 @@ Each shows on the terminal what would be authorized, and writes a new file only 
 starts a worker, publishes or writes in a journal.
 
 ``review`` reads the profile and the PR. It opens a connection to GitHub as a publication would, and sends nothing through
-it: a review that could not be published is not authorized. The file is what the pilot hosts take as ``authorization``:
+it: a review that could not be published is not authorized. Nor is one that the domain of the profile does not declare, or whose
+model OpenCode does not list in the directory where this is run; of agy, whose list is not whole, it is only said. The file is what the pilot hosts take as ``authorization``:
 ``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to be kept between the two: no host
 removes it.
 
@@ -36,14 +37,15 @@ from typing import Any, Callable, Mapping, Sequence, TextIO
 from sawe.authorization import parameters_digest
 from sawe.journal import JournalReading
 from sawe.layout import ConfigLayout, default_state_root
-from sawe.profile import ProjectProfile, load_profile
+from sawe.profile import ProjectProfile, load_profile, resolve_domain
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions, recovery, review_transport
+from . import permissions, preflight, recovery, review_transport
 from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
 from .github import GitHub, GitHubError
 from .orca import Orca
+from .publishing import ADAPTER as PUBLISHER
 from .publishing import CAPABILITY as PUBLISH
 
 WORD = "AUTORIZO"
@@ -103,8 +105,18 @@ def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
     if spec["capability"] not in SCOPED or spec["writes"]:
         raise Refused(f"{name} is not a review: it needs an exact authorization")
     if not contracted_effects.contracted(profile.config, spec):
-        raise Refused(f"the profile has no contract for {name}: its report could not be published")
+        raise Refused(f"the profile has no contract for {name}: its report could not be published. Add {json.dumps(name)} to operations.contracts")
     return spec
+
+
+def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str) -> None:
+    """Refused if the domain does not declare both things that the grant is for: they would fail once it was typed (B-09)."""
+    domain = resolve_domain(profile, layout.domains_dir)
+    missing = {name: {"adapter": adapter} for name, adapter in ((capability, EXECUTOR), (PUBLISH, PUBLISHER))
+               if name not in domain.capabilities}
+    if missing:
+        raise Refused(f"the domain of the profile does not declare {' nor '.join(missing)}. Add to capabilities, in"
+                      f" {domain.directory / 'domain.json'}: {json.dumps(missing)[1:-1]}")
 
 
 def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
@@ -181,17 +193,20 @@ def _typed(terminal: TextIO, screen: TextIO) -> None:
         raise Refused("not authorized")
 
 
-def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO, reach: Callable[[], Any]) -> dict[str, Any]:
+def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO, reach: Callable[[], Any],
+            readers: Mapping[str, Any]) -> dict[str, Any]:
     _askable(args, terminal, screen)
     found = _TARGET.fullmatch(args.target)
     if found is None:
         raise Refused("the target is OWNER/REPO#PR")
     agent, model = _shown("--agent", args.agent), _shown("--model", args.model)
     output = _output(args)
-    profile = load_profile(ConfigLayout(args.config_dir.expanduser()).profile(args.profile), ATTESTATIONS)
+    layout = ConfigLayout(args.config_dir.expanduser())
+    profile = load_profile(layout.profile(args.profile), ATTESTATIONS)
     _shown("profile name", profile.name)
     spec = _purpose(profile, args.purpose)
     _shown("purpose", spec["purpose"])
+    _declared(profile, layout, spec["capability"])
     allowed, uncovered = permissions.of(profile.config, spec["purpose"], agent)
     repository, number = profile.config.get("repository"), int(found[2])
     if not isinstance(repository, str) or repository.casefold() != found[1].casefold():
@@ -202,6 +217,10 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
         raise Refused(f"{repository}#{number} is not open")
     if not all(isinstance(sha, str) and _SHA.fullmatch(sha) for sha in (head, base)):
         raise Refused(f"GitHub did not tell the revisions of {repository}#{number}")
+    listed = preflight.model(readers, agent, model, os.getcwd())  # no worktree is known here: OpenCode may tell other models in it
+    if listed.refusal is not None:
+        raise Refused(f"{listed.refusal}. It was asked in {os.getcwd()}: if the worktree of the review has a configuration of its"
+                      " own, run this there")
     _reached(reach)
     expires_at = _until(args.hours)
     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
@@ -220,6 +239,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
   purpose:  {spec['purpose']} (profile {profile.name})
   agent:    {agent}
   model:    {model}
+            ({listed.note or f'it is in the list of models of {agent}'})
   valid:    {args.hours} h, until {grant['expires_at']}
   file:     {str(output)!r}
 
@@ -295,13 +315,15 @@ Its work may then be dispatched again, with --supersedes and an authorization of
 
 
 def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
-         reach: Callable[[], Any] | None = None, orca: Orca | None = None) -> int:
+         reach: Callable[[], Any] | None = None, orca: Orca | None = None,
+         model_readers: Mapping[str, Any] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
         if args.command == "settle":
             told = _settle(args, orca or Orca(), sys.stdin, sys.stderr)
         else:
-            told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect)
+            told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect,
+                           preflight.model_readers() if model_readers is None else model_readers)
     except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                           "note": "Nothing was authorized or written."}))

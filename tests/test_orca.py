@@ -63,6 +63,8 @@ def test_uncertain_fence(tmp_path, cfg):
             return shown(args)
         if 'worker-list' in args:
             return workers_answer(args)
+        if 'run-current' in args:  # since #116, before the start
+            return {'ok': True, 'result': {}}
         raise subprocess.TimeoutExpired('orca', 1)
 
     journal = Journal(tmp_path / 'journal.db')

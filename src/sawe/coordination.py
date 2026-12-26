@@ -2,7 +2,8 @@
 
 The host supplies what is particular: the checks made right before the effect,
 the effect itself and how its receipt names the execution. An effect that fails
-may have happened anyway, so it becomes ``uncertain`` and is never repeated here.
+may have happened anyway, so it becomes ``uncertain`` and is never repeated here. Only
+an executor that knows that it did not says so, with ``NotStarted``.
 """
 from __future__ import annotations
 
@@ -12,6 +13,10 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .journal import SLOT_STATES, Journal, JournalError, OperationExistsError, ResourceBusyError
 from .managed import PROVEN, UNKNOWN, unaccepted
+
+
+class NotStarted(RuntimeError):
+    """Raised by ``start`` when the executor knows that nothing was started. In any doubt it is another exception."""
 
 
 def operation_key(capability: str, target: str, parameters: Mapping[str, Any]) -> str:
@@ -65,7 +70,8 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
 
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
     the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
-    What is raised of an attempt left without a receipt names its operation, as ``uncertain``.
+    What is raised of an attempt left without a receipt names its operation, as ``uncertain``; or as ``not_committed``,
+    if ``start`` said, with ``NotStarted``, that it started nothing.
     """
     problems = list(recheck())
     if problems:
@@ -78,6 +84,10 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         raise
     try:
         receipt = start(attempt_id)
+    except NotStarted as exc:
+        journal.record_not_started(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
+        exc.not_committed = operation_id
+        raise
     except BaseException as exc:
         journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
         exc.uncertain = operation_id

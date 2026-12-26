@@ -34,7 +34,7 @@ from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import moment
 
 from .adapter import EXECUTOR, bound_expectation, worktree_ref
-from .orca import Orca, OrcaError, directory
+from .orca import Orca, OrcaError, directory, one_line
 
 RECOVER = "recover_receipt"
 # What settles an attempt without a receipt, by what Orca says of it: that it started nothing, or that its brief did not
@@ -251,14 +251,6 @@ def recover(journal: Journal, orca: Orca, row: Mapping[str, Any], *, config: Map
     except JournalError as exc:
         return {**answer, "kind": "refused", "code": "journal_refused", "detail": str(exc)}
     return {**answer, "evidence": evidence}
-
-
-def one_line(text: Any) -> str | None:
-    """What a failure says, for whoever reads it: one line, of a length to read, that a terminal shows as it is. It
-    decides nothing."""
-    if not isinstance(text, str):
-        return None
-    return "".join(c if c.isprintable() else "?" for c in " ".join(text.split())[:300]) or None
 
 
 def _undelivered(orca: Orca, task: str, listed: Mapping[str, Any], shown: Mapping[str, Any]) -> tuple[bool, str | None]:

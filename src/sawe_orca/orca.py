@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 
@@ -25,12 +27,28 @@ def ended(liveness: Any) -> bool | None:
     return {"exited": True, "live": False, "running": False}.get(liveness) if isinstance(liveness, str) else None
 
 
-class OrcaError(RuntimeError):
-    """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any."""
+def one_line(text: Any) -> str | None:
+    """What a failure says, for whoever reads it: one line, of a length to read, that a terminal shows as it is. It
+    decides nothing."""
+    if not isinstance(text, str):
+        return None
+    return "".join(c if c.isprintable() else "?" for c in " ".join(text.split())[:300]) or None
 
-    def __init__(self, message: str, code: str | None = None):
+
+def homeless(text: Any) -> Any:
+    """The same text without the home of the user, which it may have in a path; anything else as it is."""
+    home = str(Path.home())
+    return re.sub(re.escape(home) + r"(?![\w-])", "~", text) if isinstance(text, str) and home != os.sep else text
+
+
+class OrcaError(RuntimeError):
+    """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
+
+    ``untouched``: it refused, and said itself that the command changed nothing."""
+
+    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False):
         super().__init__(message)
-        self.code = code
+        self.code, self.untouched = code, untouched
 
 
 class OrcaMismatch(OrcaError):
@@ -129,6 +147,12 @@ def _part(found: Any, name: str) -> Mapping[str, Any]:
     """An object inside another; an empty one if it came in any other form."""
     part = found.get(name) if isinstance(found, Mapping) else None
     return part if isinstance(part, Mapping) else {}
+
+
+def _untouched(answer: Any) -> bool:
+    """Whether an answer of Orca is a refusal that says that nothing changed: only the ``false`` of JSON says it."""
+    return (isinstance(answer, Mapping) and answer.get("ok") is False
+            and _part(_part(answer, "error"), "data").get("effectsApplied") is False)
 
 
 # A dispatch never materialized holds nothing only once it ended without running.
@@ -240,10 +264,11 @@ class Orca:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            code, detail = None, (proc.stderr or "").strip()
+            code, detail, untouched = None, (proc.stderr or "").strip(), False
             try:  # the same envelope tells why; of what it answered, only its code and message are said
                 payload = json.loads(proc.stdout)
                 error = payload.get("error") if isinstance(payload, dict) else None
+                untouched = _untouched(payload)
                 if isinstance(error, dict):
                     if isinstance(error.get("code"), str) and error["code"]:
                         code = error["code"]
@@ -253,7 +278,7 @@ class Orca:
             except (ValueError, TypeError):
                 pass
             suffix = f" ({code})" if code else ""
-            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}{suffix}: {detail[:300]}", code)
+            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}{suffix}: {detail[:300]}", code, untouched=untouched)
         return proc.stdout
 
     def _json(self, args: list[str], runner: Runner | None = None) -> dict[str, Any]:
@@ -265,7 +290,7 @@ class Orca:
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
-            raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code)
+            raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code, untouched=_untouched(data))
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaMismatch("Orca answered in no form a confirmation or an error has")
         return data["result"]
@@ -452,6 +477,44 @@ class Orca:
     def terminals(self) -> list[dict[str, Any]]:
         result = self._json(["terminal", "list", "--json"])
         return result.get("terminals") or []
+
+    def current_run(self) -> str | None:
+        """The Run that the calling terminal is bound to, as ``worker-start`` would find it; None only if Orca says none."""
+        result = self._json(["orchestration", "run-current", "--json"])
+        if "runId" not in result:
+            raise OrcaMismatch("Orca does not say whether this terminal has a Run")
+        run = result["runId"]
+        if run is not None and (not isinstance(run, str) or not run):
+            raise OrcaMismatch("Orca answered of the Run of this terminal in no form one has")
+        return run
+
+    def has_task(self, task: str) -> bool:
+        """Whether the Run of the calling terminal has a task. False only of the whole list: one that is not known to be
+        whole, or has an entry in another form, raises."""
+        seen: set[str] = set()
+        cursor, cursors, total, deadline = None, set(), None, time.monotonic() + self.SECONDS
+        for _ in range(self.PAGES):
+            result = self._json(["orchestration", "task-list", *(["--cursor", cursor] if cursor else []), "--json"])
+            tasks, page = result.get("tasks"), _part(result, "page")
+            if not isinstance(tasks, list) or not all(
+                    isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
+                raise OrcaMismatch("Orca listed the tasks in a form that is not known")
+            seen |= {t["id"] for t in tasks}
+            if task in seen:
+                return True
+            following = page.get("nextCursor")
+            if (type(page.get("total")) is not int or type(page.get("hasMore")) is not bool or total not in (None, page["total"])
+                    or page["hasMore"] != (isinstance(following, str) and bool(following))):
+                raise OrcaMismatch("Orca does not say whether it listed every task")
+            if not page["hasMore"]:
+                if len(seen) != page["total"]:
+                    raise OrcaMismatch(f"{len(seen)} tasks were listed of {page['total']}")
+                return False
+            if following in cursors or time.monotonic() > deadline:
+                break
+            total, cursor = page["total"], following
+            cursors.add(following)
+        raise OrcaMismatch("the list of tasks does not end")
 
     def worker_start(self, *, task: str, worktree: str, agent: str, model: str | None = None) -> dict[str, Any]:
         args = ["orchestration", "worker-start", "--task", task, "--worktree", worktree, "--agent", agent]

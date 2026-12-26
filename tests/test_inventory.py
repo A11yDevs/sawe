@@ -128,6 +128,8 @@ def test_the_inventory_is_read_again_before_the_start(tmp_path):
     reads = []
 
     def answer(args):
+        if 'run-current' in args:  # since #116 the terminal is asked too: it is no reading of the inventory
+            return {'ok': True, 'result': {}}
         if '--cursor' not in args:
             reads.append(args)
         return workers_answer(args, MANY, page=DOUBTS['a later page fails'] if len(reads) > 1 else lambda n, p: p)
