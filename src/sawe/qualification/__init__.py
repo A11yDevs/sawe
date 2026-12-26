@@ -111,6 +111,8 @@ class Table:
     def check(self, limit: int = 100_000) -> Report:
         """A gap, an overlap, a row that nothing reaches, or one that names what the table does not have. Of more than
         ``limit`` combinations, none is looked at: what is wrong in the rows by themselves is still told."""
+        if type(limit) is not int:  # no number is more than nan
+            raise TypeError(f"the limit is a whole number of combinations, not {limit!r}")
         wrong: list[dict[str, Any]] = [{"kind": "dimension", "dimension": k} for k, values in self.dims.items()
                                        if not values or len(self._values[k]) != len(values)]
         hits: dict[str, int] = {}
@@ -138,18 +140,28 @@ class Table:
         return Report(VIOLATED if wrong else APPROVED, {"combinations": size, "by_row": hits}, wrong, identity=self.identity)
 
 
+def _pairs(given: Iterable[Any]) -> Iterable[tuple[Any, Any]]:
+    """Each (case, answer), kept. A mapping would give its keys and a text its letters: neither is one."""
+    if isinstance(given, Mapping):
+        raise TypeError("an object is not a list of (case, answer)")
+    for pair in map(_kept, given):
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            raise TypeError(f"not a pair of a case and its answer: {pair!r}")
+        yield pair
+
+
 def compare(expected: Iterable[tuple[Any, Any]], observed: Iterable[tuple[Any, Any]]) -> Report:
     """(case, answer) of each. ``expected`` has every case there has to be, once; ``observed``, one answer to each of
     them and to no other. It approves those cases: that they are all there are is for ``Table.check`` to say."""
     due: dict[str, tuple[Any, Any]] = {}
     given: dict[str, tuple[Any, list[Any]]] = {}
     total, wrong = 0, []
-    for case, answer in map(_kept, expected):
+    for case, answer in _pairs(expected):
         total += 1
         if _said(case) in due:
             wrong.append({"kind": "expected_twice", "case": case})
         due[_said(case)] = case, answer
-    for case, answer in map(_kept, observed):
+    for case, answer in _pairs(observed):
         given.setdefault(_said(case), (case, []))[1].append(answer)
     for name, (case, answer) in due.items():
         got = given.pop(name, (case, []))[1]

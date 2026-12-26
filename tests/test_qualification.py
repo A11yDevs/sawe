@@ -108,6 +108,28 @@ def test_q1_05_an_answer_is_the_one_it_was_when_it_was_given():
     assert compare([("A", [1]), ("B", [2])], reused()).status == APPROVED
 
 
+@pytest.mark.parametrize("wrong", [
+    [{"case": "A", "answer": "allow"}], ["ab"], {"ab": 1}, {("A", 1): 2}, "ab", [("A",)], [("A", 1, 2)], [()], [None], [1]],
+    ids=["object", "text", "object of texts", "object of pairs", "one text", "one", "three", "none", "null", "number"])
+def test_r127_04_what_is_not_a_pair_is_refused(wrong):
+    for expected, observed in ((wrong, wrong), (wrong, [("A", 1)]), ([("A", 1)], wrong), (wrong, []), ([], wrong)):
+        with pytest.raises(TypeError, match="pair|list of"):
+            compare(expected, observed)
+
+
+def test_r127_04_objects_that_differ_only_in_their_values_are_not_approved():
+    expected, observed = {"case": "A", "answer": "allow"}, {"case": "B", "answer": "deny"}
+    with pytest.raises(TypeError):
+        compare([expected], [observed])
+    found = compare([list(expected.values())], (tuple(o.values()) for o in [observed]))
+    assert kinds(found) == ["missing", "stranger"]
+
+
+def test_r127_04_a_pair_is_a_list_or_a_tuple_of_whatever_json_can_say():
+    pairs = [({"a": [1, {"b": None}]}, {"c": []}), ([1, 2], "ab"), ("ab", {"case": 1, "answer": 2})]
+    assert compare(pairs, (list(pair) for pair in reversed(pairs))).status == APPROVED
+
+
 # --- Q1-06 · the result and the identity ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("change", [
@@ -238,3 +260,13 @@ def test_r127_03_a_row_without_a_value_to_take_is_not_lost_in_the_limit():
     for limit in (1, 4):  # and it is told once
         found = table.check(limit)
         assert (found.status, found.violations) == (VIOLATED, ({"kind": "unreachable", "row": "never"},))
+
+
+@pytest.mark.parametrize("limit", [float("nan"), float("inf"), 1.5, True, None, "9"])
+def test_r127_04_a_limit_that_limits_nothing_is_refused(limit):
+    with pytest.raises(TypeError, match="limit"):
+        Table(DIMS, ROWS).check(limit)
+
+
+def test_q1_14_a_limit_of_nothing_approves_nothing():
+    assert [Table(DIMS, ROWS).check(limit).status for limit in (0, -1)] == [INCONCLUSIVE, INCONCLUSIVE]
