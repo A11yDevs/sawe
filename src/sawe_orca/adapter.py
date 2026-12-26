@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from sawe import coordination
 from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
+from sawe.coordination import Problem, kept
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.work_unit import ResourceRef
@@ -26,7 +27,7 @@ from sawe_dev.operations import purpose as purpose_of
 
 from . import permissions, preflight
 from .github import GitHub, GitHubError
-from .orca import Orca, OrcaError, OrcaScope
+from .orca import Orca, OrcaError, OrcaScope, shown_text
 from .reconciliation import reconcile_operations as reconciled
 
 
@@ -82,6 +83,11 @@ def worktree_ref(host: str | None, path: str | None) -> ResourceRef:
 def precall_of(inventory: Any) -> dict[str, Any]:
     """Every dispatch of a complete inventory, active or not, as an attempt records it before its call (S-1b3)."""
     return {"executor": EXECUTOR, "dispatch_ids": sorted({w["dispatchId"] for w in inventory.workers}), "complete": True}
+
+
+def _unread(what: str, exc: Exception) -> Problem:
+    """What could not be read right before the start: what it says is shown, and only its kind is recorded (R124-14)."""
+    return Problem(f"{what}: {shown_text(str(exc))}", f"{what}: {kept(exc)}")
 
 
 class OrcaDomain:
@@ -165,21 +171,21 @@ class OrcaDomain:
             if self.github.issue(self.cfg["repository"], self.cfg["issue"]).get("state") != "OPEN":
                 problems.append("issue not open")
         except GitHubError as exc:
-            problems.append(f"github unavailable: {exc}")
+            problems.append(_unread("github unavailable", exc))
         try:
             inventory = self.orca.inventory()
             active = len(inventory.active)
             if active >= self.worker_limit:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
             elif inventory.incomplete:
-                problems.append(f"capacity not proven: {inventory.incomplete}")
+                problems.append(Problem(f"capacity not proven: {shown_text(inventory.incomplete)}", "capacity not proven"))
         except OrcaError as exc:
-            problems.append(f"orca unavailable: {exc}")
+            problems.append(_unread("orca unavailable", exc))
         try:
             if self._worktree() != resource:
                 problems.append(f"{self.cfg['worktree']} is no longer the reserved worktree")
         except OrcaError as exc:
-            problems.append(f"worktree not identified: {exc}")
+            problems.append(_unread("worktree not identified", exc))
         if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
             problems.append("authorization expired")
         return problems
@@ -615,23 +621,23 @@ class PurposedDispatch:
             elif kind == "pr" and current != self.frozen:
                 problems.append("the PR is no longer at the revisions it was authorized for")
         except GitHubError as exc:
-            problems.append(f"github unavailable: {exc}")
+            problems.append(_unread("github unavailable", exc))
         try:
             inventory = self.orca.inventory()
             active = len(inventory.active)
             if active >= self.worker_limit:
                 problems.append(f"capacity exhausted ({active}/{self.worker_limit})")
             elif inventory.incomplete:
-                problems.append(f"capacity not proven: {inventory.incomplete}")
+                problems.append(Problem(f"capacity not proven: {shown_text(inventory.incomplete)}", "capacity not proven"))
         except OrcaError as exc:
-            problems.append(f"orca unavailable: {exc}")
+            problems.append(_unread("orca unavailable", exc))
         try:
             if self.orca.worktree_info(self.given["worktree"]) != dict(worktree):
                 problems.append(f"{self.given['worktree']} is no longer the worktree it was reserved with")
         except OrcaError as exc:
-            problems.append(f"worktree not identified: {exc}")
+            problems.append(_unread("worktree not identified", exc))
         if why := self._not_applied(worktree):  # also for a policy that does not know the fact (C-07)
-            problems.append(f"permissions not applied: {why}")
+            problems.append(Problem(f"permissions not applied: {shown_text(why)}", "permissions not applied"))
         authorized, why, _ = self._authorized(kind, number, action.target)
         if not authorized:
             problems.append(f"not authorized: {why}")

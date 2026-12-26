@@ -831,7 +831,8 @@ class OrcaRuntime:
     def _by_contract(self, journal: Journal, profile: ProjectProfile, repository: str, operation: Mapping[str, Any],
                 expectation: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any]:
         """The same as ``_produced``, by the contract of the operation: its calls and the PR, read by itself. No session is asked."""
-        calls, read = journal.calls(operation["operation_id"]), None
+        every, read = journal.calls(operation["operation_id"]), None
+        calls = [c for c in every if c["unsent"] is None]  # one that was not sent published nothing (R124-13)
         try:
             read = self.read(profile, expectation["pr"], repository)
         except GitHubError as exc:  # what is known of the calls stays, and nothing is concluded of what was not read
@@ -856,8 +857,9 @@ class OrcaRuntime:
         return {**strengths, "effects": {}, "evidence": {}, "proofs": [], "lapsed": [], "unread": look["unread"],
                 **({"integrity": integrity} if integrity else {}), **({"unsupported": problem} if problem else {}),
                 "evaluation": evaluation, "calls": [{**{k: c[k] for k in ("call_id", "effect", "answer", "doubts")},
+                                                     **({"unsent": c["unsent"]} if c["unsent"] is not None else {}),
                                                      **({"unresolved": pending[c["call_id"]]} if c["call_id"] in pending else {})}
-                                                    for c in calls],
+                                                    for c in every],
                 "snapshots": {"initial": expectation["snapshot"], "delivered": delivered, "current": current,
                               "applies_to_current": None if delivered is None else matches(
                                   {k: delivered[k] for k in ("head", "base")}, current)}}

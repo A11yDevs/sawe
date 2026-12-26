@@ -26,6 +26,7 @@ from .evidence import collect_reports
 from .github import GitHubError
 from .orca import OrcaError
 from .orca import ended as is_over, same_execution
+from .review_transport import NotAllowed, TransportRefused
 
 ADAPTER, CAPABILITY = "github", "publish_review"
 # What a scoped authorization may not set by itself: what it is for is the PR at its revisions (V08-R1, #68).
@@ -51,7 +52,8 @@ class ReviewPublisher:
     publishes on: an operation on another one is refused before anything is reserved or sent.
 
     ``post.connect()``, if it has one, opens the connection its request goes through, and sends nothing: ``Publishing``
-    asks it before the call is reserved, and gives it back as ``post(path, payload, ready=connection)`` (#115).
+    asks it before the call is reserved, and gives it back as ``post(path, payload, ready=connection)`` (#115). If
+    ``post.guarded``, it also takes ``proceed``, which it asks right before it sends (R124-13).
     """
 
     name = "github-review@1"
@@ -59,14 +61,17 @@ class ReviewPublisher:
     def __init__(self, post: Callable[[str, Mapping[str, Any]], Any], repository: str | None = None):
         self._post, self.repository = post, repository
         self.connect: Callable[[], Any] | None = getattr(post, "connect", None)
+        self.guarded: bool = getattr(post, "guarded", False)
 
     def covers(self, repository: str) -> bool:
         return self.repository is None or str(repository).casefold() == self.repository.casefold()
 
-    def publish(self, repository: str, pr: int, commit: str, body: str, ready: Any = None) -> dict[str, Any]:
+    def publish(self, repository: str, pr: int, commit: str, body: str, ready: Any = None,
+                proceed: Callable[[], bool] | None = None) -> dict[str, Any]:
         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
         told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body},
-                          **({"ready": ready} if ready is not None else {}))
+                          **({"ready": ready} if ready is not None else {}),
+                          **({"proceed": proceed} if proceed is not None else {}))
         number = told.get("id") if isinstance(told, Mapping) else None
         if type(number) is not int or not 0 < number < 2 ** 63:  # as every reading of a publication has it
             raise PublisherError("the answer does not say which review it made")
@@ -242,8 +247,9 @@ class Publishing:
         return facts, intent, notes
 
     def _call(self, operation: Mapping[str, Any], binding: Mapping[str, Any], leaf: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The call that was made, or may have been. One that was not sent is neither (R124-13)."""
         return next((c for c in self.journal.calls(operation["operation_id"])
-                     if (c["execution"], c["effect"]) == (binding["execution"], leaf["id"])), None)
+                     if (c["execution"], c["effect"]) == (binding["execution"], leaf["id"]) and c["unsent"] is None), None)
 
     def _execute(self, action: Action) -> dict[str, Any]:
         operation, expectation, leaf, body = self._asked(action)
@@ -260,7 +266,7 @@ class Publishing:
                 if lacking:
                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
-                if not valid_at(self.authorization, time.time()):  # connecting may have taken what was left of it (R124-03)
+                if not self._still():  # connecting may have taken what was left of it (R124-03)
                     raise JournalError("not published, and nothing was reserved or sent: the authorization expired")
                 call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"],
                                                      effect=leaf["id"], intent=intent)
@@ -270,15 +276,33 @@ class Publishing:
                                        if call["intent"].get(k) != intent[k]):
                     raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
                 return _told(call)
+            if not self._still():  # so may recording the call, which waits for whoever is writing (R124-13)
+                raise self._unsent(operation, call, "authorization_expired")
             try:
                 answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body,
-                                                **({"ready": ready} if ready is not None else {}))
+                                                **({"ready": ready} if ready is not None else {}),
+                                                **({"proceed": self._still} if getattr(self.publisher, "guarded", False) else {}))
+            except TransportRefused as exc:  # the only one that says that nothing was sent
+                raise self._unsent(operation, call, "authorization_expired" if isinstance(exc, NotAllowed) else "no_credential"
+                                   if exc.diagnostic == "no usable credential" else "refused_before_sending") from None
             except Exception as exc:  # it may have been published: what is recorded is that nobody knows
                 return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
             return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
         finally:
             if ready is not None:
                 ready.close()
+
+    def _still(self) -> bool:
+        return valid_at(self.authorization, time.time())
+
+    def _unsent(self, operation: Mapping[str, Any], call: Mapping[str, Any], why: str) -> JournalError:
+        """Record that the call was not sent, which is no doubt, and the error that says it. Nothing is tried again here:
+        another call is for whoever asks for it, with a valid authorization, and has its own id."""
+        self.journal.record_call(operation["operation_id"], call["call_id"], unsent=why)
+        exc = JournalError(f"not published, and nothing was sent ({why}): {call['call_id']} is recorded as not sent."
+                           " Publishing it takes another request, with a valid authorization")
+        exc.told = {"outcome": "not_sent", "reason": why, "call_id": call["call_id"]}
+        return exc
 
     def _ready(self) -> Any:
         """The connection a call goes through, if the publisher makes one: without it nothing is reserved, and nothing spent."""

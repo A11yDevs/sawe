@@ -12,12 +12,12 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Iterator, Mapping
 
-from sawe.coordination import NotStarted
+from sawe.coordination import NotStarted, Problem, kept
 from sawe.journal import Journal
 
 from .antigravity import Antigravity
 from .opencode import OpenCode
-from .orca import Orca, OrcaError, one_line, shown_text
+from .orca import Orca, OrcaError, known_code, shown_text
 from .permissions import AGY, OPENCODE
 from .transcript import RuntimeEvidenceError
 
@@ -69,7 +69,7 @@ def model(readers: Mapping[str, Any], agent: str, name: str, directory: str | No
         return Checked()
     similar = difflib.get_close_matches(name, listed, n=5)
     text = f"{name} is not in the list of models of {agent}" + (f"; similar: {', '.join(similar)}" if similar else "")
-    return Checked(text) if agent in _WHOLE else Checked(note=f"{text}. {agent} may take it all the same")
+    return Checked(Problem(text, f"{name} is not in the list of models of {agent}")) if agent in _WHOLE else Checked(note=f"{text}. {agent} may take it all the same")
 
 
 def start(orca: Orca, valid: Callable[[], bool], **asked: Any) -> dict[str, Any]:
@@ -79,12 +79,13 @@ def start(orca: Orca, valid: Callable[[], bool], **asked: Any) -> dict[str, Any]
     other failure is raised as it came."""
     if not valid():
         raise NotStarted("the authorization expired before the start, and Orca was not asked",
-                         {"source": "sawe", "reason": "authorization_expired"})
+                         {"source": "sawe", "reason": "authorization_expired"}, recorded="authorization_expired")
     try:
         return orca.worker_start(**asked)
     except OrcaError as exc:
         if exc.untouched:
-            raise NotStarted(str(exc), {"source": "orca", "effects_applied": False, "code": one_line(exc.code)}) from None
+            raise NotStarted(str(exc), {"source": "orca", "effects_applied": False, "code": known_code(exc.code)},
+                             recorded=kept(exc)) from None
         raise
 
 

@@ -572,6 +572,129 @@ def test_R124_03_an_authorization_that_expires_as_it_connects_publishes_nothing(
     assert calls(press, dispatch) == [] and press.posted == line.wire.sent == [] and line.all_closed()
 
 
+class Late:
+    """An authorization that expires as ``at`` is done, on a clock of its own."""
+
+    def __init__(self, press, monkeypatch, at):
+        self.line, self.now, self.real, self.at = Line(press), 0, time.time, at
+        self.limit = datetime.fromtimestamp(self.real() + 3600, timezone.utc).isoformat()
+        monkeypatch.setattr(time, 'time', lambda: self.real() + self.now)
+        begin = Journal.begin_call
+
+        def begun(*args, **kwargs):
+            taken = begin(*args, **kwargs)
+            self.passes('begin_call')
+            return taken
+        monkeypatch.setattr(Journal, 'begin_call', begun)
+
+    def passes(self, what):
+        self.now += 7200 if what == self.at else 0
+
+    def credential(self):
+        self.passes('credential')
+        return TOKEN
+
+
+@needs_opa
+@pytest.mark.parametrize('at', ['begin_call', 'credential', 'encoding', None])
+def test_R124_13_what_expired_before_the_request_is_not_sent_and_is_no_doubt(press, policy, monkeypatch, at):
+    dispatch, body = press.starts(), written()
+    late, dumps = Late(press, monkeypatch, at), json.dumps
+
+    def encoding(value, *args, **kwargs):  # the last thing that is done before the request
+        if isinstance(value, dict) and set(value) == {'commit_id', 'event', 'body'}:
+            late.passes('encoding')
+        return dumps(value, *args, **kwargs)
+    monkeypatch.setattr(review_transport.json, 'dumps', encoding)
+
+    def publishes(limit, line=late.line):
+        return press.publishes(dispatch, body, decision=policy, publisher=line.publisher(late.credential), expires_at=limit)
+    if at is None:
+        assert publishes(late.limit)['receipt']['outcome'] == 'answered' and len(late.line.wire.sent) == 1
+        return
+    with pytest.raises(JournalError, match='nothing was sent') as refused:
+        publishes(late.limit)
+    call, = calls(press, dispatch)
+    assert refused.value.told == {'outcome': 'not_sent', 'reason': 'authorization_expired', 'call_id': call['call_id']}
+    assert (call['unsent'], call['doubts'], call['answer']) == ('authorization_expired', [], None)
+    assert late.line.wire.sent == press.posted == [] and late.line.all_closed()
+    assert publishes(late.limit)['status'] == 'denied' and len(calls(press, dispatch)) == 1  # the same authorization is no other
+    again = datetime.fromtimestamp(time.time() + 3600, timezone.utc).isoformat()
+    late.at, line = None, Line(press)
+    assert publishes(again, line)['receipt']['outcome'] == 'answered' and len(line.wire.sent) == len(press.posted) == 1
+    first, second = calls(press, dispatch)
+    assert first == call and second['call_id'] != call['call_id'] and second['answer']
+    assert publishes(again, line) == {'status': 'denied', 'reasons': ['ALREADY_CALLED']} and len(press.posted) == 1
+    ended = press.ends(dispatch)
+    assert told(ended) == COMMITTED
+    assert [c.get('unsent') for c in ended['observation']['calls']] == ['authorization_expired', None]
+    assert not any('unresolved' in c for c in ended['observation']['calls'])
+
+
+@needs_opa
+def test_R124_13_a_call_that_was_not_sent_leaves_the_operation_in_no_doubt(press, policy, monkeypatch):
+    dispatch, body = press.starts(), written()
+    late = Late(press, monkeypatch, 'begin_call')
+    with pytest.raises(JournalError, match='nothing was sent'):
+        press.publishes(dispatch, body, decision=policy, publisher=late.line.publisher(), expires_at=late.limit)
+    ended = press.ends(dispatch)
+    call, = ended['observation']['calls']
+    assert call['unsent'] == 'authorization_expired' and 'unresolved' not in call
+    assert 'call_unresolved' not in json.dumps(ended)
+
+
+def test_R124_13_a_publisher_that_asks_nothing_is_not_called_once_it_expired(press, monkeypatch):
+    dispatch, body = press.starts(), written()
+    late = Late(press, monkeypatch, 'begin_call')
+
+    class Publisher:
+        name, publish = 'other@1', None  # it cannot even be called
+    with pytest.raises(JournalError, match='nothing was sent'):
+        press.publishes(dispatch, body, decision=Says(True), publisher=Publisher(), expires_at=late.limit)
+    assert calls(press, dispatch)[0]['unsent'] == 'authorization_expired'
+
+
+def test_R124_13_only_the_transport_says_that_nothing_was_sent(press):
+    """Whatever else a publisher raises, it may have been sent."""
+    dispatch, body = press.starts(), written()
+
+    class Publisher:
+        name = 'other@1'
+
+        def publish(self, *_, **__):
+            raise JournalError('nothing was sent (authorization_expired)')
+    made = press.publishes(dispatch, body, decision=Says(True), publisher=Publisher())
+    assert made['receipt']['outcome'] == 'unresolved' and calls(press, dispatch)[0]['unsent'] is None
+
+
+def test_R124_13_one_call_is_taken_after_one_that_was_not_sent(tmp_path):
+    journal, other = Journal(tmp_path / 'j.db'), Journal(tmp_path / 'j.db')
+    op = journal.adopt(operation_key='k', capability='c', target='t', dispatch_id='d', expectation={}, executor='orca')[0]['operation_id']
+    asked = {'execution': 'orca:d', 'effect': 'e', 'intent': {}}
+    first, mine = journal.begin_call(op, **asked)
+    assert mine and other.begin_call(op, **asked) == (first, False)
+    for change in ({'unsent': 'whatever it says'}, {'unsent': 'no_credential', 'doubt': 'x'}, {}):
+        with pytest.raises(JournalError):
+            journal.record_call(op, first['call_id'], **change)
+    journal.record_call(op, first['call_id'], unsent='no_credential')
+    for change in ({'answer': {'x': 1}}, {'doubt': 'x'}, {'unsent': 'no_credential'}):
+        with pytest.raises(JournalError, match='both sent and not sent'):
+            journal.record_call(op, first['call_id'], **change)
+    barrier = threading.Barrier(2)
+
+    def takes(own):
+        barrier.wait()
+        return own.begin_call(op, **asked)
+    with ThreadPoolExecutor(2) as pool:
+        taken = list(pool.map(takes, (journal, other)))
+    assert sorted(mine for _, mine in taken) == [False, True] and taken[0][0] == taken[1][0] and len(journal.calls(op)) == 2
+    second = taken[0][0]['call_id']
+    journal.record_call(op, second, doubt='TimeoutError')
+    with pytest.raises(JournalError, match='both sent and not sent'):
+        journal.record_call(op, second, unsent='no_credential')
+    assert other.begin_call(op, **asked)[1] is False and len(journal.calls(op)) == 2
+
+
 @pytest.mark.parametrize('how', ['refused', 'taken', 'interrupted'])
 def test_a_connection_that_is_not_used_is_closed(press, monkeypatch, how):
     """A-13: the journal refuses, another process already made the call, or this one is interrupted."""
@@ -602,17 +725,15 @@ def test_a_call_already_made_opens_no_connection(press, policy):
     assert line.log == [] and len(press.posted) == 1
 
 
-@pytest.mark.parametrize('what', ['send', 'credential'])
-def test_a_failure_after_the_connection_is_a_doubt_and_the_call_is_not_made_again(press, what):
+def test_a_failure_after_the_connection_is_a_doubt_and_the_call_is_not_made_again(press):
     """A-15"""
     dispatch, body = press.starts(), written()
     line = Line(press)
 
     def broken(*_):
         raise ConnectionResetError(SECRET)
-    if what == 'send':
-        line.wire.answer = broken
-    made = press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher(broken if what == 'credential' else lambda: TOKEN))
+    line.wire.answer = broken
+    made = press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())
     assert made['receipt']['outcome'] == 'unresolved' and line.all_closed()
     line = Line(press)
     assert press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher())['receipt']['outcome'] == 'unresolved'
@@ -691,18 +812,21 @@ def test_rules_that_fail_keep_the_receipt_and_it_concludes_once_they_are_back(pr
 
 
 @needs_opa
-def test_a_credential_that_fails_after_the_reservation_leaves_a_doubt_without_a_post_or_its_words(press, policy):
+def test_a_credential_that_fails_after_the_reservation_is_no_doubt_and_its_words_are_not_said(press, policy):
+    """R124-13: nothing was sent, and it is known. Another request, with the credential there, publishes it once."""
     dispatch, body = press.starts(), written()
 
     def credential():
         raise RuntimeError(SECRET)
     made = review_transport.publisher(REPO, credential, send=Wire(press))
-    result = press.publishes(dispatch, body, decision=policy, publisher=made)
-    assert result['receipt'] == {**result['receipt'], 'outcome': 'unresolved', 'doubts': ['TransportRefused: no usable credential']}
-    assert press.posted == [] and len(calls(press, dispatch)) == 1
+    with pytest.raises(JournalError, match='nothing was sent') as refused:
+        press.publishes(dispatch, body, decision=policy, publisher=made)
+    call, = calls(press, dispatch)
+    assert refused.value.told == {'outcome': 'not_sent', 'reason': 'no_credential', 'call_id': call['call_id']}
+    assert press.posted == [] and (call['unsent'], call['doubts'], call['answer']) == ('no_credential', [], None)
     again, wire = publishes(press, policy, dispatch, body)
-    assert again == {'status': 'denied', 'reasons': ['ALREADY_CALLED']} and wire.sent == []
-    assert told(press.ends(dispatch))[:2] == ('worker_completed', 'unproven')
+    assert again['receipt']['outcome'] == 'answered' and len(wire.sent) == len(press.posted) == 1
+    assert told(press.ends(dispatch)) == COMMITTED
     assert SECRET.encode() not in (press.path / 'state/journal.db').read_bytes()
 
 

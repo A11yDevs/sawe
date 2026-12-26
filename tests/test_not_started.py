@@ -213,7 +213,7 @@ def test_the_event_keeps_why_and_what_was_read(journal):
     detail = json.loads(last["detail"])
     assert last["kind"] == "not_committed" and detail == {
         "attempt_id": journal.attempts(op)[-1]["attempt_id"], "reason": WHY, "authority": HUMAN, "evidence": {
-            "source": "orca", "failure": "TimeoutExpired: worker-start", "at": detail["evidence"]["at"],
+            "source": "orca", "at": detail["evidence"]["at"],
             "read": {"task": "task_1", "dispatch": "d0", "workers": 2, "of_task": []}}}
 
 

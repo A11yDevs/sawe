@@ -86,14 +86,15 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | ID | Exigido |
 | --- | --- |
 | A-10 | `review_transport.connect` abre a conexão TLS com `api.github.com`, com o certificado verificado, e não envia nenhum byte de HTTP nem usa a credencial. A falha diz só o tipo (`SSLCertVerificationError`) |
-| A-11 | `Publishing` abre a conexão antes de `begin_call`. Se falhar, nada é reservado, e a mensagem diz isso. Depois de abrir, e antes de `begin_call`, a validade da autorização é conferida de novo: vencida, nada é reservado nem enviado, e a conexão é fechada (R124-03) |
+| A-11 | `Publishing` abre a conexão antes de `begin_call`. Se falhar, nada é reservado, e a mensagem diz isso. Depois de abrir, e antes de `begin_call`, a validade da autorização é conferida de novo: vencida, nada é reservado nem enviado, e a conexão é fechada (R124-03). A validade é conferida mais duas vezes: depois de `begin_call`, e no transporte, com a credencial e o pedido já prontos, como última coisa antes do envio (A-19) |
 | A-12 | O envio usa essa conexão. Uma conexão perdida não é refeita sozinha: `http.client` não pode reabri-la |
-| A-13 | A conexão é fechada em todos os caminhos, também quando `begin_call` recusa ou outro processo já fez a chamada |
+| A-13 | A conexão é fechada em todos os caminhos, também quando `begin_call` recusa, quando outro processo já fez a chamada ou quando ela não é enviada (A-19) |
 | A-14 | Fato novo `publisher_reachable`, falso só quando a conexão foi tentada e falhou. Razão nova na política de referência: `GITHUB_NOT_REACHABLE`. Uma política da 1.1.0 não o conhece, e a A-11 recusa do mesmo modo |
 | A-15 | Uma falha depois de aberta a conexão continua em dúvida, sem nova chamada. O transporte continua sem seguir redirecionamento |
 | A-16 | `sawe doctor` traz a checagem `github-tls`. O texto da falha diz que o certificado não é confiável para este Python |
 | A-17 | `sawe_orca.grants review` faz a mesma conferência antes de pedir `AUTORIZO`: sem conexão, recusa e não grava nada |
 | A-18 | Nenhum teste acessa a rede: a conexão é injetável em `OrcaRuntime`, no publicador e no comando de autorização |
+| A-19 | **Chamada não enviada (R124-13).** Uma chamada reservada que se sabe não enviada é gravada como `call_not_sent`, com um motivo fixo: `authorization_expired`, `no_credential` ou `refused_before_sending`. Só o tipo de recusa do transporte, levantado antes do envio, ou a conferência de `Publishing` a produz: qualquer outra exceção continua em dúvida (A-15). Ela não aceita depois resposta nem dúvida, e uma chamada com resposta ou dúvida não passa a não enviada. A resposta diz `outcome: "not_sent"`, `reason` e `call_id`, com código 1. Nada é tentado de novo sozinho. Um novo pedido, com autorização válida, recebe outra chamada, com ID próprio, só se todas as anteriores da mesma execução e efeito não foram enviadas, na mesma transação. `already_called`, o passo guiado e a verificação do efeito não a contam; `operation show` e `track` a mostram. A v1.1.0 lê esse journal e a vê como em dúvida, sem fazer outra |
 
 ### 5.3 Encerrar o que não iniciou (#114)
 
@@ -102,7 +103,7 @@ O merge de cada PR ratifica as que ela descreve. As da B e da C estão nos §§ 
 | A-20 | `sawe operation recover OP --not-started --reason TEXTO --authorization ARQUIVO [--dry-run]`. Sem motivo, ou junto de `--dispatch`, é erro. Com `--dry-run`, não pede autorização, mostra o que faria e não grava |
 | A-21 | Só para uma operação `uncertain` cuja última tentativa não tem recibo |
 | A-22 | Grava `not_committed` só se a tabela abaixo disser "encerra" em **duas leituras iguais** e a autorização cobrir `settle_not_started` desta operação (A-31) |
-| A-23 | A operação **e a tentativa** passam a `not_committed` na mesma transação, num método próprio do `Journal`, que recusa outra tentativa que não a última, uma com recibo ou um estado que não seja `uncertain`. O evento guarda a autoridade, o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos, nunca o texto da causa (D-120-12). Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
+| A-23 | A operação **e a tentativa** passam a `not_committed` na mesma transação, num método próprio do `Journal`, que recusa outra tentativa que não a última, uma com recibo ou um estado que não seja `uncertain`. O evento guarda a autoridade, o motivo, o `attempt_id`, que leva à falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Não copia o texto da falha nem o da causa (D-120-12). Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
 | A-24 | Depois de qualquer dos dois encerramentos, o mesmo trabalho aceita um despacho com `--supersedes OP`, e a worktree fica livre |
 | A-25 | Uma abstenção termina com código 1 e diz o motivo num código fixo. Em `too_early`, diz quantos segundos faltam |
 | A-26 | A resposta de um despacho que ficou `uncertain` cita o comando da A-30 |
@@ -187,7 +188,7 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | **D-120-7** | Uma recusa em que o Orca diz `effectsApplied: false` grava `not_committed` na hora | É o próprio Orca dizendo que nada mudou. Evita o `uncertain` e o comando da PR A |
 | **D-120-8** | O que não pôde ser lido nunca vira recusa nova; vira "não conferido" | O Orca continua recusando no `worker-start`. Uma forma nova dele não pode parar todo despacho |
 | **D-120-9** | O SAWE não analisa o texto da tarefa: ele fornece o trecho a colar | Procurar palavras num texto livre erra para os dois lados. O trecho certo evita os dois erros do piloto. Substitui o aviso pedido na #118 |
-| **D-120-12** | O texto de `last_failure` e de `lastError` é mostrado, nunca gravado. Vale também para os encerramentos da PR A | É texto livre de outro programa, e pode trazer uma credencial. Trocar o que parece credencial por `***` reduz o risco, não o elimina; o journal fica |
+| **D-120-12** | Nenhum texto livre de outro programa é gravado por um despacho ou por um encerramento: ele é mostrado. Vale para `last_failure`, `lastError`, a mensagem, o stderr e o código do erro do Orca, e para o que o Orca e o GitHub dizem na última conferência | É texto livre de outro programa, e pode trazer uma credencial. Trocar o que parece credencial por `***` reduz o risco, não o elimina; o journal fica |
 
 ### 6.3 Requisitos
 
@@ -196,8 +197,8 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | B-01 | `Orca.current_run()` lê `run-current` com o ambiente e a pasta de quem chama, os mesmos do `worker-start` |
 | B-02 | Fato `terminal_of_run`, falso só quando `runId` está presente e é nulo, ou quando a lista **completa** de tarefas do Run do terminal não tem a tarefa. Razão `TERMINAL_NOT_OF_RUN`. `_recheck` também recusa, para políticas que não conhecem o fato |
 | B-03 | Uma lista de tarefas em forma desconhecida ou com erro é "não conferido" (D-120-8). `result.runId` tem de ser texto e igual ao que `run-current` acabou de dar, com ou sem `page`, antes de olhar qualquer tarefa; senão, é "não conferido", com ou sem a tarefa (R124-05). A linha é reconhecida só se tiver `id` de texto. A leitura é uma só, sem filtro. Uma tarefa ausente recusa só se a resposta não tem a chave `page`, que é a forma lida em 26/12/2026 (UTC): o comando não tem limite nem páginas (6.1). Com `page`, de qualquer valor, a ausência é "não conferido". Limite: o Orca não declara, na resposta, que a lista é completa |
-| B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Do Orca, só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz. Ela leva uma evidência que o núcleo grava no evento sem interpretar: `{"source": "orca", "effects_applied": false, "code"}`. Se uma exceção interrompe a conferência depois da reserva, ou o registro da tentativa, nada foi chamado: a operação termina `not_committed`, só com o tipo da exceção, que segue (R124-06) |
-| B-05 | Em outra falha do `worker-start`, gravada primeiro, a resposta traz `dispatch` e `cause`, o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres, tem a pasta pessoal trocada por `~` e o que parece credencial por `***`. Ele não é gravado (D-120-12): o journal guarda só o ID do dispatch, num evento `dispatch_seen`. Não muda o estado nem a mensagem original, e uma falha nessa leitura não a esconde |
+| B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Do Orca, só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz. Ela leva uma evidência que o núcleo grava no evento sem interpretar: `{"source": "orca", "effects_applied": false, "code"}`. Se uma exceção interrompe a conferência depois da reserva, ou o registro da tentativa, nada foi chamado: a operação termina `not_committed`, só com o tipo da exceção, que segue (R124-06). As três saídas anteriores ao início (recusa, exceção e recurso ocupado) fecham a reserva por `Journal.release`, numa transação só: a operação ainda `intended`, na mesma geração (o último evento `intended` ou `reopened`), e a última tentativa nem `started` nem `uncertain`. Se não fecha, a exceção segue igual e nada diz `not_committed` (R124-12). `Journal.mark` recusa a mesma passagem com uma tentativa que começou. `Journal.reopen` recusa com uma tentativa `started`, que precisa ser reconciliada antes; uma `uncertain` passa ao estado provado da operação, `failed` ou `not_committed` |
+| B-05 | De uma falha do `worker-start`, o journal guarda o tipo, o comando, o código de saída e o código de erro, se for um dos que o SAWE já leu do Orca; senão, `not known`. A mensagem aparece na resposta, sem o caminho do executável e filtrada como a causa. No núcleo, uma exceção diz em `recorded` o que dela pode ser gravado; sem isso, só o tipo. O mesmo vale para o que não pôde ser lido na última conferência (R124-14). Em outra falha do `worker-start`, gravada primeiro, a resposta traz `dispatch` e `cause`, o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres, tem a pasta pessoal trocada por `~` e o que parece credencial por `***`. Ele não é gravado (D-120-12): o journal guarda só o ID do dispatch, num evento `dispatch_seen`. Não muda o estado nem a mensagem original, e uma falha nessa leitura não a esconde |
 | B-06 | O leitor de cada agente pode dizer os modelos: `opencode models`, na pasta da worktree, e `agy models`, só a primeira coluna. Sem leitor, com erro, com saída que não é texto ou com lista vazia: não conferido, dito também no despacho |
 | B-07 | Fato `model_listed`, falso só pela D-120-6. Razão `MODEL_NOT_LISTED`, e `_recheck` também recusa. A mensagem traz até cinco nomes parecidos. O que se diz do terminal e do modelo vai em `notes`, cada uma com `stage` (`observation` ou `start`) e `text`; depois de executar, com sucesso ou falha, valem as da última conferência. Uma falha ao lê-las não impede decisão nem efeito (R124-08) |
 | B-08 | `grants review` faz a B-07 antes de pedir `AUTORIZO`. No agy, a tela diz "não está na lista" ou "não conferido", com os parecidos, e deixa seguir |
@@ -237,6 +238,15 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | 13 | A reserva não é fechada quando a conferência levanta uma exceção | B-04 |
 | 14 | `grants review` confere só o nome da capacidade | B-09 |
 | 15 | As notas da observação continuam depois da execução, ou uma exceção ao lê-las se propaga | B-07 |
+| 16 | A reserva é fechada sem olhar a última tentativa, ou olhando-a em outra transação | B-04 |
+| 17 | Sem a geração da reserva, ou com qualquer evento no lugar dela | B-04 |
+| 18 | `mark` ou `reopen` aceitam uma tentativa `started`; `reopen` diz `not_committed` de uma que falhou | B-04 |
+| 19 | Sem a conferência depois de `begin_call`, sem a do transporte, ou esta antes da credencial | A-19 |
+| 20 | Uma chamada não enviada fica em dúvida, ou uma exceção qualquer vira não enviada | A-19 |
+| 21 | A chamada não enviada conta em `begin_call`, em `already_called`, no passo guiado ou no efeito | A-19 |
+| 22 | Uma chamada não enviada aceita resposta, uma em dúvida vira não enviada, ou o motivo é livre | A-19 |
+| 23 | O texto do erro volta ao journal: pelo núcleo, por `_recheck`, pelo código ou pela evidência do encerramento | D-120-12 |
+| 24 | O stderr, a mensagem ou o caminho do executável aparecem sem filtro na resposta | B-05 |
 
 ### 6.5 O que a revisão da PR #124 mudou
 
@@ -252,6 +262,9 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | R124-09 | Só teste, da D-120-12: a causa de um pedido não entregue, em `last_failure` ou em `lastError`, sai sem credenciais em `grants settle` e em `operation close --undelivered` |
 | R124-10 | Só teste, da B-06 e da B-07: também sem finalidade, só valem as notas da última conferência |
 | R124-11 | Só teste, da A-30: o `--reason` impresso é fixo; a falha original fica na tela |
+| R124-12 | B-04: a reserva é fechada numa transação só, e `mark` e `reopen` não negam uma tentativa que começou |
+| R124-13 | A-11 e A-19: a validade conferida até o envio, e a chamada que não foi enviada |
+| R124-14 | D-120-12, B-05 e A-23: nenhum texto do erro é gravado |
 
 ## 7. PR C: OpenCode e Coordinator (#119 e #120)
 

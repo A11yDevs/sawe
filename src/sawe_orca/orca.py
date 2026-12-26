@@ -59,14 +59,26 @@ def shown_text(text: Any) -> str | None:
     return one_line(text)
 
 
+# The codes that were read of Orca. Any other is a text like any other: it is shown, and not recorded.
+_CODES = frozenset({"another_resource", "busy", "consumer_fenced", "dispatch_not_found", "run_required", "runtime_unavailable",
+                    "selector_not_found", "task_not_found"})
+
+
+def known_code(code: Any) -> str | None:
+    """The code, if it may be recorded; that it is not known, if it may not; None if there is none."""
+    return None if code is None else code if isinstance(code, str) and code in _CODES else "not known"
+
+
 class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
 
-    ``untouched``: it refused, and said itself that the command changed nothing."""
+    ``untouched``: it refused, and said itself that the command changed nothing. ``recorded``: all that the journal keeps
+    of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14)."""
 
-    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False):
+    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False, recorded: str | None = None):
         super().__init__(message)
         self.code, self.untouched = code, untouched
+        self.recorded = known_code(code) if recorded is None else recorded
 
 
 class OrcaMismatch(OrcaError):
@@ -265,7 +277,7 @@ class Orca:
             try:
                 args = [os.path.abspath(args[0]), *args[1:]]
             except OSError as exc:  # the directory it was called from is no longer there
-                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
         kept = {k: v for k, v in os.environ.items() if k not in _CALLER_ENV}
         raw = ""
         for listing in (dict(first),) if "--cursor" in args else _LISTINGS:
@@ -280,11 +292,11 @@ class Orca:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env, cwd=cwd)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}") from None
+            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
         except UnicodeDecodeError:
             raise OrcaMismatch("Orca answered what is not text") from None
         if proc.returncode != 0:
-            code, detail, untouched = None, (proc.stderr or "").strip(), False
+            code, detail, untouched = None, shown_text(proc.stderr), False
             try:  # the same envelope tells why; of what it answered, only its code and message are said
                 payload = json.loads(proc.stdout)
                 error = payload.get("error") if isinstance(payload, dict) else None
@@ -292,13 +304,12 @@ class Orca:
                 if isinstance(error, dict):
                     if isinstance(error.get("code"), str) and error["code"]:
                         code = error["code"]
-                    message = error.get("message")
-                    if not detail and isinstance(message, str) and message.strip():
-                        detail = message.strip()
+                    detail = detail or shown_text(error.get("message"))
             except (ValueError, TypeError):
                 pass
-            suffix = f" ({code})" if code else ""
-            raise OrcaError(f"{' '.join(args[:3])} exited {proc.returncode}{suffix}: {detail[:300]}", code, untouched=untouched)
+            asked, ended = " ".join(args[1:3]), f"exited {proc.returncode}"
+            raise OrcaError(f"{os.path.basename(args[0])} {asked} {ended}{f' ({shown_text(code)})' if code else ''}: {detail or ''}",
+                            code, untouched=untouched, recorded=f"{asked} {ended}{f' ({known_code(code)})' if code else ''}")
         return proc.stdout
 
     def _json(self, args: list[str], runner: Runner | None = None) -> dict[str, Any]:
@@ -310,7 +321,8 @@ class Orca:
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
-            raise OrcaError(f"unconfirmed Orca response{f': {code}' if code else ''}", code, untouched=_untouched(data))
+            raise OrcaError(f"unconfirmed Orca response{f': {shown_text(str(code))}' if code else ''}", code, untouched=_untouched(data),
+                            recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaMismatch("Orca answered in no form a confirmation or an error has")
         return data["result"]

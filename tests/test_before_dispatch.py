@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,14 +19,16 @@ from acp_fixtures import BASE, H1, PR, REPO
 from orca_fixtures import Knows, of_run, worker, worktree
 from sawe import Action, coordination
 from sawe.engine import Capability, Decision, Engine
-from sawe.journal import Journal, JournalError
+from sawe.journal import Journal, JournalError, ResourceBusyError
+from sawe.work_unit import ResourceRef
 from sawe_dev.operations import purpose
 from sawe_orca import adapter, permissions, preflight, publishing
 from sawe_orca.antigravity import Antigravity
 from sawe_orca.dispatch_pilot import CAPABILITIES
 from sawe_orca.evidence import collect_reports, structural_reasons
 from sawe_orca.opencode import OpenCode
-from sawe_orca.orca import Orca, OrcaError, OrcaMismatch, homeless
+from sawe_orca.github import GitHubError
+from sawe_orca.orca import Inventory, Orca, OrcaError, OrcaMismatch, homeless
 from sawe_orca.permissions import AGY, OPENCODE, brief, judge, rules
 from sawe_orca.runtime import OrcaRuntime
 from sawe_orca.transcript import RuntimeEvidenceError
@@ -710,6 +713,184 @@ def test_R124_06_an_attempt_that_somebody_else_began_is_not_closed(tmp_path):
     with pytest.raises(JournalError, match='reconcile before'):
         coordination.attempt(journal, op, recheck=list, start=dict, identify=str)
     assert journal.get(op)['state'] == 'intended' and journal.attempts(op)[-1]['state'] == 'started'
+
+
+# R124-12: a reservation is closed in one transaction, and only if nobody began it --------------------------------------
+
+RESOURCE = ResourceRef('orca', 'worktree', 'tree')
+EXITS = {'refusal': {'recheck': lambda: ['no longer open']}, 'error': {'recheck': raises(KeyError)}, 'busy': {}}
+
+
+def two(tmp_path):
+    return Journal(tmp_path / 'j.db'), Journal(tmp_path / 'j.db')
+
+
+def leaves(journal, monkeypatch, way, meanwhile=lambda: None):
+    """``journal`` reserves, and leaves before its start in this ``way``; ``meanwhile`` happens right before it closes."""
+    change, release = dict(EXITS[way]), journal.release
+    monkeypatch.setattr(journal, 'release', lambda *args, **how: (meanwhile(), release(*args, **how))[1])
+    if way == 'busy':
+        monkeypatch.setattr(journal, 'begin_attempt', raises(ResourceBusyError('held')))
+    with pytest.raises((JournalError, KeyError)) as failed:
+        submits(journal, start=raises(AssertionError('it is not started')), resource=RESOURCE, **change)
+    return failed.value
+
+
+@pytest.mark.parametrize('way', EXITS)
+def test_R124_12_an_attempt_that_begins_right_before_it_is_closed_keeps_everything(tmp_path, monkeypatch, way):
+    journal, other = two(tmp_path)
+    begun = []
+    exc = leaves(journal, monkeypatch, way, lambda: begun.append(other.begin_attempt(other.by_key('k')['operation_id'])))
+    op = other.by_key('k')['operation_id']
+    assert not hasattr(exc, 'not_committed')
+    assert (other.get(op)['state'], other.attempts(op)[-1]['state'], other.occupied_slots()) == ('intended', 'started', 1)
+    with pytest.raises(ResourceBusyError):
+        other.reserve(operation_key='k2', capability='c', target='t2', resource=RESOURCE)
+    with pytest.raises(JournalError, match='reconcile before'):
+        journal.__class__.begin_attempt(journal, op)
+    other.record_receipt(op, begun[0], {'id': 'x'}, dispatch_id='x')
+    assert (other.get(op)['state'], len(other.attempts(op))) == ('submitted', 1)
+
+
+@pytest.mark.parametrize('way', EXITS)
+def test_R124_12_nobody_begins_between_the_reading_and_the_closing(tmp_path, monkeypatch, way):
+    """The other order: whoever comes as it is being closed waits, and finds it closed."""
+    journal, other = two(tmp_path)
+    begun, came = Journal._begun, []
+
+    def reads(connection, op):
+        found = begun(connection, op)
+        if not came:
+            came.append(pool.submit(other.begin_attempt, op))
+            assert not wait(came, timeout=0.2).done
+        return found
+    with ThreadPoolExecutor(1) as pool:
+        monkeypatch.setattr(journal, '_begun', reads)
+        exc = leaves(journal, monkeypatch, way)
+        with pytest.raises(JournalError, match='is not_committed'):
+            came[0].result()
+    op = exc.not_committed
+    assert other.get(op)['state'] == 'not_committed' and other.attempts(op) == [] and other.occupied_slots() == 0
+
+
+@pytest.mark.parametrize('way', EXITS)
+def test_R124_12_it_is_closed_only_as_it_was_reserved(tmp_path, monkeypatch, way):
+    journal, other = two(tmp_path)
+
+    def reopened():  # somebody else tried it, nothing was started, and it was reopened for another
+        op = other.by_key('k')['operation_id']
+        other.record_not_started(op, other.begin_attempt(op), 'x')
+        other.reopen(op, 'again')
+    assert not hasattr(leaves(journal, monkeypatch, way, reopened), 'not_committed')
+    assert other.by_key('k')['state'] == 'intended'
+    (tmp_path / 'seen').mkdir()
+    journal, other = two(tmp_path / 'seen')  # what is only observed meanwhile begins nothing: it is no orphan
+    exc = leaves(journal, monkeypatch, way, lambda: other.record_observation(other.by_key('k')['operation_id'], {'at': 1}))
+    assert exc.not_committed == other.by_key('k')['operation_id'] and other.by_key('k')['state'] == 'not_committed'
+
+
+def test_R124_12_the_journal_itself_does_not_deny_an_attempt_that_began(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    op = journal.reserve(operation_key='k', capability='c', target='t')[0]['operation_id']
+    attempt = journal.begin_attempt(op)
+    with pytest.raises(JournalError, match='may have had its effect'):
+        journal.mark(op, 'not_committed')
+    with journal.transaction() as connection:  # as the race of before could leave it
+        connection.execute("update operations set state='not_committed'")
+    before = journal.get(op), journal.events(op)
+    with pytest.raises(JournalError, match='is started: cannot reopen.*reconcile it first'):
+        journal.reopen(op, 'again')
+    assert journal.attempts(op) == [{'attempt_id': attempt, 'number': 1, 'state': 'started', 'receipt': None, 'detail': None}]
+    assert (journal.get(op), journal.events(op)) == before
+
+
+@pytest.mark.parametrize('proven', ['failed', 'not_committed'])
+def test_R124_12_an_uncertain_attempt_that_is_reopened_ends_as_it_was_proven(tmp_path, proven):
+    journal = Journal(tmp_path / 'j.db')
+    op = journal.reserve(operation_key='k', capability='c', target='t')[0]['operation_id']
+    journal.record_failure(op, journal.begin_attempt(op), 'x')
+    with pytest.raises(JournalError, match='is uncertain: cannot reopen'):
+        journal.reopen(op, 'again')
+    journal.mark(op, proven)
+    journal.reopen(op, 'again')
+    assert journal.attempts(op)[-1]['state'] == proven and journal.begin_attempt(op)
+
+
+# R124-14: what somebody else wrote is shown and never recorded ---------------------------------------------------------
+
+def written_anywhere(yard, text):
+    """Whether it is in any file of the state, the journal and what SQLite keeps beside it."""
+    return any(text.encode() in p.read_bytes() for p in (yard.path / 'state').rglob('*') if p.is_file())
+
+
+def program(yard, body, code=1):
+    path = yard.path / 'bin' / 'orca'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f'#!{sys.executable}\nimport json, sys\n{body}\nsys.exit({code})\n')
+    path.chmod(0o755)
+    return Orca(str(path))
+
+
+@needs_opa
+@pytest.mark.parametrize('applied, state', [(0, 'uncertain'), (None, 'uncertain'), (False, 'not_committed')])
+@pytest.mark.parametrize('where', ['stderr', 'message', 'code'])
+@pytest.mark.parametrize('code', [0, 1])
+def test_R124_14_nothing_that_orca_wrote_of_a_start_is_recorded(yard, where, applied, state, code):
+    text = 'worker-start token=MARKERONE at /opt/private/place'
+    error = {'code': text if where == 'code' else 'consumer_fenced', 'message': text if where == 'message' else 'm',
+             'data': {'effectsApplied': applied}}
+    orca = program(yard, f"print(json.dumps({({'ok': False, 'error': error})!r}))"
+                   + (f'\nsys.stderr.write({text!r})' if where == 'stderr' else ''), code)
+    yard.refusal, yard.made = lambda args: orca.worker_start(task=TASK, worktree='w', agent=AGENT), made('ctx_new')
+    exit_code, out = yard.live()
+    op, *states = yard.operation()
+    assert exit_code == 1 and states == [state, state]
+    assert not any(written_anywhere(yard, x) for x in ('MARKERONE', '/opt/private', str(yard.path / 'bin')))
+    assert 'MARKERONE' not in json.dumps(out) and str(yard.path / 'bin') not in json.dumps(out)
+    if code == 1 or where == 'code':  # what the person has to go by
+        assert 'token=***' in out['message'] or (where, code) == ('stderr', 0)
+    known = 'not known' if where == 'code' else 'consumer_fenced'
+    said = f'orchestration worker-start exited 1 ({known})' if code else f'orchestration worker-start refused ({known})'
+    kept = f'OrcaError: {said}'
+    assert yard.journal.get(op)['detail'] == (kept if state == 'uncertain' else f'NotStarted: {kept}')
+    if state == 'uncertain':
+        assert out['dispatch'] == 'ctx_new'
+        assert [e['kind'] for e in yard.journal.events(op)][-2:] == ['uncertain', 'dispatch_seen']
+    else:
+        assert json.loads(yard.journal.events(op)[-1]['detail'])['evidence'] == {
+            'source': 'orca', 'effects_applied': False, 'code': known}
+
+
+@needs_opa
+@pytest.mark.parametrize('what', ['inventory', 'pages', 'worktree', 'github', 'permissions'])
+def test_R124_14_nor_of_what_could_not_be_read_right_before_it(yard, monkeypatch, what):
+    text, dispatch = 'token=MARKERONE at /opt/private/place', adapter.PurposedDispatch
+    broken = {'inventory': (Orca, 'inventory', raises(OrcaError(text, text))),
+              'pages': (Orca, 'inventory', lambda self: Inventory([], 1, text, {})),
+              'worktree': (Orca, 'worktree_info', raises(OrcaError(text))),
+              'github': (dispatch, '_seen', raises(GitHubError(text))),
+              'permissions': (dispatch, '_not_applied', lambda *_: text)}[what]
+    real = dispatch._recheck
+
+    def recheck(self, *args):
+        monkeypatch.setattr(*broken)
+        return real(self, *args)
+    monkeypatch.setattr(dispatch, '_recheck', recheck)
+    code, out = yard.live()
+    assert code == 1 and yard.started == [] and yard.journal.every()[-1]['state'] == 'not_committed'
+    assert not written_anywhere(yard, 'MARKERONE') and not written_anywhere(yard, '/opt/private')
+    assert 'preconditions failed' in out['message'] and '/opt/private/place' in out['message']
+    detail = {'inventory': 'orca unavailable: OrcaError: not known', 'pages': 'capacity not proven',
+              'worktree': 'worktree not identified: OrcaError', 'github': 'github unavailable: GitHubError',
+              'permissions': 'permissions not applied'}[what]
+    assert yard.journal.every()[-1]['detail'] == detail and 'MARKERONE' not in out['message']
+
+
+def test_R124_14_of_any_other_failure_only_its_type_is_recorded(tmp_path):
+    journal = Journal(tmp_path / 'j.db')
+    with pytest.raises(RuntimeError, match='MARKERONE'):
+        submits(journal, start=raises(RuntimeError('token=MARKERONE')))
+    assert journal.by_key('k')['detail'] == 'RuntimeError' and b'MARKERONE' not in (tmp_path / 'j.db').read_bytes()
 
 
 # R124-07: a capability with the adapter of another ----------------------------------------------------------------

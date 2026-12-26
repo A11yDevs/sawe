@@ -48,6 +48,9 @@ _TRANSITIONS = {
     "committed": set(), "failed": set(), "not_committed": set(), "abandoned": set(),
 }
 
+# Why it is known that a call was not sent (``record_call``). In these words, and no other.
+UNSENT = frozenset({"authorization_expired", "no_credential", "refused_before_sending"})
+
 _SCHEMA = (
     """create table operations (
   operation_id  text primary key,
@@ -345,6 +348,7 @@ class Journal:
         ``unit`` is the (domain, id) of the Work Unit this is done for,
         ``expectation`` what it should achieve, from which state, and ``basis``,
         if given, the guided basis recorded as ``guided_basis`` in the same transaction.
+        One created now says its ``generation``, for ``release``.
         """
         if not operation_key or not capability or not target:
             raise JournalError("operation_key, capability and target are required")
@@ -415,9 +419,9 @@ class Journal:
                     "insert into events(operation_id, at, kind, detail) values (?,?,?,?)",
                     (operation_id, now, BASIS_EVENT, encoded_basis),
                 )
-            return _row(connection.execute(
+            return {**_row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
-            ).fetchone()), True
+            ).fetchone()), "generation": self._generation(connection, operation_id)}, True
 
     def by_guided_proposal(self, digest: str) -> str | None:
         """The latest operation reserved with a ``guided_basis`` event naming ``digest``."""
@@ -543,14 +547,15 @@ class Journal:
 
         The execution may have ended (``worker_completed``): what it made may still be waiting for its call (#117).
 
-        Whoever did not take it does not make it, however long ago it was and whatever came of it.
+        Whoever did not take it does not make it, however long ago it was and whatever came of it. Only a call recorded
+        as not sent (``record_call``) had no effect: it stays recorded, and another one, with its own id, may be taken.
         """
         with self.transaction() as connection:
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
             for known in self._calls(connection, operation_id):
-                if (known["execution"], known["effect"]) == (execution, effect):
+                if (known["execution"], known["effect"]) == (execution, effect) and known["unsent"] is None:
                     return known, False
             if row["state"] not in ("submitted", "worker_completed") or execution != f"{row['executor']}:{row['dispatch_id']}":
                 raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
@@ -559,10 +564,13 @@ class Journal:
             return self._calls(connection, operation_id)[-1], True
 
     def record_call(self, operation_id: str, call_id: str, *, answer: Mapping[str, Any] | None = None,
-                    doubt: str | None = None) -> dict[str, Any]:
-        """Keep what a call was answered, or why nobody knows. It changes no state: an answer may come after the end."""
-        if (answer is None) == (doubt is None):
-            raise JournalError("a call is either answered or in doubt")
+                    doubt: str | None = None, unsent: str | None = None) -> dict[str, Any]:
+        """Keep what a call was answered, why nobody knows, or why it is known that it was never sent (``unsent``, one of
+        ``UNSENT``). It changes no state: an answer may come after the end. If it may have been sent, it is ``doubt``."""
+        if [answer, doubt, unsent].count(None) != 2:
+            raise JournalError("a call is either answered, in doubt or not sent")
+        if unsent is not None and unsent not in UNSENT:
+            raise JournalError("unknown reason for a call that was not sent")
         with self.transaction() as connection:
             call = next((c for c in self._calls(connection, operation_id) if c["call_id"] == call_id), None)
             if call is None:
@@ -571,8 +579,11 @@ class Journal:
                 if call["answer"] != json.loads(json.dumps(answer)):
                     raise JournalError(f"{call_id} was already answered, and not the same")
                 return call
-            self._event(connection, operation_id, "call_answered" if doubt is None else "call_in_doubt",
-                        {"call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": doubt})})
+            if call["unsent"] is not None or (unsent is not None and (call["answer"] is not None or call["doubts"])):
+                raise JournalError(f"{call_id} cannot be both sent and not sent: what is recorded of it says otherwise")
+            kind = "call_answered" if answer is not None else "call_in_doubt" if doubt is not None else "call_not_sent"
+            self._event(connection, operation_id, kind, {
+                "call_id": call_id, **({"answer": dict(answer)} if answer is not None else {"why": unsent or doubt})})
             return next(c for c in self._calls(connection, operation_id) if c["call_id"] == call_id)
 
     def current(self, operation_id: str) -> tuple[dict[str, Any] | None, int]:
@@ -591,7 +602,8 @@ class Journal:
             raise StaleError(f"{operation_id} changed while it was judged ({revision} -> {now}): observe it again")
 
     def calls(self, operation_id: str) -> list[dict[str, Any]]:
-        """The calls of an operation, oldest first. One without an answer may have had its effect."""
+        """The calls of an operation, oldest first. One without an answer may have had its effect, unless ``unsent`` says
+        why it is known that it was not sent."""
         with closing(self._connect()) as connection:
             return self._calls(connection, operation_id)
 
@@ -599,12 +611,14 @@ class Journal:
     def _calls(connection: sqlite3.Connection, operation_id: str) -> list[dict[str, Any]]:
         found: dict[str, dict[str, Any]] = {}
         for row in connection.execute("select at, kind, detail from events where operation_id=? and kind in"
-                                      " ('call_begun','call_answered','call_in_doubt') order by id", (operation_id,)):
+                                      " ('call_begun','call_answered','call_in_doubt','call_not_sent') order by id", (operation_id,)):
             told = json.loads(row["detail"])
             if row["kind"] == "call_begun":
-                found[told["call_id"]] = {**told, "at": row["at"], "answer": None, "doubts": []}
+                found[told["call_id"]] = {**told, "at": row["at"], "answer": None, "doubts": [], "unsent": None}
             elif row["kind"] == "call_answered":
                 found[told["call_id"]]["answer"] = told["answer"]
+            elif row["kind"] == "call_not_sent":
+                found[told["call_id"]]["unsent"] = told["why"]
             else:
                 found[told["call_id"]]["doubts"].append(told["why"])
         return list(found.values())
@@ -770,6 +784,8 @@ class Journal:
             self._unchanged(connection, operation_id, revision)
             if state != row["state"] and state not in _TRANSITIONS[row["state"]]:
                 raise JournalError(f"invalid transition {row['state']} -> {state} for {operation_id}")
+            if (row["state"], state) == ("intended", "not_committed") and (begun := self._begun(connection, operation_id)):
+                raise JournalError(f"attempt {begun} of {operation_id} may have had its effect: it is not {state}")
             connection.execute(
                 "update operations set state=?, receipt=coalesce(?, receipt), detail=coalesce(?, detail),"
                 " updated_at=? where operation_id=?",
@@ -781,6 +797,40 @@ class Journal:
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone())
+
+    @staticmethod
+    def _begun(connection: sqlite3.Connection, operation_id: str) -> str | None:
+        """The last attempt of an operation, if it began and nobody knows that it had no effect."""
+        last = connection.execute("select attempt_id, state from attempts where operation_id=? order by number desc limit 1",
+                                  (operation_id,)).fetchone()
+        return last["attempt_id"] if last is not None and last["state"] in ("started", "uncertain") else None
+
+    @staticmethod
+    def _generation(connection: sqlite3.Connection, operation_id: str) -> int:
+        return connection.execute("select coalesce(max(id), 0) from events where operation_id=? and kind in"
+                                  " ('intended','reopened')", (operation_id,)).fetchone()[0]
+
+    def generation(self, operation_id: str) -> int:
+        """Which reservation of the operation this is: each time it is reopened, it is another one."""
+        with closing(self._connect()) as connection:
+            return self._generation(connection, operation_id)
+
+    def release(self, operation_id: str, detail: str, *, generation: int) -> bool:
+        """Close as ``not_committed`` a reservation whose effect was never asked for; False if it is not that any more.
+
+        It is one transaction: only if the operation is still ``intended``, in that ``generation``, and its last attempt
+        did not begin. Whoever began one owns it: its state, its slot and its resource stay as they are (R124-12)."""
+        with self.transaction() as connection:
+            row = connection.execute("select state from operations where operation_id=?", (operation_id,)).fetchone()
+            if row is None:
+                raise JournalError(f"unknown operation: {operation_id}")
+            if (row["state"] != "intended" or self._generation(connection, operation_id) != generation
+                    or self._begun(connection, operation_id) is not None):
+                return False
+            connection.execute("update operations set state='not_committed', detail=?, updated_at=? where operation_id=?",
+                               (detail[:500], time.time(), operation_id))
+            self._event(connection, operation_id, "not_committed", detail[:500])
+            return True
 
     def record_receipt(self, operation_id: str, attempt_id: str, receipt: Mapping[str, Any],
                        *, dispatch_id: str, revision: int | None = None,
@@ -1004,7 +1054,9 @@ class Journal:
             ).fetchone())
 
     def reopen(self, operation_id: str, reason: str) -> dict[str, Any]:
-        """Reopen a proven-not-executed or reconciled failure. Never an uncertain one."""
+        """Reopen a proven-not-executed or reconciled failure. Never an uncertain one, nor one whose last attempt is still
+        ``started``: whoever began it may be having its effect, and reopening proves nothing of it (R124-12). An attempt
+        that was ``uncertain`` ends as the operation was proven to have ended, ``failed`` or ``not_committed``."""
         if not reason:
             raise JournalError("reopen requires a reason")
         with self.transaction() as connection:
@@ -1015,15 +1067,17 @@ class Journal:
                 raise JournalError(f"unknown operation: {operation_id}")
             if row["state"] not in ("failed", "not_committed"):
                 raise JournalError(f"operation {operation_id} is {row['state']}: cannot reopen")
+            if connection.execute("select 1 from attempts where operation_id=? and state='started'", (operation_id,)).fetchone():
+                raise JournalError(f"operation {operation_id} has an attempt that is started: cannot reopen."
+                                   " It may be in progress: reconcile it first")
             self._hold(connection, row["resource"], operation_id)  # somebody else may have it by now
             connection.execute(
                 "update operations set state='intended', detail=?, updated_at=? where operation_id=?",
                 (f"reopened: {reason}"[:500], time.time(), operation_id),
             )
             connection.execute(
-                "update attempts set state='not_committed', detail=coalesce(detail, ?), updated_at=?"
-                " where operation_id=? and state in ('started','uncertain')",
-                (f"reopened: {reason}"[:500], time.time(), operation_id),
+                "update attempts set state=?, detail=coalesce(detail, ?), updated_at=? where operation_id=? and state='uncertain'",
+                (row["state"], f"reopened: {reason}"[:500], time.time(), operation_id),
             )
             self._event(connection, operation_id, "reopened", {"reason": reason})
             return _row(connection.execute(

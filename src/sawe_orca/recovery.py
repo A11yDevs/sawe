@@ -34,7 +34,7 @@ from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import moment
 
 from .adapter import EXECUTOR, bound_expectation, worktree_ref
-from .orca import Orca, OrcaError, directory, one_line, shown_text
+from .orca import Orca, OrcaError, directory, shown_text
 
 RECOVER = "recover_receipt"
 # What settles an attempt without a receipt, by what Orca says of it: that it started nothing, or that its brief did not
@@ -338,7 +338,7 @@ def _settled(journal: Journal, op: str, state: str, said: Mapping[str, Any], *, 
     """(the operation as it was closed or None, what the answer says)."""
     attempt = said["attempt"]
     seen = {k: v for k, v in _shown(said).items() if k != "cause"}  # shown and never recorded: a text of anybody (D-120-12)
-    evidence = {"source": "orca", "failure": attempt["detail"], **seen, "at": now, **more}
+    evidence = {"source": "orca", **seen, "at": now, **more}
     try:
         return journal.settle(op, attempt["attempt_id"], state, reason=reason, evidence=evidence, authority=authority,
                               revision=said["revision"]), {}

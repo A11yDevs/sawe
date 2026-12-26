@@ -19,20 +19,37 @@ from .managed import PROVEN, UNKNOWN, unaccepted
 class NotStarted(RuntimeError):
     """Raised by ``start`` when it is known that nothing was started. In any doubt it is another exception.
 
-    ``evidence``: who says it and how, recorded as it is with the event. Here it is not read."""
+    ``evidence``: who says it and how, recorded as it is with the event. Here it is not read. ``recorded``: what of the
+    message may be kept (``kept``)."""
 
-    def __init__(self, message: str, evidence: Mapping[str, Any] | None = None):
+    def __init__(self, message: str, evidence: Mapping[str, Any] | None = None, *, recorded: str | None = None):
         super().__init__(message)
-        self.evidence = evidence
+        self.evidence, self.recorded = evidence, recorded
 
 
-def _not_begun(journal: Journal, operation_id: str, exc: BaseException, what: str) -> None:
-    """Close a reservation whose start was never called, and say so in ``exc``. Only the type of ``exc`` is recorded: its
-    text is of whatever failed. An attempt that somebody else began is not touched, and ``exc`` is never hidden."""
+class Problem(str):
+    """One of what ``recheck`` lists, whose text may be of anybody: it is shown, and only ``recorded`` of it is kept."""
+    recorded: str
+
+    def __new__(cls, text: str, recorded: str) -> Problem:
+        made = super().__new__(cls, text)
+        made.recorded = recorded
+        return made
+
+
+def kept(exc: BaseException) -> str:
+    """What is recorded of a failure: its type, and what whoever raised it says, in ``recorded``, that may be kept.
+
+    Never its message, which may have a path or a credential of whatever failed: that is only shown (R124-14)."""
+    said = getattr(exc, "recorded", None)
+    return type(exc).__name__ + (f": {said}" if isinstance(said, str) and said else "")
+
+
+def _not_begun(journal: Journal, operation_id: str, generation: int, exc: BaseException, detail: str) -> None:
+    """Close a reservation whose start was never called, and say so in ``exc``, which is never hidden. If somebody else
+    began an attempt of it, or reopened it since, nothing is closed and nothing is said."""
     with suppress(Exception):
-        attempts = journal.attempts(operation_id)
-        if not attempts or attempts[-1]["state"] not in ("started", "uncertain"):
-            journal.mark(operation_id, "not_committed", detail=f"{what}: {type(exc).__name__}")
+        if journal.release(operation_id, detail, generation=generation):
             exc.not_committed = operation_id
 
 
@@ -75,45 +92,49 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
             operation_id=operation_id, state=record["state"],
         )
     return attempt(journal, operation_id, recheck=recheck, start=start, identify=identify,
-                   bind_expectation=bind_expectation, precall=precall)
+                   bind_expectation=bind_expectation, precall=precall, generation=record["generation"])
 
 
 def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequence[str]],
             start: Callable[[str], Mapping[str, Any]],
             identify: Callable[[Mapping[str, Any]], Any],
             bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
-            precall: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """One attempt of a reserved, or explicitly reopened, operation.
+            precall: Mapping[str, Any] | None = None, generation: int | None = None) -> dict[str, Any]:
+    """One attempt of a reserved, or explicitly reopened, operation: of that ``generation``, or of the one it has now.
 
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
     the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
     What is raised of an attempt left without a receipt names its operation, as ``uncertain``; or as ``not_committed``,
-    if ``start`` said, with ``NotStarted``, that it started nothing, or if what comes before ``start`` failed.
+    if ``start`` said, with ``NotStarted``, that it started nothing, or if what comes before ``start`` failed and
+    nobody else began an attempt. Of a failure only what ``kept`` says is recorded.
     """
+    if generation is None:
+        generation = journal.generation(operation_id)
     try:
         problems = list(recheck())
     except BaseException as exc:
-        _not_begun(journal, operation_id, exc, "the checks before the start failed")
+        _not_begun(journal, operation_id, generation, exc, f"the checks before the start failed: {type(exc).__name__}")
         raise
     if problems:
-        journal.mark(operation_id, "not_committed", detail="; ".join(problems)[:500])
-        raise JournalError("preconditions failed: " + "; ".join(problems))
+        refused = JournalError("preconditions failed: " + "; ".join(problems))
+        _not_begun(journal, operation_id, generation, refused, "; ".join(getattr(p, "recorded", p) for p in problems))
+        raise refused
     try:
         attempt_id = journal.begin_attempt(operation_id, **({"precall": precall} if precall is not None else {}))
     except ResourceBusyError as exc:  # nothing was started: it keeps nobody else out
-        journal.mark(operation_id, "not_committed", detail=str(exc)[:500])
+        _not_begun(journal, operation_id, generation, exc, str(exc))
         raise
     except BaseException as exc:
-        _not_begun(journal, operation_id, exc, "the attempt was not recorded")
+        _not_begun(journal, operation_id, generation, exc, f"the attempt was not recorded: {type(exc).__name__}")
         raise
     try:
         receipt = start(attempt_id)
     except NotStarted as exc:
-        journal.record_not_started(operation_id, attempt_id, f"{type(exc).__name__}: {exc}", evidence=exc.evidence)
+        journal.record_not_started(operation_id, attempt_id, kept(exc), evidence=exc.evidence)
         exc.not_committed = operation_id
         raise
     except BaseException as exc:
-        journal.record_failure(operation_id, attempt_id, f"{type(exc).__name__}: {exc}")
+        journal.record_failure(operation_id, attempt_id, kept(exc))
         exc.uncertain = operation_id
         raise
     identity = identify(receipt) if isinstance(receipt, Mapping) else None

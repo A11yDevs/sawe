@@ -44,7 +44,7 @@ from sawe_dev.operations import purpose as purpose_of
 from . import permissions, preflight, recovery, review_transport
 from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
 from .github import GitHub, GitHubError
-from .orca import Orca
+from .orca import Orca, shown_text
 from .publishing import ADAPTER as PUBLISHER
 from .publishing import CAPABILITY as PUBLISH
 
@@ -275,7 +275,7 @@ def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: Text
         wait = f": wait {said['seconds']} s" if "seconds" in said else ""
         raise Refused(f"{args.operation} cannot be closed this way now ({said['code']}){wait}")
     attempt, read, dispatch = said["attempt"], said["read"], said.get("dispatch")
-    failure, expires_at = recovery.one_line(attempt["detail"]) or "not recorded", _until(args.hours)
+    failure, expires_at = shown_text(attempt["detail"]) or "not recorded", _until(args.hours)
     grant = {"approved": True, "authority_id": f"settle-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
              "profile": profile.name, "target": row["target"],
              "capabilities": [recovery.SETTLE if dispatch is None else recovery.ABANDON],

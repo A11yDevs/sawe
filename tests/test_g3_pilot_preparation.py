@@ -71,6 +71,14 @@ def test_g3_02_reassessment_submitted_worker_succeeded_and_after_publish(desk):
                   "awaits": "publication", "worker": "succeeded", "publication": POSSIBLE}
     assert desk.counts() == before
 
+    # A call that is known not to have been sent changes nothing of it (R124-13); one in doubt does.
+    record = desk.journal.get(out["operation_id"])
+    binding = json.loads(record["expectation"])["contract"]["binding"]
+    call = desk.journal.begin_call(out["operation_id"], execution=binding["execution"], effect="review", intent={})[0]["call_id"]
+    assert "awaits" not in desk.step()[1]["operations"][0]
+    desk.journal.record_call(out["operation_id"], call, unsent="authorization_expired")
+    assert desk.step()[1]["operations"] == [op]
+
     # After publication via review_pilot: operation track returns and worker/awaits disappear
     assert desk.publish(dispatch, verdict(desk))[0] == 0
     _, after_pub = desk.step()
