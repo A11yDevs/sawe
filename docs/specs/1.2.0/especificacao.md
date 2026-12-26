@@ -25,7 +25,8 @@
 - **"Não iniciou" é demonstrável** com o que o SAWE já lê: a lista completa de workers, com a prova estrutural `not_materialized` (Q03-R2, [#60](https://github.com/A11yDevs/sawe/issues/60)), e `dispatch-show --task`. No piloto, com `consumer_fenced`, este último respondeu `dispatch: null` no Orca 1.4.322.
 - **Protótipo da PR A** (Linux, Python 3.13, OPA 1.23.2): 19 testes novos passam. A suíte da base falha em 17 casos, todos porque afirmam o comportamento antigo (§5).
 
-**Não foi verificado:** o que o Orca real responde em `dispatch-show` quando a tarefa tem um dispatch que falhou (o caso do modelo indisponível). Nessa forma desconhecida, a PR A se abstém, e a operação continua `uncertain`.
+- **O caso do modelo indisponível, lido no Orca real (1.4.322).** O dispatch **existe**: `status: "failed"`, worker `failed` e `exited`, `stage: "dispatch_input"`, `brief_fetched_at` e `last_heartbeat_at` nulos, terminal ainda registrado (`owned`). A causa está em `last_failure`, do dispatch, e em `lastError`, do worker: a tarefa não foi entregue ao agente porque o modelo não existe. Não é `not_materialized`, então precisa de uma regra própria (A-27).
+- **Listas de modelos.** `opencode models` imprime um identificador por linha, no mesmo formato do pedido, e o modelo que falhou no piloto não está nela. O agy 1.6.2 tem `agy models`; a forma da resposta ainda não foi lida.
 
 ## 3. Entregas
 
@@ -47,6 +48,7 @@ O merge de cada PR ratifica as que ela descreve.
 | **D-120-2** | A conexão com o GitHub é aberta antes da reserva, e o envio usa essa mesma conexão | Uma conferência separada deixaria um intervalo entre conferir e enviar. A regra de não repetir um efeito incerto não muda |
 | **D-120-3** | `--not-started` pede um motivo, mas não um arquivo de autorização | Quem decide é a prova, lida do Orca. A autorização não protegeria nada: outro despacho continua exigindo a sua |
 | **D-120-4** | `--not-started` só vale depois da janela da tentativa (S-1b3): 210 s depois da falha | Um `worker-start` que estourou o tempo pode ainda estar a caminho |
+| **D-120-5** | Um dispatch que falhou ao receber a tarefa também conta como não iniciado, mas só se a pessoa o nomear | O Orca prova que o worker acabou e que a falha foi na entrega. Que o agente não leu nada é quase certo, não demonstrado: por isso a pessoa confirma qual é |
 
 ## 5. PR A
 
@@ -87,13 +89,15 @@ O merge de cada PR ratifica as que ela descreve.
 
 | ID | Exigido |
 | --- | --- |
-| A-20 | `sawe operation recover OP --not-started --reason TEXTO [--dry-run]`. Sem motivo, ou junto de `--dispatch`, é erro. Com `--dry-run`, mostra o que faria e não grava |
+| A-20 | `sawe operation recover OP --not-started --reason TEXTO [--dry-run]`. Sem motivo, é erro. Junto de `--dispatch ID`, vale a A-27. Com `--dry-run`, mostra o que faria e não grava |
 | A-21 | Só para uma operação `uncertain` cuja última tentativa não tem recibo |
 | A-22 | Grava `not_committed` só se a tabela abaixo disser "encerra" em **duas leituras iguais** |
 | A-23 | O evento guarda o motivo, a falha original, a tarefa, o dispatch lido e quantos workers foram lidos. Se algo foi gravado na operação enquanto ela era julgada, nada é gravado |
 | A-24 | Depois, o mesmo trabalho aceita um despacho com `--supersedes OP`, e a worktree fica livre |
 | A-25 | Uma abstenção termina com código 1 e diz o motivo num código fixo. Em `too_early`, diz quantos segundos faltam |
 | A-26 | A resposta de um despacho que ficou `uncertain` cita este comando |
+| A-27 | Com `--dispatch ID`, encerra também quando esse é o **único** dispatch da tarefa posterior à chamada e o Orca diz, nas duas leituras, tudo isto: worker `failed`, `exited` e `stage: "dispatch_input"`; dispatch com `status: "failed"`, e com `brief_fetched_at` e `last_heartbeat_at` presentes e nulos. Um campo ausente não é nulo. O texto da falha é mostrado e guardado, cortado, mas nunca decide |
+| A-28 | Sem `--dispatch`, nesse mesmo caso, a resposta é `brief_not_delivered`, com o dispatch, a causa e o comando completo para repetir |
 
 A regra vale sobre os dispatches da tarefa que **não** estavam listados antes da chamada (`precall`). Sem `precall` gravado, vale sobre todos.
 
@@ -102,6 +106,8 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 | completa | nenhum | `null`, ou um que já existia | **encerra** |
 | completa | todos `not_materialized` | `null`, um deles, ou um que já existia | **encerra** |
 | completa | algum que não é `not_materialized` | qualquer | `may_have_started`: use `--dispatch` |
+| completa | um só, nas condições da A-27, nomeado pela pessoa | ele | **encerra** |
+| completa | um só, nas condições da A-27, não nomeado | ele | `brief_not_delivered` |
 | completa | nenhum | um que ninguém listou | `may_have_started` |
 | incompleta, de um Run só, ou sem resposta | — | — | `inventory_incomplete` ou `orca_unavailable` |
 | qualquer | qualquer | forma desconhecida ou erro | `orca_unavailable` |
@@ -124,14 +130,16 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 | 8 | Worker `failed` e `unverifiable`, sem `not_materialized`, aceito | A-22 |
 | 9 | Sem a janela de 210 s | D-120-4 |
 | 10 | `dispatch-show` ignorado | A-22 |
+| 11 | `stage` ignorado, ou `brief_fetched_at` ausente aceito como nulo | A-27 |
+| 12 | Encerrar pela A-27 com dois dispatches novos na tarefa | A-27 |
 
 ## 6. PR B, em rascunho (#116 e #118)
 
-Fecha depois de uma leitura, só de consulta, do Orca e do agy na máquina do mantenedor.
+Falta ler, na máquina do mantenedor, a forma de `agy models`, `run-current` e `task-list`.
 
 - **Terminal.** Recusar antes da reserva um despacho de um terminal que não está ligado ao Run da tarefa. A definir: como o Orca diz isso sem efeito.
-- **Modelo.** Conferir com a lista que o próprio agente dá. Uma lista que não pôde ser lida é "não conferido", nunca "existe".
-- **Causa.** Na falha do `worker-start`, trazer o `last_error`, cortado, sem caminhos nem segredos.
+- **Modelo.** Conferir com a lista que o próprio agente dá: `opencode models` e `agy models`. Uma lista que não pôde ser lida é "não conferido", nunca "existe".
+- **Causa.** Na falha do `worker-start`, trazer o `last_failure` do dispatch, cortado, sem caminhos nem segredos.
 - **Perfil.** Dizer, antes da autorização, que a finalidade não tem contrato ou que a política e o `domain.json` não têm a capacidade.
 - **Skill.** `apply` e `check` avisam quando a pasta real de uma skill em `read` não está em `read`, e dizem o caminho a incluir.
 - **Tarefa.** Aviso, nunca recusa, quando a tarefa de parecer não menciona o envelope.
