@@ -597,7 +597,7 @@ class DocumentsHost:
         folder = self._folder(profile, record["target"])
         return attempt(journal, operation_id, recheck=lambda: self._recheck(journal, profile, record, authorization or {}),
                        start=lambda attempt_id: self._run(record["capability"], folder, attempt_id),
-                       identify=lambda receipt: receipt.get("execution"))
+                       identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
 
     # What came out of it.
 

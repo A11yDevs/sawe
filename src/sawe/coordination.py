@@ -101,6 +101,7 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
             bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
             precall: Mapping[str, Any] | None = None, generation: int | None = None) -> dict[str, Any]:
     """One attempt of a reserved, or explicitly reopened, operation: of that ``generation``, or of the one it has now.
+    Whoever reserved or reopened it knows which: if it is reopened by somebody else meanwhile, nothing is started.
 
     Between the effect and its record nothing is asked of anybody: ``bind_expectation`` only computes. If it fails,
     the execution started all the same: its receipt and identity are recorded, and the operation is ``uncertain``.
@@ -120,7 +121,7 @@ def attempt(journal: Journal, operation_id: str, *, recheck: Callable[[], Sequen
         _not_begun(journal, operation_id, generation, refused, "; ".join(getattr(p, "recorded", p) for p in problems))
         raise refused
     try:
-        attempt_id = journal.begin_attempt(operation_id, **({"precall": precall} if precall is not None else {}))
+        attempt_id = journal.begin_attempt(operation_id, generation=generation, **({"precall": precall} if precall is not None else {}))
     except ResourceBusyError as exc:  # nothing was started: it keeps nobody else out
         _not_begun(journal, operation_id, generation, exc, str(exc))
         raise

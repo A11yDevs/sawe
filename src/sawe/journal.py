@@ -961,7 +961,8 @@ class Journal:
                 "attempt_id": attempt_id, "reason": reason, "authority": dict(authority), "evidence": dict(evidence)})
             return _row(connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone())
 
-    def begin_attempt(self, operation_id: str, *, precall: Mapping[str, Any] | None = None) -> str:
+    def begin_attempt(self, operation_id: str, *, precall: Mapping[str, Any] | None = None,
+                      generation: int | None = None) -> str:
         """Register a new attempt for the same semantic operation.
 
         Refused for terminal, uncertain or already-running operations, and when
@@ -972,6 +973,9 @@ class Journal:
         "dispatch_ids", "complete": True}``. It is recorded in the event of the attempt, its ids sorted: an
         execution that was there already is not the one this attempt started. One that is not of that form is
         refused before anything is written.
+
+        ``generation``: the reservation this attempt was checked for. If the operation was reopened since, it is another
+        one, for whoever reopened it to check and to begin: nothing is written (``StaleError``, R124-15).
         """
         told = None if precall is None else _precall(precall)
         with self.transaction() as connection:
@@ -980,6 +984,8 @@ class Journal:
             ).fetchone()
             if row is None:
                 raise JournalError(f"unknown operation: {operation_id}")
+            if generation is not None and self._generation(connection, operation_id) != generation:
+                raise StaleError(f"{operation_id} was reopened while this attempt was being checked: nothing was started")
             if row["state"] != "intended":
                 raise JournalError(
                     f"operation {operation_id} is {row['state']}: reconcile the previous dispatch first"
@@ -1056,7 +1062,8 @@ class Journal:
     def reopen(self, operation_id: str, reason: str) -> dict[str, Any]:
         """Reopen a proven-not-executed or reconciled failure. Never an uncertain one, nor one whose last attempt is still
         ``started``: whoever began it may be having its effect, and reopening proves nothing of it (R124-12). An attempt
-        that was ``uncertain`` ends as the operation was proven to have ended, ``failed`` or ``not_committed``."""
+        that was ``uncertain`` ends as the operation was proven to have ended, ``failed`` or ``not_committed``. The
+        operation is answered with its new ``generation``, which is what its next attempt is made for."""
         if not reason:
             raise JournalError("reopen requires a reason")
         with self.transaction() as connection:
@@ -1080,9 +1087,9 @@ class Journal:
                 (row["state"], f"reopened: {reason}"[:500], time.time(), operation_id),
             )
             self._event(connection, operation_id, "reopened", {"reason": reason})
-            return _row(connection.execute(
+            return {**_row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
-            ).fetchone())
+            ).fetchone()), "generation": self._generation(connection, operation_id)}
 
     def attempts(self, operation_id: str) -> list[dict[str, Any]]:
         connection = self._connect()

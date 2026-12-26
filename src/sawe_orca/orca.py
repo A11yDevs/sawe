@@ -321,7 +321,9 @@ class Orca:
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
-            raise OrcaError(f"unconfirmed Orca response{f': {shown_text(str(code))}' if code else ''}", code, untouched=_untouched(data),
+            why = shown_text(error.get("message")) if isinstance(error, dict) else None  # as with any other exit code (R124-16)
+            raise OrcaError(": ".join(["unconfirmed Orca response", *([shown_text(str(code))] if code else []), *([why] if why else [])]),
+                            code, untouched=_untouched(data),
                             recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaMismatch("Orca answered in no form a confirmation or an error has")

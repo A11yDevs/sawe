@@ -19,7 +19,7 @@ from acp_fixtures import BASE, H1, PR, REPO
 from orca_fixtures import Knows, of_run, worker, worktree
 from sawe import Action, coordination
 from sawe.engine import Capability, Decision, Engine
-from sawe.journal import Journal, JournalError, ResourceBusyError
+from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
 from sawe.work_unit import ResourceRef
 from sawe_dev.operations import purpose
 from sawe_orca import adapter, permissions, preflight, publishing
@@ -381,7 +381,7 @@ def test_B05_what_was_there_before_the_call_is_no_cause_of_it(yard):
 def test_B05_without_a_cause_the_first_failure_is_told_as_it_was(yard, answer):
     yard.refusal, yard.made = said_no(), answer
     out = yard.live()[1]
-    assert out['message'] == 'unconfirmed Orca response: consumer_fenced' and 'cause' not in out
+    assert out['message'] == 'unconfirmed Orca response: consumer_fenced: no' and 'cause' not in out
 
 
 @needs_opa
@@ -816,6 +816,89 @@ def test_R124_12_an_uncertain_attempt_that_is_reopened_ends_as_it_was_proven(tmp
     assert journal.attempts(op)[-1]['state'] == proven and journal.begin_attempt(op)
 
 
+# R124-15: an attempt is of the reservation it was checked for ----------------------------------------------------------
+
+def reopens(other, how):
+    """Somebody else ends the reservation, without having started anything, and reopens it: the generation there is now."""
+    op = other.by_key('k')['operation_id']
+    if how == 'attempted':
+        other.record_not_started(op, other.begin_attempt(op), 'x')
+    else:
+        other.mark(op, 'not_committed')
+    return other.reopen(op, 'again')['generation']
+
+
+def stays_of(other, generation, attempts):
+    """Nothing of the reservation of the other was touched, and whoever has it starts once, with its receipt."""
+    op = other.by_key('k')['operation_id']
+    assert other.get(op)['state'] == 'intended' and other.generation(op) == generation
+    assert [a['state'] for a in other.attempts(op)] == ['not_committed'] * attempts and other.events(op)[-1]['kind'] == 'reopened'
+    started = []
+    coordination.attempt(other, op, recheck=list, start=lambda a: started.append(a) or {'id': 'x'}, identify=lambda r: r['id'],
+                         generation=generation)
+    assert len(started) == 1 and other.get(op)['state'] == 'submitted' and other.attempts(op)[-1]['receipt']
+
+
+@pytest.mark.parametrize('through', ['submit', 'attempt', 'attempt of the present one'])
+@pytest.mark.parametrize('how', ['attempted', 'closed'])
+def test_R124_15_nothing_starts_in_the_reservation_of_somebody_else(tmp_path, through, how):
+    journal, other = two(tmp_path)
+    now = []
+    asked = {'recheck': lambda: now.append(reopens(other, how)) or [], 'start': raises(AssertionError('it is of another')),
+             'identify': str}
+    with pytest.raises(StaleError, match='nothing was started') as refused:
+        if through == 'submit':
+            submits(journal, **asked)
+        else:
+            row = journal.reserve(operation_key='k', capability='c', target='t')[0]
+            coordination.attempt(journal, row['operation_id'], **asked,
+                                 **({'generation': row['generation']} if through == 'attempt' else {}))
+    assert not hasattr(refused.value, 'not_committed') and not hasattr(refused.value, 'uncertain')
+    stays_of(other, now[0], how == 'attempted')
+
+
+@pytest.mark.parametrize('how', ['attempted', 'closed'])
+def test_R124_15_submit_attempts_what_it_reserved_and_not_what_there_is_by_then(tmp_path, monkeypatch, how):
+    """Reopened after the reservation, and before anything else of it was read."""
+    journal, other = two(tmp_path)
+    reserve, now = journal.reserve, []
+
+    def reserved(**asked):
+        made = reserve(**asked)
+        now.append(reopens(other, how))
+        return made
+    monkeypatch.setattr(journal, 'reserve', reserved)
+    with pytest.raises(StaleError):
+        submits(journal, start=raises(AssertionError('it is of another')))
+    stays_of(other, now[0], how == 'attempted')
+
+
+def test_R124_15_the_generation_is_compared_where_the_attempt_is_recorded(tmp_path, monkeypatch):
+    """Whoever reopens it as it is being compared waits: it is not between the comparison and the attempt."""
+    journal, other = two(tmp_path)
+    row = journal.reserve(operation_key='k', capability='c', target='t')[0]
+    compare, came = Journal._generation, []
+
+    def compares(connection, op):
+        found = compare(connection, op)
+        if not came:
+            came.append(pool.submit(reopens, other, 'closed'))
+            assert not wait(came, timeout=0.2).done
+        return found
+    with ThreadPoolExecutor(1) as pool:
+        monkeypatch.setattr(journal, '_generation', compares)
+        attempt = journal.begin_attempt(row['operation_id'], generation=row['generation'])
+        with pytest.raises(JournalError, match='may have had its effect'):
+            came[0].result()
+    assert [(a['attempt_id'], a['state']) for a in other.attempts(row['operation_id'])] == [(attempt, 'started')]
+
+
+def test_R124_15_what_is_only_observed_meanwhile_does_not_stop_it(tmp_path):
+    journal, other = two(tmp_path)
+    assert submits(journal, recheck=lambda: other.record_observation(other.by_key('k')['operation_id'], {'at': 1}) and []) == {'id': 'x'}
+    assert other.by_key('k')['state'] == 'submitted'
+
+
 # R124-14: what somebody else wrote is shown and never recorded ---------------------------------------------------------
 
 def written_anywhere(yard, text):
@@ -847,8 +930,8 @@ def test_R124_14_nothing_that_orca_wrote_of_a_start_is_recorded(yard, where, app
     assert exit_code == 1 and states == [state, state]
     assert not any(written_anywhere(yard, x) for x in ('MARKERONE', '/opt/private', str(yard.path / 'bin')))
     assert 'MARKERONE' not in json.dumps(out) and str(yard.path / 'bin') not in json.dumps(out)
-    if code == 1 or where == 'code':  # what the person has to go by
-        assert 'token=***' in out['message'] or (where, code) == ('stderr', 0)
+    if (where, code) != ('stderr', 0):  # what the person has to go by, whatever the program exits with (R124-16)
+        assert 'worker-start token=***' in out['message']
     known = 'not known' if where == 'code' else 'consumer_fenced'
     said = f'orchestration worker-start exited 1 ({known})' if code else f'orchestration worker-start refused ({known})'
     kept = f'OrcaError: {said}'

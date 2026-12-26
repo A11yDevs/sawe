@@ -13,7 +13,7 @@ import pytest
 from orca_fixtures import listing
 from sawe.cli import main
 from sawe.contracts import digest
-from sawe.journal import Journal, JournalError, ResourceBusyError
+from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
 from sawe.profile import load_profile
 from sawe.transitions import evaluate
 from sawe.work_unit import ResourceRef
@@ -286,6 +286,37 @@ def test_a_retry_needs_the_same_authorization(tmp_path, capsys):
                        json.loads(Path(options[1]).read_text()))
     tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
     assert outcome(tracked) == ('committed', 'proven')
+
+
+@needs_opa
+@pytest.mark.parametrize('when', ['reopened', 'checked'])
+def test_R124_15_a_retry_is_of_what_it_reopened(tmp_path, capsys, monkeypatch, when):
+    """Somebody else closes and reopens it, right after this retry did or as it checks: this one starts nothing."""
+    def fails(folder, producer):
+        raise OSError('disk')
+    library = Library(tmp_path, capsys, extract_structure=fails)
+    library.do('extract_structure', code=1)
+    operation = library.journal.pending()[0]['operation_id']
+    library.run('operation', 'track', operation, '--profile', 'documents')
+    started = []
+    library.tools['extract_structure'] = lambda *asked: started.append(asked) or demo.extract(*asked)
+    journal, other, host, now = library.journal, library.journal, library.host, []
+
+    def another():
+        other.mark(operation, 'not_committed')
+        now.append(other.reopen(operation, 'mine')['generation'])
+    if when == 'reopened':
+        reopen = journal.reopen
+        monkeypatch.setattr(journal, 'reopen', lambda *asked: (reopen(*asked), another())[0])
+    else:
+        recheck = host._recheck
+        monkeypatch.setattr(host, '_recheck', lambda *asked: (recheck(*asked), another())[0])
+    with pytest.raises(StaleError, match='nothing was started'):
+        host.retry(journal, library.profile, operation, 'again')
+    assert started == [] and other.get(operation)['state'] == 'intended' and other.generation(operation) == now[0]
+    assert len(other.attempts(operation)) == 1
+    demo.attempt(other, operation, recheck=list, start=lambda a: {'execution': a}, identify=lambda r: r['execution'], generation=now[0])
+    assert other.get(operation)['state'] == 'submitted' and len(other.attempts(operation)) == 2
 
 
 def test_a_human_decision_carries_the_conditions_of_its_domain():
