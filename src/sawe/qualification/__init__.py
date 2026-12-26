@@ -1,20 +1,24 @@
 """Whether what was decided holds (SEP-0003). Experimental: nothing that runs imports it.
 
 ``Table`` says what is expected of every combination of a few finite dimensions. ``compare`` puts what is expected next
-to what was observed. Neither authorizes or starts anything. What was not looked at whole is ``inconclusive``, which is
-no approval.
+to what was observed. ``explore`` goes through every state that a model may get to, and ``interleave`` through every order
+of the steps of real actors. None of them authorizes or starts anything. What was not looked at whole is
+``inconclusive``, which is no approval.
 """
 from __future__ import annotations
 
 import itertools
 import json
 import math
+import threading
+from collections.abc import Set
 from dataclasses import dataclass, field
 from hashlib import sha256
+from time import monotonic
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
-__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Table", "compare", "digest"]
+__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Stage", "Table", "compare", "digest", "explore", "interleave"]
 
 APPROVED, VIOLATED, INCONCLUSIVE = "approved", "violated", "inconclusive"
 
@@ -54,7 +58,7 @@ class Report:
     counts: Mapping[str, Any]
     violations: Sequence[Mapping[str, Any]] = ()
     why: str | None = None  # of an inconclusive one
-    identity: str | None = None  # of the table
+    identity: str | None = None  # of the table, or of the graph
 
     def __post_init__(self) -> None:
         for name in ("counts", "violations"):
@@ -171,3 +175,249 @@ def compare(expected: Iterable[tuple[Any, Any]], observed: Iterable[tuple[Any, A
     wrong += [{"kind": "stranger", "case": case, "observed": got} for case, got in given.values()]
     return Report(VIOLATED if wrong else APPROVED if total else INCONCLUSIVE, {"cases": total}, wrong,
                   None if wrong or total else "no case")
+
+
+def _limits(counts: Mapping[str, Any], times: Mapping[str, Any]) -> Mapping[str, Any]:
+    for name, limit in counts.items():
+        if type(limit) is not int or limit < 1:
+            raise ValueError(f"{name} is a whole number, 1 or more, and not {limit!r}")
+    for name, limit in times.items():
+        if type(limit) not in (int, float) or not 0 < limit <= threading.TIMEOUT_MAX:  # nor nan, which is in no range
+            raise ValueError(f"{name} is a number of seconds that ends, more than 0, and not {limit!r}")
+    return {**counts, **times}
+
+
+def _text(value: Any, what: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{what} is a text, and not {value!r}")
+    value.encode()
+    return value
+
+
+def _key(state: Any) -> Any:
+    """What makes a state the one it is, with the type of each value: in Python ``(False,)`` and ``(0,)`` are equal."""
+    kind = type(state)
+    if kind is tuple or (kind.__bases__ == (tuple,) and hasattr(kind, "_fields")):
+        return kind, tuple(map(_key, state))
+    if kind is frozenset:
+        return kind, frozenset(map(_key, state))
+    if kind is str:
+        state.encode()
+    elif state is not None and kind not in (bool, int):
+        raise TypeError(f"{kind.__name__} cannot be in a state")
+    return kind, state
+
+
+def _written(state: Any) -> Any:
+    """A state (``_key`` took it) as JSON, the same in every process: a set has no order of its own."""
+    if isinstance(state, frozenset):
+        return {"set": sorted(map(_written, state), key=_said)}
+    if isinstance(state, tuple):
+        return {"tuple": [_written(v) for v in state], **({} if type(state) is tuple else {"class": type(state).__name__})}
+    return state
+
+
+def explore(initial: Any, moves: Callable[[Any], Iterable[tuple[str, Any]]], invariants: Mapping[str, Callable[[Any], bool]],
+            *, states: int = 100_000, transitions: int = 1_000_000, events: int = 50, seconds: float = 120
+            ) -> tuple[Report, list[Any]]:
+    """Every state that ``moves`` (state -> each (event, next state), always in one order) gets to, once and the nearest
+    first, and those states. Each invariant that does not hold comes with one of the shortest sequences that break it.
+    ``identity`` is of the whole graph, not of the code of the invariants; a search that was cut has none. The time is
+    looked at between two transitions: one that does not end is not stopped."""
+    limits = _limits({"states": states, "transitions": transitions, "events": events}, {"seconds": seconds})
+    if not isinstance(invariants, Mapping) or not all(map(callable, invariants.values())):
+        raise TypeError("the invariants are an object of functions, by name")
+    holds, begun = {_text(name, "the name of an invariant"): f for name, f in invariants.items()}, monotonic()
+    number, found, came = {_key(initial): 0}, [initial], [(0, "", 0)]  # from which state, by which event, how far
+    steps: list[tuple[int, str, int]] = []
+    broken: dict[str, dict[str, Any]] = {}
+
+    def look(at: int) -> None:
+        for name, function in holds.items():
+            if name in broken:
+                continue
+            if type(held := function(found[at])) is not bool:
+                raise TypeError(f"{name} answers true or false, and not {held!r}")
+            if not held:
+                path, back = [], at
+                while back:
+                    back, event, _ = came[back]
+                    path.append(event)
+                broken[name] = {"invariant": name, "events": path[::-1], "state": _written(found[at])}
+
+    def search() -> str | None:
+        """Why it was cut, or None."""
+        look(0)
+        for at, state in enumerate(found):  # which grows meanwhile
+            given = moves(state)
+            if isinstance(given, (str, bytes, Mapping, Set)):  # a set has no order
+                raise TypeError(f"not a list of (event, state): {given!r}")
+            for step in given:
+                if type(step) not in (tuple, list) or len(step) != 2:
+                    raise TypeError(f"not a pair of an event and a state: {step!r}")
+                event, key = _text(step[0], "an event"), _key(step[1])
+                if len(steps) == transitions:
+                    return f"more than {transitions} transitions"
+                if key not in number:
+                    if came[at][2] == events:
+                        return f"more than {events} events"
+                    if len(found) == states:
+                        return f"more than {states} states"
+                    number[key] = len(found)
+                    found.append(step[1])
+                    came.append((at, event, came[at][2] + 1))
+                    look(number[key])
+                steps.append((at, event, number[key]))
+                if monotonic() - begun > seconds:
+                    return f"more than {seconds} seconds"
+            if monotonic() - begun > seconds:
+                return f"more than {seconds} seconds"
+        return None
+    cut = search()
+    whole = None if cut else _encoded([list(map(_written, found)), steps, sorted(holds), [states, transitions, events]])
+    return Report(VIOLATED if broken else INCONCLUSIVE if cut or not holds else APPROVED,
+                  {"states": len(found), "transitions": len(steps), "limits": limits}, list(broken.values()),
+                  cut or (None if holds else "no invariant"), None if cut else digest(whole)), found
+
+
+class _Over(BaseException):
+    """The order ended: whoever still waits for its turn leaves. No ``except Exception`` keeps it."""
+
+
+class _Fault(Exception):
+    """Of the harness, which says nothing of what is being looked at."""
+
+
+@dataclass(eq=False)
+class _Actor:
+    act: Callable[[], Any]
+    go: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
+    came: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
+    at: str | None = None  # the step it is about to take; None once it ended
+    error: BaseException | None = None
+
+
+class Stage:
+    """The actors of one order. Each calls ``gate`` right before each of its steps, and waits there for its turn."""
+
+    def __init__(self) -> None:
+        self._mine, self._over = threading.local(), False
+        self._threads: list[threading.Thread] = []
+        self._actors: dict[str, _Actor] = {}
+        self._taken: list[tuple[str, Mapping[str, str]]] = []  # who, and the step that each one could take
+
+    def gate(self, step: str) -> None:
+        actor = getattr(self._mine, "actor", None)
+        if actor is None:  # whoever looks from outside is not stopped
+            return
+        _text(step, "a step")
+        if not self._over:
+            actor.at = step
+            actor.came.release()
+            actor.go.acquire()
+        if self._over:
+            raise _Over
+
+    def _run(self, actor: _Actor) -> None:
+        self._mine.actor = actor
+        try:
+            actor.act()
+        except BaseException as exc:  # told by whoever waits for it
+            actor.error = exc
+        actor.at = None
+        actor.came.release()
+
+    def _wait(self, name: str, left: Callable[[], float]) -> None:
+        """Until it is at its next gate, or ended."""
+        actor = self._actors[name]
+        if not actor.came.acquire(timeout=max(0, left())):
+            raise _Fault(f"{name} did not end its step in time")
+        if isinstance(actor.error, AssertionError):
+            raise actor.error
+        if actor.error is not None:
+            raise _Fault(f"{name}: {type(actor.error).__name__}: {actor.error}")
+
+    def _play(self, actors: Mapping[str, Callable[[], Any]], after: Callable[[], Any],
+              prefix: Sequence[tuple[str, Mapping[str, str]]], left: Callable[[], float]) -> None:
+        """As ``prefix`` says, and then always the first one that can."""
+        for name, act in actors.items():
+            actor = self._actors[name] = _Actor(act)
+            thread = threading.Thread(target=self._run, args=(actor,), daemon=True)
+            thread.start()
+            self._threads.append(thread)
+            self._wait(name, left)
+            if actor.at is None:
+                raise _Fault(f"{name} took no step")
+        while True:
+            can = {name: a.at for name, a in self._actors.items() if a.at is not None}
+            who, could = prefix[len(self._taken)] if len(self._taken) < len(prefix) else (next(iter(can), None), can)
+            if could != can:
+                raise _Fault(f"the scene is not always the same: {dict(could)} could go on, and now {can}")
+            if who is None:
+                return
+            self._taken.append((who, can))
+            self._actors[who].go.release()
+            self._wait(who, left)
+            after()
+
+    def _end(self, seconds: float) -> bool:
+        """Whoever waits at its gate leaves it, before what comes after. Whether nobody is left."""
+        self._over = True
+        for actor in self._actors.values():
+            actor.go.release()
+        until = monotonic() + seconds
+        for thread in self._threads:
+            thread.join(max(0, until - monotonic()))
+        return not any(thread.is_alive() for thread in self._threads)
+
+
+def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], Callable[[], Any] | None]], *,
+               orders: int = 5_000, step: float = 30, seconds: float = 120) -> Report:
+    """Every order of the steps of the actors of ``scene``, each from the beginning, up to the first one that breaks what
+    has to hold. ``scene`` makes everything anew: the actors, by name, and what looks after each step. Either of them says
+    with ``AssertionError`` that it does not hold. Any other error is of the harness, and approves nothing. The steps that
+    an order repeats of another one have to be the same: what only chance changes after them is not seen. ``orders`` and
+    ``steps`` count what was run, also of an order that did not get to its end."""
+    limits, begun = _limits({"orders": orders}, {"step": step, "seconds": seconds}), monotonic()
+    if not callable(scene):
+        raise TypeError("a scene is a function of its stage")
+    pending: list[list[tuple[str, Mapping[str, str]]]] = [[]]
+    done = steps = 0
+
+    def left() -> float:
+        return begun + seconds - monotonic()
+
+    def told(status: str, why: str | None = None, wrong: Sequence[Any] = ()) -> Report:
+        return Report(status, {"orders": done, "steps": steps, "limits": limits}, wrong, why)
+    while pending:
+        if done == orders:
+            return told(INCONCLUSIVE, f"more than {orders} orders")
+        prefix, stage, wrong, why = pending.pop(), Stage(), [], []
+        try:
+            made = scene(stage)
+        except Exception as exc:  # it only prepares: nothing was tried yet
+            return told(INCONCLUSIVE, f"the scene: {type(exc).__name__}: {exc}")
+        if type(made) not in (tuple, list) or len(made) != 2 or not isinstance(made[0], Mapping) or not all(
+                map(callable, made[0].values())) or not (made[1] is None or callable(made[1])):
+            raise TypeError("a scene answers with its actors, functions by name, and with what looks after each step")
+        actors, after = {_text(name, "the name of an actor"): act for name, act in made[0].items()}, made[1]
+        if not actors or after is None:
+            return told(INCONCLUSIVE, "nothing looks after each step" if actors else "no actor")
+        try:
+            stage._play(actors, after, prefix, lambda: min(step, left()))
+        except AssertionError as exc:
+            said = str(exc).encode(errors="backslashreplace").decode()
+            wrong = [{"order": [f"{who}.{can[who]}" for who, can in stage._taken], "broken": said}]
+        except Exception as exc:
+            why = [str(exc) if isinstance(exc, _Fault) else f"what looks after each step: {type(exc).__name__}: {exc}"]
+        finally:
+            gone = stage._end(step)
+        taken = stage._taken
+        done, steps = done + 1, steps + len(taken)
+        why += [f"more than {seconds} seconds"] * (left() < 0) + ["an actor did not end"] * (not gone)
+        if wrong or why:
+            return told(VIOLATED if wrong else INCONCLUSIVE, "; ".join(why) or None, wrong)
+        for n in range(len(prefix), len(taken)):
+            who, can = taken[n]
+            pending += [[*taken[:n], (other, can)] for other in can if other != who]
+    return told(APPROVED)
