@@ -1,24 +1,27 @@
 """S1B2-24: the two CLIPS modules of the reconciliation conclude what the tables S, H and O say, case by case.
 
-Ported from the Architect's prototype (``parity.py``): the 72 single readings, and every combination of an operation
-with every single reading and every pair of possible readings where it is read, with and without facts of the host,
-in batches (nothing of one operation reaches another). The rogue host asks ``committed`` and gets nothing.
+The 72 single readings, and every combination of an operation with every single reading and every pair of possible
+readings where it is read, with and without facts of the host, in batches (nothing of one operation reaches another).
+What is expected is of the tables alone. All that the rules conclude is compared, as many times as they conclude it and
+of whoever it is. The rogue host asks ``committed`` and gets nothing.
 """
 from __future__ import annotations
 
 import itertools
+
+import pytest
+
 import reconciliation_tables as T
 from sawe import reconciliation
+from sawe.qualification import APPROVED, VIOLATED, compare
 from sawe.rules import Module, Rules
 from sawe_orca import reconciliation as orca_reconciliation
 
 CORE = reconciliation.RULES
 BOTH = Rules(reconciliation.MODULE, orca_reconciliation.MODULE)
-OPERATION = ("state", "identity", "revision_changed", "observer")
-SINGLES = [dict(zip(T.S_DIMS, v)) for v in itertools.product(*T.S_DIMS.values())]
-POSSIBLE = [r for r in SINGLES if T.source(r)[2] != "impossible"]
-PAIRS = list(itertools.combinations_with_replacement(POSSIBLE, 2))
-HOSTS = [None] + [dict(zip(T.H_DIMS, v)) for v in itertools.product(*T.H_DIMS.values())]
+READ = {"state": "submitted", "identity": "attempt_receipt", "revision_changed": "false", "observer": "readings"}
+SINGLES = list(T.S.combinations())
+HOSTS = [None, *T.H.combinations()]
 
 
 def facts(oid, op, readings, host):
@@ -30,43 +33,115 @@ def facts(oid, op, readings, host):
     return found
 
 
-def answer(found, oid):
-    outs = [o for o in found["outcome"] if o["operation"] == oid]
-    sets = [s for s in found["settle"] if s["operation"] == oid]
-    assert len(outs) == 1, (oid, outs)
-    assert len(sets) <= 1, sets
-    return outs[0]["row"], (sets[0]["state"] if sets else None)
-
-
-def cases():
+def cases(pairs=True):
+    possible = [r for r in SINGLES if T.verdict(r)[1] != "impossible"]
+    pairs = list(itertools.combinations_with_replacement(possible, 2)) if pairs else []
     found = []
-    for values in itertools.product(*(T.O_DIMS[k] for k in OPERATION)):
-        op = dict(zip(OPERATION, values))
-        decisive = (op["state"] in T.ACTIVE and op["identity"] in T.IDENT and op["revision_changed"] == "false"
-                    and op["observer"] == "readings")
-        sets = [[]] + [[r] for r in SINGLES] + [list(p) for p in PAIRS] if decisive else [[], [POSSIBLE[0]]]
+    for values in itertools.product(*(T.O.dims[k] for k in READ)):
+        op = dict(zip(READ, values))
+        decisive = T.is_read(op)
+        sets = [[]] + [[r] for r in SINGLES] + [list(p) for p in pairs] if decisive else [[], [possible[0]]]
         for readings in sets:
             for host in (HOSTS if decisive else [None, HOSTS[-1]]):
                 found.append((op, readings, host))
     return found
 
 
-def test_s1b2_24_each_single_reading_is_its_row_of_table_s():
-    op = {"state": "submitted", "identity": "attempt_receipt", "revision_changed": "false", "observer": "readings"}
-    for r in SINGLES:
-        found = CORE.conclude(facts("op", op, [r], None), reconciliation.WANTED)
-        [verdict] = found["source-verdict"]
-        assert verdict["row"] == T.source(r)[0], (r, verdict)
+def judged_readings(rules):
+    """Table S: each single reading, of an operation that is read."""
+    of = {f"op{i}": reading for i, reading in enumerate(SINGLES)}
+    found = rules.conclude([f for oid, r in of.items() for f in facts(oid, READ, [r], None)], reconciliation.WANTED)
+    return compare(((reading, T.verdict(reading)) for reading in SINGLES),
+                   ((of.get(v["operation"], v["operation"]), (v["row"], v["verdict"], v["code"])) for v in found["source-verdict"]))
 
 
-def test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h(batch=400):
-    every = cases()
-    assert len(every) == 77852
+def judged_operations(rules, every, batch=400):
+    """Tables O and H, and S of each reading: the verdicts, the outcomes and what is settled, each on its own.
+
+    An operation goes by its place in ``every``, ``op<n>``, which is the case that a violation names."""
+    due, told = ({template: [] for template in reconciliation.WANTED} for _ in range(2))
     for start in range(0, len(every), batch):
-        chunk = every[start:start + batch]
-        found = BOTH.conclude([f for i, c in enumerate(chunk) for f in facts(f"op{i}", *c)], reconciliation.WANTED)
-        for i, c in enumerate(chunk):
-            assert answer(found, f"op{i}") == T.expected(*c), (c, answer(found, f"op{i}"))
+        given = []
+        for n, (op, readings, host) in enumerate(every[start:start + batch], start):
+            oid = f"op{n}"
+            given += facts(oid, op, readings, host)
+            outcome, state = T.expected(op, readings, host)
+            due["outcome"].append((oid, outcome))
+            due["source-verdict"] += [([oid, f"s{i}"], T.verdict(r)) for i, r in enumerate(readings)]
+            if state is not None:
+                due["settle"].append((oid, (outcome[0], state)))
+        found = rules.conclude(given, reconciliation.WANTED)
+        told["outcome"] += [(o["operation"], (o["row"], o["kind"], o["code"])) for o in found["outcome"]]
+        told["source-verdict"] += [([v["operation"], v["source"]], (v["row"], v["verdict"], v["code"])) for v in found["source-verdict"]]
+        told["settle"] += [(s["operation"], (s["row"], s["state"])) for s in found["settle"]]
+    return {template: compare(due[template], told[template]) for template in reconciliation.WANTED}
+
+
+def test_s1b2_24_each_single_reading_is_its_row_of_table_s():
+    found = judged_readings(CORE)
+    assert (found.status, found.counts) == (APPROVED, {"cases": 72}), found.violations[:3]
+
+
+def test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h():
+    every = cases()
+    assert len({repr(case) for case in every}) == len(every) == 77852  # none is there in the place of another
+    found = judged_operations(BOTH, every)
+    assert {k: (v.status, v.violations[:3]) for k, v in found.items()} == dict.fromkeys(found, (APPROVED, ()))
+    assert found["outcome"].counts == {"cases": 77852}
+
+
+# --- The other side: with a rule that says something else, the same comparison finds it (Q1-08) -------------------------
+
+def changed(tmp_path, old, new, module=reconciliation.MODULE):
+    """The rules of both modules, with one text of ``module`` in the place of another."""
+    text = module.file.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    file = tmp_path / "changed.clp"
+    file.write_text(text.replace(old, new), encoding="utf-8")
+    return Rules(*(Module(m.name, m.version, file) if m is module else m
+                   for m in (reconciliation.MODULE, orca_reconciliation.MODULE)))
+
+
+def told(found):
+    return {(v["kind"], v["expected"][0] if "expected" in v else None) for v in found.violations}
+
+
+O12 = '(assert (outcome (operation ?o) (row "O12") (kind "abstain") (code "execution_unknown")))'
+FIRST = ";;; Table S: one reading of one source.\n"
+AGAIN = '(defrule again (logical (reading (operation ?o) (source ?s) (identity "unknown")))\n  => (assert (source-verdict ' \
+        '(operation ?o) (source ?s) (row "S01") (verdict "reason") (code "execution_identity_conflict"))))\n'
+GHOST = '(defrule ghost (logical (reading (source ?s)))\n  => (assert (source-verdict (operation "ghost") (source ?s) ' \
+        '(row "S01") (verdict "reason") (code "execution_identity_conflict"))))\n'
+
+
+@pytest.mark.parametrize("old, new, wrong", [
+    ('(code "source_stale")', '(code "freshness_unknown")', {("different", "S06")}),
+    ('(row "S05") (verdict "reason") (code "freshness_unknown")', '(row "S05") (verdict "attributed")', {("different", "S05")}),
+    (FIRST, AGAIN, {("repeated", "S02")}),  # the right one is also said, and it is the last
+    (FIRST, GHOST, {("stranger", None)}),
+    ('(identity "conflict")', '(identity "conflicts")', {("missing", "S01")})],
+    ids=["another code", "unknown as current", "said twice", "of no operation", "not said"])
+def test_q1_08_a_rule_that_says_something_else_of_a_reading_is_found(tmp_path, old, new, wrong):
+    found = judged_readings(changed(tmp_path, old, new))
+    assert found.status == VIOLATED and told(found) == wrong
+
+
+@pytest.mark.parametrize("module, old, new, template, wrong", [
+    (reconciliation.MODULE, O12, "(assert (end-observed (operation ?o)))", "outcome", {("different", "O12")}),
+    (reconciliation.MODULE, O12, "(assert (end-observed (operation ?o)))", "settle", {("stranger", None)}),
+    (reconciliation.MODULE, O12, O12[:-1] + ' (settle (operation ?o) (row "O12") (state "failed")))', "settle", {("stranger", None)}),
+    (reconciliation.MODULE, O12, O12[:-1] + ' (outcome (operation ?o) (row "O01") (kind "not_active")))', "outcome",
+     {("repeated", "O12")}),
+    (reconciliation.MODULE, O12, O12[:-1] + ' (outcome (operation "ghost") (row "O12") (kind "abstain")))', "outcome",
+     {("stranger", None)}),
+    (reconciliation.MODULE, '(state "worker_completed"))))', '(state "failed"))))', "settle", {("different", "O13")}),
+    (orca_reconciliation.MODULE, '"failed" | "cancelled"', '"failed"', "outcome", {("different", "O14")}),
+    (orca_reconciliation.MODULE, '(row "H03")', '(row "H02")', "outcome", {("different", "O14")})],
+    ids=["unknown as ended", "unknown is settled", "settled too", "said twice", "of no operation", "another state",
+         "a claim out", "another row of the host"])
+def test_q1_08_a_rule_that_says_something_else_of_an_operation_is_found(tmp_path, module, old, new, template, wrong):
+    found = judged_operations(changed(tmp_path, old, new, module), cases(pairs=False))[template]
+    assert found.status == VIOLATED and told(found) == wrong
 
 
 def test_s1b2_24_a_host_that_asks_anything_but_failed_settles_nothing(tmp_path):
@@ -75,7 +150,6 @@ def test_s1b2_24_a_host_that_asks_anything_but_failed_settles_nothing(tmp_path):
     rogue.write_text('(defrule ask-committed (logical (end-observed (operation ?o))) => '
                      '(assert (host-settles (operation ?o) (state "committed") (row "X"))))\n')
     rules = Rules(reconciliation.MODULE, Module("rogue", 1, rogue))
-    op = {"state": "submitted", "identity": "attempt_receipt", "revision_changed": "false", "observer": "readings"}
-    found = rules.conclude(facts("op", op, [{"identity": "match", "complete": "true", "current": "true",
-                                             "worker": "ended"}], None), reconciliation.WANTED)
+    found = rules.conclude(facts("op", READ, [{"identity": "match", "complete": "true", "current": "true",
+                                               "worker": "ended"}], None), reconciliation.WANTED)
     assert [o["kind"] for o in found["outcome"]] == ["impossible"] and not found["settle"]

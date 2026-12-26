@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: SEP-0003
 
-Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrência ([SEP-0003](../architecture/sep/sep-0003-qualificacao-simbolica.md), *proposta*). Vem antes da PR C da 1.2.0. A versão em que sai não foi decidida; por isso, a pasta não tem número de versão.
+Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrência ([SEP-0003](../architecture/sep/sep-0003-qualificacao-simbolica.md), aceita). Vem antes da PR C da 1.2.0. A versão em que sai não foi decidida; por isso, a pasta não tem número de versão.
 
 | Arquivo | O que é |
 | --- | --- |
