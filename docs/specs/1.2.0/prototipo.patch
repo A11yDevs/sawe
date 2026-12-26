@@ -1,0 +1,635 @@
+diff --git a/src/sawe/cli.py b/src/sawe/cli.py
+index 76e2bad..ea8e5f6 100644
+--- a/src/sawe/cli.py
++++ b/src/sawe/cli.py
+@@ -313,6 +313,12 @@ def _recover(ctx: Context) -> Mapping[str, Any]:
+     if record["domain"] != ctx.runtime.domain or record["profile"] != ctx.profile.name:
+         raise ProfileError(f"{record['operation_id']} is not of profile {ctx.profile.name}")
+     dispatch, reason = ctx.args.dispatch, ctx.args.reason
++    if ctx.args.not_started:
++        if dispatch is not None:
++            raise ValueError("--not-started and --dispatch say opposite things")
++        with closing(JournalReading(ctx.journal_path)) as copy:
++            return ctx.ask("not_started", record, reason, command="operation recover --not-started",
++                           **({"reading": copy} if ctx.args.dry_run else {}))
+     if not ctx.args.dry_run:
+         return ctx.ask("recover", record, dispatch, reason, ctx.authorization, command="operation recover")
+     with closing(JournalReading(ctx.journal_path)) as copy:
+@@ -515,7 +521,8 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
+         recovering = add(operations, "recover", _recover, "list the candidates for the receipt of an uncertain attempt;"
+                          " record the one a human names, with an authorization", operation=True, profile=True)
+         recovering.add_argument("--dispatch", help="the dispatch a human names (never chosen by SAWE)")
+-        recovering.add_argument("--reason", help="why this dispatch, required with --dispatch")
++        recovering.add_argument("--not-started", action="store_true", help="record that the attempt started nothing, if the executor proves it")
++        recovering.add_argument("--reason", help="why, required with --dispatch and with --not-started")
+         recovering.add_argument("--dry-run", action="store_true", help="decide on a copy of the journal; write nothing")
+     if composition.offers("close"):
+         close = add(operations, "close", _followed("close", "reason", "authorization"),
+@@ -604,7 +611,7 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
+             return 2
+         if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
+             return 1
+-        if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in ("list", "would_recover", "recover"):
++        if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in ("list", "would_recover", "recover", "not_started", "would_settle"):
+             return 1
+         if args.cmd == "model" and result.get("status") != "verified":
+             return 1
+diff --git a/src/sawe/journal.py b/src/sawe/journal.py
+index 1b6f6f6..4ebbf9e 100644
+--- a/src/sawe/journal.py
++++ b/src/sawe/journal.py
+@@ -550,7 +550,7 @@ class Journal:
+             for known in self._calls(connection, operation_id):
+                 if (known["execution"], known["effect"]) == (execution, effect):
+                     return known, False
+-            if row["state"] != "submitted" or execution != f"{row['executor']}:{row['dispatch_id']}":
++            if row["state"] not in ("submitted", "worker_completed") or execution != f"{row['executor']}:{row['dispatch_id']}":
+                 raise JournalError(f"{execution} is not the execution in progress of {operation_id} ({row['state']})")
+             self._event(connection, operation_id, "call_begun", {
+                 "call_id": "call_" + uuid.uuid4().hex, "execution": execution, "effect": effect, "intent": dict(intent)})
+diff --git a/src/sawe_orca/dispatch_pilot.py b/src/sawe_orca/dispatch_pilot.py
+index 139b98f..c2fc50f 100644
+--- a/src/sawe_orca/dispatch_pilot.py
++++ b/src/sawe_orca/dispatch_pilot.py
+@@ -208,7 +208,10 @@ class GuidedRuntime(OrcaRuntime):
+                     else:
+                         op = {**op, "commands": [], "awaits": "publication", "worker": worker}
+                 elif op["state"] == "worker_completed":
+-                    op = {**op, "commands": ["operation close"], "awaits": "another_attempt"}
++                    # It ended, and what it wrote may still be published (#117), unless nothing of it is.
++                    worker = self._worker_told(record, expected)
++                    op = {**op, "worker": worker, "commands": ["operation close"],
++                          "awaits": "publication" if worker == "succeeded" else "another_attempt"}
+             told.append(op)
+         return told
+ 
+diff --git a/src/sawe_orca/orca.py b/src/sawe_orca/orca.py
+index e6255c2..fd5d7af 100644
+--- a/src/sawe_orca/orca.py
++++ b/src/sawe_orca/orca.py
+@@ -378,6 +378,18 @@ class Orca:
+                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
+                  "model": {"requested": asked.get("model"), "launched": launched.get("model")}}, dispatch)
+ 
++    def dispatched(self, task: str) -> str | None:
++        """The dispatch Orca has of a task; None only if it says that there is none."""
++        result = self._json(["orchestration", "dispatch-show", "--task", task, "--json"])
++        if "dispatch" not in result:
++            raise OrcaMismatch(f"Orca does not say whether {task} has a dispatch")
++        if result["dispatch"] is None:
++            return None
++        found = _part(result, "dispatch").get("id")
++        if not isinstance(found, str) or not found:
++            raise OrcaMismatch(f"Orca answered of the dispatch of {task} in no form one has")
++        return found
++
+     def _shown(self, selector: str) -> dict[str, Any]:
+         found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
+         return found if isinstance(found, dict) else {}
+diff --git a/src/sawe_orca/publishing.py b/src/sawe_orca/publishing.py
+index e61e513..2dc96af 100644
+--- a/src/sawe_orca/publishing.py
++++ b/src/sawe_orca/publishing.py
+@@ -55,13 +55,20 @@ class ReviewPublisher:
+ 
+     def __init__(self, post: Callable[[str, Mapping[str, Any]], Any], repository: str | None = None):
+         self._post, self.repository = post, repository
++        self.connect = getattr(post, "connect", None)
++
++    def check(self) -> None:
++        """Raises if there is no connection now. It sends no request."""
++        if self.connect is not None and (ready := self.connect()) is not None:
++            ready.close()
+ 
+     def covers(self, repository: str) -> bool:
+         return self.repository is None or str(repository).casefold() == self.repository.casefold()
+ 
+-    def publish(self, repository: str, pr: int, commit: str, body: str) -> dict[str, Any]:
++    def publish(self, repository: str, pr: int, commit: str, body: str, ready: Any = None) -> dict[str, Any]:
+         """The receipt of the call: what GitHub answered to it, with nothing read in any other way."""
+-        told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body})
++        told = self._post(f"repos/{repository}/pulls/{pr}/reviews", {"commit_id": commit, "event": "COMMENT", "body": body},
++                          **({"ready": ready} if ready is not None else {}))
+         number = told.get("id") if isinstance(told, Mapping) else None
+         if type(number) is not int or not 0 < number < 2 ** 63:  # as every reading of a publication has it
+             raise PublisherError("the answer does not say which review it made")
+@@ -178,14 +185,15 @@ class Publishing:
+             authorized_scoped = False
+             if scoped:
+                 notes.append(str(exc))
+-        running = publishable = own = current = admissible = False
++        running = publishable = own = current = admissible = over_well = False
+         try:
+             worker = self.runtime.worker(operation["dispatch_id"])
+             own = same_execution(worker, expectation["execution"])
+             running = is_over(worker["liveness"]) is False
+             # A report is also of a worker that ended well: one known to have exited, and to have succeeded. Its
+             # resource may have been released while a human authorized it. Anything else Orca says is no such end.
+-            publishable = running or (worker.get("liveness") == "exited" and worker.get("state") == "succeeded")
++            over_well = worker.get("liveness") == "exited" and worker.get("state") == "succeeded"
++            publishable = running or over_well
+         except OrcaError as exc:
+             notes.append(str(exc))
+         try:
+@@ -203,12 +211,19 @@ class Publishing:
+                         "head": content.get("head_sha"), "base": (content.get("base") or {}).get("sha")} == binding["snapshot"]
+         except GitHubError as exc:
+             notes.append(str(exc))
+-        facts = {"authorized": authorized, "authorized_scoped": authorized_scoped, "operation_open": operation["state"] == "submitted",
++        facts = {"authorized": authorized, "authorized_scoped": authorized_scoped, "operation_open": operation["state"] == "submitted" or (operation["state"] == "worker_completed" and over_well),
+                  "contract_supported": not self.runtime.unsupported(expectation["contract"]),
+                  "publisher_in_scope": getattr(self.publisher, "covers", lambda repository: True)(binding["repository"]),
+                  "execution_verified": own, "execution_running": running, "execution_publishable": publishable,
+                  "snapshot_current": current, "report_admissible": admissible,
+-                 "already_called": self._call(operation, binding, leaf) is not None}
++                 "already_called": self._call(operation, binding, leaf) is not None,
++                 "publisher_reachable": True}
++        if (check := getattr(self.publisher, "check", None)) is not None and not facts["already_called"]:
++            try:
++                check()
++            except Exception as exc:
++                facts["publisher_reachable"] = False
++                notes.append(f"nothing was sent: {_doubt(exc)}")
+         return facts, intent, notes
+ 
+     def _call(self, operation: Mapping[str, Any], binding: Mapping[str, Any], leaf: Mapping[str, Any]) -> dict[str, Any] | None:
+@@ -228,27 +243,46 @@ class Publishing:
+                 + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
+             if lacking:
+                 raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
+-            call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
++            ready = self._ready()
++            try:
++                call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"], effect=leaf["id"], intent=intent)
++            except BaseException:
++                if ready is not None:
++                    ready.close()
++                raise
+         else:
+-            mine = False
++            ready, mine = None, False
+         if not mine:
++            if ready is not None:
++                ready.close()
+             # Who authorized it may have changed; what is published, no.
+             if different := sorted(k for k in ("version", "head", "base", "repository", "pr", "kind", "publisher")
+                                    if call["intent"].get(k) != intent[k]):
+                 raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
+             return _told(call)
+         try:
+-            answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body)
++            answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body,
++                                            **({"ready": ready} if ready is not None else {}))
+         except Exception as exc:  # it may have been published: what is recorded is that nobody knows
+             return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
+         return _told(self.journal.record_call(operation["operation_id"], call["call_id"], answer=answer))
+ 
+ 
++    def _ready(self) -> Any:
++        """The connection the call goes through, made before it is reserved: one that cannot be made spends nothing."""
++        if (connect := getattr(self.publisher, "connect", None)) is None:
++            return None
++        try:
++            return connect()
++        except Exception as exc:
++            raise JournalError(f"not published, and nothing was reserved or sent: {_doubt(exc)}") from None
++
++
+ # What a transport may say of a failure, and nothing else: a status in fixed words, a fixed reason, a known kind.
+ _DIAGNOSTIC = re.compile(r"HTTP [1-5][0-9]{2}(?: \((?:[a-z]+(?: [a-z]+)?|redirected: not followed)\))?|no usable credential|no status")
+ _KINDS = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type) and issubclass(getattr(builtins, n), BaseException)) | {
+     "URLError", "SSLError", "SSLCertVerificationError", "SSLEOFError", "RemoteDisconnected", "IncompleteRead", "BadStatusLine",
+-    "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
++    "CannotSendRequest", "NotConnected", "gaierror", "InvalidURL", "LineTooLong", "TransportFailed", "TransportRefused"}
+ 
+ 
+ def _doubt(exc: BaseException) -> str:
+diff --git a/src/sawe_orca/recovery.py b/src/sawe_orca/recovery.py
+index 83edc05..bb2aa11 100644
+--- a/src/sawe_orca/recovery.py
++++ b/src/sawe_orca/recovery.py
+@@ -241,6 +241,66 @@ def recover(journal: Journal, orca: Orca, row: Mapping[str, Any], *, config: Map
+     return {**answer, "evidence": evidence}
+ 
+ 
++def _nothing(orca: Orca, task: str, before: set[str]) -> tuple[str | None, dict[str, Any]]:
++    """(why it is not proven that nothing of the attempt started, what was read)."""
++    try:
++        inventory, shown = orca.inventory(), orca.dispatched(task)
++    except OrcaError as exc:
++        return "orca_unavailable", {"detail": str(exc)[:300]}
++    if inventory.incomplete is not None:
++        return "inventory_incomplete", {"detail": inventory.incomplete}
++    mine = {w["dispatchId"]: w for w in inventory.workers if w["taskId"] == task and w["dispatchId"] not in before}
++    read = {"task": task, "dispatch": shown, "workers": len(inventory.workers), "of_task": sorted(mine)}
++    if any(inventory.non_occupying.get(d) != "not_materialized" for d in mine):
++        return "may_have_started", read
++    if shown is not None and shown not in mine and shown not in before:
++        return "may_have_started", read
++    return None, read
++
++
++def not_started(journal: Journal, orca: Orca, row: Mapping[str, Any], *, reason: str, now: float,
++                reading: Journal | None = None) -> dict[str, Any]:
++    """Settle ``not_committed`` an attempt without a receipt, only if Orca proves, twice, that it started nothing."""
++    source = reading or journal
++    op = row["operation_id"]
++    current, revision = source.current(op)
++    attempts = source.attempts(op)
++    attempt = attempts[-1] if attempts else None
++    answer: dict[str, Any] = {"operation": op, "candidates": []}
++
++    def abstained(code: str, **more: Any) -> dict[str, Any]:
++        return {**answer, "kind": "abstain", "code": code, **more}
++    if (state := state_of(current, attempt)) != "uncertain_no_receipt":
++        return abstained(state)
++    events = _events(source, op)
++    bounds = window(events, attempt["attempt_id"])
++    if bounds is None:
++        return abstained("attempt_undated")
++    if now <= bounds[1]:  # a start that timed out may still be on its way
++        return abstained("too_early", seconds=int(bounds[1] - now) + 1)
++    task = (json.loads(current["expectation"] or "{}").get("execution") or {}).get("task")
++    if not isinstance(task, str) or not task:
++        return abstained("task_unknown")
++    before = precall(events, attempt["attempt_id"]) or set()
++    readings = []
++    for _ in range(2):
++        why, read = _nothing(orca, task, before)
++        if why is not None:
++            return abstained(why, read=read)
++        readings.append(read)
++    if readings[0] != readings[1]:
++        return abstained("reading_changed")
++    if reading is not None:
++        return {**answer, "kind": "would_settle", "read": readings[1]}
++    try:
++        journal.mark(op, "not_committed", detail="nothing was started", revision=revision, evidence={
++            "source": "orca", "attempt_id": attempt["attempt_id"], "failure": attempt["detail"], "read": readings[1],
++            "at": now, "reason": reason})
++    except StaleError:
++        return abstained("journal_changed")
++    return {**answer, "kind": "not_started", "state": "not_committed", "read": readings[1]}
++
++
+ def ok(answer: Mapping[str, Any]) -> bool:
+     """Whether ``sawe operation recover`` ends well: it listed, would recover, or recovered."""
+     return answer.get("kind") in _OK
+diff --git a/src/sawe_orca/review_transport.py b/src/sawe_orca/review_transport.py
+index d6d484a..f54b5f1 100644
+--- a/src/sawe_orca/review_transport.py
++++ b/src/sawe_orca/review_transport.py
+@@ -12,13 +12,14 @@ credential or of the request with it: neither as a message, nor as a cause or a
+ """
+ from __future__ import annotations
+ 
++import http.client
+ import json
+ import re
+-import urllib.error
+-import urllib.request
++import ssl
+ from typing import Any, Callable, Mapping
+ 
+-API = "https://api.github.com"
++HOST = "api.github.com"
++API = f"https://{HOST}"
+ VERSION = "2022-11-28"
+ _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ _PATH = re.compile(r"repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]{0,18})/reviews")
+@@ -75,24 +76,31 @@ def _said(status: int) -> str:
+     return f"HTTP {status}" + (f" ({reason})" if reason else "")
+ 
+ 
+-def _opener() -> urllib.request.OpenerDirector:
+-    """HTTPS, and every status that is not a success as an error: no redirect is followed, nothing is asked again."""
+-    opener = urllib.request.OpenerDirector()
+-    for handler in (urllib.request.HTTPSHandler(), urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
+-        opener.add_handler(handler)
+-    return opener
++def connect(timeout: float = 30.0) -> http.client.HTTPSConnection:
++    """An open connection to GitHub, its certificate verified. No request was sent: a failure here published nothing."""
++    connection, failed = http.client.HTTPSConnection(HOST, timeout=timeout, context=ssl.create_default_context()), None
++    try:
++        connection.connect()
++        return connection
++    except Exception as exc:
++        failed = _kind(exc)
++    connection.close()
++    raise TransportRefused(failed)  # out of the handler: no context is kept
+ 
+ 
+-def _send(method: str, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> tuple[int, bytes]:
+-    request, failed = urllib.request.Request(url, data=body, method=method, headers=dict(headers)), None
++def _send(method: str, url: str, headers: Mapping[str, str], body: bytes, timeout: float,
++          ready: http.client.HTTPSConnection | None = None) -> tuple[int, bytes]:
++    """One request over ``ready``. A redirect is an answer like any other: ``http.client`` follows none."""
++    connection, failed = ready if ready is not None else connect(timeout), None
++    connection.auto_open = 0  # a connection that was lost is not made again by itself, which could send it twice
+     try:
+-        with _opener().open(request, timeout=timeout) as answer:
+-            return answer.status, answer.read()
+-    except urllib.error.HTTPError as exc:  # an answer, if not the one wanted: its status, and nothing it said
+-        exc.close()
+-        return exc.code, b""
++        connection.request(method, url.removeprefix(API), body=body, headers=dict(headers))
++        with connection.getresponse() as answer:
++            return answer.status, answer.read() if 200 <= answer.status < 300 else b""
+     except Exception as exc:  # its kind, never what it says: the request holds the credential
+         failed = _kind(exc)
++    finally:
++        connection.close()
+     raise _Unsent(failed)  # out of the handler: no context is kept
+ 
+ 
+@@ -106,8 +114,9 @@ class ReviewTransport:
+         if str(api).rstrip("/") != API:  # another installation is a decision of its own
+             raise ValueError(f"only {API} is reached")
+         self.repository, self._credential, self._send, self.timeout, self.api = repository, credential, send, timeout, api.rstrip("/")
++        self.connect = (lambda: connect(timeout)) if send is _send else None
+ 
+-    def __call__(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
++    def __call__(self, path: str, payload: Mapping[str, Any], ready: Any = None) -> dict[str, Any]:
+         found = _PATH.fullmatch(path or "")
+         if found is None or found[1].casefold() != self.repository.casefold():
+             raise TransportRefused("only a review of a PR of the repository this transport is for")
+@@ -125,7 +134,8 @@ class ReviewTransport:
+         body = json.dumps({k: payload[k] for k in ("commit_id", "event", "body")}).encode()
+         failed: str | None = None
+         try:
+-            status, answer = self._send("POST", f"{self.api}/{path}", headers, body, self.timeout)
++            status, answer = self._send("POST", f"{self.api}/{path}", headers, body, self.timeout,
++                                         **({"ready": ready} if ready is not None else {}))
+         except _Unsent as exc:  # said by _send, of the kind of its failure
+             failed = exc.diagnostic
+         except Exception as exc:  # of any other, its kind only
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 5a089bd..80737ee 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -46,7 +46,7 @@ from sawe_dev.projection import compact
+ from sawe_dev.published import REVIEW, Published, describe_pull
+ from sawe_dev.variants import work_class
+ 
+-from . import publishing
++from . import publishing, review_transport
+ from . import recovery as recovery_module
+ from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
+ from . import acp, managed
+@@ -272,7 +272,8 @@ class OrcaRuntime:
+                  runtimes: Mapping[str, Any] | None = None,
+                  capabilities: Mapping[tuple[str, str], Callable[..., Capability]] | None = None,
+                  publisher: Any = None, allow_dispatch: bool = True,
+-                 execution_observer: stateful_observation.Observer | None = None):
++                 execution_observer: stateful_observation.Observer | None = None,
++                 reach: Callable[[], Any] | None = None):
+         # ``validator`` stands in for the one configured in the profile (tests, embedding).
+         self.validator = validator
+         self.orca, self.github = orca or Orca(), github or GitHub()
+@@ -291,6 +292,8 @@ class OrcaRuntime:
+         self.worker_limit = worker_limit
+         # What reads, and only reads, the state of a recorded execution for ``plan``; installed in code, or none.
+         self.execution_observer = execution_observer
++        # Opens, and nothing else, the connection a publication would use: ``doctor`` asks it.
++        self.reach = reach or review_transport.connect
+ 
+     def binding_registries(self) -> dict[str, Any]:
+         """What this runtime declares of its pairs to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version
+@@ -983,6 +986,15 @@ class OrcaRuntime:
+         return recovery_module.recover(journal, self.orca, operation, config=profile.config, authorize=authorize,
+                                        dispatch=dispatch, reason=reason, dry_run=dry_run, reading=reading)
+ 
++    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str | None, *,
++                    reading: JournalReading | None = None) -> Mapping[str, Any]:
++        """Settle an attempt ``uncertain`` without a receipt that Orca proves to have started nothing (#114)."""
++        if (operation.get("executor") or "") not in ("", EXECUTOR):
++            raise ValueError(f"{operation['operation_id']} is not of Orca")
++        if not (reason or "").strip():
++            raise ValueError("--not-started needs a reason")
++        return recovery_module.not_started(journal, self.orca, operation, reason=reason, now=time.time(), reading=reading)
++
+     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
+              repository: str | None = None) -> Mapping[str, Any]:
+         """Logical state and next transition of one PR, whose Work Unit is kept as it was seen."""
+@@ -1396,6 +1408,11 @@ class OrcaRuntime:
+             checks.append({"check": "gh-auth", "ok": True})
+         except GitHubError as exc:
+             checks.append({"check": "gh-auth", "ok": False, "detail": str(exc)})
++        try:
++            self.reach().close()  # as a publication would, and nothing is sent
++            checks.append({"check": "github-tls", "ok": True})
++        except review_transport.TransportRefused as exc:
++            checks.append({"check": "github-tls", "ok": False, "detail": exc.diagnostic})
+         try:
+             summary = self.orca.inventory().summary()
+             checks.append({"check": "orca-workers", "ok": summary["complete"], "count": summary["total"],
+diff --git a/tests/fixtures/domains/orca-pilot/policies/guard.rego b/tests/fixtures/domains/orca-pilot/policies/guard.rego
+index a9725ab..5e8dfed 100644
+--- a/tests/fixtures/domains/orca-pilot/policies/guard.rego
++++ b/tests/fixtures/domains/orca-pilot/policies/guard.rego
+@@ -81,6 +81,7 @@ publish contains "EXECUTION_NOT_PUBLISHABLE" if { not input.facts.execution_publ
+ publish contains "SNAPSHOT_NOT_CURRENT" if { not input.facts.snapshot_current == true }
+ publish contains "REPORT_NOT_ADMISSIBLE" if { not input.facts.report_admissible == true }
+ publish contains "PUBLISHER_OUT_OF_SCOPE" if { not input.facts.publisher_in_scope == true }
++publish contains "GITHUB_NOT_REACHABLE" if { input.facts.publisher_reachable == false }
+ # Only a new publication: a call already reserved is followed by track, and never made again.
+ publish contains "ALREADY_CALLED" if { not input.facts.already_called == false }
+ 
+diff --git a/tests/test_v120_prototype.py b/tests/test_v120_prototype.py
+new file mode 100644
+index 0000000..98d4c25
+--- /dev/null
++++ b/tests/test_v120_prototype.py
+@@ -0,0 +1,192 @@
++"""Prototype of the 1.2.0, PR A (#114, #115, #117). To be split by subject by whoever implements it."""
++import http.client
++import json
++import shutil
++import socket
++import ssl
++import subprocess
++import threading
++import time
++
++import pytest
++
++from orca_fixtures import not_materialized, worker, workers_answer
++from sawe.journal import Journal, JournalError, JournalReading
++from sawe_orca import recovery, review_transport as T
++from sawe_orca.orca import Orca
++from sawe_orca.publishing import ReviewPublisher
++from test_recovery import uncertain
++from test_review_receipt import COMMITTED, Says, press, told, written  # noqa: F401
++from acp_fixtures import H2
++
++LATER = 10_000
++
++
++# --- #117 --------------------------------------------------------------------------------------------------------
++
++def test_a_review_tracked_before_it_was_published_is_still_published_once_and_committed(press):
++    dispatch, body = press.starts(), written()
++    assert press.ends(dispatch)["state"] == "worker_completed"
++    for _ in range(2):  # the second only reads what the first recorded
++        assert press.publishes(dispatch, body, decision=Says(True))["status"] == "submitted" and len(press.posted) == 1
++    assert told(press.track(dispatch)) == COMMITTED
++
++
++@pytest.mark.parametrize("state, liveness", [("failed", "exited"), ("cancelled", "exited"), ("ready", "live"), ("succeeded", "unverifiable")])
++def test_one_that_did_not_end_well_is_not_open_again(press, state, liveness):
++    dispatch, body = press.starts(), written()
++    press.ends(dispatch)
++    press.host.finish(dispatch, state, liveness)
++    with pytest.raises(JournalError, match="operation_open"):
++        press.publishes(dispatch, body, decision=Says(True))
++    assert not press.posted
++
++
++def test_an_operation_that_was_given_up_or_whose_pr_moved_publishes_nothing(press):
++    dispatch, body = press.starts(), written()
++    press.ends(dispatch)
++    press.pull.head = H2
++    with pytest.raises(JournalError, match="snapshot_current"):
++        press.publishes(dispatch, body, decision=Says(True))
++    press.journal.abandon(press.operation(dispatch)["operation_id"], "no", authority={"id": "me"})
++    with pytest.raises(JournalError, match="operation_open"):
++        press.publishes(dispatch, body, decision=Says(True))
++    assert not press.posted
++
++
++# --- #115 --------------------------------------------------------------------------------------------------------
++
++class Post:
++    def __init__(self, press, failing=()):
++        self.press, self.failing, self.opened, self.closed = press, list(failing), 0, 0
++
++    def connect(self):
++        self.opened += 1
++        if self.failing and self.failing.pop(0):
++            raise T.TransportRefused("SSLCertVerificationError")
++        return self
++
++    def close(self):
++        self.closed += 1
++
++    def __call__(self, path, payload, ready=None):
++        assert ready is self
++        return self.press.post(path, payload)
++
++
++def test_without_a_connection_nothing_is_reserved_and_it_is_published_later(press):
++    dispatch, body = press.starts(), written()
++    post = Post(press, [True])
++    made = press.publishes(dispatch, body, publisher=ReviewPublisher(post))
++    assert (made["status"], made["reasons"]) == ("denied", ["publisher_reachable"])
++    for failing in ([True, True], [False, True], [False, False, True]):  # of the policy, of the check again, of the call
++        with pytest.raises(JournalError, match="SSLCertVerificationError"):
++            press.publishes(dispatch, body, publisher=ReviewPublisher(Post(press, failing)), decision=Says(True))
++    assert press.journal.calls(press.operation(dispatch)["operation_id"]) == [] and not press.posted
++    assert press.publishes(dispatch, body, publisher=ReviewPublisher(Post(press)))["status"] == "submitted"
++    assert len(press.posted) == 1
++
++
++@pytest.fixture
++def server(tmp_path):
++    """HTTPS with a certificate nobody trusts, unless its own is given; it keeps every byte it was sent."""
++    if shutil.which("openssl") is None:
++        pytest.skip("needs openssl")
++    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / "k", "-out", tmp_path / "c",
++                    "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
++    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
++    context.load_cert_chain(tmp_path / "c", tmp_path / "k")
++    listener, got = socket.create_server(("localhost", 0)), []
++
++    def serve():
++        while True:
++            try:
++                raw, _ = listener.accept()
++            except OSError:
++                return
++            try:
++                with context.wrap_socket(raw, server_side=True) as peer:
++                    data = peer.recv(65536)
++                    while data and not data.endswith(b"{}"):
++                        data += peer.recv(65536)
++                    got.append(data)
++                    if got[-1]:
++                        peer.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://localhost/x\r\nContent-Length: 0\r\n\r\n")
++            except OSError:
++                got.append(None)
++    threading.Thread(target=serve, daemon=True).start()
++    yield f"localhost:{listener.getsockname()[1]}", tmp_path / "c", got
++    listener.close()
++
++
++def test_a_certificate_that_is_not_trusted_is_known_before_a_byte_of_the_request(server, monkeypatch):
++    host, certificate, got = server
++    monkeypatch.setattr(T, "HOST", host)
++    with pytest.raises(T.TransportRefused) as refused:
++        T.connect(5)
++    assert refused.value.diagnostic == "SSLCertVerificationError" and refused.value.__context__ is None
++    time.sleep(0.1)
++    assert got == [None]
++    trusted = ssl.create_default_context(cafile=str(certificate))
++    monkeypatch.setattr(T.ssl, "create_default_context", lambda: trusted)
++    assert T._send("POST", f"{T.API}/repos/x", {"A": "b"}, b"{}", 5, ready=T.connect(5)) == (302, b"")  # and it is not followed
++    assert len(got) == 2 and got[1].startswith(b"POST /repos/x HTTP/1.1")
++
++
++def test_a_connection_that_was_lost_is_not_made_again(server, monkeypatch):
++    host, certificate, got = server
++    monkeypatch.setattr(T, "HOST", host)
++    trusted = ssl.create_default_context(cafile=str(certificate))
++    monkeypatch.setattr(T.ssl, "create_default_context", lambda: trusted)
++    ready = T.connect(5)
++    ready.close()
++    with pytest.raises(T.TransportFailed, match="NotConnected"):
++        T._send("POST", f"{T.API}/repos/x", {}, b"{}", 5, ready=ready)
++
++
++# --- #114 --------------------------------------------------------------------------------------------------------
++
++class Lists:
++    def __init__(self, *workers, shown=None, scope="all"):
++        self.workers, self.shown, self.scope = list(workers), shown, scope
++
++    def __call__(self, args):
++        assert args[2] in ("worker-list", "dispatch-show"), args
++        if args[2] == "dispatch-show":
++            return {"ok": True, "result": {"dispatch": self.shown and {"id": self.shown}}}
++        return workers_answer(args, self.workers, scope=self.scope)
++
++
++def settles(journal, op, lists, now=LATER, **more):
++    return recovery.not_started(journal, Orca(runner=lists), journal.get(op), reason="Orca refused it", now=time.time() + now, **more)
++
++
++@pytest.mark.parametrize("lists, known", [
++    (Lists(), ()), (Lists(not_materialized("d1", task="task_1"), shown="d1"), ()), (Lists(worker("d0", "succeeded", "exited", "task_1"), shown="d0"), ("d0",)),
++    (Lists(worker("d2", "ready", "live", "task_2")), ())])
++def test_what_orca_proves_not_to_have_started_is_settled_by_a_human(tmp_path, lists, known):
++    journal = Journal(tmp_path / "journal.db")
++    op = uncertain(journal, known=known)
++    before = journal.events(op)
++    copy = JournalReading(tmp_path / "journal.db")
++    assert settles(journal, op, lists, reading=copy)["kind"] == "would_settle" and journal.events(op) == before
++    copy.close()
++    assert settles(journal, op, lists)["kind"] == "not_started" and journal.get(op)["state"] == "not_committed"
++    event = json.loads(journal.events(op)[-1]["detail"])["evidence"]
++    assert event["reason"] == "Orca refused it" and event["failure"] == "TimeoutExpired: worker-start"
++    assert settles(journal, op, lists)["code"] == "terminal"
++
++
++@pytest.mark.parametrize("lists, known, now, code", [
++    (Lists(worker("d1", "ready", "live", "task_1"), shown="d1"), (), LATER, "may_have_started"),
++    (Lists(worker("d1", "failed", "exited", "task_1"), shown="d1"), (), LATER, "may_have_started"),  # it ran: recover names it
++    (Lists(worker("d1", "failed", "unverifiable", "task_1")), (), LATER, "may_have_started"),
++    (Lists(shown="d9"), (), LATER, "may_have_started"),
++    (Lists(scope="run"), (), LATER, "orca_unavailable"),
++    (Lists(), (), 5, "too_early")])
++def test_in_doubt_it_stays_uncertain(tmp_path, lists, known, now, code):
++    journal = Journal(tmp_path / "journal.db")
++    op = uncertain(journal, known=known)
++    before = journal.events(op)
++    assert settles(journal, op, lists, now=now)["code"] == code
++    assert journal.events(op) == before and journal.get(op)["state"] == "uncertain"
