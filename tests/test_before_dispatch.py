@@ -753,6 +753,24 @@ def test_R124_08_an_agent_whose_models_are_not_read_is_told_of(yard, live, stage
         {'stage': stage, 'text': 'not verified whether the model exists: no list of the models of pi is read here'}]
 
 
+@pytest.mark.parametrize('unread, stages', [((False, True), ['start']), ((True, False), [])], ids=['at the start', 'at first'])
+def test_R124_10_without_a_purpose_only_the_last_check_is_told(tmp_path, cfg, unread, stages):  # noqa: F811
+    cfg = {**cfg, 'agent': OPENCODE}
+    orca, github = clients(cfg)
+    others = orca.runner
+    orca.runner = lambda args: of_run(args, tasks=[cfg['task_id']]) if args[2] in ('run-current', 'task-list') else others(args)
+    reads = [raises(RuntimeEvidenceError('later')) if fails else Knows(cfg['model']).models for fails in unread]
+    domain = reading(adapter.OrcaDomain(cfg, Journal(tmp_path / 'j.db'), orca, github), reads)
+
+    class Allows:
+        def evaluate(self, action, facts):
+            return Decision(all(facts.values()), ())
+    done = Engine(Allows(), {'dispatch_developer': domain.capability('dispatch_developer')}).run(
+        Action('dispatch_developer', domain.target), execute=True)
+    assert done['status'] == 'submitted' and reads == []
+    assert [n['stage'] for n in done.get('notes', [])] == stages and all('model' in n['text'] for n in done.get('notes', []))
+
+
 @pytest.mark.parametrize('notes', [raises(ValueError('x')), lambda: ['no mapping'], lambda: 7, lambda: [{'text': 'x'}]])
 def test_R124_08_notes_that_cannot_be_told_change_nothing(notes):
     class Says:

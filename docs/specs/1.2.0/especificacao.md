@@ -249,6 +249,9 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 | R124-06 | B-04 e B-06: saída ilegível, e nenhuma reserva órfã |
 | R124-07 | B-09: o par capacidade e adaptador |
 | R124-08 | B-06 e B-07: notas da última conferência, com o estágio |
+| R124-09 | Só teste, da D-120-12: a causa de um pedido não entregue, em `last_failure` ou em `lastError`, sai sem credenciais em `grants settle` e em `operation close --undelivered` |
+| R124-10 | Só teste, da B-06 e da B-07: também sem finalidade, só valem as notas da última conferência |
+| R124-11 | Só teste, da A-30: o `--reason` impresso é fixo; a falha original fica na tela |
 
 ## 7. PR C: OpenCode e Coordinator (#119 e #120)
 
