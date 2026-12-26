@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from orca_fixtures import ABSENT, full, listing, not_materialized, retained, row, shown, transferred, worker, workers_answer
+from orca_fixtures import ABSENT, full, listing, not_materialized, of_run, retained, row, shown, transferred, worker, workers_answer
 from sawe import Action
 from sawe.journal import Journal, JournalError
 from sawe_orca.adapter import OrcaDomain, reconcile_operations
@@ -128,8 +128,8 @@ def test_the_inventory_is_read_again_before_the_start(tmp_path):
     reads = []
 
     def answer(args):
-        if 'run-current' in args:  # since #116 the terminal is asked too: it is no reading of the inventory
-            return {'ok': True, 'result': {}}
+        if args[2] in ('run-current', 'task-list'):  # since #116 the terminal is asked too: it is no reading of the inventory
+            return of_run(args, tasks=[cfg()['task_id']])
         if '--cursor' not in args:
             reads.append(args)
         return workers_answer(args, MANY, page=DOUBTS['a later page fails'] if len(reads) > 1 else lambda n, p: p)

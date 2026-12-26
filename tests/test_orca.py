@@ -8,7 +8,7 @@ from sawe.opa import OPA
 from sawe_orca.adapter import OrcaDomain, load_config, operation_key, reconcile_operations
 from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.orca import Orca, OrcaError, OrcaScope, OrcaUnreachable
-from orca_fixtures import listing, shown, workers_answer
+from orca_fixtures import listing, of_run, shown, workers_answer
 
 
 @pytest.fixture
@@ -63,8 +63,8 @@ def test_uncertain_fence(tmp_path, cfg):
             return shown(args)
         if 'worker-list' in args:
             return workers_answer(args)
-        if 'run-current' in args:  # since #116, before the start
-            return {'ok': True, 'result': {}}
+        if args[2] in ('run-current', 'task-list'):  # since #116, before the start
+            return of_run(args, tasks=[cfg['task_id']])
         raise subprocess.TimeoutExpired('orca', 1)
 
     journal = Journal(tmp_path / 'journal.db')

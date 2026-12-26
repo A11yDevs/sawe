@@ -488,9 +488,12 @@ class Orca:
             raise OrcaMismatch("Orca answered of the Run of this terminal in no form one has")
         return run
 
-    def has_task(self, task: str) -> bool:
-        """Whether the Run of the calling terminal has a task. False only of the whole list: one that is not known to be
-        whole, or has an entry in another form, raises."""
+    def has_task(self, task: str, run: str) -> bool:
+        """Whether ``run``, that of the calling terminal, has a task. False only of the whole list: one that is not known
+        to be whole, or has an entry in another form, raises.
+
+        Orca 1.4.322 answers one list with the Run it is of, and no ``page``. It is taken for the whole list only of that
+        very Run. Orca does not say that it is whole."""
         seen: set[str] = set()
         cursor, cursors, total, deadline = None, set(), None, time.monotonic() + self.SECONDS
         for _ in range(self.PAGES):
@@ -500,6 +503,10 @@ class Orca:
                     isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
                 raise OrcaMismatch("Orca listed the tasks in a form that is not known")
             seen |= {t["id"] for t in tasks}
+            if "page" not in result and cursor is None:
+                if not isinstance(result.get("runId"), str) or result["runId"] != run:
+                    raise OrcaMismatch("Orca does not say that the tasks it listed are those of the Run of this terminal")
+                return task in seen
             if task in seen:
                 return True
             following = page.get("nextCursor")

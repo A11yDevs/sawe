@@ -166,12 +166,15 @@ A regra vale sobre os dispatches da tarefa que **não** estavam listados antes d
 
 ### 6.1 O que o Orca e o agy reais responderam
 
-Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026:
+Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26/12/2026 (UTC):
 
 | Pergunta | Resposta |
 | --- | --- |
 | `run-current --json`, num terminal sem Run | `result.runId: null`, com código 0 |
 | `task-list --json`, no mesmo terminal | erro `run_required`, com `error.data.effectsApplied: false` |
+| `run-current --json`, num terminal ligado a um Run | `result` com `runId` e `objective` |
+| `task-list --json`, no mesmo terminal | `result` com `tasks` e `runId`, **sem `page`**; cada tarefa com `id`, `status` e `title`, inclusive as concluídas |
+| `task-list --help` | `--status`, `--ready`, `--brief`, `--run`, `--from`, `--json` e `--full`; nenhum `--limit` nem `--cursor`, e nada sobre corte ou páginas |
 | `agy models` | uma linha por modelo: identificador, tabulação e nome |
 
 **A lista do agy não serve para recusar.** O piloto rodou com `gemini-helium`, e a lista só tem `gemini-helium-low`, `-medium`, `-high` e `-xhigh`. O agy aceita um nome que a própria lista não mostra. A do OpenCode serve: ela tem o modelo que funcionou e não tem o que falhou.
@@ -191,7 +194,7 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026:
 | --- | --- |
 | B-01 | `Orca.current_run()` lê `run-current` com o ambiente e a pasta de quem chama, os mesmos do `worker-start` |
 | B-02 | Fato `terminal_of_run`, falso só quando `runId` está presente e é nulo, ou quando a lista **completa** de tarefas do Run do terminal não tem a tarefa. Razão `TERMINAL_NOT_OF_RUN`. `_recheck` também recusa, para políticas que não conhecem o fato |
-| B-03 | Uma lista de tarefas em forma desconhecida, paginada sem fim ou com erro é "não conferido" (D-120-8). A forma da linha não foi lida num terminal ligado: a linha é reconhecida só se tiver `id` de texto |
+| B-03 | Uma lista de tarefas em forma desconhecida, paginada sem fim ou com erro é "não conferido" (D-120-8). A linha é reconhecida só se tiver `id` de texto. Sem a chave `page`, que é a forma lida em 26/12/2026 (UTC), a lista, pedida sem filtro, vale como completa, porque o comando não tem limite nem páginas (6.1), mas só se `result.runId` é texto e igual ao que `run-current` acabou de dar; ausente, de outra forma ou diferente, é "não conferido". Com `page`, valem as páginas. Limite: o Orca não declara, na resposta, que a lista sem `page` é completa |
 | B-04 | `sawe.coordination` ganha uma exceção que o executor levanta quando sabe que nada iniciou. Ela grava `not_committed` na operação e na tentativa, numa transação. Só `effectsApplied` igual a `false` do JSON, na resposta do `worker-start`, a produz |
 | B-05 | Em outra falha do `worker-start`, a mensagem traz o `last_failure` do dispatch da tarefa, se ele não estava listado antes. O texto é cortado em 300 caracteres e tem a pasta pessoal trocada por `~`. Ele não muda o estado, e uma falha nessa leitura não esconde a original |
 | B-06 | O leitor de cada agente pode dizer os modelos: `opencode models`, na pasta da worktree, e `agy models`, só a primeira coluna. Sem leitor, com erro ou com lista vazia: não conferido |
@@ -208,6 +211,7 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026:
 | `runId` nulo | **falso** |
 | `runId`, lista completa com a tarefa | verdadeiro |
 | `runId`, lista completa sem a tarefa | **falso** |
+| `runId`, lista sem `page` e com `runId` ausente, de outra forma ou de outro Run | verdadeiro, não conferido |
 | `runId`, lista incompleta ou desconhecida | verdadeiro, não conferido |
 | erro, ou resposta sem `runId` | verdadeiro, não conferido |
 

@@ -77,17 +77,13 @@ def workers_answer(args, workers=(), *, size=100, scope='all', page=lambda numbe
                  'nextCursor': str(start + size) if more else None}}})
 
 
-def of_run(args, run='run_1', tasks=(), *, page=lambda number, page: page):
-    """``run-current`` of a terminal, and ``task-list`` of its Run in one page. Without a Run, as read in Orca 1.4.322.
-
-    The form of the list was not read on a terminal that has a Run: here it is that of ``worker-list``."""
+def of_run(args, run='run_1', tasks=()):
+    """``run-current`` of a terminal, and ``task-list`` of its Run, as Orca 1.4.322 answers them (read on 25 and 26/12/2026)."""
     if args[2] == 'run-current':
-        return {'ok': True, 'result': {'runId': run}}
+        return {'ok': True, 'result': {'runId': run, **({} if run is None else {'objective': 'an objective'})}}
     if run is None:
         return {'ok': False, 'error': {'code': 'run_required', 'data': {'effectsApplied': False}}}
-    number = int(args[args.index('--cursor') + 1]) if '--cursor' in args else 1
-    return page(number, {'ok': True, 'result': {'tasks': [{'id': t} for t in tasks], 'page': {
-        'total': len(tasks), 'hasMore': False, 'nextCursor': None}}})
+    return {'ok': True, 'result': {'tasks': [{'id': t, 'status': 'completed', 'title': 'a title'} for t in tasks], 'runId': run}}
 
 
 def listing(workers=(), calls=None, **how):

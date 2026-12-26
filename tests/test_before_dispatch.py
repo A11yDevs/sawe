@@ -153,9 +153,11 @@ def failing(command):
 WHOLE = {'total': 1, 'hasMore': False, 'nextCursor': None}
 RIGHT = {
     'the only page has it': pages([TASK]), 'a later page has it': pages(['task_1'], ['task_2', TASK]),
-    'a list that is not whole has it': shaped({'tasks': [{'id': TASK}]})}
+    'the list of the Run has it': lambda args: of_run(args, tasks=['task_1', TASK]),
+    'a page that is not the last has it': pages([TASK], total=9, hasMore=True)}
 WRONG = {
-    'no Run': lambda args: of_run(args, None), 'the whole list is without it': pages(['task_1']),
+    'no Run': lambda args: of_run(args, None), 'the list of the Run is without it': lambda args: of_run(args, tasks=['task_1']),
+    'the list of the Run is empty': of_run, 'the whole list is without it': pages(['task_1']),
     'no page of the whole list has it': pages(['task_1'], ['task_2']), 'a Run without tasks': pages([])}
 UNKNOWN = {
     'run-current failed': failing('run-current'), 'task-list failed': failing('task-list'),
@@ -163,7 +165,14 @@ UNKNOWN = {
     'tasks is no list': shaped({'tasks': {'task_1': {}}, 'page': WHOLE}), 'no tasks': shaped({'page': WHOLE}),
     'an entry without an id': pages(['task_1', {'taskId': TASK}]), 'an id that is no text': pages([{'id': 7}]),
     'an entry that is no object': shaped({'tasks': ['task_1'], 'page': WHOLE}),
-    'nothing says that it is whole': shaped({'tasks': [{'id': 'task_1'}]}),
+    'no page, and not of what Run': shaped({'tasks': [{'id': 'task_1'}]}),
+    'no page, and of another Run': shaped({'tasks': [{'id': 'task_1'}], 'runId': 'run_2'}),
+    'no page, and another Run has it': shaped({'tasks': [{'id': TASK}], 'runId': 'run_2'}),
+    'no page, and a Run in another form': shaped({'tasks': [{'id': 'task_1'}], 'runId': {'id': 'run_1'}}),
+    'no page, and an entry without an id': shaped({'tasks': [{'taskId': 'task_1'}], 'runId': 'run_1'}),
+    'a page that says nothing': shaped({'tasks': [{'id': 'task_1'}], 'runId': 'run_1', 'page': None}),
+    'no page after the first': lambda args: (
+        shaped({'tasks': [{'id': 'task_2'}], 'runId': 'run_1'}) if '--cursor' in args else pages(['task_1'], ['task_2']))(args),
     'fewer than there are': pages(['task_1'], total=2),
     'more, and not where': pages(['task_1'], hasMore=True),
     'it says it is whole and where the next one is': pages(['task_1'], nextCursor='2'),

@@ -41,9 +41,9 @@ def model_readers() -> dict[str, Any]:
 def terminal(orca: Orca, task: str) -> Checked:
     """Whether the calling terminal is of the Run of the task, which ``worker-start`` asks for (B-02)."""
     try:
-        if orca.current_run() is None:
+        if (run := orca.current_run()) is None:
             return Checked("this terminal is bound to no Run of Orca: dispatch from the terminal of the Run of the task")
-        if not orca.has_task(task):
+        if not orca.has_task(task, run):
             return Checked(f"{task} is not a task of the Run of this terminal")
     except OrcaError as exc:
         return Checked(note=f"not verified whether this terminal is of the Run of the task: {one_line(homeless(str(exc)))}")
