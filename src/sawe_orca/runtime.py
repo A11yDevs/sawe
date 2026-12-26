@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -62,7 +63,7 @@ from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
-ABANDON = "abandon_operation"
+ABANDON = recovery_module.ABANDON
 # What an authorization is given for, and what it may not set by itself.
 _MATERIAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
 _OPERATIONAL = (*_MATERIAL, "worker_limit")
@@ -986,15 +987,49 @@ class OrcaRuntime:
         return recovery_module.recover(journal, self.orca, operation, config=profile.config, authorize=authorize,
                                        dispatch=dispatch, reason=reason, dry_run=dry_run, reading=reading)
 
-    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str, *,
-                    dispatch: str | None = None, reading: JournalReading | None = None) -> Mapping[str, Any]:
+    @staticmethod
+    def settling(operation: str, profile: str, located: Sequence[str] = ()) -> str:
+        """The command with which a human authorizes closing an attempt without a receipt (A-30)."""
+        return shlex.join(["python", "-m", "sawe_orca.grants", "settle", operation, "--profile", profile, *located, "--output", "FILE"])
+
+    @staticmethod
+    def _settler(profile: ProjectProfile, operation: Mapping[str, Any], authorization: Mapping[str, Any], capability: str):
+        """Who authorized closing this very attempt, or None: only an exact grant, in time and with an id (A-31)."""
+        def authorize(attempt: str, dispatch: str | None) -> dict[str, Any] | None:
+            identity = authorization.get("authority_id")
+            if not isinstance(identity, str) or not identity.strip() or not valid_at(authorization, time.time()):
+                return None
+            try:
+                check_binding(authorization, profile=profile.name, target=operation["target"], capability=capability,
+                              material=recovery_module.settlement(operation["operation_id"], attempt, dispatch))
+            except ValueError:
+                return None
+            return {"status": "covered", "id": identity, "expires_at": authorization["expires_at"], "capability": capability}
+        return authorize
+
+    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
+                    authorization: Mapping[str, Any], *, settling: str | None = None,
+                    reading: JournalReading | None = None) -> Mapping[str, Any]:
         """Settle an attempt ``uncertain`` without a receipt that Orca proves to have started nothing (#114)."""
+        self._of_orca(operation, reason)
+        return recovery_module.not_started(
+            journal, self.orca, operation, reason=reason, now=time.time(), settling=settling, reading=reading,
+            authorize=self._settler(profile, operation, authorization, recovery_module.SETTLE))
+
+    def undelivered(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], dispatch: str, reason: str,
+                    authorization: Mapping[str, Any], *, settling: str | None = None) -> Mapping[str, Any]:
+        """Give up an attempt whose brief was not delivered, on a human's authority and at their risk (D-120-5)."""
+        self._of_orca(operation, reason)
+        return recovery_module.undelivered(
+            journal, self.orca, operation, dispatch=dispatch, reason=reason, now=time.time(), settling=settling,
+            authorize=self._settler(profile, operation, authorization, recovery_module.ABANDON))
+
+    @staticmethod
+    def _of_orca(operation: Mapping[str, Any], reason: str) -> None:
         if (operation.get("executor") or "") not in ("", EXECUTOR):
             raise ValueError(f"{operation['operation_id']} is not of Orca")
         if not (reason or "").strip():
-            raise ValueError("--not-started needs a reason")
-        return recovery_module.not_started(journal, self.orca, operation, reason=reason, now=time.time(),
-                                           dispatch=dispatch, reading=reading)
+            raise ValueError("closing an uncertain attempt needs a reason")
 
     def next(self, journal: Journal, profile: ProjectProfile, pr: int | str,
              repository: str | None = None) -> Mapping[str, Any]:

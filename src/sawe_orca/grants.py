@@ -1,12 +1,19 @@
-"""One authorization for one review: a human types it once, and it dispatches the reviewer and publishes its report (#106).
+"""Authorizations that a human types on a terminal: one for a review (#106), or one to close an attempt (#114).
 
     python -m sawe_orca.grants review OWNER/REPO#PR --profile P --purpose U --agent A --model M --output FILE [--hours N]
+    python -m sawe_orca.grants settle OPERATION --profile P --output FILE [--state-dir DIR] [--hours N]
 
-It reads the profile and the PR, shows on the terminal what would be authorized, and writes a new file only after
-``AUTORIZO`` is typed there. It starts no worker, publishes nothing and opens no journal. It opens a connection to
-GitHub as a publication would, and sends nothing through it: a review that could not be published is not authorized. The file is what the pilot
-hosts take as ``authorization``: ``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to
-be kept between the two: no host removes it.
+Each shows on the terminal what would be authorized, and writes a new file only after ``AUTORIZO`` is typed there. None
+starts a worker, publishes or writes in a journal.
+
+``review`` reads the profile and the PR. It opens a connection to GitHub as a publication would, and sends nothing through
+it: a review that could not be published is not authorized. The file is what the pilot hosts take as ``authorization``:
+``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to be kept between the two: no host
+removes it.
+
+``settle`` reads the journal and Orca, as the closing it authorizes will again. It is for an attempt left ``uncertain``
+without a receipt: one that Orca proves to have started nothing (``operation recover --not-started``), or one whose brief
+was not delivered, which a human gives up at their own risk (``operation close --undelivered``).
 
 Typing the word is no barrier against a process of the same user, which could write the same file.
 """
@@ -16,22 +23,27 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 import termios
+import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
 from sawe.authorization import parameters_digest
-from sawe.layout import ConfigLayout
+from sawe.journal import JournalReading
+from sawe.layout import ConfigLayout, default_state_root
 from sawe.profile import ProjectProfile, load_profile
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions, review_transport
-from .adapter import ATTESTATIONS, SCOPED
+from . import permissions, recovery, review_transport
+from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
 from .github import GitHub, GitHubError
+from .orca import Orca
 from .publishing import CAPABILITY as PUBLISH
 
 WORD = "AUTORIZO"
@@ -64,10 +76,16 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--purpose", required=True)
     review.add_argument("--agent", required=True)
     review.add_argument("--model", required=True)
-    review.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
-    review.add_argument("--hours", type=int, default=DEFAULT_HOURS,
-                        help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
-    review.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
+    settle = commands.add_parser("settle", allow_abbrev=False,
+                                 help="authorize closing an uncertain operation whose attempt has no receipt")
+    settle.add_argument("operation", help="the id of the operation, as SAWE says it")
+    settle.add_argument("--profile", required=True)
+    settle.add_argument("--state-dir", type=Path, default=default_state_root())
+    for command in (review, settle):
+        command.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
+        command.add_argument("--hours", type=int, default=DEFAULT_HOURS,
+                             help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
+        command.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     return root
 
 
@@ -135,20 +153,41 @@ def _reached(reach: Callable[[], Any]) -> None:
     raise Refused(f"the report could not be published from here: {why}")
 
 
-def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO, reach: Callable[[], Any]) -> dict[str, Any]:
+def _askable(args: argparse.Namespace, terminal: TextIO, screen: TextIO) -> None:
     if not (terminal.isatty() and screen.isatty()):
         raise Refused("an authorization is typed by a human on a terminal, and there is none")
     if not 1 <= args.hours <= MAX_HOURS:
         raise Refused(f"--hours goes from 1 to {MAX_HOURS}")
-    found = _TARGET.fullmatch(args.target)
-    if found is None:
-        raise Refused("the target is OWNER/REPO#PR")
-    agent, model = _shown("--agent", args.agent), _shown("--model", args.model)
+
+
+def _output(args: argparse.Namespace) -> Path:
     output = args.output.expanduser()
     if os.path.lexists(output):  # told before anybody types; what decides is how it is created
         raise Refused(f"{output} already exists")
     if not output.parent.is_dir():
         raise Refused(f"{output.parent} is not a directory")
+    return output
+
+
+def _until(hours: int) -> datetime:
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).astimezone().replace(microsecond=0)
+
+
+def _typed(terminal: TextIO, screen: TextIO) -> None:
+    """Refused unless the word is typed after the screen was shown."""
+    _discard_pending(terminal)
+    print(f"Type {WORD} to authorize, or anything else to give up: ", end="", file=screen, flush=True)
+    if terminal.readline().strip() != WORD:
+        raise Refused("not authorized")
+
+
+def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: TextIO, reach: Callable[[], Any]) -> dict[str, Any]:
+    _askable(args, terminal, screen)
+    found = _TARGET.fullmatch(args.target)
+    if found is None:
+        raise Refused("the target is OWNER/REPO#PR")
+    agent, model = _shown("--agent", args.agent), _shown("--model", args.model)
+    output = _output(args)
     profile = load_profile(ConfigLayout(args.config_dir.expanduser()).profile(args.profile), ATTESTATIONS)
     _shown("profile name", profile.name)
     spec = _purpose(profile, args.purpose)
@@ -164,7 +203,7 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
     if not all(isinstance(sha, str) and _SHA.fullmatch(sha) for sha in (head, base)):
         raise Refused(f"GitHub did not tell the revisions of {repository}#{number}")
     _reached(reach)
-    expires_at = (datetime.now(timezone.utc) + timedelta(hours=args.hours)).astimezone().replace(microsecond=0)
+    expires_at = _until(args.hours)
     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
                          expires_at=expires_at, permission_set=allowed)
     if allowed is not None:
@@ -187,21 +226,82 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
 {may}It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
 {chr(10).join(f'  - {sentence};' for sentence in _ATTESTED.values())}
 """, file=screen, flush=True)
-    _discard_pending(terminal)
-    print(f"Type {WORD} to authorize, or anything else to give up: ", end="", file=screen, flush=True)
-    if terminal.readline().strip() != WORD:
-        raise Refused("not authorized")
+    _typed(terminal, screen)
     _write_new(output, grant)
     return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"],
             "target": grant["target"], "head": head, "base": base, "purpose": spec["purpose"],
             "expires_at": grant["expires_at"], **({"permissions": allowed["ref"]} if allowed is not None else {})}
 
 
+def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
+    """Authorize closing one attempt, in the only way that what Orca says of it now allows (A-30)."""
+    _askable(args, terminal, screen)
+    output = _output(args)
+    profile = load_profile(ConfigLayout(args.config_dir.expanduser()).profile(args.profile), ATTESTATIONS)
+    _shown("profile name", profile.name)
+    with closing(JournalReading(args.state_dir.expanduser() / "journal.db")) as journal:  # a copy: nothing is written in it
+        if not journal.exists or not journal.available:
+            raise Refused(f"the journal could not be read: {journal.detail or 'there is none'}")
+        row = journal.get(args.operation)
+        if row is None:
+            raise Refused(f"unknown operation: {args.operation}")
+        if row["profile"] != profile.name or (row.get("executor") or "") not in ("", EXECUTOR):
+            raise Refused(f"{args.operation} is not an operation of Orca of profile {profile.name}")
+        said = recovery.judged(journal, orca, args.operation, time.time())
+    if said["code"] not in (None, "brief_not_delivered"):
+        wait = f": wait {said['seconds']} s" if "seconds" in said else ""
+        raise Refused(f"{args.operation} cannot be closed this way now ({said['code']}){wait}")
+    attempt, read, dispatch = said["attempt"], said["read"], said.get("dispatch")
+    failure, expires_at = recovery.one_line(attempt["detail"]) or "not recorded", _until(args.hours)
+    grant = {"approved": True, "authority_id": f"settle-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
+             "profile": profile.name, "target": row["target"],
+             "capabilities": [recovery.SETTLE if dispatch is None else recovery.ABANDON],
+             "parameters_digest": parameters_digest(recovery.settlement(args.operation, attempt["attempt_id"], dispatch))}
+    if dispatch is None:
+        says = f"nothing of this attempt started ({read['workers']} workers read, twice; none of the task that may have run)"
+        ends = "the operation and its attempt end not_committed"
+        warning = "Orca proves that nothing started. With the word you decide that the operation is closed."
+        closing_it, why = ["recover", args.operation, "--profile", profile.name, "--not-started"], f"nothing started: {failure}"
+    else:
+        _shown("dispatch", dispatch)
+        cause = said["cause"] or "not said"
+        says = f"dispatch {dispatch} failed as its task was being delivered: {cause}"
+        ends = "the operation ends abandoned; its attempt stays uncertain"
+        warning = ("It is NOT proven that the agent read nothing: Orca only says that the delivery failed and that the worker\n"
+                   "ended. With the word you give the operation up and take that risk.")
+        closing_it, why = ["close", args.operation, "--profile", profile.name, "--undelivered", dispatch], f"not delivered: {cause}"
+    given = [x for option, value, default in (("--config-dir", args.config_dir, ConfigLayout().root),
+                                              ("--state-dir", args.state_dir, default_state_root()))
+             if value != default for x in (option, str(value))]
+    command = shlex.join(["sawe", *given, "--authorization", str(output.absolute()), "operation", *closing_it, "--reason", why])
+    print(f"""One authorization to close an operation that is uncertain, and nothing else.
+
+  operation: {args.operation} (profile {profile.name})
+  target:    {_shown('target', row['target'])}
+  failure:   {failure}
+  Orca says: {says}
+  result:    {ends}
+  valid:     {args.hours} h, until {grant['expires_at']}
+  file:      {str(output)!r}
+
+{warning}
+Its work may then be dispatched again, with --supersedes and an authorization of its own.
+""", file=screen, flush=True)
+    _typed(terminal, screen)
+    _write_new(output, grant)
+    return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"], "operation": args.operation,
+            "target": grant["target"], "capability": grant["capabilities"][0], "expires_at": grant["expires_at"],
+            **({"dispatch": dispatch} if dispatch is not None else {}), "command": command}
+
+
 def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
-         reach: Callable[[], Any] | None = None) -> int:
+         reach: Callable[[], Any] | None = None, orca: Orca | None = None) -> int:
     try:
         args = parser().parse_args(argv)
-        told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect)
+        if args.command == "settle":
+            told = _settle(args, orca or Orca(), sys.stdin, sys.stderr)
+        else:
+            told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect)
     except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                           "note": "Nothing was authorized or written."}))

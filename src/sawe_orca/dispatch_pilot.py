@@ -22,11 +22,13 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from sawe import cli, guided
+from sawe.authorization import valid_at
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
 from . import permissions, publishing
 from .adapter import EXECUTOR, PURPOSES
+from .github import GitHubError
 from .orca import OrcaError, same_execution
 from .reconciliation import ENDED
 from .runtime import OrcaRuntime
@@ -193,12 +195,32 @@ class GuidedRuntime(OrcaRuntime):
             return "running"
         return worker["state"] if worker["liveness"] == "exited" and worker["state"] in ENDED else "unknown"
 
+    def _publication(self, expected: Mapping[str, Any]) -> dict[str, Any]:
+        """Whether the report of a review that ended well may still be published, as far as can be told without it (A-05).
+
+        ``possible`` is None if the PR could not be read. ``authorization`` is only what the dispatch recorded of its own:
+        another, exact one may be given, so one that expired makes nothing impossible. What publishing asks for is still
+        checked when it is published."""
+        binding, reasons = expected["contract"]["binding"], []
+        try:
+            possible = publishing.of_revisions(self._pull(binding["repository"], binding["pr"]), binding["snapshot"])
+        except GitHubError:
+            possible = None
+        if possible is not True:
+            reasons.append("GITHUB_UNAVAILABLE" if possible is None else "SNAPSHOT_CHANGED")
+        grant = {"approved": True, "expires_at": (expected.get("authority") or {}).get("expires_at")}
+        given = "in_time" if valid_at(grant, time.time()) else "expired" if valid_at(grant, float("-inf")) else "unknown"
+        if given == "expired":
+            reasons.append("AUTHORIZATION_EXPIRED")
+        return {"possible": possible, "reasons": reasons, "authorization": given}
+
     def guided_operations(self, journal, operations):
         """Orient review operations with a contract and no recorded publish call to publish before tracking (D-G2-8),
         unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1).
 
         One already tracked (``worker_completed``) is still published if its worker is known to have ended well
-        (D-120-1, #117); otherwise it takes another attempt. It may be closed in both cases."""
+        (D-120-1, #117); otherwise it takes another attempt. It may be closed in both cases. Of a worker that ended well,
+        ``publication`` says whether its report may still be of the PR as it is now (A-05)."""
         told = []
         for op in operations:
             record = journal.get(op["operation_id"])
@@ -209,11 +231,18 @@ class GuidedRuntime(OrcaRuntime):
                     if worker in ("failed", "cancelled"):
                         op = {**op, "worker": worker}
                     else:
-                        op = {**op, "commands": [], "awaits": "publication", "worker": worker}
+                        told_of = self._publication(expected) if worker == "succeeded" else None
+                        over = told_of is not None and told_of["possible"] is False  # nothing to wait for: track it
+                        op = {**op, "commands": [c for c in op["commands"] if over and c == "operation track"],
+                              "awaits": "another_attempt" if over else "publication", "worker": worker,
+                              **({"publication": told_of} if told_of is not None else {})}
                 elif op["state"] == "worker_completed":
                     worker = self._worker_told(record, expected)
+                    told_of = self._publication(expected) if worker == "succeeded" else None
+                    waits = told_of is not None and told_of["possible"] is not False
                     op = {**op, "worker": worker, "commands": ["operation close"],
-                          "awaits": "publication" if worker == "succeeded" else "another_attempt"}
+                          "awaits": "publication" if waits else "another_attempt",
+                          **({"publication": told_of} if told_of is not None else {})}
             told.append(op)
         return told
 

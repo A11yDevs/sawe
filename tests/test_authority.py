@@ -29,7 +29,8 @@ MAY = ('--help', 'status', 'doctor', 'reconcile', 'next o/r#1 --profile p --comp
        'domain list', 'profile show p', 'operation register o/r#1 --profile p --dispatch ctx_1 --purpose correction',
        'operation track ctx_1 --profile p', 'operation associate ctx_1 --profile p --pr 1', 'operation show ctx_1')
 MAY_NOT = ('dispatch o/r#1 --profile p', 'dispatch o/r#1 --profile p --live', 'dispatch o/r#1 --liv',
-           'dispatch o/r#1 --li""ve', 'dispatch', 'operation close ctx_1 --profile p --reason r', 'operation recover op_1 --profile p --not-started --reason r', 'operation abandon ctx_1',
+           'dispatch o/r#1 --li""ve', 'dispatch', 'operation close ctx_1 --profile p --reason r', 'operation recover op_1 --profile p --not-started --reason r',
+           'operation close op_1 --profile p --undelivered d1 --reason r', 'operation abandon ctx_1',
            'operation', '--config-dir /x dispatch o/r#1 --live', '--authorization a.json check o/r#1',
            'check o/r#1 --authorization a.json', 'check o/r#1 --config a.json', 'next o/r#1 --config-dir /x',
            'operation register o/r#1 --state-dir /x', 'next o/r#1 > pilot.json', 'document export r --live', 'other one')
@@ -43,7 +44,7 @@ def effect(command):
 def test_the_coordinator_observes_and_records_and_nothing_else():
     assert {c: effect(f'sawe {c}') for c in MAY} == dict.fromkeys(MAY, ALLOWED)
     assert {c: effect(f'sawe {c}') for c in MAY_NOT} == dict.fromkeys(MAY_NOT, DENIED)
-    for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'env sawe status', 'uv tool run sawe status'):
+    for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'python -m sawe_orca.grants settle op_1 --profile p --output g.json', 'env sawe status', 'uv tool run sawe status'):
         assert effect(other) == DENIED
     assert not {'sawe *', 'sawe operation *', '*'} & {r['resource'] for r in RULES if r['effect'] == 'allow'}
 

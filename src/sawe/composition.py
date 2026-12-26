@@ -81,11 +81,20 @@ class Runtime(Protocol):
                 reason: str | None, authorization: Mapping[str, Any], *, dry_run: bool = False,
                 reading: JournalReading | None = None) -> Mapping[str, Any]: ...
 
-    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str, *,
-                    dispatch: str | None = None, reading: JournalReading | None = None) -> Mapping[str, Any]:
-        """Settle an ``uncertain`` attempt that the executor proves to have started nothing. With ``reading``, only say it.
+    def settling(self, operation: str, profile: str, located: Sequence[str] = ()) -> str:
+        """The command with which a human authorizes closing an ``uncertain`` attempt. ``located``: the options that say
+        which configuration and state are used."""
 
-        ``dispatch``: the one a human names. An answer that is not settled for want of it says it as ``dispatch``."""
+    def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
+                    authorization: Mapping[str, Any], *, settling: str | None = None,
+                    reading: JournalReading | None = None) -> Mapping[str, Any]:
+        """Settle an ``uncertain`` attempt that the executor proves to have started nothing, if a human authorized it.
+
+        With ``reading``, only say what would be done. ``settling``: the command to tell, when an authorization is lacking."""
+
+    def undelivered(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], dispatch: str, reason: str,
+                    authorization: Mapping[str, Any], *, settling: str | None = None) -> Mapping[str, Any]:
+        """Give up an ``uncertain`` attempt whose task did not reach its executor: that it ran nothing is not proven."""
 
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None, limits: Any,
              **parameters: Any) -> Mapping[str, Any]:

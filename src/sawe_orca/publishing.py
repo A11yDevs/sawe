@@ -126,6 +126,15 @@ def material(operation: Mapping[str, Any], expectation: Mapping[str, Any], body:
             "pr": binding["pr"], **binding["snapshot"], "version": version_of(body)}
 
 
+def of_revisions(pull: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool | None:
+    """Whether a review of ``snapshot`` is still of the PR as it was read: open, at that HEAD and base. None if it does
+    not say them. ``Publishing`` and the guided step ask it here (A-05)."""
+    found = {"head": pull.get("headRefOid"), "base": pull.get("baseRefOid")}
+    if not isinstance(pull.get("state"), str) or not all(isinstance(sha, str) and sha for sha in found.values()):
+        return None
+    return pull["state"] == "OPEN" and found == dict(snapshot)
+
+
 class Publishing:
     """The capability, for one request: what has to hold, which the policy decides on, and the call itself."""
 
@@ -209,8 +218,7 @@ class Publishing:
             notes.append(str(exc))
         try:
             read = self.runtime.read(self.profile, binding["pr"], binding["repository"])
-            current = read.pull.get("state") == "OPEN" and {
-                "head": read.pull.get("headRefOid"), "base": read.pull.get("baseRefOid")} == binding["snapshot"]
+            current = of_revisions(read.pull, binding["snapshot"]) is True
             reports, _ = collect_reports(
                 [{"channel": "review", "kind": REVIEW, "body": body}], repository=binding["repository"], pr=binding["pr"],
                 validator=read.validation, versions=read.versions, role_types=self.profile.config.get("acp_role_types") or acp.ROLE_TYPES)

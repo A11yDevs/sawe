@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
 import shutil
 import sys
 from contextlib import closing
@@ -103,12 +102,13 @@ class Context:
         runtime = self.composition.of(row["domain"])
         return runtime.record(row) if hasattr(runtime, "record") else dict(row)
 
-    def repeated(self, *argv: str) -> str:
-        """A command to paste, on the configuration and the state of this one."""
+    def settling(self, operation: str) -> str | None:
+        """The command that authorizes closing an uncertain attempt, on the configuration and the state of this one."""
         given = [x for option, value, default in (
             ("--config-dir", self.args.config_dir, ConfigLayout().root), ("--state-dir", self.args.state_dir, default_state_root()))
             if value != default for x in (option, str(value))]
-        return shlex.join(["sawe", *given, *argv])
+        told = getattr(self.runtime, "settling", None)
+        return None if told is None else told(operation, self.profile.name, given)
 
     def perform(self, capability: str | None, target: str, parameters: Mapping[str, Any] | None = None, *,
                 live: bool = False, basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -128,9 +128,9 @@ class Context:
             return engine.run(Action(requested, target, parameters, basis=basis), execute=live)
         except Exception as exc:
             operation = getattr(exc, "uncertain", None)  # said by ``coordination.attempt``
-            if operation is not None and hasattr(runtime, "not_started"):
-                command = self.repeated("operation", "recover", operation, "--profile", profile.name, "--not-started", "--reason", "TEXT")
-                exc.advice = f"{operation} is uncertain. If the executor proves that nothing started, this closes it: {command}"
+            if operation is not None and (command := self.settling(operation)) is not None:
+                exc.advice = (f"{operation} is uncertain. If the executor says that nothing started, or that the task was not"
+                              f" delivered, a human authorizes closing it with: {command}")
             raise
 
 
@@ -325,7 +325,8 @@ def _followed(method: str, *given: str):
 def _recover(ctx: Context) -> Mapping[str, Any]:
     """S-1b3: candidates are listed; a receipt is recovered only for the one named, with a human authorization.
 
-    ``--not-started`` (#114) says the opposite, that there is nothing to name: the executor has to prove it."""
+    ``--not-started`` (#114) says the opposite, that there is nothing to name: the executor has to prove it, and a human
+    to authorize it."""
     record = _record(ctx)
     if record["domain"] != ctx.runtime.domain or record["profile"] != ctx.profile.name:
         raise ProfileError(f"{record['operation_id']} is not of profile {ctx.profile.name}")
@@ -333,22 +334,29 @@ def _recover(ctx: Context) -> Mapping[str, Any]:
     if ctx.args.not_started:
         if not (reason or "").strip():
             raise ValueError("--not-started needs a --reason")
-        asked = {"command": "operation recover --not-started", "dispatch": dispatch}
-        if ctx.args.dry_run:
-            with closing(JournalReading(ctx.journal_path)) as copy:
-                told = ctx.ask("not_started", record, reason, reading=copy, **asked)
-        else:
-            told = ctx.ask("not_started", record, reason, **asked)
-        if dispatch is None and told.get("dispatch"):  # it only lacks that a human names it
-            told = {**told, "command": ctx.repeated(
-                "operation", "recover", record["operation_id"], "--profile", ctx.profile.name, "--not-started",
-                "--dispatch", told["dispatch"], "--reason", reason, *(["--dry-run"] if ctx.args.dry_run else []))}
-        return told
+        if dispatch is not None:
+            raise ValueError("--not-started says that there is no dispatch to name: it does not go with --dispatch")
+        asked = {"command": "operation recover --not-started", "settling": ctx.settling(record["operation_id"])}
+        if not ctx.args.dry_run:
+            return ctx.ask("not_started", record, reason, ctx.authorization, **asked)
+        with closing(JournalReading(ctx.journal_path)) as copy:
+            return ctx.ask("not_started", record, reason, {}, reading=copy, **asked)
     if not ctx.args.dry_run:
         return ctx.ask("recover", record, dispatch, reason, ctx.authorization, command="operation recover")
     with closing(JournalReading(ctx.journal_path)) as copy:
         return ctx.ask("recover", record, dispatch, reason, ctx.authorization, command="operation recover",
                        dry_run=True, reading=copy)
+
+
+def _close(ctx: Context) -> Mapping[str, Any]:
+    """An ended operation is given up; with ``--undelivered`` (#114), one whose task did not reach its executor."""
+    if ctx.args.undelivered is None:
+        return _followed("close", "reason", "authorization")(ctx)
+    record = _record(ctx)
+    if record["domain"] != ctx.runtime.domain or record["profile"] != ctx.profile.name:
+        raise ProfileError(f"{record['operation_id']} is not of profile {ctx.profile.name}")
+    return ctx.ask("undelivered", record, ctx.args.undelivered, ctx.args.reason, ctx.authorization,
+                   command="operation close --undelivered", settling=ctx.settling(record["operation_id"]))
 
 
 def _refuse_constant(name: str) -> Any:
@@ -547,13 +555,15 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
                          " record the one a human names, with an authorization", operation=True, profile=True)
         recovering.add_argument("--dispatch", help="the dispatch a human names (never chosen by SAWE)")
         recovering.add_argument("--not-started", action="store_true",
-                                help="settle an attempt that started nothing, if the executor proves it")
+                                help="settle an attempt that started nothing, if the executor proves it and a human authorized it")
         recovering.add_argument("--reason", help="why, required with --dispatch and with --not-started")
         recovering.add_argument("--dry-run", action="store_true", help="decide on a copy of the journal; write nothing")
     if composition.offers("close"):
-        close = add(operations, "close", _followed("close", "reason", "authorization"),
+        close = add(operations, "close", _close,
                     "give up an ended operation; needs a human authorization", operation=True, profile=True)
         close.add_argument("--reason", required=True)
+        close.add_argument("--undelivered", metavar="DISPATCH", help="give up an uncertain attempt whose only dispatch, this"
+                           " one, failed before its task was delivered: that it ran nothing is not proven")
     model = sub.add_parser("model", parents=[common], help="verify a planning model that sawe plan --ir emitted")
     models = model.add_subparsers(dest="model_cmd", required=True)
     verifying = add(models, "verify", _verify_model, "whether a saved answer of sawe plan --ir is a well-formed model,"
@@ -640,6 +650,8 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
             return 1
         if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in (
                 ("would_settle", "not_started") if args.not_started else ("list", "would_recover", "recover")):
+            return 1
+        if getattr(args, "operation_cmd", None) == "close" and args.undelivered is not None and result.get("kind") != "abandoned":
             return 1
         if args.cmd == "model" and result.get("status") != "verified":
             return 1

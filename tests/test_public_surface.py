@@ -58,7 +58,9 @@ OPTIONAL_RUNTIME = (
     "track",
     "close",
     "recover",
+    "settling",
     "not_started",
+    "undelivered",
     "plan",
     "guided_parameters",
     "guided_operations",
@@ -200,6 +202,8 @@ def test_sp02_sp03_every_table_row_and_item_list_exercised_through_main(tmp_path
                     optional_item_keys.add("awaits")
                 if "worker" in op:
                     optional_item_keys.add("worker")
+                if "publication" in op:
+                    optional_item_keys.add("publication")
 
     # 1. Documents domain through main(): domain/profile/next/context/check/dispatch/plan/model verify/step/track/show/status/doctor/reconcile
     docs = _DocsRunner(tmp_path / "docs", capsys)
@@ -408,12 +412,21 @@ def test_sp02_sp03_every_table_row_and_item_list_exercised_through_main(tmp_path
         record("step", lost, c, allow_error=True)
         not_op = _sw_cli(sw_not, "status")[1]["pending"][0]["operation_id"]
         asked = (not_op, "--profile", "p", "--not-started", "--reason", "Orca refused it")
+        settle_grant = _grant_file(sw_not.path / "settle_grant.json", {
+            "approved": True, "authority_id": "human-sp", "expires_at": "2999-01-01T00:00:00Z", "profile": "p", "target": TARGET,
+            "capabilities": ["settle_not_started"], "parameters_digest": parameters_digest(
+                {"operation": not_op, "attempt": sw_not.journal.attempts(not_op)[-1]["attempt_id"]})})
         for kind, extra in (("abstain", ()), ("would_settle", ("--dry-run",)), ("not_started", ())):
-            c, r_not = _sw_cli(sw_not, "operation", "recover", *asked, *extra)
+            c, r_not = _sw_cli(sw_not, "operation", "recover", *asked, *extra, authorization=settle_grant)
             assert r_not["kind"] == kind
             record("operation recover", r_not, c, (*asked, *extra), software=True)
             with sw_not.journal.transaction() as connection:  # as if the attempt had been made long ago
                 connection.execute("update events set at = at - 1000")
+        # operation close --undelivered (code 1: nothing of it is left to give up)
+        given = (not_op, "--profile", "p", "--undelivered", "d1", "--reason", "Orca refused it")
+        c, r_kept = _sw_cli(sw_not, "operation", "close", *given)
+        assert (c, r_kept["code"]) == (1, "terminal")
+        record("operation close", r_kept, c, given, software=True)
     finally:
         del sw_not.orca
 
@@ -450,7 +463,7 @@ def test_sp02_sp03_every_table_row_and_item_list_exercised_through_main(tmp_path
 
     # SP-03: every enumerated list field had >= 1 real item (empty list never proves fields)
     assert {"pending", "steps", "operations", "events", "checks", "observations"} <= non_empty_lists
-    assert {"awaits", "worker"} <= optional_item_keys
+    assert {"awaits", "worker", "publication"} <= optional_item_keys
 
 
 # --- SP-04 · Closed value lists match authoritative code constants --------------------------------------------
@@ -563,7 +576,8 @@ def test_the_experimental_commands_are_told_and_exist():
     """#106: ``surface-1.json`` enumerates them apart from the stable ones, and the page promises nothing of them."""
     page = PAGE_PATH.read_text(encoding="utf-8").split("## Fora da superfície", 1)[1]
     told = next(line for line in page.splitlines() if line.startswith("- **Experimental:**"))
-    parsers = {"python -m sawe_orca.grants review": _subparser(grants.parser(), "review")}
+    parsers = {f"python -m sawe_orca.grants {name}": parser for name, parser in next(
+        a for a in grants.parser()._actions if isinstance(a, argparse._SubParsersAction)).choices.items()}
     host = _parser(Composition([pilot_runtime(REPO)], [DispatchPilotExtension()], cli.COMMANDS), None)
     for name in dispatch_pilot.PERMISSIONS:  # #107: with the options of every command, which are told apart from these
         parsers[f"worker permissions {name}"] = _subparser(_subparser(_subparser(host, "worker"), "permissions"), name)

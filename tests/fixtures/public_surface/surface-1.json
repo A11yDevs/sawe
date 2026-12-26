@@ -344,12 +344,16 @@
    ],
    "options": [
     "--profile",
-    "--reason"
+    "--reason",
+    "--undelivered"
    ],
    "answers": [
     {
      "name": "answer",
      "code": 0,
+     "when": {
+      "has": "operation_id"
+     },
      "fields": {
       "operation_id": "string",
       "state": {
@@ -365,6 +369,18 @@
         "abandoned"
        ]
       }
+     }
+    },
+    {
+     "name": "not given up",
+     "code": 1,
+     "when": {
+      "kind": "*"
+     },
+     "fields": {
+      "operation": "string",
+      "kind": "string",
+      "code": "string"
      }
     }
    ]
@@ -990,7 +1006,8 @@
         "cancelled",
         "unknown"
        ]
-      }
+      },
+      "operations[].publication?": "object"
      }
     }
    ]
@@ -1006,6 +1023,18 @@
     "--purpose",
     "--agent",
     "--model",
+    "--output",
+    "--hours",
+    "--config-dir"
+   ]
+  },
+  "python -m sawe_orca.grants settle": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile",
+    "--state-dir",
     "--output",
     "--hours",
     "--config-dir"
