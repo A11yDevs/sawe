@@ -2,9 +2,25 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
+## Em andamento: 1.2.0
+
+O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script quando algo falhava.
+
+| Arquivo | O que é |
+| --- | --- |
+| [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-4, testes e limites. A PR A está completa; B e C, em rascunho |
+| [prompt-developer.md](1.2.0/prompt-developer.md) | O que entregar ao Developer para a PR A |
+| [prototipo.patch](1.2.0/prototipo.patch) | Protótipo da PR A sobre `main@70f6d0f` |
+
+| PR | Conteúdo | Issues |
+| --- | --- | --- |
+| A | Publicar depois do `track`, conectar antes de reservar, encerrar o que não iniciou | [#114](https://github.com/A11yDevs/sawe/issues/114), [#115](https://github.com/A11yDevs/sawe/issues/115), [#117](https://github.com/A11yDevs/sawe/issues/117) |
+| B | Conferir modelo, terminal, perfil, skills e tarefa antes do despacho | [#116](https://github.com/A11yDevs/sawe/issues/116), [#118](https://github.com/A11yDevs/sawe/issues/118) |
+| C | Agente e recusas do OpenCode; permissões do Coordinator | [#119](https://github.com/A11yDevs/sawe/issues/119), [#120](https://github.com/A11yDevs/sawe/issues/120) |
+
 ## Publicada: 1.1.0
 
-Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os testes M1 a M4 passaram em 25/12/2026, o M2 e o M4 na segunda tentativa e o M2 com ressalva. A release [`v1.1.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.1.0) saiu no mesmo dia ([notas](../releases/1.1.0.md)). Nenhum incremento está em especificação agora.
+Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os testes M1 a M4 passaram em 25/12/2026, o M2 e o M4 na segunda tentativa e o M2 com ressalva. A release [`v1.1.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.1.0) saiu no mesmo dia ([notas](../releases/1.1.0.md)).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -23,18 +39,6 @@ Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os 
 **Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. Feito em 25/12/2026: o resultado e os limites achados estão nas [notas](../releases/1.1.0.md).
 
 A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0 e continua aberta.
-
-**O que o piloto da 1.1.0 mostrou**, ainda sem especificação nem prioridade:
-
-| Issue | Melhoria |
-| --- | --- |
-| [#114](https://github.com/A11yDevs/sawe/issues/114) | Encerrar um despacho que o Orca recusou antes de iniciar |
-| [#115](https://github.com/A11yDevs/sawe/issues/115) | Não perder a publicação de um parecer por uma falha antes do envio |
-| [#116](https://github.com/A11yDevs/sawe/issues/116) | Conferir modelo e terminal antes do despacho, e mostrar o erro do Orca |
-| [#117](https://github.com/A11yDevs/sawe/issues/117) | Impedir que o acompanhamento feche um parecer ainda não publicado |
-| [#118](https://github.com/A11yDevs/sawe/issues/118) | Avisar antes do despacho o que falta no perfil, nas skills e na tarefa |
-| [#119](https://github.com/A11yDevs/sawe/issues/119) | OpenCode: conferir qual agente iniciou e registrar as recusas |
-| [#120](https://github.com/A11yDevs/sawe/issues/120) | Gerar as permissões da sessão que coordena o trabalho |
 
 ## Lições do piloto da 1.0.0
 
