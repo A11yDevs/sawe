@@ -17,7 +17,7 @@ import pytest
 
 from acp_fixtures import BASE, H1, PR, REPO
 from orca_fixtures import Knows, of_run, worker, worktree
-from sawe import Action, coordination
+from sawe import Action, coordination, reconciliation
 from sawe.engine import Capability, Decision, Engine
 from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
 from sawe.work_unit import ResourceRef
@@ -798,8 +798,12 @@ def test_R124_12_the_journal_itself_does_not_deny_an_attempt_that_began(tmp_path
     with journal.transaction() as connection:  # as the race of before could leave it
         connection.execute("update operations set state='not_committed'")
     before = journal.get(op), journal.events(op)
-    with pytest.raises(JournalError, match='is started: cannot reopen.*reconcile it first'):
+    with pytest.raises(JournalError, match='is not_committed, and its attempt 1 is started: cannot reopen') as refused:
         journal.reopen(op, 'again')
+    # C0-06: ``reconcile`` leaves an operation that ended as it is, so nobody is sent there.
+    assert 'reconcile' not in str(refused.value) and 'No command settles this' in str(refused.value)
+    row, = reconciliation.reconcile(journal, [journal.get(op)], lambda *_: [], unit_of=lambda _: None)
+    assert (row['outcome'], row['written']) == ('not_active', False)
     assert journal.attempts(op) == [{'attempt_id': attempt, 'number': 1, 'state': 'started', 'receipt': None, 'detail': None}]
     assert (journal.get(op), journal.events(op)) == before
 

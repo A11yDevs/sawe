@@ -1,8 +1,8 @@
 #!/bin/sh
 # build_env.sh REPO COMMIT_CANDIDATO SAIDA_NOVA
-# Builds the v0.9.0 base wheel (27c7ec2) and the candidate wheel, each installed
-# in its own clean venv with pytest. Stdout prints only shell export lines;
-# stderr logs build output, setuptools version and the SHA-256 of both wheels.
+# Builds the v0.9.0 base wheel (27c7ec2), the v1.1.0 one (03fb488) and the candidate
+# wheel, each installed in its own clean venv with pytest. Stdout prints only shell export lines;
+# stderr logs build output, setuptools version and the SHA-256 of the wheels.
 # umask 022 and tar --no-same-permissions keep file modes deterministic.
 set -eu
 umask 022
@@ -33,7 +33,9 @@ one() {
 }
 
 one base 27c7ec24a68c409512c40f3db9b70baf032e422d
+one previous 03fb488be79c9e40a0a56f916b62561a3beee327
 one candidate "$candidate"
 
 echo "export SAWE_COMPAT_BASE_PYTHON=$out/base-venv/bin/python SAWE_COMPAT_BASE_TREE=$out/base"
+echo "export SAWE_COMPAT_PREVIOUS_PYTHON=$out/previous-venv/bin/python SAWE_COMPAT_PREVIOUS_TREE=$out/previous"
 echo "export SAWE_COMPAT_CANDIDATE_PYTHON=$out/candidate-venv/bin/python SAWE_COMPAT_CANDIDATE_TREE=$out/candidate"

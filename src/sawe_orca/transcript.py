@@ -15,7 +15,14 @@ from sawe.managed import ALLOWED, ASKS, DENIED, UNKNOWN
 
 
 class RuntimeEvidenceError(RuntimeError):
-    """The agent runtime did not answer, or answered something else."""
+    """The agent runtime did not answer, or answered something else.
+
+    ``ours``: every word of the message is of the adapter. Without it, the message may have what the runtime wrote: it is
+    shown, and only ``recorded`` of it is kept."""
+
+    def __init__(self, message: str, *, recorded: str | None = None, ours: bool = False):
+        super().__init__(message)
+        self.recorded, self.ours = recorded, ours
 
 
 _CLOCKS = 2  # seconds between this host and GitHub, which truncates to seconds

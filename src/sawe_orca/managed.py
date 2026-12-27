@@ -5,12 +5,33 @@ the agent runtimes recorded. What an operation has to achieve is the domain's.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
+from sawe.coordination import Problem
 from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN, VIOLATED
 
 from . import acp
+from .orca import shown_text
 from .transcript import Session
+
+
+def _made(value: Any, of: Callable[[Problem], str]) -> Any:
+    """The same value in the form JSON has it, with ``of`` each text that may be of somebody else."""
+    if isinstance(value, Problem):
+        return of(value)
+    if isinstance(value, Mapping):
+        return {key: _made(value[key], of) for key in sorted(value)}
+    return [_made(item, of) for item in value] if isinstance(value, (list, tuple)) else value
+
+
+def recordable(value: Any) -> Any:
+    """An observation as the journal keeps it: of a text of somebody else, only what may be recorded (D-120-12)."""
+    return _made(value, lambda text: text.recorded)
+
+
+def answered(value: Any) -> Any:
+    """The same observation for whoever asked: such a text is there, as it may be shown."""
+    return _made(value, lambda text: Problem(shown_text(text) or text.recorded, text.recorded))
 
 
 def evidence(publication: Mapping[str, Any], session: Session, repository: str, pr: int) -> dict[str, Any] | None:

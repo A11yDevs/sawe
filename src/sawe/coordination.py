@@ -28,7 +28,7 @@ class NotStarted(RuntimeError):
 
 
 class Problem(str):
-    """One of what ``recheck`` lists, whose text may be of anybody: it is shown, and only ``recorded`` of it is kept."""
+    """A text that may be of anybody, as one of those ``recheck`` lists: it is shown, and only ``recorded`` of it is kept."""
     recorded: str
 
     def __new__(cls, text: str, recorded: str) -> Problem:

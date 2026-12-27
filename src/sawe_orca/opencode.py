@@ -25,14 +25,14 @@ class OpenCode:
 
     def _run(self, args: list[str], directory: str) -> str:
         if not os.path.isdir(directory):
-            raise RuntimeEvidenceError(f"the directory of the worker no longer exists: {directory}")
+            raise RuntimeEvidenceError(f"the directory of the worker no longer exists: {directory}", ours=True)
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, cwd=directory,
                                   stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
-            raise RuntimeEvidenceError(f"opencode unavailable: {type(exc).__name__}") from None
+            raise RuntimeEvidenceError(f"opencode unavailable: {type(exc).__name__}", ours=True) from None
         if proc.returncode != 0:
-            raise RuntimeEvidenceError(f"{' '.join(args[:3])} exited {proc.returncode}")
+            raise RuntimeEvidenceError(f"{' '.join(args[:3])} exited {proc.returncode}", ours=True)
         return proc.stdout
 
     def _json(self, args: list[str], directory: str) -> Any:
@@ -40,13 +40,13 @@ class OpenCode:
         try:
             return json.loads(raw) if isinstance(raw, str) else raw
         except json.JSONDecodeError:
-            raise RuntimeEvidenceError(f"invalid JSON from opencode {args[0]}") from None
+            raise RuntimeEvidenceError(f"invalid JSON from opencode {args[0]}", ours=True) from None
 
     def session(self, directory: str, dispatch: str, started_at: float) -> Session | None:
         """The only session of ``directory`` whose brief names ``dispatch``."""
         listed = self._json(["session", "list", "--format", "json", "--max-count", "50"], directory)
         if not isinstance(listed, list):
-            raise RuntimeEvidenceError("invalid session list from opencode")
+            raise RuntimeEvidenceError("invalid session list from opencode", ours=True)
         found = []
         for item in listed:
             if not isinstance(item, Mapping) or item.get("directory") != directory:
@@ -55,7 +55,7 @@ class OpenCode:
                 continue  # it ended before the dispatch existed
             data = self._json(["session", "export", str(item["id"])], directory)
             if not isinstance(data, Mapping) or not isinstance(data.get("messages"), list):
-                raise RuntimeEvidenceError("invalid session export from opencode")
+                raise RuntimeEvidenceError("invalid session export from opencode", ours=True)
             session = _session(str(item["id"]), data, dispatch)
             if session is not None:
                 found.append(session)
@@ -67,14 +67,14 @@ class OpenCode:
         rules = next((a.get("permissions") for a in agents if isinstance(a, Mapping) and a.get("id") == profile),
                      None) if isinstance(agents, list) else None
         if not isinstance(rules, list):
-            raise RuntimeEvidenceError(f"opencode does not describe the profile {profile}")
+            raise RuntimeEvidenceError(f"opencode does not describe the profile {profile}", ours=True)
         return rules
 
     def models(self, directory: str) -> list[str]:
         """What ``opencode models`` lists in this directory: an identifier by line, ``PROVIDER/MODEL`` as it is asked for."""
         found = [line.strip() for line in str(self.runner([self.executable, "models"], directory)).splitlines() if line.strip()]
         if not found or not all(name.isprintable() and " " not in name and "/" in name for name in found):
-            raise RuntimeEvidenceError("opencode listed its models in a form that is not known, or listed none")
+            raise RuntimeEvidenceError("opencode listed its models in a form that is not known, or listed none", ours=True)
         return found
 
     def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> dict[str, str]:

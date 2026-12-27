@@ -1074,9 +1074,11 @@ class Journal:
                 raise JournalError(f"unknown operation: {operation_id}")
             if row["state"] not in ("failed", "not_committed"):
                 raise JournalError(f"operation {operation_id} is {row['state']}: cannot reopen")
-            if connection.execute("select 1 from attempts where operation_id=? and state='started'", (operation_id,)).fetchone():
-                raise JournalError(f"operation {operation_id} has an attempt that is started: cannot reopen."
-                                   " It may be in progress: reconcile it first")
+            if begun := connection.execute("select number from attempts where operation_id=? and state='started'",
+                                           (operation_id,)).fetchone():
+                raise JournalError(f"operation {operation_id} is {row['state']}, and its attempt {begun['number']} is started:"
+                                   " cannot reopen. That attempt may have had its effect, and nothing recorded says how it"
+                                   " ended. No command settles this")
             self._hold(connection, row["resource"], operation_id)  # somebody else may have it by now
             connection.execute(
                 "update operations set state='intended', detail=?, updated_at=? where operation_id=?",

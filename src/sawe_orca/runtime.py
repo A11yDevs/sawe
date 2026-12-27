@@ -26,7 +26,7 @@ from typing import Any, Callable, Mapping, Sequence
 from sawe import context as contexts
 from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.authorization import check_binding, valid_at
-from sawe.coordination import held
+from sawe.coordination import Problem, held
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
@@ -57,7 +57,7 @@ from .github import identified as of_pull
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaMismatch, OrcaUnreachable, directory
 from .orca import ended as is_over
-from .orca import observed, same_execution, summarized
+from .orca import noted, observed, same_execution, summarized
 from .claude import ClaudeCode
 from .pi import Pi
 from .transcript import RuntimeEvidenceError, Session, evaluate
@@ -566,7 +566,7 @@ class OrcaRuntime:
                 if answer is not None:
                     found[name] = answer
             except RuntimeEvidenceError as exc:
-                notes.append(str(exc))
+                notes.append(noted(exc))
         return found
 
     def _authority(self, profile: ProjectProfile, capability: str, repository: str, issue: int | None,
@@ -637,7 +637,7 @@ class OrcaRuntime:
             try:
                 at = moment(self.github.pull_created_at(repository, number))
             except GitHubError as exc:
-                notes.append(str(exc))
+                notes.append(noted(exc))
                 continue
             if at is not None and any(began <= at <= ended for began, ended in spans):
                 created.append(number)
@@ -646,6 +646,7 @@ class OrcaRuntime:
     def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         """Observe a followed operation: its worker, what it delivered and whether that is its objective.
 
+        What a source said of a failure is in the answer, and never in the journal, which has its code (``recordable``).
         It is judged on what is recorded of it now, and recorded only if that is still it. If it changed while it was
         judged, it is observed once more; then it is left to whoever asks again (``StaleError``).
         """
@@ -663,21 +664,23 @@ class OrcaRuntime:
             ended = is_over(worker["liveness"])
             claimed = worker["state"]
         except OrcaMismatch as exc:
-            notes.append(str(exc))
+            notes.append(noted(exc))
             if contracted:  # of another dispatch, or in no form: no end it told before is of now either
                 identity, ended, claimed = "another_execution", None, None
             else:
                 ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         except OrcaError as exc:
-            notes.append(str(exc))
+            notes.append(noted(exc))
             identity = "unavailable" if contracted else None
             # It ended, as far as it was last seen. If it was seen otherwise since, it may have resumed: only a new end tells.
             ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         else:
             if contracted and not same_execution(worker, execution):
                 # Orca told of another run or task under this dispatch: nothing of it is of this execution.
-                notes.append(f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')},"
-                             f" not of {execution['run']} and {execution['task']}")
+                asked = f"not of {execution['run']} and {execution['task']}"
+                notes.append(Problem(
+                    f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')}, {asked}",
+                    f"{operation['dispatch_id']} is told of another run or task, {asked}"))
                 identity, ended, claimed = "another_execution", None, None
         return identity, ended, claimed
 
@@ -711,7 +714,7 @@ class OrcaRuntime:
                 session = runtime.session(directory(execution["worktree"]), operation["dispatch_id"],
                                           expectation["started_at"])
             except RuntimeEvidenceError as exc:
-                notes.append(str(exc))
+                notes.append(noted(exc))
             else:
                 if session is None:
                     notes.append("no single session of the runtime has this dispatch in its brief")
@@ -770,7 +773,9 @@ class OrcaRuntime:
         state = (admitted("observe", operation["state"], observation, accepted=accepted)[0] if contracted else
                  next_state(operation["state"], assessment, accepted=accepted))
         path = ("worker_completed", state) if ended else ()
-        return self._described(journal.record_observation(operation["operation_id"], observation, states=path, revision=revision))
+        record = journal.record_observation(operation["operation_id"], managed.recordable(observation), states=path,
+                                            revision=revision)
+        return {**self._described(record), "observation": managed.answered(observation)}
 
     @staticmethod
     def _default_transitions(profile: ProjectProfile, **reading: Any) -> list[dict[str, Any]]:
@@ -836,7 +841,9 @@ class OrcaRuntime:
         try:
             read = self.read(profile, expectation["pr"], repository)
         except GitHubError as exc:  # what is known of the calls stays, and nothing is concluded of what was not read
-            why, integrity = f"the PR was not read: {exc}", str(exc) if isinstance(exc, GitHubMismatch) else None
+            told = noted(exc)
+            why = Problem(f"the PR was not read: {told}", f"the PR was not read: {managed.recordable(told)}")
+            integrity = told if isinstance(exc, GitHubMismatch) else None
             look = {"accepted": [], "rejected": [], "unread": {"comments": why, "reviews": why}, "gaps": [],
                     "now": {"head": None, "base": None}, "observed": []}
         else:
@@ -954,7 +961,7 @@ class OrcaRuntime:
         if result["state"] != "worker_completed" or result["observation"]["worker"]["status"] != "ended":
             raise JournalError(f"operation not abandoned: {why}")
         now, revision = journal.current(operation["operation_id"])
-        if (now["state"], json.loads(now["observation"] or "null")) != (result["state"], result["observation"]):
+        if (now["state"], json.loads(now["observation"] or "null")) != (result["state"], managed.recordable(result["observation"])):
             raise StaleError(f"operation not abandoned: {operation['operation_id']} was observed again meanwhile")
         if why:  # the same decision, on what is recorded now
             raise JournalError(f"operation not abandoned: {why}")

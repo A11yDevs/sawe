@@ -42,7 +42,7 @@ class ClaudeCode:
                 if session is not None:
                     found.append(session)
         except (OSError, ValueError) as exc:
-            raise RuntimeEvidenceError(f"unreadable Claude session: {type(exc).__name__}") from None
+            raise RuntimeEvidenceError(f"unreadable Claude session: {type(exc).__name__}", ours=True) from None
         return found[0] if len(found) == 1 else None
 
     def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> None:
