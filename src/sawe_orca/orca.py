@@ -16,6 +16,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from sawe.coordination import Problem
+
 
 def directory(worktree: str) -> str:
     """Path inside ``<repo>::<path>`` or, for a folder, ``<repo>::<path>::workspace:<id>``."""
@@ -59,6 +61,15 @@ def shown_text(text: Any) -> str | None:
     return one_line(text)
 
 
+def noted(exc: BaseException) -> str:
+    """A failure of a source, as an observation has it. Said in words of an adapter (``ours``), it is as it is. Any other
+    has a text of somebody else: it is shown, and what is recorded is its type and its code, or that this is not known."""
+    if getattr(exc, "ours", False) is True:
+        return str(exc)
+    kind = type(exc).__name__
+    return Problem(shown_text(str(exc)) or kind, f"{kind}: {getattr(exc, 'recorded', None) or 'not known'}")
+
+
 # The codes that were read of Orca. Any other is a text like any other: it is shown, and not recorded.
 _CODES = frozenset({"another_resource", "busy", "consumer_fenced", "dispatch_not_found", "run_required", "runtime_unavailable",
                     "selector_not_found", "task_not_found"})
@@ -73,10 +84,13 @@ class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
 
     ``untouched``: it refused, and said itself that the command changed nothing. ``recorded``: all that the journal keeps
-    of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14)."""
+    of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14),
+    unless whoever raises it says that every word of it is ``ours``."""
 
-    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False, recorded: str | None = None):
+    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False, recorded: str | None = None,
+                 ours: bool = False):
         super().__init__(message)
+        self.ours = ours
         self.code, self.untouched = code, untouched
         self.recorded = known_code(code) if recorded is None else recorded
 
@@ -221,9 +235,9 @@ def _entry(raw: Any) -> tuple[dict[str, Any], str | None]:
 def identified(found: Any, dispatch: str, key: str = "dispatch") -> dict[str, Any]:
     """What Orca says of a dispatch, whoever asked it, if it says that it is of this one: the end of another is not its end."""
     if not isinstance(found, Mapping):
-        raise OrcaMismatch(f"invalid worker record for {dispatch}")
+        raise OrcaMismatch(f"invalid worker record for {dispatch}", ours=True)
     if found.get(key) != dispatch:
-        mismatch = OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
+        mismatch = OrcaMismatch(f"Orca answered with another dispatch than {dispatch}", ours=True)
         mismatch.answered = found.get(key)  # the one it named, which is an identity of its own
         raise mismatch
     return dict(found)
@@ -236,7 +250,7 @@ def summarized(found: Any, dispatch: str) -> dict[str, Any] | None:
     found = identified(found, dispatch, "dispatchId")
     for key in ("state", "liveness"):
         if not isinstance(found.get(key), str) or not found[key]:
-            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing", ours=True)
     return found
 
 
@@ -245,7 +259,7 @@ def observed(found: Any, dispatch: str) -> dict[str, Any]:
     found = identified(found, dispatch)
     for key in ("run", "task", "state", "liveness", "worktree", "started_at"):
         if not isinstance(found.get(key), str) or not found[key]:
-            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing", ours=True)
     text = lambda value: value if isinstance(value, str) and value else None  # noqa: E731
     return {**found, "host": text(found.get("host")), **{
         name: {key: text(_part(found, name).get(key)) for key in ("requested", "launched")} for name in ("runtime", "model")}}
@@ -277,7 +291,7 @@ class Orca:
             try:
                 args = [os.path.abspath(args[0]), *args[1:]]
             except OSError as exc:  # the directory it was called from is no longer there
-                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
+                raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__, ours=True) from None
         kept = {k: v for k, v in os.environ.items() if k not in _CALLER_ENV}
         raw = ""
         for listing in (dict(first),) if "--cursor" in args else _LISTINGS:
@@ -292,9 +306,9 @@ class Orca:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout, env=env, cwd=cwd)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__) from None
+            raise OrcaUnreachable(f"orca unavailable: {type(exc).__name__}", recorded=type(exc).__name__, ours=True) from None
         except UnicodeDecodeError:
-            raise OrcaMismatch("Orca answered what is not text") from None
+            raise OrcaMismatch("Orca answered what is not text", ours=True) from None
         if proc.returncode != 0:
             code, detail, untouched = None, shown_text(proc.stderr), False
             try:  # the same envelope tells why; of what it answered, only its code and message are said
@@ -317,7 +331,7 @@ class Orca:
         try:
             data = json.loads(raw) if isinstance(raw, str) else raw
         except json.JSONDecodeError as exc:  # it answered, and what it answered is no answer: not that it is unavailable
-            raise OrcaMismatch(f"invalid JSON from orca: {exc}") from None
+            raise OrcaMismatch(f"invalid JSON from orca: {exc}", ours=True) from None
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(data, dict) and data.get("ok") is False:  # it says that it did not, and maybe why
             code = error.get("code") if isinstance(error, dict) else None
@@ -326,7 +340,7 @@ class Orca:
                             code, untouched=_untouched(data),
                             recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
-            raise OrcaMismatch("Orca answered in no form a confirmation or an error has")
+            raise OrcaMismatch("Orca answered in no form a confirmation or an error has", ours=True)
         return data["result"]
 
     def status(self) -> dict[str, Any]:
@@ -422,11 +436,11 @@ class Orca:
         options = worker.get("startOptions") if isinstance(worker, dict) else None
         projection = _part(result, "projection")
         if not isinstance(record, dict) or record.get("id") != dispatch or not isinstance(options, dict):
-            raise OrcaMismatch(f"invalid worker record for {dispatch}")
+            raise OrcaMismatch(f"invalid worker record for {dispatch}", ours=True)
         other = next((part["dispatchId"] for part in (result, worker, projection)
                       if part.get("dispatchId", dispatch) != dispatch), None)
         if other is not None:
-            mismatch = OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")  # its end would not be of this one
+            mismatch = OrcaMismatch(f"Orca answered with another dispatch than {dispatch}", ours=True)  # its end would not be of this one
             mismatch.answered = other
             raise mismatch
         asked, launched = (_part(_part(options, "launch"), name) for name in ("requested", "effective"))
@@ -457,7 +471,7 @@ class Orca:
         record, worker, projection = (_part(result, name) for name in ("dispatch", "worker", "projection"))
         identified(record, dispatch, "id")
         if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
-            raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}")
+            raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}", ours=True)
         return {"task": record.get("taskId"), "state": worker.get("state"), "stage": worker.get("stage"),
                 "liveness": _part(projection, "liveness").get("verdict"), "error": worker.get("lastError")}
 

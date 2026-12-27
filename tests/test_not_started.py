@@ -529,6 +529,19 @@ def test_R124_09_what_orca_says_of_an_undelivered_brief_is_shown_without_credent
 
 
 @needs_opa
+def test_C0_04_a_failure_recorded_by_an_earlier_version_is_shown_without_credentials(yard):
+    """Up to 1.1.0 the text of the failure was recorded as it came: ``grants settle`` still shows it, filtered (M-2 b)."""
+    op, _ = yard.refused()
+    yard.older()
+    with yard.journal.transaction() as connection:
+        connection.execute("update attempts set detail=? where operation_id=?", (SECRET_TEXT, op))
+    code, given, shown = yard.settle(op)
+    failure, = (line for line in shown.splitlines() if line.startswith("  failure:"))
+    assert code == 0 and "model not found: x/y; token=***" in failure and "\x1b" not in shown
+    assert not [x for x in SECRETS if x in shown or x in json.dumps(given)]
+
+
+@needs_opa
 def test_R124_11_the_command_to_paste_does_not_repeat_the_failure(yard):
     op, _ = yard.refused()
     yard.older()

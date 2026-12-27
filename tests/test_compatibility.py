@@ -1,7 +1,8 @@
-"""Compatibility and rollback matrix between v0.9.0 and the 1.0.0 candidate wheels (CP-01 to CP-18, #92 / V1-06).
+"""Compatibility and rollback matrix between v0.9.0 and the 1.0.0 candidate wheels (CP-01 to CP-18, #92 / V1-06), and what
+v1.1.0 makes of what only the candidate records (CP-19, C0-05 of SEP-0004).
 
 Every cross-version act runs in a fresh subprocess with the venv Python of its own wheel
-and a clean environment (never inheriting PYTHONPATH=src). Without the four SAWE_COMPAT_*
+and a clean environment (never inheriting PYTHONPATH=src). Without the six SAWE_COMPAT_*
 environment variables, wheel tests are skipped locally; with SAWE_REQUIRE_COMPAT=1 (CI),
 missing wheel configuration fails the suite.
 """
@@ -53,10 +54,12 @@ PLAIN = (
 def _compat_config() -> tuple[dict[str, str], dict[str, str]]:
     py = {
         "0.9.0": os.environ.get("SAWE_COMPAT_BASE_PYTHON", ""),
+        "1.1.0": os.environ.get("SAWE_COMPAT_PREVIOUS_PYTHON", ""),
         "nova": os.environ.get("SAWE_COMPAT_CANDIDATE_PYTHON", ""),
     }
     tree = {
         "0.9.0": os.environ.get("SAWE_COMPAT_BASE_TREE", ""),
+        "1.1.0": os.environ.get("SAWE_COMPAT_PREVIOUS_TREE", ""),
         "nova": os.environ.get("SAWE_COMPAT_CANDIDATE_TREE", ""),
     }
     if not all((*py.values(), *tree.values())):
@@ -99,8 +102,11 @@ class Worlds:
         if kind not in self.made:
             shutil.rmtree(self.root / kind, ignore_errors=True)
             (self.root / kind).mkdir()
-            version, script = {"guided": ("nova", "write_guided.py"), "plain": ("0.9.0", "write_plain.py")}[kind]
-            _run(self.py, self.tree, version, script, self.root / kind)
+            version, script, *given = {"guided": ("nova", "write_guided.py"), "plain": ("0.9.0", "write_plain.py"),
+                                       "held": ("nova", "write_held.py", self.root / "guided")}[kind]
+            if kind == "held":  # made from the guided ones
+                self("guided", "")
+            _run(self.py, self.tree, version, script, *given, self.root / kind)
             self.made.add(kind)
         return self.root / kind / name
 
@@ -328,6 +334,39 @@ def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
     for token in ("C-1", "C-2", "C-3", "C-4", "C-5", "D-CP-1", "D-CP-5", "ratificadas pelo mantenedor no merge da #98 (22/12/2026)", "P-b", "P-e", "Parte B"):
         assert token in section, token
     assert "V1-06 cumprida" not in section and "1.0.0 foi lançada" not in section
+
+
+# --- CP-19 (C0-05, M-3) ----------------------------------------------------------------------------------------
+
+DUPLICATE = {"status": "denied", "reasons": ["DUPLICATE_OPERATION", "DUPLICATE_OR_UNCERTAIN"]}
+
+
+@pytest.mark.parametrize("name", ["unsent", "reopened-not_committed", "reopened-failed"])
+def test_cp19_v1_1_0_grants_nothing_more_on_what_only_the_candidate_records(compat_env, worlds, tmp_path, name):
+    """A call that was not sent, and an operation that was reopened: v1.1.0 reads both, takes no other call and begins no
+    other attempt, whatever it is asked and with a valid authorization for it."""
+    py, tree = compat_env
+    world = tmp_path / "w"
+    shutil.copytree(worlds("held", name), world)
+    assert json.loads(_run(py, tree, "1.1.0", "probe.py", "packages"))["version"] == "1.1.0"
+    asked = ["begin_call", "publish", "step", "track", "reconcile", "publish", "begin_call"] if name == "unsent" else [
+        "correct", "supersede", "step", "track", "reconcile"]
+    got = json.loads(_run(py, tree, "1.1.0", "held.py", world, *asked))
+    assert got["read_only"] is True and {k: v[0] for k, v in got["told"].items()} == {"status": 0, "dry_run": 0, "show": 0}
+    assert got["told"]["show"][1]["state"] == got["state"]
+    held, told = got["before"], got["asked"]
+    assert got["after"] == held and held["posted"] == 0, got  # no attempt, no call, no start and no publication
+    assert told["step"]["told"]["status"] == "blocked"
+    if name == "unsent":
+        assert held["attempts"] == ["submitted"] and len(held["calls"]) == 1
+        assert told["begin_call"] == {"mine": False, "same": True}
+        assert told["publish"]["code"] == 2 and "ALREADY_CALLED" in told["publish"]["told"]["reasons"]
+        assert (told["track"]["code"], got["state_after"]) == (0, "worker_completed")  # it does not settle it either
+    else:
+        assert held == {"attempts": [name.partition("-")[2]], "calls": [], "started": 1, "posted": 0}
+        for what in ("correct", "supersede"):
+            assert told[what]["code"] == 2 and {k: told[what]["told"][k] for k in DUPLICATE} == DUPLICATE
+        assert got["state"] == got["state_after"] == "intended"
 
 
 def test_the_version_of_the_package_has_its_notes_and_its_way_back():

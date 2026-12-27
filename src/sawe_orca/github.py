@@ -8,17 +8,21 @@ from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import quote, urlsplit
 
 from sawe.context import Span
+from sawe.coordination import Problem
 from sawe_dev.published import COMMENT, REVIEW, SCOPES, Page, Publication, Published, gather, publication
 
-from .orca import shown_text
+from .orca import noted, shown_text
 
 
 class GitHubError(RuntimeError):
-    """gh is unavailable or returned invalid data. ``output``: what it printed all the same, if it ended with an error."""
+    """gh is unavailable or returned invalid data. ``output``: what it printed all the same, if it ended with an error.
 
-    def __init__(self, message: str, output: str = ""):
+    ``recorded``: what of it may be kept besides its type. ``ours``: every word of the message is of this adapter. Without
+    it, the message may have what somebody else wrote: it is only shown."""
+
+    def __init__(self, message: str, output: str = "", *, recorded: str | None = None, ours: bool = False):
         super().__init__(message)
-        self.output = output
+        self.output, self.recorded, self.ours = output, recorded, ours
 
 
 class GitHubMismatch(GitHubError):
@@ -93,7 +97,8 @@ def _envelope(answer: Any, channel: str, repository: str, number: int, outage: b
         why = f"an answer of the {channel} of {repository}#{number} has {', '.join(wrong)} in no form an answer has"
         return None, why, why
     if isinstance(named, str) and named.casefold() != repository.casefold() or type(told) is int and told != number:
-        why = f"an answer was of {named}#{told}, not about {repository}#{number}"
+        why = Problem(f"an answer was of {named}#{told}, not about {repository}#{number}",
+                      f"an answer was of another PR, not about {repository}#{number}")
         return None, why, why
     if connection is None:
         return None, gap, None if outage else gap
@@ -146,9 +151,9 @@ def identified(pull: Any, repository: str, number: int) -> dict[str, Any]:
     # ``gh pr view`` names the repository of a PR nowhere but in its address.
     said = _PULL.search(str(pull.get("url") or "")) if isinstance(pull, dict) else None
     if said is None or pull.get("number") != int(said[2]) or _about(said[1], pull["number"], repository) != (repository, number):
-        raise GitHubMismatch(f"invalid PR from GitHub: the answer is not about {repository}#{number}")
+        raise GitHubMismatch(f"invalid PR from GitHub: the answer is not about {repository}#{number}", ours=True)
     if wrong := [key for key in ("headRefOid", "baseRefOid") if not _revision(pull.get(key))]:
-        raise GitHubMismatch(f"invalid PR from GitHub: {', '.join(wrong)} in no form a revision has")
+        raise GitHubMismatch(f"invalid PR from GitHub: {', '.join(wrong)} in no form a revision has", ours=True)
     return pull
 
 
@@ -171,9 +176,10 @@ class GitHub:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=self.timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise GitHubError(f"gh unavailable: {type(exc).__name__}") from None
+            raise GitHubError(f"gh unavailable: {type(exc).__name__}", recorded=type(exc).__name__, ours=True) from None
         if proc.returncode != 0:
-            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {shown_text(proc.stderr) or ''}", proc.stdout)
+            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {shown_text(proc.stderr) or ''}", proc.stdout,
+                              recorded=f"{' '.join(args[1:3])} exited {proc.returncode}")
         return proc.stdout
 
     def _json(self, args: list[str]) -> Any:
@@ -182,9 +188,9 @@ class GitHub:
         try:
             data = json.loads(raw) if isinstance(raw, str) else raw
         except json.JSONDecodeError as exc:
-            raise GitHubMismatch(f"invalid JSON from gh: {exc}") from None
+            raise GitHubMismatch(f"invalid JSON from gh: {exc}", ours=True) from None
         if data is None:
-            raise GitHubMismatch("empty GitHub response")
+            raise GitHubMismatch("empty GitHub response", ours=True)
         return data
 
     def issue(self, repository: str, number: int) -> dict[str, Any]:
@@ -222,10 +228,10 @@ class GitHub:
                 answer = self._json(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
                                      *(["-f", f"after={cursor}"] if cursor else []), "-f", f"query={_QUERIES[kind]}"])
             except GitHubMismatch as exc:  # it answered, and what it answered is no answer
-                yield Page((), False, None, str(exc), integrity=str(exc))
+                yield Page((), False, None, noted(exc), integrity=noted(exc))
                 return
             except GitHubError as exc:  # gh ends with an error if there is any in the answer, which may have the rest
-                failed = str(exc)
+                failed = noted(exc)
                 try:
                     answer = json.loads(exc.output)
                 except ValueError:
@@ -272,7 +278,7 @@ class GitHub:
         item = self._json(["issue", "view", str(number), "--repo", repository,
                            "--json", "number,state,url,title,milestone,closedByPullRequestsReferences"])
         if not isinstance(item, dict) or item.get("number") != number:
-            raise GitHubError(f"invalid issue from gh: {repository}#{number}")
+            raise GitHubError(f"invalid issue from gh: {repository}#{number}", ours=True)
         return item
 
     def pulls_mentioning(self, repository: str, number: int) -> list[dict[str, Any]]:
@@ -285,14 +291,14 @@ class GitHub:
                 if item.get("pull_request") and (item.get("repository") or {}).get("full_name") == repository:
                     found[item["number"]] = {"pr": item["number"], "state": item.get("state")}
         except (AttributeError, KeyError, TypeError) as exc:
-            raise GitHubError(f"invalid timeline from gh: {type(exc).__name__}") from None
+            raise GitHubError(f"invalid timeline from gh: {type(exc).__name__}", ours=True) from None
         return [found[n] for n in sorted(found)]
 
     def is_pull_request(self, repository: str, number: int) -> bool:
         """Issues and PRs share one numbering; only GitHub tells which one a number is."""
         item = self._json(["api", f"repos/{repository}/issues/{number}"])
         if not isinstance(item, dict) or item.get("number") != number:
-            raise GitHubError(f"invalid issue from gh: {repository}#{number}")
+            raise GitHubError(f"invalid issue from gh: {repository}#{number}", ours=True)
         return item.get("pull_request") is not None
 
     def pull_created_at(self, repository: str, number: int) -> Any:
@@ -305,7 +311,7 @@ class GitHub:
             return pull.get("headRefName"), {commit["oid"]: commit.get("committedDate")
                                              for commit in pull.get("commits") or ()}
         except (AttributeError, KeyError, TypeError) as exc:
-            raise GitHubError(f"invalid commits from gh: {type(exc).__name__}") from None
+            raise GitHubError(f"invalid commits from gh: {type(exc).__name__}", ours=True) from None
 
     def pull_request_paths(self, repository: str, number: int, expected: Any) -> list[str] | None:
         """Every path the PR touches, old names of renamed files included; None if incomplete."""
@@ -315,7 +321,7 @@ class GitHub:
             paths = {item["filename"] for item in files} | {
                 item["previous_filename"] for item in files if item.get("previous_filename")}
         except (AttributeError, KeyError, TypeError) as exc:
-            raise GitHubError(f"invalid changed files from gh: {type(exc).__name__}") from None
+            raise GitHubError(f"invalid changed files from gh: {type(exc).__name__}", ours=True) from None
         return sorted(paths) if files and len(files) == expected else None
 
     def check_applications(self, repository: str, head: str) -> dict[int, int]:
@@ -325,7 +331,7 @@ class GitHub:
         try:
             return {run["id"]: run["app"]["id"] for page in pages for run in page["check_runs"] if run.get("app")}
         except (AttributeError, KeyError, TypeError) as exc:
-            raise GitHubError(f"invalid check runs from gh: {type(exc).__name__}") from None
+            raise GitHubError(f"invalid check runs from gh: {type(exc).__name__}", ours=True) from None
 
     def required_checks(self, repository: str, branch: str) -> list[dict[str, Any]]:
         """Checks GitHub requires now to merge into ``branch``: rulesets and classic protection."""
@@ -342,7 +348,7 @@ class GitHub:
             found |= pinned | {(name, None) for name in classic.get("contexts") or ()
                                if name not in {context for context, _ in pinned}}
         except (AttributeError, KeyError, TypeError) as exc:
-            raise GitHubError(f"invalid branch rules from gh: {type(exc).__name__}") from None
+            raise GitHubError(f"invalid branch rules from gh: {type(exc).__name__}", ours=True) from None
         # -1 is how classic protection spells "any application".
         return [{"name": name, "app": app if type(app) is int and app > 0 else None}
                 for name, app in sorted(found, key=str)]
@@ -355,7 +361,7 @@ class GitHub:
         data = self._json(["api", f"repos/{repository}/actions/runs?head_sha={head}&per_page=100"])
         runs = data.get("workflow_runs") if isinstance(data, dict) else None
         if not isinstance(runs, list):
-            raise GitHubError("invalid workflow runs from gh")
+            raise GitHubError("invalid workflow runs from gh", ours=True)
         latest: dict[Any, dict[str, Any]] = {}
         for run in sorted(runs, key=lambda r: str(r.get("created_at") or "")):
             latest[run.get("workflow_id") or run.get("name"), run.get("event")] = run

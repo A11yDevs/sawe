@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any, Iterable, Mapping, Sequence
 
+from sawe.coordination import Problem
+
 COMMENT, REVIEW = "issue_comment", "review"
 SCOPES = {COMMENT: "comments", REVIEW: "reviews"}
 PENDING = "PENDING"  # a review that only its author sees
@@ -69,7 +71,9 @@ def publication(kind: str, *, number: Any = None, node: Any = None, body: Any = 
 
 @dataclass(frozen=True)
 class Page:
-    """One answer of a list. ``None`` among the items is one that could not be read."""
+    """One answer of a list. ``None`` among the items is one that could not be read.
+
+    ``why`` and ``integrity`` are recorded as they are: one with a text of somebody else has to be a ``Problem``."""
     items: Sequence[Publication | None]
     last: bool  # its source says that there is no other
     total: int | None = None  # how many its source says there are, if it does
@@ -106,6 +110,11 @@ class Listed:
     about: tuple[str, int] | None = None  # the one PR all of it was verified to be of
 
 
+def _twice(item: Publication) -> str:
+    told = "one of them was told in two ways"
+    return Problem(f"{told}: {item.url or item.key}", told)
+
+
 def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = None) -> Listed:
     """The pages of one list together, however each one was asked for.
 
@@ -122,7 +131,8 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
             integrity, why, last = page.integrity, why or page.integrity, False
             break
         if about is not None and page.about is not None and page.about != about:
-            integrity = f"an answer was of {page.about[0]}#{page.about[1]}, not about {about[0]}#{about[1]}"
+            integrity = Problem(f"an answer was of {page.about[0]}#{page.about[1]}, not about {about[0]}#{about[1]}",
+                                f"an answer was of another PR, not about {about[0]}#{about[1]}")
             why, last = why or integrity, False
             break
         if about is not None and page.about != about:  # nothing of it is lent; what is wrong with it is told all the same
@@ -147,13 +157,13 @@ def gather(kind: str, pages: Iterable[Page], about: tuple[str, int] | None = Non
             if item.number is None:
                 why = why or "one of them came without its number"
             if item.conflicting:
-                why = why or f"one of them was told in two ways: {item.url or item.key}"
+                why = why or _twice(item)
             known = found.setdefault(item.key, item)
             if known != item:
                 same = {name: getattr(item, name) if getattr(item, name) == getattr(known, name) else None
                         for name in ("number", "url", "at", "edited", "author", "state", "commit")}
                 found[item.key] = replace(known, **same, body=item.body if item.body == known.body else None, conflicting=True)
-                why = why or f"one of them was told in two ways: {item.url or item.key}"
+                why = why or _twice(item)
         if page.integrity:  # what came with it was read before, as far as it says; nothing after it is followed
             integrity, why, last = page.integrity, why or page.integrity, False
             break
