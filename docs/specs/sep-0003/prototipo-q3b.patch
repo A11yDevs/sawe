@@ -1,9 +1,9 @@
 diff --git a/tests/test_documents_table.py b/tests/test_documents_table.py
 new file mode 100644
-index 0000000..b09873f
+index 0000000..24133e6
 --- /dev/null
 +++ b/tests/test_documents_table.py
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,116 @@
 +"""Prototype of the Q3-B (SEP-0003): the export of a document, judged by tables of its own domain. The mechanism is the one there is.
 +
 +The tables are written from EFFECTS of the example and from C22 and PR18-01, and not from ``documents.clp``.
@@ -36,10 +36,13 @@ index 0000000..b09873f
 +OF = Table({"source": SAID, "structure": SAID}, [
 +    {"id": "V1", "when": {"source": ["other"]}, "is": False}, {"id": "V2", "when": {"structure": ["other"]}, "is": False},
 +    {"id": "V3", "when": {"source": ["same"], "structure": ["same"]}, "is": True}, {"id": "V4", "when": {}, "is": None}], first=True)
-+# Next to the revisions there are now: it never takes back what was shown.
-+STILL = Table({"text": TEXT}, [
-+    {"id": "N1", "when": {"text": ["equal", "another"]}, "is": "current"},
-+    {"id": "N2", "when": {"text": ["another structure"]}, "is": "historical"}, {"id": "N3", "when": {"text": ["no structure"]}, "is": "unknown"}])
++# Next to the revisions there are now, both of them: it never takes back what was shown.
++NOW = ("same", "other", "not known now")
++STILL = Table({"source": NOW, "structure": NOW}, [
++    {"id": "N1", "when": {"source": ["other"]}, "is": "historical"}, {"id": "N2", "when": {"structure": ["other"]}, "is": "historical"},
++    {"id": "N3", "when": {"source": ["same"], "structure": ["same"]}, "is": "current"}, {"id": "N4", "when": {}, "is": "unknown"}], first=True)
++# The structure there is now is also what the text is compared to.
++STRUCTURE = {"equal": "same", "another": "same", "another structure": "other", "no structure": "not known now"}
 +# What was looked for: that it could not be read never says that it is not there.
 +LOOKED = Table({"there": ("yes", "no", "unreadable")}, [
 +    {"id": "L1", "when": {"there": ["yes"]}, "is": (True, None, 1)}, {"id": "L2", "when": {"there": ["no"]}, "is": (True, "export_missing", 0)},
@@ -47,11 +50,11 @@ index 0000000..b09873f
 +TABLES = {"MADE": MADE, "DONE": DONE, "OF": OF, "STILL": STILL, "LOOKED": LOOKED}
 +
 +
-+def look(folder, made, done, start, there="yes"):
++def look(folder, made, done, start, there="yes", source="same"):
 +    """The real ``look`` of the example, over the facts a case says."""
 +    structure = {"blocks": [{"type": "text", "text": "bye" if done["text"] == "another" else "hello"}]}
 +    of, told = {"source": "s1", "structure": "t1"}, done["text"] != "no structure"
-+    now = {"source": "s1", "structure": {"no structure": None, "another structure": "t9"}.get(done["text"], "t1")}
++    now = {"source": {"same": "s1", "other": "s9", "not known now": None}[source], "structure": {"no structure": None, "another structure": "t9"}.get(done["text"], "t1")}
 +    content = {**{"mine": {"producer": ID}, "other": {"producer": "att_other"}, "unsaid": {}}[made["producer"]],
 +               "of": of, "text": "hello", "sha256": demo._digest("hello") if done["whole"] else "0"}
 +    wrote = {"of it": ("export", ID, "r1"), "of other bytes": ("export", ID, "r2"), "of another hand": ("export", "att_other", "r1"),
@@ -69,18 +72,31 @@ index 0000000..b09873f
 +
 +def test_every_table_answers_each_case_once():
 +    assert {name: (t.check().status, len(list(t.combinations()))) for name, t in TABLES.items()} == {
-+        "MADE": (APPROVED, 30), "DONE": (APPROVED, 16), "OF": (APPROVED, 9), "STILL": (APPROVED, 4), "LOOKED": (APPROVED, 3)}
++        "MADE": (APPROVED, 30), "DONE": (APPROVED, 16), "OF": (APPROVED, 9), "STILL": (APPROVED, 9), "LOOKED": (APPROVED, 3)}
 +
 +
 +def test_the_example_concludes_what_the_tables_say(tmp_path):
 +    def expected(made, done, of):
-+        return MADE.row(made)["is"], DONE.row(done)["is"], OF.row(of)["is"], STILL.row({"text": done["text"]})["is"]
++        return MADE.row(made)["is"], DONE.row(done)["is"], OF.row(of)["is"], STILL.row({"source": "same", "structure": STRUCTURE[done["text"]]})["is"]
 +
 +    def observed(*case):
 +        [w], *_ = look(tmp_path, *case)
 +        return w["attribution"], w["realization"], w["reference"], w["applicability"]
 +    found = compare([(c, expected(*c)) for c in cases()], [(c, observed(*c)) for c in cases()])
 +    assert (found.status, found.counts["cases"]) == (APPROVED, 4320), found.violations[:3]
++
++
++def test_what_changed_since_is_told_apart_from_what_was_asked(tmp_path):
++    """Each of the two revisions of now, next to each of the two that were asked."""
++    made, done, _ = next(iter(cases()))
++    text = {now: next(t for t in TEXT if STRUCTURE[t] == now) for now in NOW}
++
++    def observed(of, now):
++        [w], *_ = look(tmp_path, made, {**done, "text": text[now["structure"]]}, of, source=now["source"])
++        return w["reference"], w["applicability"]
++    both = list(itertools.product(OF.combinations(), STILL.combinations()))
++    found = compare([((of, now), (OF.row(of)["is"], STILL.row(now)["is"])) for of, now in both], [((of, now), observed(of, now)) for of, now in both])
++    assert (found.status, found.counts["cases"]) == (APPROVED, 81), found.violations[:3]
 +
 +
 +def test_what_was_looked_for(tmp_path):

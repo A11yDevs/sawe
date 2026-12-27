@@ -2,7 +2,7 @@
 
 **Data:** 26/12/2026, revista em 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, no § 4B; `main@4372572`, com o Q2-C, no § 4C; `main@61e86b0`, com os mesmos arquivos de código, no § 5. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta; [`prototipo-q2d.patch`](prototipo-q2d.patch), sobre a quinta; [`prototipo-q3a.patch`](prototipo-q3a.patch), sobre `main@61e86b0`. São descartáveis: onde diferirem, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, no § 4A; `main@62c77c0`, com o Q2-B, no § 4B; `main@4372572`, com o Q2-C, no § 4C; `main@61e86b0`, com os mesmos arquivos de código, no § 5; `4b99a60`, com os mesmos arquivos de código de `main@4c6a577`, que tem o Q2-D, no § 5A. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta; [`prototipo-q2d.patch`](prototipo-q2d.patch), sobre a quinta; [`prototipo-q3a.patch`](prototipo-q3a.patch), sobre `main@61e86b0`; [`prototipo-q3b.patch`](prototipo-q3b.patch), sobre `4b99a60`. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -92,8 +92,8 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
-| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Em revisão, PR [#135](https://github.com/A11yDevs/sawe/pull/135) |
-| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo**, empilhado sobre o Q2-D |
+| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Integrado, PR [#135](https://github.com/A11yDevs/sawe/pull/135), em `4c6a577` |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo** |
 | **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Especificado, empilhado sobre o Q3-A |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
@@ -524,7 +524,7 @@ Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 87 l
 
 ## 5. Lote Q3-A: as fronteiras com o Orca e com o GitHub
 
-**Depende de:** Q2-D, em PR empilhada. **Decisões:** D-SEP3-7, 12, 16 e, proposta aqui, D-SEP3-21. **Cobre:** CQ-08 a 16, 18 e 20; a parte de integração do CQ-17; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
+**Depende de:** Q2-D integrado (`4c6a577`). **Decisões:** D-SEP3-7, 12, 16 e 21, esta proposta aqui e ratificada no merge da [#136](https://github.com/A11yDevs/sawe/pull/136). **Cobre:** CQ-08 a 16, 18 e 20; a parte de integração do CQ-17; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
 
 **Entrega:** só testes. As fronteiras do despacho e da publicação ganham tabelas e uma conferência em cada ponto em que o código real espera por alguém. Nada em `src/` muda.
 
@@ -615,17 +615,17 @@ O TLC continua o verificador oficial dos modelos de transição, e o gate não m
 
 ### O que o protótipo mostrou, sobre `4b99a60`
 
-[`prototipo-q3b.patch`](prototipo-q3b.patch): 6 testes, 11 s num processo só. **O documental entrou sem mudar o mecanismo, e nenhum defeito do produto foi achado.** O `look` real do exemplo, com as regras CLIPS dele, é comparado a cinco tabelas:
+[`prototipo-q3b.patch`](prototipo-q3b.patch): 7 testes, 12 s num processo só. **O documental entrou sem mudar o mecanismo, e nenhum defeito do produto foi achado.** O `look` real do exemplo, com as regras CLIPS dele, é comparado a cinco tabelas:
 
 | Tabela | Pergunta | Casos |
 | --- | --- | --- |
 | `MADE` | Quem fez o artefato: execução registrada, produtor declarado e recibo | 30 |
 | `DONE` | O que foi feito: efeito pedido, inteireza e texto da estrutura | 16 |
 | `OF` | É da revisão que foi pedida? | 9 |
-| `STILL` | Essa revisão ainda é a de agora? | 4 |
+| `STILL` | As duas revisões, a da fonte e a da estrutura, ainda são as de agora? | 9 |
 | `LOOKED` | O que se procurou: existe, não existe ou não pôde ser lido | 3 |
 
-As quatro primeiras são combinadas em 4.320 casos, por `compare`. As 19 mutações tentadas, 16 nas regras do exemplo e 3 na projeção dos fatos, foram acusadas.
+As três primeiras são combinadas em 4.320 casos, por `compare`, com a fonte de agora igual à pedida: a estrutura de agora já varia com o texto de `DONE`. À parte, cada caso de `OF` é combinado com cada um de `STILL`, em 81 casos, e é ali que a fonte de agora muda ou deixa de ser conhecida. Assim o tempo não triplica. As 22 mutações tentadas, 18 nas regras do exemplo e 4 na projeção dos fatos, foram acusadas.
 
 A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou nas cinco checagens. Isso mostra que o caminho da saída funciona. Não substitui a wheel do commit integrado.
 
@@ -634,7 +634,7 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 | ID | Exigido |
 | --- | --- |
 | Q3B-01 | **Tabelas próprias do documental,** as cinco acima, no teste e em Python. São escritas a partir de `EFFECTS`, do C22 e do PR18-01, sem copiar `documents.clp`. Cada uma passa por `Table.check`, com o número de casos fixado |
-| Q3B-02 | **Paridade** por `compare` com o `look` real, combinando as quatro primeiras tabelas: atribuição, realização, referência e aplicabilidade. O que não pôde ser lido nunca vira ausência |
+| Q3B-02 | **Paridade** por `compare` com o `look` real: atribuição, realização, referência e aplicabilidade nos 4.320 casos de `MADE`, `DONE` e `OF`; referência e aplicabilidade nos 81 de `OF` com `STILL`, em que a fonte e a estrutura de agora variam, cada uma, entre igual, outra e desconhecida. O que não pôde ser lido nunca vira ausência |
 | Q3B-03 | **Um artefato que não diz de que revisão é,** em cada um dos dois campos, tem referência desconhecida, e não falsa |
 | Q3B-04 | **O mecanismo não muda** (QS-09). O diff contra a base do lote não toca `src/`, `examples/`, `tests/formal/` nem os testes do mecanismo. Os testes do CQ-22 e os do documental ficam |
 | Q3B-05 | **Página de uso** (QS-14), em `docs/architecture/qualificacao.md`, com até 120 linhas: acrescentar um caso a uma tabela; acrescentar uma cena concorrente; mudar o modelo e regravar os passos; repetir um contraexemplo de tabela, de cena e do TLC; e o que cada resultado (`approved`, `violated`, `inconclusive`) permite dizer. Exemplos curtos, sobre arquivos que existem |
@@ -649,9 +649,9 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 | --- | --- | --- |
 | `documents.clp`, recibo | Aceitar recibo de outra mão, de outro artefato ou de outros bytes; associado como confirmado | Q3B-02 |
 | `documents.clp`, conteúdo | Não olhar a inteireza; texto desconhecido como igual ou como diferente; `written` pedir o texto; `faithful` não pedir | Q3B-02 |
-| `documents.clp`, revisão | Conferir só a fonte ou só a estrutura; trocar a revisão pedida pela de agora, e o contrário; desconhecida como atual ou como histórica | Q3B-02 e 03 |
+| `documents.clp`, revisão | Na pedida e na de agora, conferir só a fonte ou só a estrutura; trocar a revisão pedida pela de agora, e o contrário; desconhecida como atual ou como histórica | Q3B-02, sem depender do Q3B-03 |
 | `documents.clp`, leitura | Não lido como ausente | Q3B-02, pela tabela `LOOKED` |
-| `look` | Comparar com outra estrutura; tirar a execução do que o artefato diz; aceitar o recibo sem olhar o que ele diz | Q3B-02 |
+| `look` | Comparar com outra estrutura; dar às regras a fonte pedida como se fosse a de agora; tirar a execução do que o artefato diz; aceitar o recibo sem olhar o que ele diz | Q3B-02 |
 | Tabelas | Trocar o resultado de uma linha | Q3B-02 |
 
 ### Quando parar
@@ -663,6 +663,7 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 ### O que o Q3-B não prova
 
 - **Que qualquer domínio cabe no mecanismo.** São dois domínios, e o segundo é um exemplo.
+- **Tudo combinado com tudo.** A fonte de agora só varia nos 81 casos. Quem fez o artefato e o que foi feito não são cruzados com ela.
 - **A leitura da pasta.** As tabelas partem do que já foi lido. A leitura é dos testes de `test_documents.py`.
 
 ### A saída da SEP, depois do lote
@@ -692,9 +693,10 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 | --- | --- | --- |
 | IQ-01 a 05, 07, 08 e 10 | Modelo em Python e journal | Modelo em TLA+ e journal (Q2-B) |
 | IQ-06 e 09 | Q3 | Q3-A |
-| CQ-01 a 07, 17, 19, 21 e 22 | Q2 | Q2-A, e de novo a partir do TLC no Q2-B |
-| CQ-08 a 16, 18 e 20 | Q3 | Q3-A |
+| CQ-01 a 07, 17 (no núcleo), 19, 21 e 22 | Q2 | Q2-A, e de novo a partir do TLC no Q2-B |
+| CQ-08 a 16, 18 e 20, e a parte de integração do CQ-17 | Q3 | Q3-A |
 | MQ-01, 02, 06, 07, 11 e 13 | Q2 | Q2-A. As de modelo e de código, de novo no Q2-B; a MQ-11 vale também para o TLC |
+| MQ-03 | Q1 e Q3 | Q1, nas tabelas; Q3-A, nas fronteiras |
 | MQ-04, 05 e 08 | Q3 | Q3-A |
 | MQ-15 | Q0 | Q0. Sem Z3 no gate, quem a detecta é a enumeração (Q1) |
 | MQ-16 | Revisão do Arquiteto | Q2-B, no gate |
@@ -719,7 +721,7 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q2-D**, em `4372572`: 5.082 passaram e 124 puladas, em 98 s (mediana de três) com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
-**Para o Q3-A**, em `15dc34f`, na PR do Q2-D: 5.179 passaram e 124 puladas, em 101 s com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
+**Para o Q3-A**, em `6b4f155`, que tem os mesmos arquivos de código de `main@4c6a577`: 5.180 passaram e 124 puladas, em 97 s (mediana de três) com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
 **Para o Q3-B**, a base é a PR do Q3-A, e o Developer a mede antes de começar.
 
@@ -737,7 +739,7 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132).
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21 é proposta aqui, e o merge da [#136](https://github.com/A11yDevs/sawe/pull/136) a ratifica.
 
 **Aplicar o protótipo do Q3-B:** em `4b99a60`, `git apply docs/specs/sep-0003/prototipo-q3b.patch` e `python -m pytest -q tests/test_documents_table.py`.
 

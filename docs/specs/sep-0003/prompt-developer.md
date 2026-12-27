@@ -2,7 +2,7 @@
 
 Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q3-A**: conferir as fronteiras do despacho e da publicação com tabelas e em cada ponto em que o código real pergunta algo a alguém. É um lote só de testes.
 
-**Base:** o mantenedor decidiu que os próximos lotes vão em PRs empilhadas. Parta do commit que traz este prompt, e abra a sua PR com base no ramo dele. Se a base mudar por causa da revisão, traga-a por merge, sem reescrever a história.
+**Base:** o mantenedor decidiu que os próximos lotes vão em PRs empilhadas. Se a [#136](https://github.com/A11yDevs/sawe/pull/136), que traz este prompt, já estiver em `main`, parta de `main` e abra a sua PR com base em `main`. Se não, parta do último commit do ramo dela, e abra a PR com base nesse ramo. Se a base mudar por causa da revisão, traga-a por merge, sem reescrever a história.
 
 **Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), os §§ 2, 5, 7 e 8 (vale mais que este prompt); a [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md), §§ 3, 5, 6 e a D-SEP3-21; `src/sawe_orca/preflight.py`, `publishing.py`, `review_transport.py`, o `execute` e o `_recheck` dos dois despachos em `adapter.py`, e `src/sawe/coordination.py`; `tests/test_before_dispatch.py`, `test_review_pilot.py`, `test_review_receipt.py`, `test_kernel_orders.py` e `decision_tables.py`.
 
