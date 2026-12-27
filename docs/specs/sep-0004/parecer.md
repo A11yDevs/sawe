@@ -10,7 +10,7 @@
 
 ## O que mudou no plano
 
-- **Ordem.** Conclusão da SEP-0003, SEP-0004 e, depois, a release. A conclusão da SEP-0003 depende do merge da [#140](https://github.com/A11yDevs/sawe/pull/140).
+- **Ordem.** Conclusão da SEP-0003, SEP-0004 e, depois, a release. A SEP-0003 foi concluída no merge da [#140](https://github.com/A11yDevs/sawe/pull/140).
 - **PR C dividida.** A #119 vira PR própria. A #120 é redesenhada. Nenhum item foi cancelado.
 - **M-1 foi reproduzida.** Uma falha do `gh` ou do Orca durante o `track` ainda grava o texto externo no journal. A #138 filtra credenciais, e não impede isso. É privacidade, e não espera a SEP-0004.
 - **M-3 passou à mão.** A 1.1.0 lê um journal novo sem conceder nada a mais. Falta o teste automático.
