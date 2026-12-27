@@ -283,7 +283,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 | `show` | Mostra o conjunto de uma finalidade e a referência que a autorização leva. Desde a 1.2.0, traz `task_text` |
 | `apply` | Grava `.agents/hooks.json` na worktree (no OpenCode, `.opencode/opencode.json`). Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
 | `check` | Diz se a worktree tem o conjunto aplicado, e por que não (código `2`) |
-| `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`) |
+| `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`). Desde a 1.2.0, também [as recusas do OpenCode](#sessao-do-opencode) |
 | `remove` | Apaga o arquivo, só se for do SAWE |
 
 Desde a 1.2.0 ([#118](https://github.com/A11yDevs/sawe/issues/118)):
@@ -356,7 +356,7 @@ Está em `main` desde a [#111](https://github.com/A11yDevs/sawe/pull/111) (`78c0
 | Linha de shell | Lida inteira; o que não dá para saber é recusado | Cada comando simples, como texto |
 | `read` e a worktree, em comandos como `cat` | Limitam | Não limitam |
 | Links | Seguidos | Não resolvidos |
-| Recusas | Em `worker permissions log` | Só contadas por `operation track` |
+| Recusas | Em `worker permissions log`, do registro do SAWE | Em `worker permissions log` (desde a 1.2.0), lidas da sessão na hora; `operation track` as conta |
 
 Limites, além dos do conjunto em geral:
 
@@ -364,15 +364,36 @@ Limites, além dos do conjunto em geral:
 - **Leituras por comando, como `cat`, alcançam arquivos fora da worktree**, inclusive `.env` e credenciais. Só as ferramentas de arquivo se limitam à worktree e a `read`.
 - As regras comparam o caminho como foi escrito, sem resolver links: um link que já exista na worktree pode levar uma leitura ou escrita para fora dela.
 - `task-update` não se limita à própria tarefa, porque a regra é escrita antes de ela ser conhecida.
-- As recusas não entram em `worker permissions log`; `operation track` conta as da sessão.
+- As recusas só existem enquanto o OpenCode guardar a sessão e a pasta da worktree existir: o SAWE não as copia.
 - **`publish` autoriza a ação, não o conteúdo.** A autorização fixa o conjunto e a base, não o commit nem o texto da PR, que em geral ainda não existem quando ela é dada. Quem aprova o conteúdo é o parecer e o merge.
 - O despacho confere o arquivo logo antes de começar, e depois disso só `check` o confere: se outro processo o mudar durante a operação, o SAWE não percebe nem para o agente. O arquivo é um só por worktree, então aplicar outro conjunto ali substitui o anterior. Use uma worktree por operação.
 - Uma sessão pessoal do OpenCode aberta na mesma worktree, enquanto o arquivo estiver lá, começa com o mesmo agente e as mesmas regras.
 - Com `other: "ask"`, o OpenCode iniciado com `--auto` aprova o que perguntaria, inclusive um comando recusado que venha disfarçado. As recusas continuam valendo. Para quem publica, prefira `deny`.
 - Testado com o OpenCode simulado e, uma vez, com o real (M4). Resultado do piloto de 25/12/2026 nas [notas da 1.1.0](../releases/1.1.0.md).
-- `apply` e `check` provam que o agente do conjunto tem as regras, não que é ele que o Orca inicia: um `OPENCODE_CONFIG_CONTENT` com outro `default_agent` vence o arquivo.
+- `apply` e `check` provam que o agente do conjunto tem as regras, não que é ele que o Orca inicia: um `OPENCODE_CONFIG_CONTENT` com outro `default_agent` vence o arquivo. Desde a 1.2.0, `operation track` diz se foi outro, [abaixo](#sessao-do-opencode).
 
 Está em `main` desde a [#112](https://github.com/A11yDevs/sawe/pull/112) (`d92b8a4`), e o merge dela, em 25/12/2026 (UTC), ratificou as decisões que ela descreve, entre elas: a base da PR vem de `integration_branches` e entra no digest; `gh pr create` e `gh pr comment` têm forma fixa; os grupos não escrevem arquivos pelo shell; o despacho compara o arquivo, sem chamar o OpenCode; e as regras ficam até `remove` (D-05, confirmado pelo mantenedor em 25/12/2026).
+
+<a id="sessao-do-opencode"></a>
+**Qual agente atuou no OpenCode, e o que foi recusado (desde a 1.2.0, [#119](https://github.com/A11yDevs/sawe/issues/119), C-01 a C-05), testado em fixtures.** As duas coisas são lidas da sessão do OpenCode, somente leitura.
+
+Numa operação despachada com um conjunto do OpenCode, a observação de `operation track` traz `permissions_in_force`:
+
+| Mensagens da sessão, desde a tarefa deste despacho | `permissions_in_force` |
+| --- | --- |
+| Todas do agente do conjunto | `true` |
+| Alguma de outro agente | `false`, e uma nota diz que as regras não valeram e quais agentes atuaram |
+| Nenhuma, ou alguma sem agente e nenhuma de outro | `null` |
+| Sessão que não pôde ser lida agora, ou execução não identificada | `null`, mesmo que uma leitura anterior tenha sido `true` ou `false`. Os agentes já vistos continuam em `session` e em `compatibility` |
+
+O campo informa e não decide: a conformidade é julgada como antes, e já trata outro agente como incompatível. Sem conjunto do OpenCode, o campo não existe. Uma operação já encerrada não é observada de novo, então fica com o que foi gravado.
+
+`worker permissions log` responde com duas listas:
+
+- **`requests`.** As linhas do agy, com `source: "sawe"` (só na resposta; o arquivo não muda), e as recusas do OpenCode, com `source: "opencode_session"` e `answer: "rejected"`. De cada recusa saem o instante, a ferramenta e o comando ou caminho, em até 300 caracteres e sem o que parece credencial; nunca o que seria gravado num arquivo, nem o texto de um here-document. Sem data ou sem comando nem caminho, o campo é `null`. O OpenCode não diz se quem recusou foi uma regra ou uma pessoa.
+- **`unread`.** As operações do OpenCode cujas recusas não se conhecem, cada uma com o motivo: sessão ausente ou ilegível, pasta apagada, execução não identificada. Só com `unread` vazio a falta de recusas quer dizer que não houve nenhuma. Uma operação `not_committed` sem dispatch não entra, porque nada iniciou. Se o journal não pôde ser lido, há uma entrada que diz isso.
+
+Entram todas as operações que o registro diz serem do OpenCode, com ou sem conjunto. Um despacho antigo, sem finalidade, não registra o agente e não aparece. As recusas não são copiadas para o journal (D-120-11). Sem `--operation`, a sessão de cada operação é lida, o que pode demorar.
 
 **Liveness (Q04).** Um worker visto encerrado é tratado como encerrado enquanto o Orca não responde, a menos que tenha sido visto de outro modo desde então: ele pode ter retomado, e só um novo término o assenta. Término não é deduzido por sumir da primeira página nem pela alegação do executor.
 
@@ -773,6 +794,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Superfície pública da 1.0.0 (V1-01, SP-01..SP-15 e wheel) | `tests/test_public_surface.py`, `tests/fixtures/public_surface/surface-1.json`, `tests/wheel_surface.py` |
 | Uma autorização por parecer (#106, B-01 a B-08) | `tests/test_grants.py` |
 | Permissões por finalidade (#107, C-01 a C-12) | `tests/test_permissions.py`, `tests/test_permission_judge.py` |
+| Agente e recusas na sessão do OpenCode (#119, C-01 a C-05 da 1.2.0) | `tests/test_opencode_sessions.py` |
 | Permissões no OpenCode (#108, D-01 a D-06) | `tests/test_permissions_opencode.py`, `tests/test_permission_rules.py` |
 | Antes do despacho (#116 e #118, B-01 a B-14) | `tests/test_before_dispatch.py` |
 | Operações, exclusividade, inventário | `tests/test_managed.py`, `tests/test_exclusivity.py`, `tests/test_inventory.py` |

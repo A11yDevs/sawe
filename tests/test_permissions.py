@@ -322,7 +322,7 @@ def test_C08_only_apply_and_remove_write(ruled):
     assert (code, out) == (0, {'status': 'shown', 'permissions': {'ref': REF, 'set': SET},
                                'told': permissions.described({'ref': REF, 'set': SET})})
     assert ruled.command('check')[0] == 2
-    assert ruled.command('log') == (0, {'requests': []})
+    assert ruled.command('log') == (0, {'requests': [], 'unread': []})
     assert ruled.dispatch(*ruled.argv())[0] == ruled.dispatch(*ruled.argv(live=False))[0] == 2
     assert state_of(ruled) == before
     ruled.applied()

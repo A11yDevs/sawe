@@ -108,6 +108,8 @@ class Session:
     profiles: Iterable[str] = ()
     refusals: Mapping[str, int] = field(default_factory=dict)
     rules: Sequence[Mapping[str, Any]] = ()  # permissions granted or refused to this session only
+    refused: Sequence[Mapping[str, Any]] = ()  # each refusal: ``at``, ``tool`` and ``asked``. Shown when asked, never recorded
+    unnamed: bool = False  # something was generated without saying by which profile
 
     def summary(self) -> dict[str, Any]:
         return {"id": self.id, "profiles": sorted(set(self.profiles)), "models": sorted(set(self.models)),

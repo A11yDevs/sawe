@@ -155,7 +155,12 @@ class DispatchPilotExtension:
 
     @staticmethod
     def _log(ctx: cli.Context) -> Mapping[str, Any]:
-        return {"requests": permissions.recorded(ctx.journal_path.parent, ctx.args.operation, ctx.args.refused)}
+        """What agy asked SAWE, from its file, and what OpenCode refused, from its sessions as they are now (#119)."""
+        state_dir, operation = ctx.journal_path.parent, ctx.args.operation
+        asked = [{**line, "source": "sawe"} for line in permissions.recorded(state_dir, operation, ctx.args.refused)]
+        readers = getattr(ctx.composition.of(DOMAIN), "runtimes", {})  # it is of no profile: the log is of the journal
+        refused, unread = permissions.refused_by_opencode(state_dir, readers.get(permissions.OPENCODE), operation)
+        return {"requests": [*asked, *refused], "unread": unread}
 
     @staticmethod
     def _remove(ctx: cli.Context) -> Mapping[str, Any]:
