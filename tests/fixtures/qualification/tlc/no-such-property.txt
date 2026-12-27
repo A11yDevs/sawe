@@ -1,0 +1,10 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 0 and seed 1 with 1 worker.
+Parsing file ./Small.tla
+Parsing file ./Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Small
+Starting... (2026-12-27 02:02:46)
+Error: The invariant Smal specified in the configuration file
+is not defined in the specification.
+Finished in 00s at (2026-12-27 02:02:46)

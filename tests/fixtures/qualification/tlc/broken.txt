@@ -1,0 +1,27 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 0 and seed 1 with 1 worker.
+Parsing file ./Small.tla
+Parsing file ./Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Small
+Starting... (2026-12-27 02:02:38)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-27 02:02:38.
+Error: Invariant Below is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ seen = {}
+/\ n = 0
+
+State 2: <Up line 9, col 7 to line 9, col 52 of module Small>
+/\ seen = {0}
+/\ n = 1
+
+State 3: <Up line 9, col 7 to line 9, col 52 of module Small>
+/\ seen = {0, 1}
+/\ n = 2
+
+4 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 1 and the 95th percentile is 1).
+Finished in 00s at (2026-12-27 02:02:38)
