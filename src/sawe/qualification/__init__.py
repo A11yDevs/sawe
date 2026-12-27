@@ -1,9 +1,8 @@
 """Whether what was decided holds (SEP-0003). Experimental: nothing that runs imports it.
 
 ``Table`` says what is expected of every combination of a few finite dimensions. ``compare`` puts what is expected next
-to what was observed. ``explore`` goes through every state that a model may get to, and ``interleave`` through every order
-of the steps of real actors. None of them authorizes or starts anything. What was not looked at whole is
-``inconclusive``, which is no approval.
+to what was observed. ``interleave`` goes through every order of the steps of real actors. None of them authorizes or
+starts anything. What was not looked at whole is ``inconclusive``, which is no approval.
 """
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import itertools
 import json
 import math
 import threading
-from collections.abc import Set
 from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -20,7 +18,7 @@ from time import monotonic
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Stage", "Table", "compare", "digest", "explore", "interleave"]
+__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Stage", "Table", "compare", "digest", "interleave"]
 
 APPROVED, VIOLATED, INCONCLUSIVE = "approved", "violated", "inconclusive"
 
@@ -60,7 +58,7 @@ class Report:
     counts: Mapping[str, Any]
     violations: Sequence[Mapping[str, Any]] = ()
     why: str | None = None  # of an inconclusive one
-    identity: str | None = None  # of the table, or of the graph
+    identity: str | None = None  # of the table
 
     def __post_init__(self) -> None:
         for name in ("counts", "violations"):
@@ -194,92 +192,6 @@ def _text(value: Any, what: str) -> str:
         raise TypeError(f"{what} is a text, and not {value!r}")
     value.encode()
     return value
-
-
-def _key(state: Any) -> Any:
-    """What makes a state the one it is, with the type of each value: in Python ``(False,)`` and ``(0,)`` are equal."""
-    kind = type(state)
-    if kind is tuple or (kind.__bases__ == (tuple,) and hasattr(kind, "_fields")):
-        return kind, tuple(map(_key, state))
-    if kind is frozenset:
-        return kind, frozenset(map(_key, state))
-    if kind is str:
-        state.encode()
-    elif state is not None and kind not in (bool, int):
-        raise TypeError(f"{kind.__name__} cannot be in a state")
-    return kind, state
-
-
-def _written(state: Any) -> Any:
-    """A state (``_key`` took it) as JSON, the same in every process: a set has no order of its own."""
-    if isinstance(state, frozenset):
-        return {"set": sorted(map(_written, state), key=_said)}
-    if isinstance(state, tuple):
-        return {"tuple": [_written(v) for v in state], **({} if type(state) is tuple else {"class": type(state).__name__})}
-    return state
-
-
-def explore(initial: Any, moves: Callable[[Any], Iterable[tuple[str, Any]]], invariants: Mapping[str, Callable[[Any], bool]],
-            *, states: int = 100_000, transitions: int = 1_000_000, events: int = 50, seconds: float = 120
-            ) -> tuple[Report, list[Any]]:
-    """Every state that ``moves`` (state -> each (event, next state), always in one order) gets to, once and the nearest
-    first, and those states. Each invariant that does not hold comes with one of the shortest sequences that break it.
-    ``identity`` is of the whole graph, not of the code of the invariants; a search that was cut has none. The time is
-    looked at between two transitions: one that does not end is not stopped."""
-    limits = _limits({"states": states, "transitions": transitions, "events": events}, {"seconds": seconds})
-    if not isinstance(invariants, Mapping) or not all(map(callable, invariants.values())):
-        raise TypeError("the invariants are an object of functions, by name")
-    holds, begun = {_text(name, "the name of an invariant"): f for name, f in invariants.items()}, monotonic()
-    number, found, came = {_key(initial): 0}, [initial], [(0, "", 0)]  # from which state, by which event, how far
-    steps: list[tuple[int, str, int]] = []
-    broken: dict[str, dict[str, Any]] = {}
-
-    def look(at: int) -> None:
-        for name, function in holds.items():
-            if name in broken:
-                continue
-            if type(held := function(found[at])) is not bool:
-                raise TypeError(f"{name} answers true or false, and not {held!r}")
-            if not held:
-                path, back = [], at
-                while back:
-                    back, event, _ = came[back]
-                    path.append(event)
-                broken[name] = {"invariant": name, "events": path[::-1], "state": _written(found[at])}
-
-    def search() -> str | None:
-        """Why it was cut, or None."""
-        look(0)
-        for at, state in enumerate(found):  # which grows meanwhile
-            given = moves(state)
-            if isinstance(given, (str, bytes, Mapping, Set)):  # a set has no order
-                raise TypeError(f"not a list of (event, state): {given!r}")
-            for step in given:
-                if type(step) not in (tuple, list) or len(step) != 2:
-                    raise TypeError(f"not a pair of an event and a state: {step!r}")
-                event, key = _text(step[0], "an event"), _key(step[1])
-                if len(steps) == transitions:
-                    return f"more than {transitions} transitions"
-                if key not in number:
-                    if came[at][2] == events:
-                        return f"more than {events} events"
-                    if len(found) == states:
-                        return f"more than {states} states"
-                    number[key] = len(found)
-                    found.append(step[1])
-                    came.append((at, event, came[at][2] + 1))
-                    look(number[key])
-                steps.append((at, event, number[key]))
-                if monotonic() - begun > seconds:
-                    return f"more than {seconds} seconds"
-            if monotonic() - begun > seconds:
-                return f"more than {seconds} seconds"
-        return None
-    cut = search()
-    whole = None if cut else _encoded([list(map(_written, found)), steps, sorted(holds), [states, transitions, events]])
-    return Report(VIOLATED if broken else INCONCLUSIVE if cut or not holds else APPROVED,
-                  {"states": len(found), "transitions": len(steps), "limits": limits}, list(broken.values()),
-                  cut or (None if holds else "no invariant"), None if cut else digest(whole)), found
 
 
 def _answered(said: Any) -> bool:
@@ -425,7 +337,7 @@ def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], C
         except Exception as exc:
             why = [str(exc) if isinstance(exc, _Fault) else f"what looks after each step: {type(exc).__name__}: {exc}"]
         finally:
-            late = left() < 0  # before the wait for whoever did not leave, which is not of the order
+            late = left() < 0  # before the wait for whoever did not leave, which is not of the orders
             gone = stage._end(step)
         taken = stage._taken
         done, steps = done + 1, steps + len(taken)

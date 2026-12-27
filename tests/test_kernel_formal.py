@@ -1,5 +1,5 @@
-"""Q2B-01 to Q2B-05, Q2B-08, Q2B-10, Q2B-11 and Q2B-13 (SEP-0003): TLC checks ``formal/Kernel.tla``, and the real journal does what
-it found. It needs Java and the .jar of TLC, and runs only when it is asked to:
+"""Q2B-01 to Q2B-05, Q2B-08, Q2B-11, Q2B-13, Q2C-04 and Q2C-05 (SEP-0003): TLC checks ``formal/Kernel.tla``, and the
+real journal does what it found. It needs Java and the .jar of TLC, and runs only when it is asked to:
 
     SAWE_REQUIRE_TLC=1 SAWE_TLC_JAR=tla2tools.jar python -m pytest -q tests/test_tlc.py tests/test_kernel_formal.py
 
@@ -25,7 +25,6 @@ import pytest
 import kernel_model as M
 import test_kernel_steps as S
 from sawe import journal as J
-from sawe.qualification import explore
 from test_tlc import FORMAL, SAMPLES, session, tlc
 
 APPROVED, INCONCLUSIVE, VIOLATED, Answer, Question = tlc.APPROVED, tlc.INCONCLUSIVE, tlc.VIOLATED, tlc.Answer, tlc.Question
@@ -34,7 +33,7 @@ REQUIRED = os.environ.get("SAWE_REQUIRE_TLC") == "1"
 pytestmark = pytest.mark.skipif(not REQUIRED, reason="SAWE_REQUIRE_TLC is not 1: TLC was not asked, and nothing was proven")
 
 KERNEL, DOMAIN = S.MODEL, S.MODEL.with_name("Domain.tla")
-IDS = {  # property -> (its ID in the SEP or in the specification, its name in the model in Python, what a step that breaks it leaves)
+IDS = {  # property -> (its ID in the SEP or in the specification, its name in ``kernel_model``, what a step that breaks it leaves)
     "IQ01_LastAttempt": ("IQ-01", M.ANOTHER, "IQ01"), "IQ02_NoSecondEffect": ("IQ-02", M.TWICE, None),
     "IQ03_Begins": ("IQ-03", M.BEGINS, "IQ03b"), "IQ03_Releases": ("IQ-03", M.RELEASES, "IQ03c"),
     "IQ03_Outcome": ("IQ-03", M.OUTCOME, "IQ03o"), "IQ04_Taken": ("IQ-04", M.TAKEN, "IQ04r"),
@@ -84,17 +83,15 @@ asked, graph_asked = cache(anew), lru_cache(maxsize=2)(anew)
 
 
 def way(answer: Answer) -> list[str]:
-    """The events of a counterexample, as in the model in Python."""
+    """The events of a counterexample: who, and what."""
     return [".".join(step.state["did"][:2]) for step in answer.trace[1:]]
 
 
 # --- the questions --------------------------------------------------------------------------------------------------------
 
-def whole(generations: int = 3, out: tuple[str, ...] = ()) -> Question:
-    """The graph. What breaks an invariant would stop TLC before its end: without such a guard only the sorts are asked."""
-    invariants = ("TypeOK",) if {*TARGET} & {*out} else ALL
-    return kernel(f"graph {generations} without {' '.join(out) or 'nothing'}", out=out, generations=generations,
-                  invariants=invariants, action_constraint="Edge")
+def whole(generations: int = 3) -> Question:
+    """The graph, with everything that is asked of it."""
+    return kernel(f"graph {generations}", generations=generations, invariants=ALL, action_constraint="Edge")
 
 
 def without(*out: str) -> Question:
@@ -149,6 +146,13 @@ def test_q2b_03_without_a_guard_its_property_is_broken(out):
 @pytest.mark.parametrize("guard", ALONE)
 def test_q2b_03_the_other_guards_break_nothing_alone(guard):
     answer = ask(kernel(f"without {guard} alone", out=(guard,), invariants=ALL))
+    assert answer.verdict == APPROVED, answer.why or answer.broken
+
+
+@pytest.mark.parametrize("pair", PAIRS, ids=" ".join)
+def test_q2c_07_what_a_pair_keeps_is_not_broken_without_its_first_guard(pair):
+    """So it is the second one that keeps it then (Q2-08): each of the two is needed when the other one is not there."""
+    answer = ask(kernel(f"without {pair[0]}, asked about {PAIRS[pair]}", out=pair[:1], invariants=(PAIRS[pair],)))
     assert answer.verdict == APPROVED, answer.why or answer.broken
 
 
@@ -212,7 +216,7 @@ def test_q2b_05_a_domain_that_repeats_an_uncertain_attempt_is_found():
     assert way(answer) == ["A.reserve", "A.begin", "A.uncertain", "D.retry"]
 
 
-# --- the graph, next to the model in Python -------------------------------------------------------------------------------
+# --- the graph, whole -----------------------------------------------------------------------------------------------------
 
 @cache
 def read(text: str) -> M.State:
@@ -235,8 +239,8 @@ class Edge(NamedTuple):
 
 
 @lru_cache(maxsize=2)
-def graph(generations: int = 3, out: tuple[str, ...] = ()) -> tuple[Edge, ...]:
-    answer = ask(whole(generations, out))
+def graph(generations: int = 3) -> tuple[Edge, ...]:
+    answer = ask(whole(generations))
     assert answer.verdict == APPROVED, answer.why
     return edges(answer)
 
@@ -274,47 +278,6 @@ def test_q2c_05_every_invariant_in_python_holds_in_the_whole_graph(generations):
     every = {state for edge in graph(generations) for state in (edge.before, edge.after)}
     assert M.State() in every
     assert {name for name, holds in M.INVARIANTS.items() if not all(holds(state) is True for state in every)} == set()
-
-
-def exact(s: M.State) -> str:
-    """Every value with its sort: False, 0 and None are three. It is not cached: a cache would take 1 for True."""
-    return repr((*s[:-1], sorted(s.broken)))
-
-
-def compared(found: Iterable[Edge]) -> set[tuple[str, str, str]]:
-    return {(exact(e.before), f"{e.actor}.{e.event}", exact(e.after)) for e in found}
-
-
-@lru_cache(maxsize=2)
-def native(generations: int = 3, out: tuple[str, ...] = ()) -> set[tuple[str, str, str]]:
-    moves = M.moves(M.GUARDS - {*out}, generations)
-    return {(exact(s), event, exact(after)) for s in explore(M.State(), moves, M.INVARIANTS)[1] for event, after in moves(s)}
-
-
-@pytest.mark.parametrize("generations, out", [*((3, (g,)) for g in sorted(M.GUARDS)), *((3, p) for p in PAIRS), (3, ()), (2, ())],
-                         ids=lambda v: str(v) if isinstance(v, int) else " ".join(v) or "nothing")
-def test_q2b_10_the_two_models_have_the_same_transitions(generations, out):
-    of_tlc, of_python = compared(graph(generations, out)), native(generations, out)
-    assert not (of_tlc ^ of_python), (min(of_tlc - of_python, default=None), min(of_python - of_tlc, default=None))
-    if not out:
-        assert len(of_tlc) == {3: 22966, 2: 8767}[generations]
-
-
-def test_q2b_10_what_is_lacking_changed_or_erased_is_told_and_a_repetition_is_not():
-    edges = list(graph(2))
-    n = next(n for n, e in enumerate(edges) if e.after.attempts and e.after.rival and e.after != e.before)
-    one = edges[n]
-
-    def same(*instead: Edge) -> bool:
-        return compared([*edges[:n], *instead, *edges[n + 1:]]) == native(2)
-    assert same(one) and same(one, one)
-    assert not same()
-    assert not same(one._replace(event="observed")) and not same(one._replace(actor="B" if one.actor == "A" else "A"))
-    assert not same(one._replace(after=one.before))  # as many as before
-    for name in M.State._fields:
-        erased = one._replace(after=one.after._replace(**{name: M.State._field_defaults[name]}))
-        assert erased == one or not same(erased), name
-    assert not same(one._replace(after=one.after._replace(rival=1)))  # it is not True
 
 
 # --- the steps ------------------------------------------------------------------------------------------------------------

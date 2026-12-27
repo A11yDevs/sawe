@@ -214,6 +214,14 @@ def test_r127_02_what_json_cannot_say_is_refused(value, inside):
             made()
 
 
+@pytest.mark.parametrize("value", [frozenset({1}), {"state": frozenset()}], ids=["alone", "deeper"])
+def test_q2_07a_a_set_is_in_no_result_nor_digest(value):
+    with pytest.raises(TypeError):
+        digest(value)
+    with pytest.raises(TypeError):
+        Report(VIOLATED, {}, [{"state": value}])
+
+
 def test_r127_02_what_json_can_say_is_kept():
     values = [False, 0, None, 0.5, -1e300, "é", "\U0001f600", [], [[]], {}, {"é": [False, 0, None]}]
     table = Table({"x": values}, [{"id": str(n), "when": {"x": [v]}} for n, v in enumerate(values)])
