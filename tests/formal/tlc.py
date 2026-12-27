@@ -28,8 +28,7 @@ AMBIENT = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"
 class Question:
     """What is asked of the first of ``modules``, which extends the others. ``constants`` are (name, text in TLA+), and
     ``hypotheses`` says in words what the answer rests on. A property of progress is asked alone (Q2B-06), with no ``view``
-    nor ``action_constraint``. Whoever asks invariants with an ``action_constraint`` answers for it cutting nothing off:
-    the runner cannot tell."""
+    nor ``action_constraint``. Whoever asks invariants with the latter answers for it cutting nothing off: nobody checks."""
     name: str
     modules: tuple[Path, ...]
     constants: tuple[tuple[str, str], ...] = ()
