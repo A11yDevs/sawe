@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from sawe import reconciliation
-from sawe.journal import Journal
+from sawe.journal import ACTIVE, Journal, StaleError
 from sawe.rules import Module
 from sawe_dev.operations import is_followed
 
@@ -125,16 +125,25 @@ class Observer:
                               "claim": said.get("claim", "other")})]
 
 
-def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
+def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False, operation: str | None = None,
+                         revision: int | None = None) -> list[dict]:
     """Compare the pending operations of Orca with what Orca says of the execution the journal identified.
 
     A worker that ended is not proof of the task result: it becomes ``worker_completed``, never ``committed``
     (``failed`` for one dispatched without a purpose, table H). What Orca does not know, or could not answer, is
     reported and left untouched; so is an operation whose current attempt has no receipt of its own.
+
+    ``operation``: only that one. ``revision``: the one of it that was judged; on any other nothing is written (``StaleError``).
     """
-    rows = [r for r in journal.pending() if r["executor"] in EXECUTORS]
+    rows = journal.pending()
+    if operation is not None:  # with its revision, read together: one that ended since it was judged is not pending any more
+        record, now = journal.current(operation)
+        if revision not in (None, now):
+            raise StaleError(f"{operation} changed since it was judged ({revision} -> {now})")
+        rows = [record] if record is not None and record["state"] in ACTIVE else []
+    rows = [r for r in rows if r["executor"] in EXECUTORS]
     observer = Observer(orca)
-    results = reconciliation.reconcile(journal, rows, observer, unit_of=unit_of, dry_run=dry_run,
+    results = reconciliation.reconcile(journal, rows, observer, unit_of=unit_of, dry_run=dry_run, revision=revision,
                                        host=reconciliation.Host((MODULE,), observer.facts))
     by_id = {r["operation_id"]: r for r in rows}
     observations = []

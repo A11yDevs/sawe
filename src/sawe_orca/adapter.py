@@ -725,6 +725,7 @@ class PurposedDispatch:
                 authority_id=self.authorization.get("authority_id"), capacity_limit=self.worker_limit,
                 observed_dispatch_ids=observed, precall=precall, basis=action.basis)
 
-def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False) -> list[dict]:
+def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False, operation: str | None = None,
+                         revision: int | None = None) -> list[dict]:
     """``sawe reconcile`` of Orca: see ``sawe_orca.reconciliation``."""
-    return reconciled(journal, orca, dry_run=dry_run)
+    return reconciled(journal, orca, dry_run=dry_run, operation=operation, revision=revision)

@@ -34,6 +34,7 @@ from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleErr
 from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.machine import ADMITTED, Machine
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
+from sawe.role import Prepared
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
 from sawe.transitions import evaluate, propose
@@ -64,6 +65,8 @@ TRANSITIONS = (
 )
 # Which open operations are told to be tracked, in the answer of a guided step.
 FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
+# Whether a role that coordinates may record what an execution did. It looks at the document, and ``step`` does not ask it.
+TRACK = Machine.load(Path(__file__).parent / "machines" / "track.jsonc")
 # The version of each tool, for ``plan --bindings`` (S-2b). The observer of its executions says its own (``binding``).
 IMPLEMENTATIONS = {("local", name): f"documents.{name}@1" for name in PRODUCES}
 # What a human has to see proven before deciding on an export.
@@ -609,13 +612,29 @@ class DocumentsHost:
 
     # What came out of it.
 
-    def track(self, journal: Journal, profile, record: Mapping[str, Any]) -> dict[str, Any]:
+    role_machine, role_options = TRACK, {}  # what a role is judged by (``sawe.role.Mediated``)
+
+    def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
+        """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
+        folder = self._folder(profile, record["target"])
+        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": ""}])[-1]["attempt_id"]
+        there, log, _ = _artifact(folder / "executions", last)
+        now, then = _revision(folder / "source.txt"), json.loads(record["expectation"])["snapshot"]["source"]
+        return {"log": None if not there else "finished" if log.get("outcome") else "open",
+                "source_same": None if now is None else now == then}
+
+    def track(self, journal: Journal, profile, record: Mapping[str, Any], *, revision: int | None = None) -> dict[str, Any]:
         """Observe the last attempt: whether it ended, what it made and whether that is the effect.
 
         What was settled is not looked at again: ``next`` and ``context`` tell what there is now. It is judged on what is
         recorded of it now, and recorded only if that is still it: if it changed meanwhile, it is observed once more,
         and then left to whoever asks again (``StaleError``).
+
+        ``revision``: the one that somebody judged (``sawe.role``). Then it is recorded on that one or not at all, and if a
+        receipt had to be recorded first, that is all that is done, and is told with ``Prepared``.
         """
+        if revision is not None:
+            return self._track(journal, profile, record["operation_id"], judged=revision)
         try:
             return self._track(journal, profile, record["operation_id"])
         except StaleError:
@@ -625,9 +644,12 @@ class DocumentsHost:
     def _shown(record: Mapping[str, Any]) -> dict[str, Any]:
         return {"operation_id": record["operation_id"], "state": record["state"], "observation": json.loads(record["observation"] or "null")}
 
-    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None) -> dict[str, Any]:
+    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None,
+               judged: int | None = None) -> dict[str, Any]:
         """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
         record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
+        if judged is not None and at != judged:
+            raise StaleError(f"{operation_id} changed since it was judged ({judged} -> {at})")
         if record["state"] not in ACTIVE:
             return self._shown(record)
         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
@@ -642,6 +664,8 @@ class DocumentsHost:
             # It was cut off before the receipt: that of this attempt, if nothing changed since; then judged on it.
             journal.record_receipt(record["operation_id"], last["attempt_id"], log, dispatch_id=log["execution"],
                                    revision=at)
+            if judged is not None:
+                raise Prepared
             return self._track(journal, profile, operation_id, prepared=last["attempt_id"])
         artifact, effect = PRODUCES[record["capability"]]
         seen = _seen(folder)

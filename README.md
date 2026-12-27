@@ -32,8 +32,7 @@ python -m pytest -q
 The demo executes a local file capability with a tiny Python policy in an unrelated domain, in memory. It needs neither Orca nor OPA and writes no journal. For the Orca domain install OPA 1.x (e.g. `brew install opa`), Orca and an authenticated `gh` separately. Validate with:
 
 ```sh
-opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies
-opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v
+(set -e; for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
 SAWE_REQUIRE_OPA=1 python -m pytest -q
 ```
 

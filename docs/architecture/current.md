@@ -697,7 +697,7 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a `1.0.0`
 - Efeitos são verificados por evidência de domínio; nenhum fato de domínio é inferido por LLM e um recibo nunca é tomado por efeito.
 
 <a id="transicoes-declaradas"></a>
-## Transições declaradas (SEP-0004, lote E2)
+## Transições declaradas (SEP-0004, lotes E2 e E3a)
 
 `sawe.machine` responde a uma pergunta: neste estado, com estes fatos, este evento é admissível? Uma máquina é um documento JSONC estrito, com estados, fatos de valores finitos, eventos e transições. A guarda de uma transição é uma conjunção: cada fato citado tem um dos valores listados. O interpretador não tem dependência nova, não executa nada do documento, não autoriza, não grava e não guarda o estado, que continua a ser do journal.
 
@@ -712,16 +712,52 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a `1.0.0`
 - **Erro não é resposta:** documento inválido ou acima dos limites, e estado, evento, fato ou valor não declarado, são `MachineError`.
 - **Arquivos:** cada máquina está na pasta `machines/` ao lado do módulo do dono, que a nomeia por um caminho fixo. Nenhum perfil aponta para uma. O formato é interno e está fora da [superfície pública](public-surface.md).
 
-**Quem decide com ela.** A decisão é só de leitura: que comandos oferecer para uma operação aberta, na lista `operations` de `step`.
+**Quem decide com ela.** Há dois usos: que comandos oferecer para uma operação aberta, na lista `operations` de `step`, que só lê; e o que um [papel que coordena](#entrada-do-papel) pode registrar.
 
 | Domínio | Máquina | Quem lê os fatos e pergunta | O que ela decide |
 | --- | --- | --- | --- |
-| Software | `src/sawe_orca/machines/follow.jsonc` (`dev.follow@1`) | `GuidedRuntime.guided_operations` | `operation track`, `reconcile`, `operation recover` e `operation close`, pela tabela de D-G2-8, D-G3-1, D-120-1 e A-05 |
+| Software | `src/sawe_orca/machines/follow.jsonc` (`dev.follow@2`) | `OrcaRuntime.followed_by`, para `GuidedRuntime.guided_operations` e para `OrcaRuntime.role_facts` | `operation track`, `reconcile`, `operation recover` e `operation close`, pela tabela de D-G2-8, D-G3-1, D-120-1 e A-05. Para um papel, `operation track`, `reconcile` e `operation associate`, que `step` não mostra (D-E3A-4) |
 | Exemplo documental | `examples/documents/machines/follow.jsonc` (`documents.follow@1`) | `DocumentsHost.guided_operations` | `operation track`, só pelo estado: o `track` desse domínio pode ser pedido para qualquer operação não encerrada |
+| Exemplo documental | `examples/documents/machines/track.jsonc` (`documents.track@1`) | `DocumentsHost.role_facts` | O que um papel pode registrar com `operation track`: só com o registro da última execução concluído e a fonte igual à da operação (D-E3A-5) |
 
 Os campos `awaits`, `worker` e `publication` continuam a ser escritos por `GuidedRuntime`. A saída de `step` não mudou. Um comando ser admissível não o autoriza: a lista é o que se mostra a uma pessoa. As transições do journal não vêm de uma máquina.
 
 O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma forma, para o editor e para a CI, e um teste confere que ele e o leitor concordam.
+
+<a id="entrada-do-papel"></a>
+## Entrada de um papel que coordena (SEP-0004, lote E3a)
+
+`sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. **Ainda não há comando instalado:** um host a chama em código e diz as ações de cada papel. O comando `sawe-role` e o campo do perfil são do lote E3b. A CLI `sawe` não mudou, e a entrada não faz parte da [superfície pública](public-surface.md).
+
+| Classe | Ações | Journal |
+| --- | --- | --- |
+| Consulta | `status`, `doctor`, `check`, `context`, `plan`, `step`, `reconcile --dry-run`, `domain list` e `show`, `profile list` e `show`, `model verify`, `operation show` | Uma cópia. Se o arquivo existe e não pode ser lido, é erro, e não um journal vazio |
+| Registro local, sem operação | `next`, `operation register` | O de sempre |
+| Registro local, com operação | `operation track`, `operation associate`, `reconcile` | Aberto só no fim, e gravado só sobre a revisão julgada |
+| Sensível | `dispatch`, `operation close`, `operation recover` | Não é aberto. A resposta é `HUMAN_ONLY`, com o comando para uma pessoa |
+
+**A ordem de um pedido:** argumentos (`UsageError`); classe (`UNKNOWN_ACTION`, `HUMAN_ONLY`); ação do papel (`NOT_OF_ROLE`); operação do perfil (`UNKNOWN_OPERATION`); runtime que sabe mediar (`NOT_MEDIATED`); máquina (`NOT_ADMITTED`, `STATE_UNKNOWN`); política (as razões dela, ou `POLICY_UNAVAILABLE`); e revisão. Cada uma tem de dizer sim.
+
+- **Revisão:** se algo foi gravado depois do julgamento, tudo é observado e julgado de novo, uma vez. Na segunda, a resposta é `CHANGED_MEANWHILE`. Quando `track` precisa gravar antes o recibo ou a PR que a operação criou, ele grava só isso, e o pedido é julgado de novo. Se então for recusado, `prepared: true` diz que algo ficou gravado.
+- **Política:** `policies/role.rego`, no domínio, com a decisão em `data.sawe.role.decision`. Não é a que decide os efeitos. Sem o arquivo, tudo que chega a ela é recusado. Cada domínio tem a sua, no mesmo pacote Rego, e por isso `opa check` e `opa test` rodam um domínio por vez.
+- **Máquina:** o runtime a diz em `role_machine`, com os fatos em `role_facts` e as opções do domínio em `role_options` (`sawe.role.Mediated`). Um runtime sem isso continua válido: as consultas funcionam, menos `reconcile --dry-run`, e o registro de uma operação responde `NOT_MEDIATED`.
+- **Perfil:** `status`, `operation show`, `reconcile` e os registros só alcançam as operações do domínio e do perfil do pedido. `status` diz em `pending_elsewhere` quantas pendentes ficaram de fora. As contagens do journal e a lista de workers continuam globais, e `check`, `context`, `plan` e `step` continuam a considerar toda operação, de qualquer perfil, como na CLI.
+- **Quem age:** o host pode dizer que o agente observado é o esperado, outro, ou desconhecido. Outro não registra nada. Desconhecido registra, e a resposta diz `agent: unknown`. Ninguém ainda faz essa leitura.
+- **Parecer não publicado:** em software, o papel não registra `track` nem `reconcile` enquanto a operação deve a publicação do parecer, salvo se o worker falhou ou, para `track`, se a PR mudou. Uma pessoa continua podendo, pela CLI.
+
+**O que é mediado, e o que não é:**
+
+| Caminho | Situação |
+| --- | --- |
+| Pedido por esta entrada | Mediado |
+| Efeito sensível pela CLI de uma pessoa | Não passa por aqui. Vale a autorização, a política e a conferência do último ponto, como sempre |
+| `sawe`, `orca` ou `gh` direto, na sessão que coordena | Só as regras do host. Não é garantia |
+| Um script, outro processo ou outro shell | **Fora.** Nenhuma regra os vê |
+| Perfil, política ou pacote alterados por quem tem acesso à máquina | **Fora** |
+| Mudança da política, ou do que foi observado fora do journal, entre o julgamento e a gravação local | Intervalo declarado |
+| Mudança externa entre a última conferência e um envio | Intervalo declarado, que já existia |
+
+O modelo `tests/formal/Mediation.tla` descreve um pedido enquanto outros gravam, a política muda e o mundo muda. O TLC o verifica no job `formal`: oito propriedades, cada uma quebrada quando se retira uma guarda, e os dois intervalos acima, que ele mostra abertos. O modelo é escrito à mão a partir da especificação. Quem confere o código são os testes, também com dois atores em todas as ordens.
 
 <a id="qualificacao"></a>
 ## Qualificação de tabelas, sequências e concorrência (SEP-0003, experimental)
@@ -772,7 +808,7 @@ O esquema é ligado ao editor na configuração dele, e não por uma chave no do
 <a id="verificacao"></a>
 ## Como verificar
 
-Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `opa check --strict` e `opa test` sobre as três pastas de políticas.
+Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `opa check --strict` e `opa test` sobre cada uma das três pastas de políticas.
 
 | Assunto | Onde |
 | --- | --- |
@@ -784,6 +820,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Fronteiras com o Orca e com o GitHub, e recorte do F03 (SEP-0003, Q3A-01 a Q3A-12) | `tests/boundary_points.py`, `tests/test_boundaries.py`, `tests/test_boundaries_tables.py` |
 | Tabelas do exemplo documental (SEP-0003, Q3B-01 a Q3B-03) | `tests/test_documents_table.py` |
 | Transições declaradas (SEP-0004, E2-01 a E2-12) | `tests/test_machine.py`, `tests/test_follow.py`, `tests/fixtures/machines/machine.schema.json`, `tests/test_packaging.py`, `tests/wheel_surface.py` |
+| Entrada de um papel que coordena (SEP-0004, E3A-01 a E3A-22) | `tests/test_role.py`, `tests/test_role_software.py`, `tests/test_mediation_formal.py`, `tests/formal/Mediation.tla`, `role_test.rego` de cada domínio; job `formal` do workflow `CI` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |

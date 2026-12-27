@@ -457,7 +457,7 @@ def _exact(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     return parser
 
 
-def _parser(composition: Composition, selected: Runtime | None) -> argparse.ArgumentParser:
+def _parser(composition: Composition, selected: Runtime | None, made: type[_Parser] = _Parser) -> argparse.ArgumentParser:
     """The commands of this composition, with the options that ``selected`` adds to the common ones."""
     def extend(command: str, parser: argparse.ArgumentParser) -> None:
         if hasattr(selected, "options"):
@@ -472,7 +472,7 @@ def _parser(composition: Composition, selected: Runtime | None) -> argparse.Argu
                         help="authorization file (default: <config-dir>/pilot.json)")
     common.add_argument("--config", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-    parser = _Parser(prog="sawe")
+    parser = made(prog="sawe")
     parser.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     parser.add_argument("--state-dir", type=Path, default=default_state_root())
     parser.add_argument("--authorization", type=Path)
@@ -617,14 +617,30 @@ def _json(result: Any) -> str:
         return json.dumps(json.loads(json.dumps(result), parse_constant=str))
 
 
-def _failed(exc: Exception) -> int:
+def _failed(exc: Exception, **known: Any) -> int:
     # Never retry a possibly dispatched action. Check the journal and the executor.
-    print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
+    print(json.dumps({**known, "status": "error", "type": type(exc).__name__, "message": str(exc),
                       "note": " ".join(["Inspect the journal and the executor before retrying.",
                                         *([exc.advice] if hasattr(exc, "advice") else [])]),
                       **({"notes": exc.notes} if getattr(exc, "notes", None) else {}),
                       **getattr(exc, "told", {})}))  # what is shown and not recorded
     return 1
+
+
+def code(args: argparse.Namespace, result: Any) -> int:
+    """How an invocation that answered ``result`` ends."""
+    if isinstance(result, dict) and result.get("status") in ("denied", "refused"):
+        return 2
+    if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
+        return 1
+    if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in (
+            ("would_settle", "not_started") if args.not_started else ("list", "would_recover", "recover")):
+        return 1
+    if getattr(args, "operation_cmd", None) == "close" and args.undelivered is not None and result.get("kind") != "abandoned":
+        return 1
+    if args.cmd == "model" and result.get("status") != "verified":
+        return 1
+    return 0
 
 
 def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
@@ -650,17 +666,6 @@ def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
             raise CompositionError(f"{args.cmd}: the command has no handler")
         result = args.handler(Context(args, composition))
         print(_json(result))
-        if isinstance(result, dict) and result.get("status") in ("denied", "refused"):
-            return 2
-        if args.cmd == "doctor" and any(not c.get("ok") for c in result["checks"]):
-            return 1
-        if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in (
-                ("would_settle", "not_started") if args.not_started else ("list", "would_recover", "recover")):
-            return 1
-        if getattr(args, "operation_cmd", None) == "close" and args.undelivered is not None and result.get("kind") != "abandoned":
-            return 1
-        if args.cmd == "model" and result.get("status") != "verified":
-            return 1
-        return 0
+        return code(args, result)
     except Exception as exc:
         return _failed(exc)

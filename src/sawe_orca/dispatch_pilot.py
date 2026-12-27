@@ -22,26 +22,21 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from sawe import cli, guided
-from sawe.authorization import valid_at
-from sawe.machine import ADMITTED, Machine
+from sawe.machine import ADMITTED
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
 from . import permissions, publishing
 from .permissions.brief import task_text
 from .adapter import EXECUTOR, PURPOSES
-from .github import GitHubError
-from .orca import OrcaError, same_execution
-from .reconciliation import ENDED
-from .runtime import OrcaRuntime
+from .runtime import FOLLOW, OrcaRuntime
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#[1-9][0-9]{0,18}")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
-# What may follow an open operation, and the event of it that each command asks for.
-FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
+# The event of the machine that each command asks for.
 _EVENTS = {"operation track": "track", "reconcile": "reconcile", "operation recover": "recover", "operation close": "close"}
 
 
@@ -174,6 +169,7 @@ class GuidedRuntime(OrcaRuntime):
     """The runtime of the pilot host: what it dispatches, always with a purpose, it can also be guided to (G-2)."""
 
     supports_guided = True
+    role_options = {**OrcaRuntime.role_options, "step": ("--task", "--worktree", "--agent", "--model", "--supersedes")}
 
     def binding_registries(self):
         """All three capabilities are dispatched by ``PurposedDispatch``, not by the legacy ``OrcaDomain`` (D-G2-6)."""
@@ -194,40 +190,6 @@ class GuidedRuntime(OrcaRuntime):
             return OrcaRuntime.parameters(command, args)
         return {"task_id": args.task, "worktree": args.worktree, "agent": args.agent, "model": args.model,
                 **({"supersedes": args.supersedes} if args.supersedes else {})}
-
-    def _worker_told(self, record: Mapping[str, Any], expected: Mapping[str, Any]) -> str:
-        """What Orca says now of the worker of this very execution, read only: running, how it ended, or unknown (D-G3-1)."""
-        dispatch_id = record.get("dispatch_id")
-        if not dispatch_id:
-            return "unknown"
-        try:
-            worker = self.worker(dispatch_id)
-        except OrcaError:
-            return "unknown"
-        if not same_execution(worker, expected.get("execution") or {}):
-            return "unknown"
-        if worker["liveness"] in ("live", "running"):
-            return "running"
-        return worker["state"] if worker["liveness"] == "exited" and worker["state"] in ENDED else "unknown"
-
-    def _publication(self, expected: Mapping[str, Any]) -> dict[str, Any]:
-        """Whether the report of a review that ended well may still be published, as far as can be told without it (A-05).
-
-        ``possible`` is None if the PR could not be read. ``authorization`` is only what the dispatch recorded of its own:
-        another, exact one may be given, so one that expired makes nothing impossible. What publishing asks for is still
-        checked when it is published."""
-        binding, reasons = expected["contract"]["binding"], []
-        try:
-            possible = publishing.of_revisions(self._pull(binding["repository"], binding["pr"]), binding["snapshot"])
-        except GitHubError:
-            possible = None
-        if possible is not True:
-            reasons.append("GITHUB_UNAVAILABLE" if possible is None else "SNAPSHOT_CHANGED")
-        grant = {"approved": True, "expires_at": (expected.get("authority") or {}).get("expires_at")}
-        given = "in_time" if valid_at(grant, time.time()) else "expired" if valid_at(grant, float("-inf")) else "unknown"
-        if given == "expired":
-            reasons.append("AUTHORIZATION_EXPIRED")
-        return {"possible": possible, "reasons": reasons, "authorization": given}
 
     @staticmethod
     def _awaited(state: str, worker: str, told_of: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -252,17 +214,8 @@ class GuidedRuntime(OrcaRuntime):
         not known is told to it as such, and then it admits nothing that depends on it."""
         told = []
         for op in operations:
-            record = journal.get(op["operation_id"])
-            expected = json.loads(record["expectation"] or "{}") if record else {}
-            owes = bool(record and expected.get("writes") is False and expected.get("contract") and all(
-                c["unsent"] is not None for c in journal.calls(op["operation_id"])))
-            facts, awaited = {"owes_publication": owes}, {}
-            if owes and op["state"] in ("submitted", "worker_completed"):
-                worker = self._worker_told(record, expected)
-                told_of = self._publication(expected) if worker == "succeeded" else None
-                facts.update(worker=None if worker == "unknown" else worker,
-                             still_applies=None if told_of is None else told_of["possible"])
-                awaited = self._awaited(op["state"], worker, told_of)
+            facts, worker, told_of = self.followed_by(journal, op["operation_id"], op["state"])
+            awaited = {} if worker is None else self._awaited(op["state"], worker, told_of)
             # ``operation close`` is told where it is admitted, whatever the composition offers, as it always was (D-G2-8).
             # A command that is no event of the machine is not for it to decide, and stays.
             commands = [c for c in dict.fromkeys((*op["commands"], "operation close"))

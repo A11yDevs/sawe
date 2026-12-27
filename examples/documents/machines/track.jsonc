@@ -1,0 +1,19 @@
+{
+  // Whether a role that coordinates may record what an execution did. A person may always ask for it with ``operation track``.
+  "schema": "sawe.machine@1",
+  "id": "documents.track",
+  "version": 1,
+  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
+  "terminal": ["committed", "failed", "not_committed", "abandoned"],
+  "facts": {
+    // The log of the last attempt: it tells an outcome, or not yet.
+    "log": ["finished", "open"],
+    // The source is still the one the operation was made for.
+    "source_same": [true, false]
+  },
+  "events": ["track"],
+  "transitions": [
+    {"id": "D1", "event": "track", "from": ["intended", "submitted", "worker_completed", "uncertain"],
+     "when": {"log": ["finished"], "source_same": [true]}}
+  ]
+}
