@@ -94,7 +94,7 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Integrado, PR [#135](https://github.com/A11yDevs/sawe/pull/135), em `4c6a577` |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | Integrado, PR [#137](https://github.com/A11yDevs/sawe/pull/137), em `c6d036d` |
-| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, PR [#139](https://github.com/A11yDevs/sawe/pull/139), com a [tabela de saída](#tabela-de-saída) |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Integrado, PR [#139](https://github.com/A11yDevs/sawe/pull/139), em `451dc01`, com a [tabela de saída](#tabela-de-saída) |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -668,9 +668,9 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 
 ### Tabela de saída
 
-Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em negrito, o arquivo em `tests/`, sem o `test_` do começo. **Conferido com** diz a mutação que fez falhar um dos testes citados, uma por vez, em cópia descartável: 53 mutações distintas. "O próprio teste" é uma contraprova permanente, que já traz a mutação. **Nada disto está ainda no commit integrado,** que é o que o §7 da SEP pede.
+Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em negrito, o arquivo em `tests/`, sem o `test_` do começo. **Conferido com** diz a mutação que fez falhar um dos testes citados, uma por vez, em cópia descartável: 53 mutações distintas. "O próprio teste" é uma contraprova permanente, que já traz a mutação. Os mesmos testes passam no commit integrado, `451dc01` ([§5B](#5b-saída-da-sep)).
 
-**Falta a evidência do QS-16,** que só existe na saída. **A do QS-11 depende da D-SEP3-22,** que o mantenedor ratifica ou não no merge.
+A evidência do QS-16 é a saída, no [§5B](#5b-saída-da-sep). A do QS-11 é lida com as D-SEP3-22 e 23.
 
 | Requisito | Evidência | Conferido com | Tem evidência? |
 | --- | --- | --- | --- |
@@ -684,12 +684,12 @@ Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em ne
 | QS-08 | **decision_tables** `test_q1_07_there_are_eight`, **boundaries_tables** `test_q3a_09_the_judgement_of_a_review_is_the_one_of_its_tables` | — | sim |
 | QS-09 | Software: **reconciliation_parity**, **recovery**; fronteira do Orca: **boundaries**; documental: **documents_table**, sem mudar `src/` (Q3B-04) | — | sim |
 | QS-10 | Projeção: **kernel_steps** `test_q2_10a_a_projection_that_lacks_something_is_found`; paridade: **reconciliation_parity**; transição: **kernel_steps**; concorrência: **kernel_orders**; integração: **boundaries**. Mutações: esta tabela e as das PRs | — | sim |
-| QS-11 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_09_the_manifest_says_of_what_the_answer_is`, `test_q2b_09_nothing_of_the_machine_is_kept` | — | **sim, se a D-SEP3-22 for ratificada:** a matriz e o TLC levam a identidade; `compare` e `interleave` não levam o digest da tabela nem o traço das regras |
+| QS-11 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_09_the_manifest_says_of_what_the_answer_is`, `test_q2b_09_nothing_of_the_machine_is_kept`. Sem segredo nem saída externa real: **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start`, `test_q3a_05_whatever_is_not_answered_is_no_publication`, `test_q3a_06_what_orca_says_as_it_refuses_a_start_is_told_and_not_kept` | gravar a mensagem da falha, no início e no envio | sim, com as D-SEP3-22 e 23: a matriz e o TLC levam a identidade; `compare` e `interleave` não precisam dela |
 | QS-12 | **public_surface** `test_sp01_page_tables_match_json`, **planning_ir** `test_s3a_11_the_rules_and_tables_of_the_earlier_slices_are_main_s`, `test_s3a_08_the_three_stable_cases_are_their_golden_bytes`, **journal** `test_another_structure_is_refused_whatever_its_version`; workflow Compatibility | uma regra de reconciliação muda | sim |
 | QS-13 | §7 e as medidas de cada PR; limites de `interleave`, de `Table.check` e de cada pergunta ao TLC; na CI, `formal` em 10 min (**tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`) e `tests` em 15 min, fixado depois da baseline: em 12 execuções verdes, a mais longa levou 445 s | — | sim |
 | QS-14 | [qualificacao.md](../../architecture/qualificacao.md), com cada comando executado (Q3B-06) | — | sim |
 | QS-15 | **tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`, `test_q2b_14_the_gate_is_skipped_only_when_it_is_not_required` | o job não exige o TLC | sim |
-| QS-16 | Entrada: [comentário na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129) | — | **falta a saída,** que é do Arquiteto e vem depois da pilha em `main` |
+| QS-16 | Entrada: [comentário na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129). Saída: [§5B](#5b-saída-da-sep) | — | sim |
 | QS-17 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, `test_q2b_04_what_is_admissible_does_happen`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does`, **kernel_formal** `test_q2b_13_the_journal_refuses_the_counterexample_of_each_guard_and_does_it_without_it` | — | sim |
 | QS-18 | [verificacao/](verificacao/README.md), com os scripts e os resultados. Não roda na CI | — | sim |
 | QS-19 | **tlc** `test_q2b_16_the_wheel_has_no_model_and_nothing_that_runs_knows_the_tools`, `test_q2b_16_the_base_suite_needs_no_java` | um módulo de `src/` cita o TLC | sim |
@@ -775,6 +775,42 @@ Os testes de **kernel_formal** só rodam com `SAWE_REQUIRE_TLC=1`. Neles, cada p
 3. Os itens da [#125](https://github.com/A11yDevs/sawe/issues/125), reclassificados contra a [entrada](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129). A issue continua aberta, e nenhuma outra é fechada por esta SEP.
 4. O mantenedor decide se a SEP está concluída. A PR C só recomeça depois disso.
 
+## 5B. Saída da SEP
+
+Conferida pelo Arquiteto em `main@451dc01`, o merge da [#139](https://github.com/A11yDevs/sawe/pull/139), com todos os lotes integrados. O merge da PR que traz esta seção é a aceitação do mantenedor, pedida no §7 da SEP.
+
+| Evidência | Resultado em `451dc01` |
+| --- | --- |
+| Suíte, com OPA obrigatório | 5.242 passaram e 124 puladas, em 101 s com quatro processos. As puladas são as perguntas ao TLC, feitas à parte |
+| Gate formal, com o TLC 1.7.4 | 130 passaram |
+| Políticas | `opa check --strict` limpo; 58 de 58 testes |
+| CI e Compatibility | Verdes: `tests` em quatro versões do Python, `formal`, `package` e `compatibility` |
+| Wheel | Dois builds, um só SHA-256: `b185c12538bf8e1a2eab347d1492793960c8d1923559900f0aa68c3832405530`. As cinco checagens passaram. Instala só `clipspy` e as dependências dele. É de qualificação: leva a versão 1.1.0 e **não é para publicar** |
+| Código em execução | De `92912f3` até aqui, `src/` só ganhou `sawe/qualification/`. Nenhuma regra CLIPS mudou, e o journal segue em `user_version=1` |
+
+Dos vinte e quatro requisitos, todos têm evidência na [tabela de saída](#tabela-de-saída). O QS-16 é a tabela abaixo.
+
+### Itens da #125, na saída
+
+Contra a [classificação da entrada](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129). Esta SEP não fecha nenhuma issue.
+
+| Item | Na saída | Por quê |
+| --- | --- | --- |
+| #114, #115, #116, #117 e #118 | mantido | Em `main` desde as PRs A e B. Faltam release e uso real. Os testes delas passam, e o código delas não mudou nesta SEP |
+| #119 e #120 | mantido, suspenso | São a PR C, não iniciada. Nada do que ela mexe mudou de lugar |
+| M-1 | mantido, primeiro item da PR C | Pela leitura, `track` ainda pode gravar o texto de uma falha do `gh` ou do Orca. A [#138](https://github.com/A11yDevs/sawe/pull/138) tira as credenciais reconhecíveis do texto do `gh`, e não impede a gravação |
+| M-2 (a) | **atendido** | Sem repassar a geração de `submit` a `attempt`, nove testes falham, em `test_kernel_orders.py`, `test_boundaries.py` e `test_before_dispatch.py` |
+| M-2 (b) | mantido, na PR C | `grants settle` sem filtrar credenciais: a suíte inteira ainda passa com essa mutação |
+| M-3 | mantido, na PR C | O formato do journal não mudou, então nada entrou no gate desta SEP |
+| M-4 | a rever com o mantenedor | Comando novo de autorização, fora da SEP |
+| M-5 | a rever com o mantenedor | A mensagem de `reopen` continua a mesma. O modelo do núcleo não cria recuperação para esse estado |
+
+A [#103](https://github.com/A11yDevs/sawe/issues/103) segue separada.
+
+### Depois da conclusão
+
+A PR C só recomeça quando o mantenedor pedir a retomada, pelos passos do §7 da [#125](https://github.com/A11yDevs/sawe/issues/125). Versão, teste real e publicação da 1.2.0 continuam decisões dele.
+
 ## 6. Rastreio
 
 | Requisitos da SEP | Lote |
@@ -839,7 +875,7 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21, no da [#136](https://github.com/A11yDevs/sawe/pull/136). A D-SEP3-22 é proposta aqui, e o merge da [#139](https://github.com/A11yDevs/sawe/pull/139) a ratifica.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21, no da [#136](https://github.com/A11yDevs/sawe/pull/136). A D-SEP3-22, no da [#139](https://github.com/A11yDevs/sawe/pull/139). A D-SEP3-23 é proposta na saída (§5B), e o merge da PR que a traz a ratifica.
 
 **Aplicar o protótipo do Q3-B:** em `4b99a60`, `git apply docs/specs/sep-0003/prototipo-q3b.patch` e `python -m pytest -q tests/test_documents_table.py`.
 
