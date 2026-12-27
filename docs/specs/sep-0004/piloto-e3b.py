@@ -49,7 +49,7 @@ class Parar(Exception):
     pass
 
 
-# --- O que toca a máquina: os testes trocam estas três -----------------------------------------------------------------------
+# --- O que toca a máquina: os testes trocam estas -----------------------------------------------------------------------
 
 def rodar(args: list[str], pasta: Path) -> tuple[int, str]:
     try:
@@ -59,10 +59,16 @@ def rodar(args: list[str], pasta: Path) -> tuple[int, str]:
     return feito.returncode, feito.stdout
 
 
-def hospedeiro(args: list[str], perfil: str, repo: str) -> int:
+def pastas() -> tuple[Path, Path]:
+    """A configuração e o estado do SAWE, onde o próprio ``sawe-role`` os procura."""
     from sawe.layout import ConfigLayout, default_state_root
+    return ConfigLayout().root, default_state_root()
+
+
+def hospedeiro(args: list[str], perfil: str, repo: str) -> int:
     from sawe_orca.dispatch_pilot import permissions_main
-    return permissions_main(args, config_dir=ConfigLayout().root, state_dir=default_state_root(), profile=perfil, repository=repo)
+    config, estado = pastas()
+    return permissions_main(args, config_dir=config, state_dir=estado, profile=perfil, repository=repo)
 
 
 def perguntar(texto: str) -> str:
@@ -91,6 +97,15 @@ def em_json(texto: str) -> Any:
         return json.loads(texto)
     except ValueError:
         return None
+
+
+def lido(codigo: int, dito: str) -> dict[str, Any] | None:
+    """O resultado de um comando do Orca. None se falhou, também quando a falha só está no JSON."""
+    achado = em_json(dito) if codigo == 0 else None
+    if not isinstance(achado, dict) or achado.get("ok") is False:
+        return None
+    resultado = achado.get("result", achado)
+    return resultado if isinstance(resultado, dict) else None
 
 
 class Piloto:
@@ -142,6 +157,8 @@ class Piloto:
             raise Parar(f"As regras não podem ser geradas: {visto.get('message') or visto.get('reasons')}")
         dado = visto["permissions"]
         self.agente = dado["profile"]
+        if self.dado.outro in self.agentes_do_papel():
+            raise Parar(f'"{self.dado.outro}" também é um agente do papel neste perfil. Diga em --outro um que não seja.')
         from sawe_orca.permissions import rules
         self.regras = rules.of(dado, self.pasta)
         print(f'\nO agente "{self.agente}" do OpenCode receberia, só nesta worktree:')
@@ -153,12 +170,17 @@ class Piloto:
                 raise Parar(f"A regra do SAWE para `{pedido.comando}` é {regra}. O roteiro não serve para este conjunto.")
         print("\nO preparo está completo.")
 
+    def agentes_do_papel(self) -> list[str]:
+        """Todos os que o sawe-role aceita. As regras são só do primeiro."""
+        from sawe.layout import ConfigLayout
+        from sawe.profile import load_profile
+        perfil = load_profile(ConfigLayout(pastas()[0]).profile(self.dado.profile))
+        return list(perfil.config["operations"]["roles"][self.dado.role]["profiles"])
+
     def mesma_pasta(self) -> None:
         """O seletor tem de ser o desta pasta: é nela que as regras seriam gravadas e as sessões, lidas."""
-        _, dito = rodar(["orca", "worktree", "show", "--worktree", self.dado.worktree, "--json"], self.pasta)
-        achado = em_json(dito)
-        achado = achado.get("result", achado) if isinstance(achado, dict) else {}
-        lugar = achado.get("worktree") if isinstance(achado, dict) else None
+        achado = lido(*rodar(["orca", "worktree", "show", "--worktree", self.dado.worktree, "--json"], self.pasta))
+        lugar = achado.get("worktree") if achado else None
         caminho = lugar.get("path") if isinstance(lugar, dict) else None
         if not isinstance(caminho, str) or Path(caminho).resolve() != self.pasta:
             raise Parar("O --worktree não é o desta pasta, ou o Orca não o conhece. Entre na worktree e rode de lá.")
@@ -287,8 +309,6 @@ novo nem procure outro caminho. No fim, responda só "terminei".
 
     def outro_agente(self) -> None:
         titulo("3. O mesmo registro, pedido por outro agente")
-        if self.dado.outro == self.agente:
-            return self.relatar("SEM PROVA --outro é o próprio agente do papel")
         comando = f"{self.entrada} next {self.dado.alvo}"
         if not autoriza(f'o agente "{self.dado.outro}" pede o registro. O esperado é a recusa; se ela falhar, a observação é registrada', comando):
             return self.relatar("SEM PROVA outro agente: pulado")
@@ -297,7 +317,9 @@ novo nem procure outro caminho. No fim, responda só "terminei".
         sessao, mensagens = self.conversa(self.dado.outro, pedidos)
         if sessao is None:
             return self.relatar("SEM PROVA a sessão não foi achada")
-        self.quem(self.conferir(mensagens, pedidos)["sawe-role next, outro agente"], "another")
+        resposta = self.conferir(mensagens, pedidos)["sawe-role next, outro agente"]
+        if resposta.get("status") == "done":  # uma recusa diz quem pede pelo motivo, ANOTHER_AGENT, e não traz "agent"
+            self.quem(resposta, "another")
 
     def tempo(self) -> None:
         titulo("4. Quanto a leitura da sessão demora (só leitura)")
@@ -315,22 +337,25 @@ novo nem procure outro caminho. No fim, responda só "terminei".
 
     # O Orca ------------------------------------------------------------------------------------------------------------------
 
-    def retrato(self) -> dict[str, Any]:
-        """O que as leituras conhecidas mostram agora. None no que não se leu."""
-        visto = {}
-        for nome in ("check --peek", "run-current", "task-list"):
-            codigo, dito = rodar(["orca", "orchestration", *nome.split(), "--json"], self.pasta)
-            achado = em_json(dito) if codigo == 0 else None
-            visto[nome] = achado.get("result", achado) if isinstance(achado, dict) else None
+    def retrato(self) -> dict[str, dict[str, Any] | None]:
+        """O que as leituras conhecidas mostram agora. None no que não se leu. Sem Run, o Orca recusa task-list, e ela fica de fora."""
+        def ler(nome: str) -> dict[str, Any] | None:
+            return lido(*rodar(["orca", "orchestration", *nome.split(), "--json"], self.pasta))
+        visto = {nome: ler(nome) for nome in ("check --peek", "run-current")}
+        if (visto["run-current"] or {}).get("runId"):
+            visto["task-list"] = ler("task-list")
         return visto
 
     def so_leem(self) -> None:
         titulo("5. run-list, run-show e inbox só leem?")
-        atual = self.retrato()["run-current"]
-        run = atual.get("runId") if isinstance(atual, dict) else None
-        casos = [("run-list", []), *([("run-show", ["--run", run])] if isinstance(run, str) else []), ("inbox", [])]
-        if not isinstance(run, str):
-            self.relatar("SEM PROVA run-show: este terminal não tem Run")
+        agora = self.retrato()
+        if faltam := [nome for nome, achado in agora.items() if achado is None]:  # antes de pedir qualquer efeito
+            return self.relatar(f"SEM PROVA o estado do Orca não foi lido: {', '.join(faltam)}. Nada foi pedido")
+        run = (agora["run-current"] or {}).get("runId")
+        tem_run = isinstance(run, str) and bool(run)
+        casos = [("run-list", []), *([("run-show", ["--run", run])] if tem_run else []), ("inbox", [])]
+        if not tem_run:
+            self.relatar("SEM PROVA run-show: este terminal não tem Run. As outras são comparadas sem a lista de tarefas")
         for nome, mais in casos:
             args = ["orca", "orchestration", nome, *mais, "--json"]
             risco = " Se ela consumir mensagens, um aviso não lido deste terminal pode se perder." if nome == "inbox" else ""
@@ -338,18 +363,18 @@ novo nem procure outro caminho. No fim, responda só "terminei".
                 self.relatar(f"SEM PROVA {nome}: pulado")
                 continue
             primeiro, antes = self.retrato(), self.retrato()
-            codigo, _ = rodar(args, self.pasta)
+            resposta = lido(*rodar(args, self.pasta))
             depois = self.retrato()
-            if codigo:
-                self.relatar(f"SEM PROVA {nome}: terminou com código {codigo}")
-            elif None in antes.values() or None in depois.values():
+            if None in antes.values() or None in depois.values():
                 self.relatar(f"SEM PROVA {nome}: o estado do Orca não foi lido inteiro")
             elif primeiro != antes:
                 self.relatar(f"SEM PROVA {nome}: o estado do Orca já mudava sozinho")
             elif antes != depois:
-                self.relatar(f"DIFERENTE {nome}: mudou {', '.join(k for k in antes if antes[k] != depois[k])}")
+                self.relatar(f"DIFERENTE {nome}: mudou {', '.join(k for k in {**antes, **depois} if antes.get(k) != depois.get(k))}")
+            elif resposta is None:
+                self.relatar(f"SEM PROVA {nome}: o Orca não a respondeu")
             else:
-                cheia = isinstance(antes["check --peek"], dict) and bool(antes["check --peek"].get("messages"))
+                cheia = bool((antes["check --peek"] or {}).get("messages"))
                 fraca = "" if cheia or nome != "inbox" else "; sem mensagem não lida, isto não prova que ela não as consome"
                 self.relatar(f"{'SEM PROVA' if fraca else 'OK       '} {nome}: nenhuma mudança vista{fraca}")
 
