@@ -12,6 +12,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -58,8 +59,9 @@ class Ready(Scoped):
         return code, json.loads(self.capsys.readouterr().out), seen.shown
 
     def recorded(self):
-        """SQLite may make an empty ``-wal`` to read, which has nothing."""
-        return {p.name: p.read_bytes() for p in (self.path / 'state').iterdir() if not p.name.endswith('-shm') and p.stat().st_size}
+        """All that the journal says. Not its bytes: SQLite moves them from the ``-wal`` when a connection is closed, whoever wrote."""
+        with closing(sqlite3.connect(self.path / 'state/journal.db')) as db:
+            return list(db.iterdump())
 
     def refused(self, *args, why, asked=False, **kwargs):
         """Nothing written, recorded or sent; and nothing shown, unless it was given up at the question."""
@@ -77,7 +79,7 @@ class Ready(Scoped):
         return grant
 
     def edit(self, sql, *values):
-        with sqlite3.connect(self.path / 'state/journal.db') as db:
+        with closing(sqlite3.connect(self.path / 'state/journal.db')) as db, db:
             db.execute(sql, values)
 
 
