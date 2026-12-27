@@ -10,7 +10,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E3a**: a entr
 
 **Título da PR:** `feat(kernel): a role that coordinates asks through one mediated entry`
 
-**Do protótipo:** [`prototipo-e3a.patch`](prototipo-e3a.patch) aplica com `git apply` sobre `4a77308`. Servem de ponto de partida `role.py`, `role.rego`, `track.jsonc` e `Mediation.tla`. Ele cobre poucos comandos, nenhuma opção e só o exemplo documental. É descartável, e a PR é sua. Distribua os testes por assunto.
+**Do protótipo:** [`prototipo-e3a.patch`](prototipo-e3a.patch) aplica com `git apply` sobre `4a77308`. Servem de ponto de partida `role.py`, `role.rego`, `track.jsonc` e `Mediation.tla`. Ele não tem o recorte por perfil (D-E3A-9), cobre poucos comandos, nenhuma opção e só o exemplo documental. É descartável, e a PR é sua. Distribua os testes por assunto.
 
 **Ordem que ajuda:**
 
@@ -31,13 +31,14 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E3a**: a entr
 - `next` grava, e `register` chama `next`.
 - `check` passa por `Context.perform`, que abre o journal para escrita.
 - `argparse` aceita `--` e trata o resto como posição. Negue antes de ler.
+- A ordem do §5 é parte do contrato: papel, operação, runtime, máquina, política. O journal só é aberto para escrita no fim.
 - Um fato que não se pôde ler é nulo. `false` é um valor.
 - A política recusa por si; a entrada não deve supor que ela vai conferir a classe.
 - `test_the_kernel_has_no_words_of_a_domain` olha nomes e textos de `sawe`.
 - Mudar `follow.jsonc` muda o digest dela. `step` não pode mostrar `associate`.
 - `Mediation.tla` é escrito a partir da especificação, e não de `role.py`.
 
-**Critérios de aceite:** E3A-01 a E3A-21, cada um com o teste que falha sem ele. **Mutações:** as do §7. Uma mutação cujo texto não foi achado não foi detectada.
+**Critérios de aceite:** E3A-01 a E3A-22, cada um com o teste que falha sem ele. **Mutações:** as do §7. Uma mutação cujo texto não foi achado não foi detectada.
 
 **Gates:** §8. Rode a suíte inteira uma vez antes de abrir a PR; durante o trabalho, só o que falhou.
 

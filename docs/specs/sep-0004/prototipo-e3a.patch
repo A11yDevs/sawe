@@ -108,10 +108,10 @@ index 0000000..b0b36e4
 +}
 diff --git a/src/sawe/role.py b/src/sawe/role.py
 new file mode 100644
-index 0000000..c2aaa2a
+index 0000000..d529114
 --- /dev/null
 +++ b/src/sawe/role.py
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,165 @@
 +"""PROTOTYPE (SEP-0004, E3a). The entry of a role that coordinates: a request is judged by its class, the role, the machine and
 +the policy, and a record is made only on the revision that was judged. It mediates what goes through it, and is no sandbox."""
 +from __future__ import annotations
@@ -253,12 +253,20 @@ index 0000000..c2aaa2a
 +                machine = getattr(runtime, "role_machine", None)
 +                with closing(JournalReading(ctx.journal_path)) as copy:
 +                    record = copy.get(given[0]) or copy.by_dispatch(given[0])
-+                if machine is None or record is None or (record["domain"], record["profile"]) != (runtime.domain, profile.name):
-+                    answer = _no("NOT_MEDIATED" if machine is None else "UNKNOWN_OPERATION")
++                if name not in common["allows"]:
++                    answer = _no("NOT_OF_ROLE")
++                elif record is None or (record["domain"], record["profile"]) != (runtime.domain, profile.name):
++                    answer = _no("UNKNOWN_OPERATION")
++                elif machine is None:
++                    answer = _no("NOT_MEDIATED")
 +                else:
 +                    def look() -> Seen:
-+                        now, revision = ctx.journal.current(record["operation_id"])
-+                        return Seen(now["state"], revision, runtime.role_facts(ctx.journal, profile, now))
++                        # On a copy, taken anew each time: the journal is opened to write only by what was admitted and allowed.
++                        with closing(JournalReading(ctx.journal_path)) as copy:
++                            if not copy.available:
++                                raise ValueError("the journal could not be read")
++                            now, revision = copy.current(record["operation_id"])
++                            return Seen(now["state"], revision, runtime.role_facts(copy, profile, now))
 +                    answer = ask(name, record["target"], observe=look, machine=machine, **common,
 +                                 act=lambda seen: runtime.track(ctx.journal, profile, record, revision=seen.revision))
 +            else:
@@ -347,10 +355,10 @@ index 0000000..c04bf1f
 +=============================================================================
 diff --git a/tests/test_role_prototype.py b/tests/test_role_prototype.py
 new file mode 100644
-index 0000000..b2c0c11
+index 0000000..28bc75e
 --- /dev/null
 +++ b/tests/test_role_prototype.py
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,172 @@
 +"""PROTOTYPE (SEP-0004, E3a): what the specification of the entry of a role rests on."""
 +import hashlib, json, os, sqlite3, sys
 +from pathlib import Path
@@ -477,6 +485,22 @@ index 0000000..b2c0c11
 +    (library.path / "domains/documents-demo/policies/role.rego").unlink()
 +    assert asked(library, "operation", "track", op)[1]["reasons"] == ["POLICY_UNAVAILABLE"]
 +    assert content(library) == before
++
++@needs_opa
++def test_what_is_refused_does_not_open_the_journal_to_write_and_in_the_order_of_the_steps(library, monkeypatch):
++    op = library.do("extract_structure", track=False)["receipt"]["execution"]
++    (library.document / "source.txt").write_text("another")
++    class Bare(demo.DocumentsHost):
++        role_machine = None
++    opened, whole = [], role.cli.Journal
++    monkeypatch.setattr(role.cli, "Journal", lambda path: opened.append(path) or whole(path))
++    def reasons(*words, **more):
++        return asked(library, "operation", "track", *words, **more)[1]["reasons"]
++    assert reasons(op) == ["NOT_ADMITTED"]
++    assert reasons("none", allows=(), host=Bare()) == ["NOT_OF_ROLE"]
++    assert reasons("none", host=Bare()) == ["UNKNOWN_OPERATION"]
++    assert reasons(op, host=Bare()) == ["NOT_MEDIATED"]
++    assert opened == []
 +
 +@needs_opa
 +def test_the_policies_of_today_refuse_the_names_of_a_role():

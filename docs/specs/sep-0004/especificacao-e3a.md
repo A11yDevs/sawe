@@ -19,15 +19,29 @@ O merge da PR que traz este documento as ratifica.
 | **D-E3A-1** | A entrada é `sawe.role.main`, e o comando instalado, no E3b, se chama `sawe-role`. O papel e o perfil vêm antes do comando: `sawe-role --role coordinator --profile NOME operation track ID` | Um nome próprio cabe em uma só regra do host, e o texto não se confunde com o da CLI |
 | **D-E3A-2** | No E3a, as ações de cada papel são um argumento que o host dá em código. O perfil não muda | O campo é do E3b. Uma lista fixa no pacote seria um segundo lugar para a mesma decisão |
 | **D-E3A-3** | A política do papel é outro arquivo, no domínio: `policies/role.rego`, com a decisão em `data.sawe.role.decision`. O nome é fixo no código. Sem o arquivo, tudo é recusado | A política de hoje decide efeitos, e as suas razões não servem a uma consulta. `domain.json` não ganha campo, e o arquivo que já autoriza despachos não é editado |
-| **D-E3A-4** | Em software, a mediação usa a máquina `dev.follow`, com um evento novo, `associate` | É a mesma pergunta do E2. Consequência: `track` de um parecer ainda não publicado, com o worker rodando, é recusado ao papel, porque o estado espera a publicação. A pessoa continua a poder pedi-lo |
+| **D-E3A-4** | Em software, a mediação usa a máquina `dev.follow`, com um evento novo, `associate` | É a mesma pergunta do E2. Consequência: o papel não usa `track` nem `reconcile` para avançar um parecer que ainda deve a publicação, salvo nas exceções da tabela abaixo. A pessoa continua a poder pedi-los |
 | **D-E3A-5** | O exemplo documental ganha uma segunda máquina, `documents.track`, com dois fatos: o registro da execução (`finished`, `open`) e se a fonte ainda é a mesma. A de `step` fica como está | É o critério de saída do §6.4, sem mudar a saída de `step` |
 | **D-E3A-6** | Quando `track` precisa gravar algo antes de concluir (o recibo de uma tentativa interrompida, a PR que a operação criou), ele grava sobre a revisão julgada, e o pedido inteiro é observado e julgado de novo. Isso acontece no máximo uma vez por pedido, e não conta como mudança de outro | Hoje ele continua com uma revisão nova, que a máquina e a política não viram |
-| **D-E3A-7** | Na entrada, `reconcile` recebe uma operação do perfil do papel. Sem operação, é erro de uso | O de hoje alcança todos os perfis, e uma revisão é de uma operação |
+| **D-E3A-7** | Na entrada, `reconcile` e `reconcile --dry-run` recebem uma operação do perfil do papel. Sem operação, é erro de uso | Os de hoje alcançam todos os perfis e domínios, e uma revisão é de uma operação |
 | **D-E3A-8** | Comandos de extensão (`worker permissions`) entram no E3b. Até lá, uma ação sem classe é recusada | A classe é de quem faz o comando, e a [#119](https://github.com/A11yDevs/sawe/issues/119) está mudando `log` |
+| **D-E3A-9** | Uma operação só é vista e registrada pelo perfil do pedido. `operation show` e `reconcile --dry-run` de outro perfil ou domínio são `UNKNOWN_OPERATION`. `status` lista só as pendentes do perfil e diz, em `pending_elsewhere`, quantas ficaram de fora. As contagens do journal e os workers do Orca continuam globais | Quem julga é a política do domínio daquele perfil. O número das outras fica à vista porque elas ocupam as mesmas vagas, e omiti-lo faria parecer que nada está pendente |
+
+**Alcance da D-E3A-4.** Para uma operação que deve a publicação do parecer (`owes_publication: true`), pela `dev.follow` de hoje:
+
+| Estado | Worker | `track` | `reconcile` |
+| --- | --- | --- | --- |
+| `intended`, `uncertain` | qualquer | admitido | admitido |
+| `submitted` | rodando | recusado | recusado |
+| `submitted` | terminou bem, e o parecer ainda vale para a PR | recusado | recusado |
+| `submitted` | terminou bem, e a PR mudou ou fechou | admitido | recusado |
+| `submitted` | falhou ou foi cancelado | admitido | admitido |
+| `worker_completed` | qualquer | recusado | recusado |
+
+Em `submitted`, se o worker não pôde ser lido, ou se terminou bem e a PR não pôde ser lida, a resposta para `track` é `STATE_UNKNOWN`; para `reconcile`, só no primeiro caso. Sem publicação devida, os dois são admitidos em todo estado que não é terminal.
 
 ## 3. O que o protótipo mostrou
 
-Só o exemplo documental, sem efeito externo nem worker. Doze testes passam, um deles com o TLC 1.7.4.
+Só o exemplo documental, sem efeito externo nem worker. Treze testes passam, um deles com o TLC 1.7.4.
 
 | Pergunta | Resultado |
 | --- | --- |
@@ -53,7 +67,7 @@ A tabela do código tem exatamente estas linhas. Vale o [§6.2](especificacao.md
 | Registro local, com operação | `operation track`, `operation associate`, `reconcile` | O de hoje, com a revisão julgada |
 | Sensível | `dispatch`, `operation close`, `operation recover` | Não é aberto |
 
-`reconcile --dry-run` é outra ação, com nome próprio na política. `step` não tem `--live` nem `--confirm`. `demo` não é oferecido.
+`reconcile --dry-run` é outra ação, com nome próprio na política. Ela e `operation show` recebem uma operação e passam pelo passo 5 do §5, mas não pela máquina: são consultas. `step` não tem `--live` nem `--confirm`. `demo` não é oferecido.
 
 ## 5. O caminho de um pedido
 
@@ -64,18 +78,18 @@ A tabela do código tem exatamente estas linhas. Vale o [§6.2](especificacao.md
 | 3 | Ela é de um papel? | `HUMAN_ONLY`, com o comando para a pessoa |
 | 4 | O papel existe e tem a ação? | `NOT_OF_ROLE` |
 | 5 | Há operação: ela é deste domínio e perfil? | `UNKNOWN_OPERATION` |
-| 6 | Há operação: o runtime diz a máquina e os fatos? | `NOT_MEDIATED` |
-| 7 | A máquina admite? | `NOT_ADMITTED`, com `unmet`; ou `STATE_UNKNOWN`, com `missing` |
+| 6 | É registro com operação: o runtime diz a máquina e os fatos? | `NOT_MEDIATED` |
+| 7 | É registro com operação: a máquina admite? | `NOT_ADMITTED`, com `unmet`; ou `STATE_UNKNOWN`, com `missing` |
 | 8 | A política permite? | As razões dela; ou `POLICY_UNAVAILABLE` |
 | 9 | A gravação achou a revisão julgada? | Volta ao 7, observando de novo, uma vez; depois, `CHANGED_MEANWHILE` |
 
-**Entrada da política:** `action.name` é `role.` e a ação, com ponto no lugar do espaço (`role.operation.track`, `role.reconcile.dry-run`). Os fatos são `role`, `kind`, `agent` (`expected`, `another` ou nulo) e `operation` (se há uma). Com operação, também `admitted`, `state`, `revision`, `machine` e `digest`.
+**Entrada da política:** `action.name` é `role.` e a ação, com ponto no lugar do espaço (`role.operation.track`, `role.reconcile.dry-run`). Os fatos são `role`, `kind`, `agent` (`expected`, `another` ou nulo) e `operation` (se há uma a julgar pela máquina; falso nas consultas). Com ela, também `admitted`, `state`, `revision`, `machine` e `digest`.
 
 **Resposta:** um JSON, sempre com `action`, `role` e `status`.
 
 | `status` | Código | Traz |
 | --- | --- | --- |
-| `done` | 0 | `agent` (`unknown` se não se sabe) e `result`, igual ao que a CLI daria. Com operação: `transition`, `machine`, `digest` e `revision`. Numa consulta: `journal`, com `exists` e `available` |
+| `done` | 0 | `agent` (`unknown` se não se sabe) e `result`, igual ao que a CLI daria, salvo o recorte da D-E3A-9. Num registro com operação: `transition`, `machine`, `digest` e `revision`. Numa consulta: `journal`, com `exists` e `available` |
 | `refused` | 2 | `reasons` e, se houver, `state`, `unmet`, `missing`, `machine`, `digest`, `command`. `prepared: true` se algo já foi gravado (D-E3A-6) |
 | `error` | 1 | O de hoje |
 
@@ -90,7 +104,7 @@ Nas consultas, o código de `doctor` e de `model verify` continua o da CLI. Um r
 | E3A-03 | As classes do §4 são código. Todo comando da CLI tem uma classe ou está na lista dos não oferecidos, com teste. Uma ação sensível é recusada antes de ler perfil, política ou journal, mesmo listada no papel. O comando mostrado à pessoa é um modelo com nomes de campos, sem o texto recebido | 04, 05 |
 | E3A-04 | Nenhuma consulta cria o journal nem muda o que está gravado nele. Provado com cada consulta, com e sem journal | 04, 05 |
 | E3A-05 | Uma consulta que depende de um journal que existe e não pôde ser lido é erro. Nunca responde como se ele estivesse vazio. `context`, `plan` e `step`, que já dizem isso na resposta, e `doctor`, que o confere, ficam como estão | 05 |
-| E3A-06 | A máquina e a política recebem o mesmo estado, os mesmos fatos e a mesma revisão, observados no pedido. Nada é guardado entre pedidos, e a política é lida de novo a cada julgamento. Uma resposta incoerente dela é `POLICY_UNAVAILABLE` | 03, 07 |
+| E3A-06 | A máquina e a política recebem o mesmo estado, os mesmos fatos e a mesma revisão, observados no pedido. Nada é guardado entre pedidos, e a política é lida de novo a cada julgamento. Uma resposta incoerente dela é `POLICY_UNAVAILABLE`. A observação lê uma cópia nova do journal, e ele só é aberto para escrita depois que a máquina e a política permitem | 03, 07 |
 | E3A-07 | `track`, `associate` e `reconcile` aceitam a revisão esperada, como parâmetro opcional. Com ela, não tentam de novo por conta própria, e qualquer diferença é `StaleError`. Sem ela, nada muda para a CLI | 07 |
 | E3A-08 | A gravação intermediária segue a D-E3A-6. Vale para o recibo no exemplo documental e para a associação da PR em software | 07 |
 | E3A-09 | Uma mudança leva a um novo julgamento; a segunda, a `CHANGED_MEANWHILE`. Nenhum pedido julga mais de três vezes | 07 |
@@ -106,6 +120,7 @@ Nas consultas, o código de `doctor` e de `model verify` continua o da CLI. Um r
 | E3A-19 | Dois atores no mesmo arquivo, em todas as ordens de `interleave`, também com a gravação intermediária: cada gravação está sobre a revisão julgada | 07 |
 | E3A-20 | A CLI, os perfis, `domain.json`, o journal, a superfície pública e o PDDL golden não mudam. As políticas de efeito e `coordinator-sawe.json` também não | 09 |
 | E3A-21 | `current.md` descreve a entrada, diz que ela ainda não tem comando instalado e traz a lista do [§6.5](especificacao.md#65-o-que-é-mediado-e-o-que-não-é) | 06 |
+| E3A-22 | O recorte da D-E3A-9, com um journal de dois perfis e dois domínios: nem `status`, nem `operation show`, nem `reconcile --dry-run` mostra uma operação de outro, e `pending_elsewhere` diz quantas há | 02, 04 |
 
 **Cenários do [§6.6](especificacao.md#66-cenários):** 1 a 8, 9, 11, 12, 15 e 17 têm teste neste lote. O 10 e o 13 são os testes de hoje, refeitos sem mudar o código. O 14 é do E4, e o 16, do E3b.
 
@@ -125,7 +140,7 @@ Uma por vez, desfazendo cada uma.
 | 8 | `next` ou `track` como consulta | 03, 04 |
 | 9 | Uma consulta com o journal de escrita; um journal ilegível respondido como vazio | 04, 05 |
 | 10 | Cada opção proibida aceita; `--` aceito; o erro repete o argumento | 02 |
-| 11 | `reconcile` alcança outra operação ou outro perfil | 07 |
+| 11 | `reconcile`, `reconcile --dry-run` ou `operation show` alcança outra operação ou outro perfil; `status` lista a de outro perfil ou não diz quantas omitiu | 07, 22 |
 | 12 | Nos documentos: registro ilegível vira `open`; fonte ausente vira `true`; cada guarda retirada | 13 |
 | 13 | A mediação usa a máquina de `step` no exemplo documental | 13 |
 | 14 | Texto externo com marcador gravado | 17 |
