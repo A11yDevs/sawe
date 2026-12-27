@@ -1,0 +1,488 @@
+diff --git a/tests/test_boundaries.py b/tests/test_boundaries.py
+new file mode 100644
+index 0000000..5010dc1
+--- /dev/null
++++ b/tests/test_boundaries.py
+@@ -0,0 +1,388 @@
++"""Prototype of the Q3-A (SEP-0003): the boundaries with Orca and with GitHub, each with a table of its own. Nothing outside is
++real: neither worker, nor GitHub, nor credential, nor time.
++
++An authorization may expire wherever time goes by, and that is each time somebody else is asked: Orca, GitHub, an agent, the
++credential, the file of the journal. ``Points`` counts them in the real code, and the test makes it expire in each one: a new
++question in the code is a new case, without anybody writing it."""
++from __future__ import annotations
++
++import itertools
++import json
++import shutil
++import sqlite3
++import subprocess
++import time
++from datetime import datetime, timezone
++
++import pytest
++
++from orca_fixtures import Knows, of_run
++from sawe import Action, coordination
++from sawe.journal import Journal, JournalError
++from sawe.qualification import APPROVED, VIOLATED, Table, compare
++from sawe_orca import adapter, preflight, review_transport
++from sawe_orca.opencode import OpenCode
++from sawe_orca.antigravity import Antigravity
++from sawe_orca.github import GitHubError
++from sawe_orca.orca import Orca, OrcaError
++from sawe_orca.permissions import AGY, OPENCODE
++from sawe_orca.transcript import RuntimeEvidenceError
++from test_before_dispatch import Early
++from test_documents import needs_opa
++from test_managed import MODEL as MODEL_ASKED
++from test_orca import cfg, clients  # noqa: F401 - a fixture
++from test_review_pilot import TOKEN, Line, Says, calls
++from test_review_receipt import press, written  # noqa: F401 - a fixture
++
++
++# What is asked before a dispatch: B-02, B-03, B-06, B-07 ---------------------------------------------------------------
++
++TERMINAL = Table({"run": ["bound", "none", "unread"], "task": ["listed", "absent", "unread"]}, [
++    {"id": "T1", "when": {"run": ["none"]}, "is": "refused"}, {"id": "T2", "when": {"run": ["unread"]}, "is": "not verified"},
++    {"id": "T3", "when": {"run": ["bound"], "task": ["listed"]}, "is": "right"},
++    {"id": "T4", "when": {"run": ["bound"], "task": ["absent"]}, "is": "refused"},
++    {"id": "T5", "when": {"run": ["bound"], "task": ["unread"]}, "is": "not verified"}])
++MODEL = Table({"agent": [OPENCODE, AGY, "another"], "directory": ["known", "unknown"], "model": ["listed", "absent", "unread"]}, [
++    {"id": "L1", "when": {"agent": ["another"]}, "is": "not verified"},
++    {"id": "L2", "when": {"agent": [OPENCODE, AGY], "directory": ["unknown"]}, "is": "not verified"},
++    {"id": "L3", "when": {"agent": [OPENCODE, AGY], "directory": ["known"], "model": ["unread"]}, "is": "not verified"},
++    {"id": "L4", "when": {"agent": [OPENCODE, AGY], "directory": ["known"], "model": ["listed"]}, "is": "right"},
++    {"id": "L5", "when": {"agent": [OPENCODE], "directory": ["known"], "model": ["absent"]}, "is": "refused"},
++    {"id": "L6", "when": {"agent": [AGY], "directory": ["known"], "model": ["absent"]}, "is": "warned"}])
++
++
++def said(checked):
++    if checked.refusal is not None:
++        return "refused"
++    return "right" if checked.note is None else "not verified" if checked.note.startswith("not verified") else "warned"
++
++
++def terminal(case):
++    def runner(args):
++        if case["run" if args[2] == "run-current" else "task"] == "unread":
++            raise OrcaError("it failed")
++        return of_run(args, None if case["run"] == "none" else "run_1", ["t"] if case["task"] == "listed" else ["another"])
++    return said(preflight.terminal(Orca(runner=runner), "t"))
++
++
++def model(case):
++    def runner(args, directory=None):
++        if case["model"] == "unread":
++            raise RuntimeEvidenceError("it failed")
++        return "p/m\tM\n" if case["model"] == "listed" else "p/another\tM\n"
++    readers = {OPENCODE: OpenCode(runner=lambda *a: runner(*a).replace("\tM", "")), AGY: Antigravity(runner=runner)}
++    return said(preflight.model(readers, case["agent"], "p/m", "/w" if case["directory"] == "known" else None))
++
++
++def judged(table, real, of=lambda row: row["is"]):
++    cases = list(table.combinations())
++    return compare([(c, of(table.row(c))) for c in cases], [(c, real(c)) for c in cases])
++
++
++@pytest.mark.parametrize("table, real, many", [(TERMINAL, terminal, 9), (MODEL, model, 18)])
++def test_what_is_asked_before_a_dispatch(table, real, many):
++    assert table.check().status == APPROVED
++    found = judged(table, real)
++    assert (found.status, found.counts["cases"]) == (APPROVED, many), found.violations
++
++
++# What ``worker-start`` answers: CQ-12, CQ-13 ---------------------------------------------------------------------------
++
++ABSENT = "absent"
++START = Table({"exit": [0, 1], "ok": [False, True, 0, None, "false", ABSENT], "applied": [False, True, 0, None, "false", ABSENT],
++               "where": ["error.data", "error", "result"]}, [
++    {"id": "W1", "when": {"ok": [True]}, "is": "uncertain"},  # it says that it started, and not what
++    {"id": "W2", "when": {"ok": [False], "applied": [False], "where": ["error.data"]}, "is": "not_committed"},
++    {"id": "W3", "when": {"ok": [False], "applied": [False], "where": ["error", "result"]}, "is": "uncertain"},
++    {"id": "W4", "when": {"ok": [False], "applied": [True, 0, None, "false", ABSENT]}, "is": "uncertain"},
++    {"id": "W5", "when": {"ok": [0, None, "false", ABSENT]}, "is": "uncertain"}])
++
++
++def answer(case):
++    said = {} if case["applied"] == ABSENT else {"effectsApplied": case["applied"]}
++    return {**({} if case["ok"] == ABSENT else {"ok": case["ok"]}),
++            "error": {"code": "c", **({"data": said} if case["where"] == "error.data" else said if case["where"] == "error" else {})},
++            "result": said if case["where"] == "result" else {}}
++
++
++def test_what_a_start_that_failed_leaves(tmp_path, monkeypatch):
++    assert START.check().status == APPROVED
++    journal = Journal(tmp_path / "j.db")
++
++    def real(case):
++        key = json.dumps(case)
++        monkeypatch.setattr(subprocess, "run", lambda args, **how: subprocess.CompletedProcess(args, case["exit"], json.dumps(answer(case)), ""))
++        with pytest.raises((OrcaError, coordination.NotStarted)):
++            coordination.submit(journal, key=key, capability="c", target=key, parameters={}, recheck=lambda: [], identify=lambda r: r["dispatchId"],
++                                start=lambda _: preflight.start(Orca("orca"), lambda: True, task="t", worktree="w", agent="a"))
++        row = journal.by_key(key)
++        assert journal.attempts(row["operation_id"])[-1]["state"] == row["state"]
++        return row["state"]
++    found = judged(START, real)
++    assert (found.status, found.counts["cases"]) == (APPROVED, 216), found.violations[:3]
++
++
++# An authorization that expires: CQ-08, CQ-14, CQ-15 ---------------------------------------------------------------------
++
++SECRET = "Bearer ghp_0123456789abcdefghijklmnopqrstuvwxyz of /home/somebody, zebra"
++FAILS = {"orca": OrcaError, "github": GitHubError, "agent": RuntimeEvidenceError, "journal": sqlite3.OperationalError,
++         "connect": OSError, "credential": KeyError, "encoding": ValueError, "sent": ConnectionResetError}
++
++
++class Points:
++    """The time, that goes by only when somebody else is asked: it is late from the ``late``-th question on."""
++
++    def __init__(self, monkeypatch, late=None, fails=None):
++        self.asked, self.late, self.real, self.fails, self.within = [], late, time.time, fails, False
++        self.limit = datetime.fromtimestamp(self.real() + 3600, timezone.utc).isoformat()
++        monkeypatch.setattr(time, "time", lambda: self.real() + (7200 if self.expired else 0))
++
++        class Then(datetime):
++            @classmethod
++            def now(cls, tz=None):
++                return cls.fromtimestamp(time.time(), tz)
++        monkeypatch.setattr(adapter, "datetime", Then)
++        opens = Journal._connect
++        monkeypatch.setattr(Journal, "_connect", self.point("journal", opens))
++
++    @property
++    def expired(self):
++        return self.late is not None and len(self.asked) > self.late
++
++    def point(self, name, call):
++        def asks(*args, **kwargs):
++            if self.within:  # what it asks in turn is of the same question
++                return call(*args, **kwargs)
++            self.within = True
++            try:
++                if len(self.asked) == self.fails:
++                    raise FAILS[name](SECRET)
++                return call(*args, **kwargs)
++            finally:
++                self.within = False
++                self.asked.append(name)
++        return asks
++
++
++def dispatches(monkeypatch, path, cfg, late=None, fails=None):  # noqa: F811
++    with monkeypatch.context() as patch:
++        journal = Journal(path)
++        points, started = Points(patch, late, fails), []
++        config = {**cfg, "agent": OPENCODE, "expires_at": points.limit}
++        orca, github = clients(config)
++        others = orca.runner
++
++        def runner(args):
++            if args[2] == "worker-start":
++                started.append(points.expired)
++            return of_run(args, tasks=[config["task_id"]]) if args[2] in ("run-current", "task-list") else others(args)
++        orca.runner, github.runner = points.point("orca", runner), points.point("github", github.runner)
++        reader = Knows(config["model"])
++        reader.models = points.point("agent", reader.models)
++        domain = adapter.OrcaDomain(config, journal, orca, github, model_readers={OPENCODE: reader})
++        try:
++            domain.execute(Action("dispatch_developer", domain.target))
++        except (JournalError, coordination.NotStarted, OrcaError, *FAILS.values()) as exc:
++            assert fails is not None or "authorization expired" in str(exc)
++        before = points.asked[:]
++    rows = Journal(path).every() or [None]
++    if rows[-1] is None:
++        return before, started, None, 0
++    return before, started, rows[-1]["state"], len(Journal(path).attempts(rows[-1]["operation_id"]))
++
++
++def kept_in(path):
++    return b"".join(f.read_bytes() for f in path.parent.glob(path.name + "*"))
++
++
++def test_CQ08_wherever_it_expires_nothing_starts_after_it(tmp_path, monkeypatch, cfg):  # noqa: F811
++    asked, started, state, _ = dispatches(monkeypatch, tmp_path / "all.db", cfg)
++    assert (started, state) == ([False], "submitted")
++    ends = {}
++    for late in range(len(asked)):
++        _, started, state, attempts = dispatches(monkeypatch, tmp_path / f"{late}.db", cfg, late)
++        assert started in ([], [False]) and state == ("submitted" if started else "not_committed"), (late, asked[late])
++        ends[late] = (bool(started), state, attempts)
++    assert set(ends.values()) == {(False, "not_committed", 0), (False, "not_committed", 1), (True, "submitted", 1)}
++    assert [e[0] for e in ends.values()] == sorted(e[0] for e in ends.values())  # once it starts in time, later is late no more
++
++
++def publishing(monkeypatch, press, dispatch, body, late=None, lost=False, token=TOKEN, fails=None):  # noqa: F811
++    with monkeypatch.context() as patch:
++        points, line = Points(patch, late, fails), Line(press)
++        dumps, sent = json.dumps, []
++
++        def send(*request, ready):
++            sent.append(points.expired)
++            if lost:
++                raise ConnectionResetError(SECRET)
++            return Line.send(line, *request, ready=ready)
++        line.send = points.point("sent", send)
++        line.connect = points.point("connect", line.connect)
++        transports = press.transports()
++        for name, transport in transports.items():
++            for method in [m for m in dir(transport) if not m.startswith("_") and callable(getattr(transport, m)) and m != "runner"]:
++                patch.setattr(transport, method, points.point(name, getattr(transport, method)), raising=False)
++        patch.setattr(press, "transports", lambda: transports)
++        patch.setattr(review_transport.json, "dumps", lambda v, *a, **k: points.point("encoding", dumps)(v, *a, **k)
++                      if isinstance(v, dict) and set(v) == {"commit_id", "event", "body"} else dumps(v, *a, **k))
++        try:
++            press.publishes(dispatch, body, decision=Says(True), publisher=line.publisher(points.point("credential", lambda: token)), expires_at=points.limit)
++        except (JournalError, *FAILS.values()):
++            pass
++        assert line.all_closed()
++    made = calls(press, dispatch)
++    return points.asked, sent, [c["unsent"] or ("answered" if c["answer"] else "doubt" if c["doubts"] else "open") for c in made]
++
++
++@pytest.mark.parametrize("lost", [False, True])
++def test_CQ14_CQ15_CQ16_wherever_it_expires_nothing_is_sent_after_it(press, monkeypatch, lost):  # noqa: F811
++    dispatch, body = press.starts(), written()
++    base = press.path / "state"
++    shutil.copytree(base, press.path / "kept")
++
++    def again(**how):
++        shutil.rmtree(base)
++        shutil.copytree(press.path / "kept", base)
++        press.posted.clear()
++        del press.pull.reviews[:]
++        return publishing(monkeypatch, press, dispatch, body, lost=lost, **how)
++    asked, sent, made = again()
++    done = "doubt" if lost else "answered"
++    assert (sent, made) == ([False], [done])
++    ends = []
++    for late in range(len(asked)):
++        questions, sent, made = again(late=late)
++        assert sent in ([], [False]), (late, asked[late])
++        # Nothing is reserved until there is a connection for it, and nothing of the request is made once it expired.
++        connected = [n for n, name in enumerate(asked) if name == "connect"][-1]
++        assert made == ([] if late <= connected else ["authorization_expired"] if not sent else [done]), (late, asked[late])
++        assert asked[late] != "journal" or not made or "credential" not in questions[late + 1:], (late, questions)
++        ends.append((len(sent), *made))
++    assert [k for k, _ in itertools.groupby(ends)] == [(0,), (0, "authorization_expired"), (1, done)]
++
++
++def test_CQ16_CQ18_CQ20_whatever_fails_is_no_start_and_what_it_said_is_not_kept(tmp_path, monkeypatch, cfg):  # noqa: F811
++    asked, *_ = dispatches(monkeypatch, tmp_path / "all.db", cfg)
++    ends = []
++    for n, name in enumerate(asked):
++        path = tmp_path / f"{n}.db"
++        _, started, state, attempts = dispatches(monkeypatch, path, cfg, fails=n)
++        _, again, *_ = dispatches(monkeypatch, path, cfg, fails=-1)
++        assert len(started) + len(again) <= 1 and not (state == "uncertain" and again), (n, name)
++        ends.append((name, len(started), state, len(again)))
++        assert b"zebra" not in kept_in(path), (n, name)
++    starts = len(ends) - 2  # the question that is the start itself, and after it the receipt
++    assert ends[starts:] == [("orca", 0, "uncertain", 0), ("journal", 1, "intended", 0)]  # nobody knows, and nobody tries again
++    assert {e[1:] for e in ends[:starts]} == {(0, None, 1), (0, "not_committed", 0), (1, "submitted", 0)}
++
++
++def test_CQ16_CQ18_CQ20_whatever_fails_is_no_publication(press, monkeypatch):  # noqa: F811
++    dispatch, body = press.starts(), written()
++    base = press.path / "state"
++    shutil.copytree(base, press.path / "kept")
++    asked, *_ = publishing(monkeypatch, press, dispatch, body)
++    ends = []
++    for n, name in enumerate(asked):
++        shutil.rmtree(base)
++        shutil.copytree(press.path / "kept", base)
++        press.posted.clear()
++        del press.pull.reviews[:]
++        _, sent, made = publishing(monkeypatch, press, dispatch, body, fails=n)
++        _, again, after = publishing(monkeypatch, press, dispatch, body)
++        assert len(press.posted) <= 1 and (not again or not sent) and not (made == ["doubt"] and again), (n, name)
++        ends.append((name, len(sent), made, len(again)))
++        assert b"zebra" not in kept_in(base / "journal.db"), (n, name)
++    assert ends[-4:] == [("credential", 0, ["no_credential"], 1), ("encoding", 0, ["doubt"], 0), ("sent", 0, ["doubt"], 0), ("journal", 1, ["open"], 0)]
++    assert {tuple(map(str, e[1:])) for e in ends[:-4]} == {("0", "[]", "1"), ("1", "['answered']", "0")}
++
++
++# Two that publish at once, one of them with an authorization that expires: CQ-17 ----------------------------------------------
++
++@pytest.mark.parametrize("expires", [False, True])
++def test_CQ17_of_two_that_publish_in_any_order_one_is_sent(press, monkeypatch, expires):  # noqa: F811
++    from sawe.qualification import interleave
++    from sawe_orca.publishing import CAPABILITY, Publishing
++    from test_kernel_orders import Gated, quietly
++    dispatch, body = press.starts(), written()
++    base = press.path / "state"
++    shutil.copytree(base, press.path / "kept")
++    n, ends = itertools.count(), set()
++
++    def scene(stage):
++        path = press.path / f"run{next(n)}"
++        shutil.copytree(press.path / "kept", path)
++        sent = []
++        original = press.authorization(dispatch, body)
++
++        def actor(name, late):
++            journal = Gated(path / "journal.db", stage)
++            line = Line(press)
++            line.send = lambda *request, ready: sent.append(name) or Line.send(line, *request, ready=ready)
++            grant = dict(original)
++            begin = journal.begin_call
++
++            def begins(*args, **kwargs):
++                taken = begin(*args, **kwargs)
++                if late:
++                    grant["expires_at"] = "2000-01-01T00:00:00Z"
++                return taken
++            journal.begin_call = begins
++            runtime = press_runtime(press, line)
++            from test_acquisition import hall_profile
++            capability = runtime.capability("github", CAPABILITY, {}, profile=hall_profile(press), parameters={}, authorization=grant, journal=journal)
++            owner = capability.execute.__self__
++            owner.authorization = grant
++            facts = owner._examined(action)
++            owner._examined = lambda _: facts  # what it looked at before is not a step: both were allowed
++            return quietly(lambda: owner._execute(action))
++        action = Action(CAPABILITY, press_target(), {"operation": press.operation(dispatch)["operation_id"], "body": body})
++
++        def after():
++            assert len(sent) <= 1, sent
++            ends.add((tuple(sent), tuple(c['unsent'] or bool(c['answer']) for c in Journal(path / 'journal.db').calls(action.parameters['operation']))))
++        return {"A": actor("A", expires), "B": actor("B", False)}, after
++    found = interleave(scene)
++    assert (found.status, found.counts["orders"]) == (APPROVED, 42), found
++    assert (("B",), ("authorization_expired", True)) in ends if expires else {(("A",), (True,)), (("B",), (True,))} <= ends
++
++
++def press_runtime(press, line):  # noqa: F811
++    from sawe_orca.runtime import OrcaRuntime
++    return OrcaRuntime(**press.transports(), validator=press.validate, runtimes={}, publisher=line.publisher())
++
++
++def press_target():
++    from test_managed import TARGET
++    return TARGET
++
++
++@needs_opa
++def test_CQ08_and_with_a_purpose_too(tmp_path, monkeypatch, capsys):
++    """The dispatch of a review, by the command, with the policy and an authorization of its own."""
++    def once(late=None, fails=None, n=itertools.count()):
++        path = tmp_path / str(next(n))
++        path.mkdir()
++        yard = Early(path, capsys)
++        with monkeypatch.context() as patch:
++            points, starts = Points(patch, late, fails), []
++            authorize, orca = yard.authorize, yard.orca
++
++            def runner(args):
++                if args[1:3] == ["orchestration", "worker-start"]:
++                    starts.append(points.expired)
++                return orca(args)
++            yard.orca, yard.gh, yard.models = points.point("orca", runner), points.point("github", yard.gh), points.point("agent", yard.models)
++            yard.authorize = lambda **how: authorize(**how, expires_at=points.limit)
++            yard.listed = MODEL_ASKED
++            code, out = yard.live()
++        rows = yard.journal.every()
++        return points.asked, starts, rows[-1]["state"] if rows else None, len(yard.journal.attempts(rows[-1]["operation_id"])) if rows else 0
++    asked, starts, state, _ = once()
++    assert (starts, state) == ([False], "submitted")
++    ends = []
++    for late in range(len(asked)):
++        _, starts, state, attempts = once(late=late)
++        assert starts in ([], [False]) and (state == "submitted") is bool(starts), (late, asked[late])
++        ends.append((len(starts), state, attempts))
++    assert [k for k, _ in itertools.groupby(ends)] == [(0, None, 0), (0, "not_committed", 0), (0, "not_committed", 1), (1, "submitted", 1)]
+diff --git a/tests/test_boundaries_tables.py b/tests/test_boundaries_tables.py
+new file mode 100644
+index 0000000..680147b
+--- /dev/null
++++ b/tests/test_boundaries_tables.py
+@@ -0,0 +1,88 @@
++"""Prototype of the Q3-A: the parity of V/Q, M and G through ``compare``, and a cut of the F03 of software."""
++from __future__ import annotations
++
++import itertools
++
++import pytest
++
++import decision_tables as D
++from acp_fixtures import BASE, H1, H2
++from sawe import guided, planning_binding, planning_ir
++from sawe.qualification import APPROVED, Table, compare
++from sawe_dev import effects
++from sawe_dev.effect_verification import reviews
++from test_binding_chain import OBSERVABLE, _facts
++from test_clips_attribution import BINDING, LEAF
++from test_guided_step import _table_answer
++from test_report_published_baseline import H3, look
++
++
++def by(table, says):
++    """(case, what ``says`` of its row), each combination once."""
++    return [(c, says(table.row(c))) for c in table.combinations()]
++
++
++@pytest.mark.parametrize("together", [False, True])
++def test_vq(together):
++    cases = list(D.VQ.combinations())
++    found = {"binding": [], "observability": []}
++    for n, batch in enumerate([cases] if together else [[c] for c in cases]):
++        asked = {f"a{i:03d}": c for i, c in enumerate(batch)}
++        concluded = planning_binding.RULES.conclude(_facts(batch), tuple(found))
++        for template in found:
++            said = concluded[template]
++            found[template] += [((n, asked.get(v["action"], v["action"])), {k: x for k, x in v.items() if k != "action"}) for v in said]
++
++    def expected(says):
++        return [((0 if together else n, c), says(D.VQ.row(c)["says"])) for n, c in enumerate(cases)]
++    v = compare(expected(lambda r: {"row": r["row"], "status": r["status"]}), found["binding"])
++    q = compare(expected(lambda r: {"row": r["observable_row"], "observable": OBSERVABLE[r["observable"]]}), found["observability"])
++    assert (v.status, q.status, v.counts["cases"]) == (APPROVED, APPROVED, 216), (v.violations[:2], q.violations[:2])
++
++
++def test_m():
++    found = compare(by(D.M, lambda r: (r["id"], r["status"], r["code"])), [(c, planning_ir.row_of(c)) for c in D.M.combinations()])
++    assert (found.status, found.counts["cases"]) == (APPROVED, 36), found.violations[:2]
++
++
++def test_g():
++    def real(case):
++        answer, confirm, digest = _table_answer(case)
++        return guided.decide(answer, confirm=confirm, proposal_digest=digest)
++    found = compare(by(D.G, lambda r: r["says"]["decided"]), [(c, real(c)) for c in D.G.combinations()])
++    assert (found.status, found.counts["cases"]) == (APPROVED, 1296), found.violations[:2]
++
++
++# 5. The judgement of software: one review, by dimension ----------------------------------------------------------------
++
++THREE = ("same", "other", "unsaid")
++REALIZED = Table({"date": ("known", "unknown"), "edited": (False, True, None), "verified": (True, False), "refused": (False, True)}, [
++    {"id": "R1", "when": {"date": ["known"], "edited": [False], "verified": [True], "refused": [False]}, "is": True},
++    {"id": "R2", "when": {}, "is": None}], first=True)
++ABOUT = Table({"head": THREE, "base": THREE}, [
++    {"id": "A1", "when": {"head": ["other"]}, "is": False}, {"id": "A2", "when": {"base": ["other"]}, "is": False},
++    {"id": "A3", "when": {"head": ["unsaid"]}, "is": None}, {"id": "A4", "when": {"base": ["unsaid"]}, "is": None},
++    {"id": "A5", "when": {}, "is": True}], first=True)
++SAID = {True: "current", False: "historical", None: "unknown"}
++
++
++def seen(one, about, now):
++    artifact = {**({"snapshot": None} if one["date"] == "unknown" else {}), "edited": one["edited"],
++                **({"inadmissible": "superseded"} if one["refused"] else {})}
++    content = {"same": {"head_sha": H1}, "other": {"head_sha": H2}, "unsaid": {}}[about["head"]] | {
++        "same": {"base": {"sha": BASE}}, "other": {"base": {"sha": H3}}, "unsaid": {}}[about["base"]]
++    of = {"same": {"head": H1, "base": BASE}, "other": {"head": H2, "base": H3}, "unsaid": {"head": None, "base": None}}
++    (found,), *_ = effects.publications(
++        {"id": LEAF, "with": {"report": "technical-review"}}, BINDING, judge=reviews._judged, traces=[],
++        **look(artifact, report={"content": content, **({} if one["verified"] else {"unverified": True})},
++               now={k: of[now[k]][k] for k in ("head", "base")}))
++    return found["realization"], found["reference"], found["applicability"]
++
++
++def test_the_judgement_of_a_review_is_the_one_of_its_tables():
++    assert REALIZED.check().status == ABOUT.check().status == APPROVED
++    whole = list(itertools.product(REALIZED.combinations(), ABOUT.combinations(), ABOUT.combinations()))
++    found = compare(((c, (REALIZED.row(c[0])["is"], ABOUT.row(c[1])["is"], SAID[ABOUT.row(c[2])["is"]])) for c in whole),
++                    ((c, seen(*c)) for c in whole))
++    assert found.counts["cases"] == 1944
++    assert found.status == APPROVED, found.violations[:3]

@@ -2,7 +2,7 @@
 
 **Data:** 26/12/2026, revista em 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, no § 4B; `main@4372572`, com o Q2-C, no § 4C. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta; [`prototipo-q2d.patch`](prototipo-q2d.patch), sobre a quinta. São descartáveis: onde diferirem, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, no § 4B; `main@4372572`, com o Q2-C, no § 4C; `main@61e86b0`, com os mesmos arquivos de código, no § 5. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta; [`prototipo-q2d.patch`](prototipo-q2d.patch), sobre a quinta; [`prototipo-q3a.patch`](prototipo-q3a.patch), sobre `main@61e86b0`. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -83,7 +83,7 @@ Os modelos, os scripts e os resultados estão em [verificacao/](verificacao/READ
 
 ## 2. Lotes
 
-Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do anterior. O Q1 está em `main`, pela PR [#127](https://github.com/A11yDevs/sawe/pull/127).
+Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge do anterior. Desde 27/12/2026, por decisão do mantenedor, os próximos lotes vão em PRs empilhadas, e ele as revisa antes do merge. O Q1 está em `main`, pela PR [#127](https://github.com/A11yDevs/sawe/pull/127).
 
 | Lote | Entrega | Cenários e mutações | Estado |
 | --- | --- | --- | --- |
@@ -93,8 +93,8 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | **Próximo** |
-| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-D |
-| **Q3-B** (§5) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo**, empilhado sobre o Q2-D |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -522,16 +522,94 @@ Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 87 l
 
 **Fora:** as outras seis tabelas, `first`, G sem dimensões declaradas (candidata seguinte), perguntas ao TLC, políticas Rego, PDDL, regras CLIPS e qualquer execução a partir de JSONC.
 
-## 5. Lotes Q3-A e Q3-B: o que já se sabe
+## 5. Lote Q3-A: as fronteiras com o Orca e com o GitHub
 
-**Dependem do** Q2-C e do Q2-D, integrados ou dispensados por escrito pelo mantenedor. Os requisitos e o prompt de cada um são escritos sobre a base integrada do anterior.
+**Depende de:** Q2-D, em PR empilhada. **Decisões:** D-SEP3-7, 12, 16 e, proposta aqui, D-SEP3-21. **Cobre:** CQ-08 a 16, 18 e 20; a parte de integração do CQ-17; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
 
-**Q3-A: integração.** CQ-08 a 16, 18 e 20; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
+**Entrega:** só testes. As fronteiras do despacho e da publicação ganham tabelas e uma conferência em cada ponto em que o código real espera por alguém. Nada em `src/` muda.
 
-- **Cada fronteira tem a sua matriz.** Autorização no instante do efeito, terminal e Run, lista de modelos, resposta do `worker-start` e chamada de publicação não entram numa tabela só. A paridade de V/Q, M e G e o recorte do F03 usam `Table` e `compare`.
-- **O que é sequência é modelado em TLA+.** Candidatos: a autorização que vence entre a conferência e o efeito (CQ-08, 14 e 15) e a resposta que se perde (CQ-16). O modelo é da integração, tem módulo próprio e não relaxa os invariantes do núcleo. O que a matriz já confere não ganha modelo.
-- **Relógio, credencial, transporte e executor** são simulados. Nenhum worker, GitHub ou credencial real.
-- **CQ-18** respeita o contrato de cada canal. O texto em observações continua sendo a M-1, da PR C.
+### A ideia: um ponto é uma pergunta a alguém
+
+A autorização pode vencer, e uma chamada pode falhar, sempre que o SAWE pergunta algo a quem está fora: Orca, GitHub, agente, credencial, conexão ou arquivo do journal. O harness embrulha esses transportes, conta as perguntas do código real e repete a execução uma vez para cada uma. Numa série, a autorização vence no fim da pergunta *n*. Na outra, a pergunta *n* falha. Uma pergunta nova no código vira um caso novo, sem ninguém o escrever.
+
+### O que o protótipo mostrou, sobre `61e86b0`
+
+[`prototipo-q3a.patch`](prototipo-q3a.patch): 16 testes, 15 s num processo só, sem mudança em `src/`. **Nenhum defeito do produto foi achado.**
+
+| Pergunta | Resposta |
+| --- | --- |
+| O que se confere antes do despacho | Terminal, 9 casos; modelo, 18. Iguais às tabelas |
+| O que uma recusa do `worker-start` prova | 216 casos, com o programa saindo com 0 e com 1. Só `ok` e `effectsApplied` iguais ao `false` do JSON, no lugar certo, dão `not_committed` |
+| A autorização vence em cada ponto do despacho | 16 pontos sem propósito, 43 com propósito. Nunca inicia depois de vencer |
+| E da publicação | 21 pontos. Antes da conexão, nada é reservado. Depois da reserva, a chamada fica como não enviada. Depois do envio, a resposta ou a dúvida é gravada |
+| Cada pergunta falha, com um texto marcado | Nenhum segundo início ou envio num pedido posterior, salvo se está provado que o primeiro não saiu. O texto não chega ao arquivo do journal |
+| Dois publicam ao mesmo tempo | 42 ordens. No máximo um envio. Se a autorização de um vence depois da reserva, o outro ainda publica |
+| V/Q, M e G | 216, 36 e 1.296 casos, por `compare` |
+| Recorte do F03 | 1.944 casos de um parecer publicado, contra duas tabelas escritas a partir do contrato |
+
+Das 25 mutações, 23 foram acusadas. As duas que sobraram têm uma segunda guarda, que faz o mesmo:
+
+- **Pedir de novo depois de uma dúvida, em `Publishing._call`:** `begin_call` ainda recusa. Essa guarda é do núcleo e já tem a sua mutação no Q2-B.
+- **Tratar edição desconhecida também como não editada, no F03:** a regra do desconhecido ainda conclui. Trocando as duas regras, é acusada.
+
+### Decisão proposta: sem modelo novo em TLA+ neste lote
+
+**D-SEP3-21.** O plano previa que a autorização que vence e a resposta que se perde fossem candidatas a um modelo de integração. O protótipo mostra que não é preciso:
+
+- **Uma requisição é uma sequência só,** sem laço nem escolha. O que varia é em que ponto o tempo vence ou alguém falha, e o código real passa por todos eles.
+- **O que é concorrente já está no modelo do núcleo:** a chamada única, a dúvida que não se repete e a não enviada que admite outra (`Kernel.tla`, CQ-17).
+- Um modelo novo descreveria o mesmo roteiro com outras palavras e precisaria ser mantido igual ao código.
+
+O TLC continua o verificador oficial dos modelos de transição, e o gate não muda. A decisão reabre se uma fronteira passar a repetir pedidos, a ter dois atores que dividem estado fora do journal, ou a prometer progresso.
+
+### Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| Q3A-01 | **Tabelas das fronteiras,** uma para cada pergunta: terminal e Run (CQ-09 e 10), modelo listado (CQ-10 e 11) e resposta do `worker-start` (CQ-12 e 13). São escritas a partir dos requisitos B-02 a B-07 da 1.2.0, no teste, em Python. O JSONC só chega a outras tabelas se o mantenedor aprovar o piloto |
+| Q3A-02 | **Resposta do `worker-start`** pelos dois caminhos do código: o programa que sai com 0 e o que sai com outro código. O estado conferido é o que ficou no journal, da operação e da tentativa |
+| Q3A-03 | **Pontos.** Todo transporte externo e toda abertura do journal são contados. Uma pergunta feita dentro de outra é da mesma. O teste confere que cada tipo de pergunta aparece na sequência, para que um transporte não embrulhado não passe despercebido |
+| Q3A-04 | **Autorização que vence em cada ponto** (CQ-08, 14 e 15; IQ-06), no despacho sem propósito, no despacho com propósito e na publicação, com resposta e com resposta perdida. Nada é iniciado nem enviado depois. O fim de cada ponto é conferido, não só o conjunto deles: antes da última conexão, nada reservado; depois da reserva, não enviada; e a credencial não é pedida se já venceu na reserva |
+| Q3A-05 | **Falha em cada ponto** (CQ-16, 18 e 20; IQ-02, 08 e 09), nos mesmos três casos. O que não se leu nunca vira fato positivo. Um pedido posterior só inicia ou envia se está provado que o primeiro não saiu |
+| Q3A-06 | **Texto externo.** Cada falha traz uma marca que não parece credencial, porque o que parece já é apagado por outra regra. A marca não está em nenhum arquivo do journal, nem no `-wal`, e o motivo aparece na resposta. O texto em observações é a M-1, da PR C, e fica fora |
+| Q3A-07 | **Dois publicadores** (CQ-17), pela intercalação, com o `Publishing` real: no máximo um envio em qualquer ordem, com a autorização de um valendo e vencendo. Há testemunhas: cada um publica em alguma ordem, e o segundo publica depois de uma chamada não enviada |
+| Q3A-08 | **Paridade** de V/Q, M e G por `compare`, com cada caso identificado também pela chamada, como na Q1-08. Os testes antigos só saem se os novos acusarem as mesmas mutações |
+| Q3A-09 | **Recorte do F03:** realização, referência e aplicabilidade de um parecer publicado, com as dimensões declaradas e as tabelas escritas a partir do [contrato](../../architecture/f03-expected-effect-contracts.md), sem copiar as regras CLIPS |
+| Q3A-10 | **Rastreio:** uma tabela curta liga cada CQ de 08 a 18 e o 20 ao teste que o confere, novo ou já existente. Os testes atuais desses cenários ficam |
+| Q3A-11 | **Nada real:** nenhum worker, GitHub, credencial ou espera. O tempo é o que o teste diz |
+| Q3A-12 | **Medidas** em três execuções: testes novos, até 20 s num processo; suíte, com até 10% a mais na mediana, ou a explicação |
+
+### Mutações do Q3-A
+
+| Onde | Mutação | Quem acusa |
+| --- | --- | --- |
+| `preflight.start` | Não olhar a validade antes do início | Q3A-04 |
+| `_recheck`, nos dois despachos | Não olhar a validade na rechecagem | Q3A-04, pelo fim esperado |
+| `Publishing._execute` | Não olhar depois de conectar; e, em outra, depois de reservar | Q3A-04, pelo fim de cada ponto |
+| `ReviewTransport` | Não perguntar `proceed` por último | Q3A-04 |
+| `_untouched` | `ok` ou `effectsApplied` comparados com `==`; nulo aceito | Q3A-02 |
+| `terminal` e `model` | Não lido como recusa, ou como certo; agy tratado como lista completa | Q3A-01 |
+| `coordination.attempt` | Gravar o texto da falha do início ou da rechecagem; gravar como não iniciado o que falhou | Q3A-05 e 06 |
+| `Publishing` | Gravar o texto do envio; não gravar a dúvida | Q3A-05 e 06 |
+| V/Q, M e G | Trocar o resultado de uma linha | Q3A-08 |
+| Regras do F03 | Não verificado como realizado; edição desconhecida como não editada, trocando as duas regras | Q3A-09 |
+
+### Quando parar
+
+- Se um ponto mostrar um defeito real, ele vai para uma PR própria, com o caso que o mostra. Nada em `src/` muda aqui.
+- Se a sequência de perguntas mudar de uma execução para outra, sem mudança no código.
+
+### O que o Q3-A não prova
+
+- **O intervalo entre a última conferência e o envio** não tem pergunta nenhuma. A autorização pode vencer ali, e nenhum teste local o fecha.
+- **O que o Orca e o GitHub fazem de verdade.** O que se confere é o que o SAWE faz com cada resposta.
+- **Duas falhas na mesma requisição,** salvo a autorização que vence com a resposta perdida.
+- **A PR mudar entre a última leitura e o envio.** O parecer sai preso ao commit que julgou.
+- **As outras fronteiras:** registro, reconciliação e recuperação têm as suas tabelas, já cobertas no Q1.
+
+## 5A. Lote Q3-B: o que já se sabe
+
+**Depende do** Q3-A, em PR empilhada ou integrado. Os requisitos e o prompt são escritos sobre a base dele.
 
 **Q3-B: outro domínio e saída.** CQ-22; QS-09, 14 e 16.
 
@@ -599,6 +677,8 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 ## 9. Decisões
 
 As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132).
+
+**Aplicar o protótipo do Q3-A:** em `61e86b0`, `git apply docs/specs/sep-0003/prototipo-q3a.patch` e `python -m pytest -q tests/test_boundaries.py tests/test_boundaries_tables.py`.
 
 **Aplicar o protótipo do Q2-D:** em `4372572`, `git apply docs/specs/sep-0003/prototipo-q2d.patch`, `python -m pip install '.[dev]'` e a suíte.
 

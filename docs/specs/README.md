@@ -9,11 +9,12 @@ Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrên
 | Arquivo | O que é |
 | --- | --- |
 | [especificacao.md](sep-0003/especificacao.md) | O que o protótipo provou, lotes Q1 a Q3-B, requisitos, mutações e gates |
-| [prompt-developer.md](sep-0003/prompt-developer.md) | O que entregar ao Developer: só o lote Q2-D. O Q1, o Q2-A, o Q2-B e o Q2-C estão em `main` ([#127](https://github.com/A11yDevs/sawe/pull/127), [#129](https://github.com/A11yDevs/sawe/pull/129), [#131](https://github.com/A11yDevs/sawe/pull/131), [#133](https://github.com/A11yDevs/sawe/pull/133)) |
+| [prompt-developer.md](sep-0003/prompt-developer.md) | O que entregar ao Developer: só o lote Q3-A. O do Q2-D está em [#134](https://github.com/A11yDevs/sawe/pull/134). O Q1, o Q2-A, o Q2-B e o Q2-C estão em `main` ([#127](https://github.com/A11yDevs/sawe/pull/127), [#129](https://github.com/A11yDevs/sawe/pull/129), [#131](https://github.com/A11yDevs/sawe/pull/131), [#133](https://github.com/A11yDevs/sawe/pull/133)) |
 | [prototipo.patch](sep-0003/prototipo.patch) | Protótipo do mecanismo sobre `main@92912f3`; descartável |
 | [prototipo-q2.patch](sep-0003/prototipo-q2.patch) | Protótipo do modelo do Q2 e da conferência no journal real, sobre `main@f4df25f`; descartável |
 | [prototipo-q2c.patch](sep-0003/prototipo-q2c.patch) | Protótipo da retirada do modelo em Python, sobre `main@62c77c0`; descartável |
 | [prototipo-q2d.patch](sep-0003/prototipo-q2d.patch) | Protótipo das tabelas S e H em JSONC, sobre `main@4372572`; descartável |
+| [prototipo-q3a.patch](sep-0003/prototipo-q3a.patch) | Protótipo das fronteiras do Orca e da publicação, sobre `main@61e86b0`; descartável |
 | [verificacao/](sep-0003/verificacao/README.md) | Experimentos com TLC e Z3, e o protótipo do Q2-B: modelos, scripts e resultados |
 
 ## Suspensa: 1.2.0
