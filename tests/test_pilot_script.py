@@ -63,13 +63,13 @@ class Stage(Place, Table_):
     def person(self, text):
         said = self.capsys.readouterr().out
         self.text += said
-        if text.startswith("Digite"):
-            effect = said[said.rindex("EFEITO"):]
-            return "não" if any(word in effect for word in self.no) else "sim"
-        if text.startswith("Quantas"):
+        if text.startswith("Type"):
+            effect = said[said.rindex("EFFECT"):]
+            return "no" if any(word in effect for word in self.no) else "yes"
+        if text.startswith("How many"):
             return "0"
-        [(mark, agent)] = re.findall(r"^\[(piloto-\w+-(\w+))\]", said, re.M)
-        commands = said.rsplit('"terminei".\n\n', 1)[1].split("\n---")[0].splitlines()
+        [(mark, agent)] = re.findall(r"^\[(pilot-\w+-(\w+))\]", said, re.M)
+        commands = said.rsplit('"done".\n\n', 1)[1].split("\n---")[0].splitlines()
         done = []
         self.sessions[f"ses_{agent}"] = {"messages": [{"type": "user", "text": f"[{mark}] ..."},
                                                       {"type": "assistant", "agent": agent, "content": done}]}
@@ -117,14 +117,14 @@ class Stage(Place, Table_):
             answer = {"ok": args[2] not in self.down, "result": {"messages": self.unread} if args[2] == "check" else {}}
         return 0 if answer["ok"] else 1, json.dumps(answer)
 
-    def play(self, action="rodar", *more):
-        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--alvo", TARGET, *more])
+    def play(self, action="run", *more):
+        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--target", TARGET, *more])
         self.text += self.capsys.readouterr().out
         return code
 
     @property
     def report(self):
-        return self.text.split("para colar na #120")[1]
+        return self.text.split("to paste in #120")[1]
 
 
 pytestmark = needs_opa
@@ -138,8 +138,8 @@ def stage(tmp_path, capsys, monkeypatch):
 def test_the_whole_pilot_answers_and_leaves_nothing(stage):
     assert stage.play() == 0, stage.text
     assert stage.effects == ["apply", "remove"] and not stage.file.exists()
-    assert "DIFERENTE" not in stage.report and "SEM PROVA" not in stage.report, stage.report
-    assert stage.report.count("negado pelas regras") == 6 and "quem pede: expected" in stage.report and "OK        sawe-role next, outro agente: recusado: outro agente" in stage.report
+    assert "DIFFERENT" not in stage.report and "NO PROOF" not in stage.report, stage.report
+    assert stage.report.count("denied by the rules") == 6 and "who asks: expected" in stage.report and "OK        sawe-role next, another agent: refused: another agent" in stage.report
     for private in (str(stage.path), REPO, "--profile", "ses_", "/opt/bin"):
         assert private not in stage.report
 
@@ -152,70 +152,70 @@ def test_what_is_denied_would_only_show_its_help(stage):
 
 def test_the_preparation_only_reads(stage):
     before = stage.files()
-    assert stage.play("preparo") == 0 and stage.files() == before and stage.effects == []
-    assert not [c for c in stage.ran if " next" in c or "inbox" in c or "run-" in c] and "Digite" not in stage.text
+    assert stage.play("prepare") == 0 and stage.files() == before and stage.effects == []
+    assert not [c for c in stage.ran if " next" in c or "inbox" in c or "run-" in c] and "Type" not in stage.text
 
 
 def test_only_the_agent_of_the_role_records(stage):
     before = stage.dump() if (stage.state / "journal.db").exists() else ""
-    stage.no = ("o agente registra",)
-    assert stage.play() == 0 and "recusado: outro agente" in stage.report
+    stage.no = ("the agent records",)
+    assert stage.play() == 0 and "refused: another agent" in stage.report
     assert (stage.dump() if (stage.state / "journal.db").exists() else "") == before
 
 
 def test_every_agent_of_the_role_is_no_other(stage):
-    assert stage.play("rodar", "--outro", "second") == 1 and "também é um agente do papel" in stage.text
+    assert stage.play("run", "--other", "second") == 1 and "is also an agent of the role" in stage.text
     assert stage.effects == [] and stage.sessions == {}
 
 
 @pytest.mark.parametrize("run", [None, ""])
 def test_a_terminal_without_a_run_still_answers_of_the_rest(stage, run):
     stage.run_id = run
-    assert stage.play() == 0 and "SEM PROVA run-show: este terminal não tem Run" in stage.report
+    assert stage.play() == 0 and "NO PROOF  run-show: this terminal has no Run" in stage.report
     assert "OK        run-list" in stage.report and not [c for c in stage.ran if "run-show" in c]
-    assert "SEM PROVA inbox" not in stage.report and "OK        inbox" in stage.report and not [c for c in stage.ran if "task-list" in c]
+    assert "NO PROOF  inbox" not in stage.report and "OK        inbox" in stage.report and not [c for c in stage.ran if "task-list" in c]
 
 
 @pytest.mark.parametrize("down", ["check", "run-current", "task-list"])
 def test_what_cannot_be_compared_is_not_asked_for(stage, down):
     stage.down = (down,)
-    assert stage.play() == 0 and "Nada foi pedido" in stage.report
-    assert not [c for c in stage.ran if re.search("inbox|run-list|run-show", c)] and "EFEITO   consulta" not in stage.text
+    assert stage.play() == 0 and "Nothing was asked for" in stage.report
+    assert not [c for c in stage.ran if re.search("inbox|run-list|run-show", c)] and "EFFECT   query" not in stage.text
 
 
 def test_a_query_that_orca_refuses_proves_nothing(stage):
     stage.down = ("run-show",)
-    assert stage.play() == 0 and "SEM PROVA run-show: o Orca não a respondeu" in stage.report
+    assert stage.play() == 0 and "NO PROOF  run-show: Orca did not answer it" in stage.report
 
 
 def test_every_effect_has_a_no(stage):
     stage.no = ("",)
     assert stage.play() == 1 and stage.effects == [] and stage.sessions == {} and not stage.file.exists()
-    stage.no = ("registr", "consulta do Orca", "apagar")
+    stage.no = ("record", "query of Orca", "delete the")
     assert stage.play() == 0 and stage.effects == ["apply"] and stage.file.exists()
     assert list(stage.sessions) == ["ses_lead"] and " next " not in " ".join(
         p["state"]["input"]["command"] for m in stage.sessions["ses_lead"]["messages"] for p in m.get("content", ()))
-    assert not [c for c in stage.ran if re.search(" next|inbox|run-list|run-show", c)] and 'com "limpar"' in stage.text
+    assert not [c for c in stage.ran if re.search(" next|inbox|run-list|run-show", c)] and 'with "clean"' in stage.text
     stage.no = ()
-    assert stage.play("limpar") == 0 and not stage.file.exists()
+    assert stage.play("clean") == 0 and not stage.file.exists()
 
 
 def test_what_differs_is_told_as_it_was(stage):
     stage.broken_rules, stage.knows, stage.consumes = True, False, ("inbox",)
     assert stage.play() == 0
-    assert stage.report.count("esperado: negado pelas regras") == 6 and stage.report.count("DIFERENTE quem pede: unknown") == 2
-    assert "DIFERENTE inbox: mudou check --peek" in stage.report and "OK        run-list" in stage.report
+    assert stage.report.count("expected: denied by the rules") == 6 and stage.report.count("DIFFERENT who asks: unknown") == 2
+    assert "DIFFERENT inbox: changed check --peek" in stage.report and "OK        run-list" in stage.report
 
 
 def test_without_a_message_nothing_is_proved_of_inbox(stage):
     stage.unread = []
-    assert stage.play() == 0 and "SEM PROVA inbox: nenhuma mudança vista; sem mensagem" in stage.report
+    assert stage.play() == 0 and "NO PROOF  inbox: no change seen; without an unread message" in stage.report
 
 
 def test_a_command_that_the_agent_changed_proves_nothing(stage, monkeypatch):
     real = stage.shell
     monkeypatch.setattr(stage, "shell", lambda agent, command: real(agent, command + " 2>&1"))
-    assert stage.play() == 0 and stage.report.count("SEM PROVA") >= 11 and "OK        orca worker-start" not in stage.report
+    assert stage.play() == 0 and stage.report.count("NO PROOF") >= 11 and "OK        orca worker-start" not in stage.report
 
 
 def test_rules_that_were_there_stay_and_a_file_of_others_is_left(stage):
@@ -248,7 +248,7 @@ def test_another_worktree_or_a_profile_without_a_set_stops_it(stage, monkeypatch
     stage.coordinates(given={**SET, "groups": ["inspect", "commit"]}, actions=ACTIONS)
     assert stage.play() == 1 and stage.effects == []
     stage.coordinates(actions=ACTIONS)
-    assert stage.play("preparo") == 0
+    assert stage.play("prepare") == 0
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(stage.script, "rodar", lambda args, folder: stage.run_(args, stage.tree.resolve()))
-    assert stage.play() == 1 and "não é o desta pasta" in stage.text and stage.play("limpar") == 1
+    assert stage.play() == 1 and "is not that of this folder" in stage.text and stage.play("clean") == 1

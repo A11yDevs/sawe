@@ -5,7 +5,7 @@ review that is ready (SEP-0004, E4), or one to close an attempt (#114).
     python -m sawe_orca.grants publish OPERATION --profile P --body-file TEXT --output FILE [--state-dir DIR] [--hours N]
     python -m sawe_orca.grants settle OPERATION --profile P --output FILE [--state-dir DIR] [--hours N]
 
-Each shows on the terminal what would be authorized, and writes a new file only after ``AUTORIZO`` is typed there. None
+Each shows on the terminal what would be authorized, and writes a new file only after ``AUTHORIZE`` is typed there. None
 starts a worker, publishes or writes in a journal.
 
 ``review`` reads the profile and the PR. It opens a connection to GitHub as a publication would, and sends nothing through
@@ -57,7 +57,7 @@ from .publishing import ADAPTER as PUBLISHER
 from .publishing import CAPABILITY as PUBLISH
 from .runtime import OrcaRuntime
 
-WORD = "AUTORIZO"
+WORD = "AUTHORIZE"
 DEFAULT_HOURS, MAX_HOURS = 4, 8
 _TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,18})")
 _SHA = re.compile(r"[0-9a-f]{40}")

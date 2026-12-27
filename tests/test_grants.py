@@ -226,7 +226,7 @@ def unflushed(monkeypatch):
 @pytest.fixture
 def desk(yard, monkeypatch):
     """``grants review`` for the PR of the yard: (code, answer, what was shown)."""
-    def ask(line='AUTORIZO\n', *extra, terminal=True, screen=True, before=lambda: None, target=TARGET, **change):
+    def ask(line='AUTHORIZE\n', *extra, terminal=True, screen=True, before=lambda: None, target=TARGET, **change):
         asked = {'--profile': 'p', '--purpose': 'technical_review', '--agent': AGENT, '--model': MODEL,
                  '--output': str(yard.path / 'host/review.json'), '--config-dir': str(yard.path), **change}
         seen = Typed(terminal=screen)
@@ -268,7 +268,7 @@ def test_B05_what_a_human_types_once_dispatches_and_publishes_the_review(yard, d
 
 @needs_opa
 def test_B05_an_architect_is_authorized_the_same_way(office, monkeypatch):
-    monkeypatch.setattr(sys, 'stdin', Typed('AUTORIZO\n'))
+    monkeypatch.setattr(sys, 'stdin', Typed('AUTHORIZE\n'))
     monkeypatch.setattr(sys, 'stderr', Typed())
     output = office.path / 'host/review.json'
     assert grants.main(['review', TARGET, '--profile', 'p', '--purpose', 'architectural_review', '--agent', AGENT, '--model', MODEL,
@@ -280,7 +280,7 @@ def test_B05_an_architect_is_authorized_the_same_way(office, monkeypatch):
     submitted(office, *argv('architectural_review'))
 
 
-@pytest.mark.parametrize('line', ['', '\n', 'sim\n', 'autorizo\n', 'AUTORIZO tudo\n'])
+@pytest.mark.parametrize('line', ['', '\n', 'sim\n', 'authorize\n', 'AUTHORIZE all\n', 'AUTORIZO\n'])
 def test_B05_nothing_is_written_unless_the_word_is_typed(desk, line):
     refused(desk, line, why='not authorized')
 
@@ -331,7 +331,7 @@ def test_B06_it_is_valid_for_4_hours_and_for_8_at_most(desk, hours, valid):
 
 @pytest.mark.parametrize('hours', ['0', '-1', '9', '4.5', 'x'])
 def test_B06_no_other_validity_is_accepted(desk, hours):
-    code, out, shown = desk('AUTORIZO\n', f'--hours={hours}')
+    code, out, shown = desk('AUTHORIZE\n', f'--hours={hours}')
     assert code == 1 and 'hours' in out['message'] and shown == '' and not desk.output.exists()
 
 
@@ -395,7 +395,7 @@ runpy.run_module('sawe_orca.grants', run_name='__main__', alter_sys=True)
 '''
 
 
-@pytest.mark.parametrize('early, line, code', [('', 'AUTORIZO\n', 0), ('', 'no\n', 1), ('AUTORIZO\n', '\n', 1)],
+@pytest.mark.parametrize('early, line, code', [('', 'AUTHORIZE\n', 0), ('', 'no\n', 1), ('AUTHORIZE\n', '\n', 1)],
                          ids=['authorized', 'given up', 'typed before the screen'])
 def test_B05_the_module_runs_on_a_real_terminal(yard, early, line, code):
     """The process itself, on a pseudo-terminal, with a ``gh`` that answers what the yard would. R110-04: what was typed

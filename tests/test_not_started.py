@@ -403,7 +403,7 @@ class Refuses(Yard):
         return self.run(*args[4:], code=code)
 
 
-    def settle(self, op, line="AUTORIZO\n", *extra, name="settle.json", terminal=True, screen=True):
+    def settle(self, op, line="AUTHORIZE\n", *extra, name="settle.json", terminal=True, screen=True):
         """``grants settle``, with ``line`` typed on a simulated terminal: (code, answer, what was shown)."""
         seen = Typed(terminal=screen)
         with pytest.MonkeyPatch.context() as patch:
@@ -607,18 +607,18 @@ def test_nobody_authorizes_it_without_the_word_typed_on_a_terminal(yard):
     op, _ = yard.refused()
     yard.older()
     before = yard.snapshot()
-    for line in ("", "\n", "no\n", "autorizo\n"):
+    for line in ("", "\n", "no\n", "authorize\n"):
         yard.unsettled(op, line, why="not authorized")
     for streams in ({"terminal": False}, {"screen": False}):
         assert yard.unsettled(op, why="there is none", **streams) == ""
     for hours in ("0", "9"):
-        yard.unsettled(op, "AUTORIZO\n", "--hours", hours, why="--hours")
+        yard.unsettled(op, "AUTHORIZE\n", "--hours", hours, why="--hours")
     yard.unsettled("op_0", why="unknown operation")
     yard.extra.append(worker("d7", "ready", "live", yard.started[0][yard.started[0].index("--task") + 1]))
     assert yard.unsettled(op, why="may_have_started") == ""  # nothing is asked of who could not close it
     yard.extra.pop()
     assert yard.snapshot() == before
-    code, told, _ = yard.settle(op, "AUTORIZO\n", "--hours", "8")
+    code, told, _ = yard.settle(op, "AUTHORIZE\n", "--hours", "8")
     path = yard.path / "host/settle.json"
     assert code == 0 and stat.S_IMODE(os.stat(path).st_mode) == 0o600
     grant, kept = json.loads(path.read_text()), path.read_bytes()
@@ -631,7 +631,7 @@ def test_nobody_authorizes_it_without_the_word_typed_on_a_terminal(yard):
 @needs_opa
 def test_a_journal_that_is_not_there_is_not_made(yard, tmp_path):
     other = tmp_path / "elsewhere"
-    yard.unsettled("op_0", "AUTORIZO\n", "--state-dir", str(other), why="journal could not be read")
+    yard.unsettled("op_0", "AUTHORIZE\n", "--state-dir", str(other), why="journal could not be read")
     assert not other.exists()
 
 

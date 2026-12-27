@@ -48,7 +48,7 @@ class Scene(Ruled):
         monkeypatch.setitem(sys.modules, "piloto_e3b", None)
         spec.loader.exec_module(self.script)
         self.folder, self.body = path / "pasta", self.tree / "parecer.md"
-        self.text, self.no, self.word, self.outside, self.refuses, self.later = "", (), "AUTORIZO\n", True, False, 0
+        self.text, self.no, self.word, self.outside, self.refuses, self.later = "", (), "AUTHORIZE\n", True, False, 0
         self.task = TASK
         self.tls, self.effects = True, []
         scene = self
@@ -112,25 +112,25 @@ class Scene(Ruled):
     def person(self, text):
         said = self.capsys.readouterr().out
         self.text += said
-        if text.startswith("Digite"):
-            effect = said[said.rindex("EFEITO"):]
-            return "não" if any(word in effect for word in self.no) else "sim"
-        if "tarefa" in text:
+        if text.startswith("Type"):
+            effect = said[said.rindex("EFFECT"):]
+            return "no" if any(word in effect for word in self.no) else "yes"
+        if "id of the task" in text:
             return self.task
         if self.outside:  # the other terminal, while this one waits
             self.bound = OUTSIDE
-            assert self.play("fora") == 0
+            assert self.play("outside") == 0
             self.bound = RUN
         return ""
 
-    def play(self, action="seguir", *more):
-        code = self.script.main([action, "--pasta", str(self.folder), *more])
+    def play(self, action="continue", *more):
+        code = self.script.main([action, "--folder", str(self.folder), *more])
         self.text += self.capsys.readouterr().out
         return code
 
     def begin(self):
-        return self.play("preparo", "--repo", REPO, "--profile", "p", "--alvo", TARGET, "--purpose", "technical_review", "--agent", self.agent,
-                         "--model", MODEL, "--worktree", self.selector, "--texto", str(self.body))
+        return self.play("prepare", "--repo", REPO, "--profile", "p", "--target", TARGET, "--purpose", "technical_review", "--agent", self.agent,
+                         "--model", MODEL, "--worktree", self.selector, "--body-file", str(self.body))
 
     def said(self):
         """The progress that is kept, and the report."""
@@ -169,17 +169,17 @@ def test_a_refusal_that_reserved_something_is_not_the_expected_one(scene, monkey
     monkeypatch.setattr(pilot, "argumentos", list)
     monkeypatch.setattr(pilot, "resposta", lambda *_: (2, {"status": "denied", "reasons": ["MODEL_NOT_LISTED"]}))
     pilot.recusado("modelo", "MODEL_NOT_LISTED")
-    assert pilot.dado["relato"]["modelo"].startswith("DIFERENTE") and pilot.dado["relato"]["modelo"].endswith("journal: 1")
+    assert pilot.dado["relato"]["modelo"].startswith("DIFFERENT") and pilot.dado["relato"]["modelo"].endswith("journal: 1")
 
 
 def ready(scene):
     """Until there is a review to publish, and its authorization expired."""
     assert scene.begin() == 0, scene.text
-    assert scene.play() == 0 and "ainda não terminou" in scene.text, scene.text
+    assert scene.play() == 0 and "has not ended yet" in scene.text, scene.text
     grant = json.loads(Path(scene.said()["autorizacao"]).read_text())
     assert 0 < datetime.fromisoformat(grant["expires_at"]).timestamp() - time.time() <= 3600
     scene.finishes()
-    assert scene.play() == 0 and "Ela ainda vale" in scene.text and scene.posted == [], scene.text
+    assert scene.play() == 0 and "It is still valid for" in scene.text and scene.posted == [], scene.text
     scene.expires()
 
 
@@ -188,10 +188,10 @@ def test_the_whole_pilot_publishes_once_and_leaves_nothing(scene):
     assert scene.play() == 0, scene.text
     assert [p["body"] for _, p in scene.posted] == [scene.body.read_text()] and len(scene.started) == 1
     assert scene.effects == ["review", "apply", "publish", "remove"] and not scene.hooks.exists()
-    assert [state for _, state in scene.operations()] == ["worker_completed"] and "DIFERENTE" not in scene.report, scene.report
-    for proved in ("#115 conexão", "#116 terminal", "#117 acompanhar", "#117 o parecer", "#118 texto", "M-4 com a autorização vencida", "M-4 o parecer sai"):
+    assert [state for _, state in scene.operations()] == ["worker_completed"] and "DIFFERENT" not in scene.report, scene.report
+    for proved in ("#115 connection", "#116 terminal", "#117 tracking", "#117 the review", "#118 text", "M-4 with the authorization expired", "M-4 the review is published"):
         assert re.search(f"^OK +{proved}", scene.report, re.M), proved
-    assert re.search("^SEM PROVA #114", scene.report, re.M) and "para colar na #125" in scene.text and "ainda não terminou.\n---" not in scene.text
+    assert re.search("^NO PROOF +#114", scene.report, re.M) and "to paste in #125" in scene.text and "has not ended yet.\n---" not in scene.text
     for private in (str(scene.path), REPO, MODEL, "op_", scene.body.read_text()[:40]):
         assert private not in scene.report
     assert scene.play() == 0 and len(scene.posted) == 1 and len(scene.started) == 1  # again: nothing is repeated
@@ -200,21 +200,21 @@ def test_the_whole_pilot_publishes_once_and_leaves_nothing(scene):
 def test_the_authorizations_are_what_a_person_typed(scene):
     ready(scene)
     assert scene.play() == 0
-    assert scene.files() == ["parecer-1.json", "piloto.json", "publicar-1.json"] and scene.folder.stat().st_mode & 0o777 == 0o700
-    assert "AUTORIZO" not in FILE.read_text().split('"""', 2)[2].replace("lê o AUTORIZO do próprio", "")
+    assert scene.files() == ["piloto.json", "publish-1.json", "review-1.json"] and scene.folder.stat().st_mode & 0o777 == 0o700
+    assert not re.search(r"\bAUTHORIZE\b", FILE.read_text().split('"""', 2)[2].replace("which reads AUTHORIZE from", ""))
 
 
 def test_the_preparation_starts_and_records_nothing(scene):
-    assert scene.begin() == 0 and scene.effects == [] and scene.operations() == [] and scene.started == [] and "Digite" not in scene.text
+    assert scene.begin() == 0 and scene.effects == [] and scene.operations() == [] and scene.started == [] and "Type" not in scene.text
     assert "  | " in scene.text and scene.files() == ["piloto.json"]
 
 
 def test_without_a_connection_nothing_begins(scene):
     scene.tls = False
-    assert scene.begin() == 1 and "o parecer não sai" in scene.text
+    assert scene.begin() == 1 and "the review is not published" in scene.text
 
 
-@pytest.mark.parametrize("no, started, posted", [(("gravar na worktree",), 0, 0), (("iniciar UM",), 0, 0), (("publicar o texto",), 1, 0)])
+@pytest.mark.parametrize("no, started, posted", [(("write in the worktree",), 0, 0), (("start ONE",), 0, 0), (("publish the text",), 1, 0)])
 def test_every_effect_has_a_no_and_can_be_asked_again(scene, no, started, posted):
     scene.no = no
     assert scene.begin() == 0
@@ -227,13 +227,13 @@ def test_every_effect_has_a_no_and_can_be_asked_again(scene, no, started, posted
     scene.finishes()
     scene.play()
     scene.expires()
-    assert scene.play() == 1 and "Nada foi publicado" in scene.text and (len(scene.started), len(scene.posted)) == (started, posted)
+    assert scene.play() == 1 and "Nothing was published" in scene.text and (len(scene.started), len(scene.posted)) == (started, posted)
     scene.no = ()
     assert scene.play() == 0 and len(scene.posted) == 1
 
 
 def test_without_the_word_nothing_is_authorized(scene):
-    scene.word = "sim\n"
+    scene.word = "yes\n"
     assert scene.begin() == 0 and scene.play() == 1 and scene.files() == ["piloto.json"] and scene.operations() == []
 
 
@@ -241,12 +241,12 @@ def test_the_review_waits_until_its_authorization_really_expired(scene):
     ready(scene)
     path = Path(scene.said()["autorizacao"])
     path.write_text(json.dumps({**json.loads(path.read_text()), "expires_at": datetime.fromtimestamp(time.time() + 1800).astimezone().isoformat()}))
-    assert scene.play() == 0 and "Ela ainda vale 30 min" in scene.text and scene.posted == [] and "outra" not in scene.said()
+    assert scene.play() == 0 and "It is still valid for 30 min" in scene.text and scene.posted == [] and "outra" not in scene.said()
 
 
 def test_what_orca_refuses_is_closed_and_superseded(scene):
     scene.refuses = True
-    assert scene.begin() == 0 and scene.play() == 0 and "Ainda não dá para encerrar" in scene.text, scene.text
+    assert scene.begin() == 0 and scene.play() == 0 and "It cannot be closed yet" in scene.text, scene.text
     (first, state), = scene.operations()
     assert state == "uncertain" and scene.play() == 0 and len(scene.started) == 1
     with scene.journal.transaction() as connection:
@@ -254,7 +254,7 @@ def test_what_orca_refuses_is_closed_and_superseded(scene):
     assert scene.play() == 0 and scene.operations() == [(first, "not_committed")], scene.text
     scene.refuses = False
     assert scene.play() == 0 and scene.said()["substitui"] == first, scene.text
-    assert re.search("^OK +#114 despacho recusado pelo Orca: encerrado", scene.report, re.M) and re.search("^OK +#114 o alvo aceita", scene.report, re.M)
+    assert re.search("^OK +#114 dispatch refused by Orca: closed", scene.report, re.M) and re.search("^OK +#114 the target accepts", scene.report, re.M)
     assert len(scene.started) == 2
 
 
@@ -274,9 +274,9 @@ def test_an_interruption_never_publishes_twice(scene, monkeypatch):
     ready(scene)
     real = scene.script.Piloto.acompanhar  # no session of agy is read here, so the operation does not end committed
     monkeypatch.setattr(scene.script.Piloto, "acompanhar", lambda pilot: {"state": "worker_completed"})
-    assert scene.play() == 0 and "não tenta publicar outra vez" in scene.text and len(scene.posted) == 1
+    assert scene.play() == 0 and "does not try to publish again" in scene.text and len(scene.posted) == 1
     monkeypatch.setattr(scene.script.Piloto, "acompanhar", real)
-    assert scene.play() == 0 and len(scene.posted) == 1 and "DIFERENTE" not in scene.report
+    assert scene.play() == 0 and len(scene.posted) == 1 and "DIFFERENT" not in scene.report
 
 
 def test_an_interruption_as_the_permissions_are_applied_asks_for_them_again(scene, monkeypatch):
@@ -295,14 +295,14 @@ def test_an_interruption_as_the_permissions_are_applied_asks_for_them_again(scen
 
 @pytest.mark.parametrize("dispatched", [False, True])
 def test_a_pilot_that_stops_for_good_can_be_cleaned(scene, dispatched):
-    scene.no = () if dispatched else ("iniciar UM",)
+    scene.no = () if dispatched else ("start ONE",)
     assert scene.begin() == 0 and scene.play() == (0 if dispatched else 1) and scene.hooks.exists()
-    assert dispatched or 'rode "limpar"' in scene.text
-    scene.no = ("tirar da worktree",)
-    assert scene.play("limpar") == 0 and scene.hooks.exists()
+    assert dispatched or 'run "clean"' in scene.text
+    scene.no = ("take out of the worktree",)
+    assert scene.play("clean") == 0 and scene.hooks.exists()
     scene.no = ()
-    assert scene.play("limpar") == 0 and not scene.hooks.exists() and ("ainda estar trabalhando" in scene.text) is dispatched
-    assert scene.play("limpar") == 0 and "Não há permissões" in scene.text and scene.effects.count("remove") == 1
+    assert scene.play("clean") == 0 and not scene.hooks.exists() and ("may still be working" in scene.text) is dispatched
+    assert scene.play("clean") == 0 and "There are no permissions" in scene.text and scene.effects.count("remove") == 1
     if not dispatched:  # and it can still go on: they are asked for again
         assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1
 
@@ -313,53 +313,53 @@ def test_a_preparation_that_did_not_end_is_not_followed(scene, broken, monkeypat
         scene.tls = False
     else:
         monkeypatch.setattr(scene.script.Casa, "permissoes", lambda *_: 1)
-    assert scene.begin() == 1 and scene.play() == 1 and "O preparo não terminou" in scene.text and scene.effects == []
+    assert scene.begin() == 1 and scene.play() == 1 and "The preparation did not end" in scene.text and scene.effects == []
 
 
-@pytest.mark.parametrize("action", ["preparo", "seguir", "limpar", "relatorio"])
+@pytest.mark.parametrize("action", ["prepare", "continue", "clean", "report"])
 def test_a_python_without_sawe_is_told_without_a_traceback(tmp_path, action):
     (tmp_path / "piloto.json").write_text("{}")
-    given = [x for name in ("profile", "purpose", "agent", "model", "worktree", "texto") for x in (f"--{name}", "x")]
-    done = subprocess.run([sys.executable, "-I", "-S", str(FILE), action, "--pasta", str(tmp_path), "--repo", REPO, "--alvo", TARGET, *given],
+    given = [x for name in ("profile", "purpose", "agent", "model", "worktree", "body-file") for x in (f"--{name}", "x")]
+    done = subprocess.run([sys.executable, "-I", "-S", str(FILE), action, "--folder", str(tmp_path), "--repo", REPO, "--target", TARGET, *given],
                           capture_output=True, text=True, check=False)
-    assert done.returncode == 1 and "este Python não tem o SAWE" in done.stdout and done.stderr == ""
+    assert done.returncode == 1 and "this Python does not have SAWE" in done.stdout and done.stderr == ""
 
 
 def test_a_pr_that_moved_publishes_nothing(scene):
     ready(scene)
     scene.pull.push(H2) if hasattr(scene.pull, "push") else setattr(scene.pull, "head", H2)
-    assert scene.play() == 1 and "Nada foi autorizado" in scene.text and scene.posted == []
+    assert scene.play() == 1 and "Nothing was authorized" in scene.text and scene.posted == []
 
 
 def test_a_terminal_that_nobody_used_proves_nothing(scene):
     scene.outside = False
-    assert scene.begin() == 0 and scene.play() == 0 and re.search("^SEM PROVA #116 terminal", scene.report, re.M)
+    assert scene.begin() == 0 and scene.play() == 0 and re.search("^NO PROOF +#116 terminal", scene.report, re.M)
 
 
 def test_from_a_terminal_of_the_run_it_is_told_as_it_was(scene, monkeypatch):
     monkeypatch.setitem(globals(), "OUTSIDE", RUN)
-    assert scene.begin() == 0 and scene.play() == 0 and re.search("^DIFERENTE #116 terminal.*observed", scene.report, re.M), scene.report
+    assert scene.begin() == 0 and scene.play() == 0 and re.search("^DIFFERENT #116 terminal.*observed", scene.report, re.M), scene.report
 
 
 def test_a_terminal_of_orca_is_not_outside(scene, monkeypatch):
-    assert scene.begin() == 0 and scene.play("fora") == 1
+    assert scene.begin() == 0 and scene.play("outside") == 1
     monkeypatch.setattr(scene.script.e3b, "perguntar", lambda text: (_ for _ in ()).throw(KeyboardInterrupt) if "Enter" in text else scene.person(text))
     assert scene.play() == 1
     monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "t")
-    assert scene.play("fora") == 1 and "é do Orca" in scene.text
+    assert scene.play("outside") == 1 and "is of Orca" in scene.text
 
 
 def test_a_model_that_opencode_does_not_list_is_refused(scene):
     scene.agent = OPENCODE
     scene.with_config(operations=CONTRACTED)
     assert scene.begin() == 0 and scene.play() == 0, scene.text
-    assert re.search("^OK +#116 modelo não listado: .*MODEL_NOT_LISTED", scene.report, re.M), scene.report
-    assert re.search("^SEM PROVA #118", scene.report, re.M) and scene.effects == ["review"]
+    assert re.search("^OK +#116 model not listed: .*MODEL_NOT_LISTED", scene.report, re.M), scene.report
+    assert re.search("^NO PROOF +#118", scene.report, re.M) and scene.effects == ["review"]
 
 
 def test_the_folder_is_out_of_every_repository_and_of_another_pilot(scene, capsys):
     outside, scene.folder = scene.folder, scene.tree / "pasta"
-    assert scene.begin() == 1 and "dentro de um repositório" in scene.text and not scene.folder.exists()
+    assert scene.begin() == 1 and "inside a repository" in scene.text and not scene.folder.exists()
     scene.folder = outside
-    assert scene.play() == 1 and 'Comece com "preparo"' in scene.text
-    assert scene.begin() == 0 and scene.play() == 0 and scene.begin() == 1 and "em andamento" in scene.text
+    assert scene.play() == 1 and 'Begin with "prepare"' in scene.text
+    assert scene.begin() == 0 and scene.play() == 0 and scene.begin() == 1 and "in progress" in scene.text
