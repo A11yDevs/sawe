@@ -161,7 +161,6 @@ Cada fronteira tem a sua matriz pequena. Não há matriz única: as interações
 | QS-18 | Prova de conceito de solver numa tabela normativa: lacuna, exclusividade, precedência, universo vazio e `unknown`, confrontados com a enumeração. Refeita sobre `1e42d5b`, nas oito tabelas *(emendado)* |
 | QS-19 | A instalação, a wheel e a suíte base funcionam sem as ferramentas externas; nada em execução as importa, e o QS-12 continua valendo *(emendado)* |
 | QS-20 | A decisão de adotar ou não cada ferramenta registrada, com cobertura por propriedade, custo e limite. Uma prova que não foi feita não conta como aprovada. A decisão é tomada antes do Q3 *(emendado)* |
-
 | QS-21 | Duas tabelas reais (S e H) escritas em JSONC, conferidas por JSON Schema sem rede. Um documento que não vale é erro, com o lugar e o motivo, e nada volta em silêncio ao JSON antigo *(segunda emenda)* |
 | QS-22 | Os 72 casos de S e os 8 de H com os mesmos IDs, resultados, contagens e identidade de antes, e a paridade com o CLIPS verde. Cada tabela tem uma só fonte mantida *(segunda emenda)* |
 | QS-23 | Nenhuma dependência nova em execução nem na wheel; o custo do piloto medido contra a base *(segunda emenda)* |
@@ -195,7 +194,6 @@ Uma por vez, em cópia descartável.
 | MQ-16 | Tirar a guarda de geração do modelo externo | o verificador, e o código real sem a guarda |
 | MQ-17 | Tratar `unknown`, tempo esgotado, ferramenta ausente, saída ilegível ou universo vazio como aprovação, ou como violação | a leitura do resultado externo |
 | MQ-18 | Mudar a tabela, o modelo ou a configuração sem mudar a identidade, usar um resultado de outro modelo, ou comparar um resultado com ele mesmo | a identidade; a contraprova |
-
 | MQ-19 | Numa tabela em JSONC: tirar linha, repetir ID, sobrepor condição, citar dimensão ou valor que não existe, esvaziar o universo, sombrear uma linha | o esquema ou a matriz |
 | MQ-20 | Tratar `false`, `0`, nulo e `"false"` como iguais na leitura do documento | os testes do leitor e a comparação |
 | MQ-21 | Trocar a decisão de uma linha sem mudar a forma, ou entregar o documento de outra tabela | a identidade fixada e a paridade; o leitor, que sabe qual tabela pediu |

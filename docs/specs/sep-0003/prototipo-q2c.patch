@@ -598,7 +598,7 @@ index 5c81aaa..4ef3bd1 100644
  
  def test_q2_07a_neither_the_result_nor_the_digest_takes_a_state_as_it_is():
 diff --git a/tests/test_kernel_formal.py b/tests/test_kernel_formal.py
-index 4c65823..2cca367 100644
+index 4c65823..388a7c0 100644
 --- a/tests/test_kernel_formal.py
 +++ b/tests/test_kernel_formal.py
 @@ -13,6 +13,7 @@ import inspect
@@ -625,7 +625,22 @@ index 4c65823..2cca367 100644
  ALL = ("TypeOK", *IDS, "OnlyKnownRests")
  RESTS = ("completed", "abandoned", "taken", "exhausted")
  WITNESSES = ("Never_LastBegins", "Never_LastReceipt", "Never_AnotherCall", "Never_Recovers", "Never_Known")
-@@ -139,7 +140,9 @@ def test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mu
+@@ -88,11 +89,9 @@ def way(answer: Answer) -> list[str]:
+ 
+ # --- the questions --------------------------------------------------------------------------------------------------------
+ 
+-def whole(generations: int = 3, out: tuple[str, ...] = ()) -> Question:
+-    """The graph. What breaks an invariant would stop TLC before its end: without such a guard only the sorts are asked."""
+-    invariants = ("TypeOK",) if {*TARGET} & {*out} else ALL
+-    return kernel(f"graph {generations} without {' '.join(out) or 'nothing'}", out=out, generations=generations,
+-                  invariants=invariants, action_constraint="Edge")
++def whole(generations: int = 3) -> Question:
++    """The graph, with everything that is asked of it."""
++    return kernel(f"graph {generations}", generations=generations, invariants=ALL, action_constraint="Edge")
+ 
+ 
+ def without(*out: str) -> Question:
+@@ -139,7 +138,9 @@ def test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mu
  @pytest.mark.parametrize("out", [*((guard,) for guard in TARGET), *PAIRS], ids=" ".join)
  def test_q2b_03_without_a_guard_its_property_is_broken(out):
      answer = ask(without(*out))
@@ -636,7 +651,7 @@ index 4c65823..2cca367 100644
  
  
  @pytest.mark.parametrize("guard", ALONE)
-@@ -149,7 +152,7 @@ def test_q2b_03_the_other_guards_break_nothing_alone(guard):
+@@ -149,7 +150,7 @@ def test_q2b_03_the_other_guards_break_nothing_alone(guard):
  
  
  def test_q2b_01_every_guard_is_asked_about():
@@ -645,12 +660,19 @@ index 4c65823..2cca367 100644
      assert {name for name, _, _ in IDS.values()} == {f"IQ-0{n}" for n in (1, 2, 3, 4, 5, 7, 8)}
  
  
-@@ -230,48 +233,14 @@ def graph(generations: int = 3, out: tuple[str, ...] = ()) -> tuple[Edge, ...]:
+@@ -225,53 +226,19 @@ class Edge(NamedTuple):
+ 
+ 
+ @lru_cache(maxsize=2)
+-def graph(generations: int = 3, out: tuple[str, ...] = ()) -> tuple[Edge, ...]:
+-    answer = ask(whole(generations, out))
++def graph(generations: int = 3) -> tuple[Edge, ...]:
++    answer = ask(whole(generations))
      assert answer.verdict == APPROVED, answer.why
      found = tuple(Edge(read(before), *tlc.value(did), read(after)) for before, did, after in tlc.printed(answer.out, "EDGE"))
      assert len({edge.before for edge in found}) == answer.counts["distinct"]  # every state has a next one: each was printed
 +    assert len(found) == answer.counts["generated"] - 1  # none was cut off by ``Edge``, nor kept silent: the other is the first state
-+    assert all(holds(state) for state in {edge.after for edge in found} for holds in M.INVARIANTS.values())
++    assert all(holds(state) for state in {s for edge in found for s in (edge.before, edge.after)} for holds in M.INVARIANTS.values())
      return found
  
  
