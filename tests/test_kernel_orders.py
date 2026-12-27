@@ -21,7 +21,7 @@ from sawe import coordination
 from sawe.journal import Journal, JournalError, StaleError
 from sawe.qualification import APPROVED, VIOLATED, Report, explore, interleave
 from test_documents import Library, demo, needs_opa
-from test_kernel_steps import KEY, PLACE, read
+from test_kernel_steps import KEY, PLACE, moves, read
 
 
 class Gated(Journal):
@@ -53,8 +53,14 @@ def quietly(act: Callable[[], Any]) -> Callable[[], None]:
 
 @cache
 def reached() -> frozenset[Any]:
-    """What the file may have, in the model."""
-    return frozenset(map(M.projected, explore(M.State(), M.moves(), M.INVARIANTS)[1]))
+    """What the file may have, in the model: before and after each step that TLC found."""
+    return frozenset(state for move in moves(3) for state in (move.before, move.after))
+
+
+def test_q2c_03_the_steps_have_every_state_that_the_model_gets_to():
+    of_python = frozenset(map(M.projected, explore(M.State(), M.moves(), M.INVARIANTS)[1]))
+    assert reached() == of_python and set(map(repr, reached())) == set(map(repr, of_python))  # and each value of its sort
+    assert len(reached()) == 284
 
 
 def holding(path) -> set[str]:
