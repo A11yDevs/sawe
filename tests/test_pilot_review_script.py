@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -313,6 +314,15 @@ def test_a_preparation_that_did_not_end_is_not_followed(scene, broken, monkeypat
     else:
         monkeypatch.setattr(scene.script.Casa, "permissoes", lambda *_: 1)
     assert scene.begin() == 1 and scene.play() == 1 and "O preparo não terminou" in scene.text and scene.effects == []
+
+
+@pytest.mark.parametrize("action", ["preparo", "seguir", "limpar", "relatorio"])
+def test_a_python_without_sawe_is_told_without_a_traceback(tmp_path, action):
+    (tmp_path / "piloto.json").write_text("{}")
+    given = [x for name in ("profile", "purpose", "agent", "model", "worktree", "texto") for x in (f"--{name}", "x")]
+    done = subprocess.run([sys.executable, "-I", "-S", str(FILE), action, "--pasta", str(tmp_path), "--repo", REPO, "--alvo", TARGET, *given],
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and "este Python não tem o SAWE" in done.stdout and done.stderr == ""
 
 
 def test_a_pr_that_moved_publishes_nothing(scene):

@@ -478,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
                         ("worktree", "o seletor do Orca da worktree do revisor: id:... ou identity:..."), ("texto", "o arquivo em que o revisor grava o parecer")):
         parser.add_argument(f"--{nome}", help=ajuda)
     dado = parser.parse_args(argv)
-    pasta, piloto = dado.pasta.expanduser().resolve(), Piloto(dado.pasta, {})
+    pasta = dado.pasta.expanduser().resolve()
+    piloto: Piloto | None = None  # criá-lo já importa o SAWE, que pode faltar
     try:
         if dado.acao == "preparo":
             comecar(dado, pasta).preparo()
@@ -490,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except Parar as motivo:
         print(f"\nParei: {motivo}")
-        if dado.acao == "seguir" and piloto.dado.get("aplicadas"):
+        if dado.acao == "seguir" and piloto and piloto.dado.get("aplicadas"):
             print('As permissões do revisor continuam na worktree. Se não for continuar, rode "limpar".')
         return 1
     except ImportError:
