@@ -31,6 +31,7 @@ def test_q2d_06_the_tables_are_the_ones_that_there_were():
     (b'{"u": "http://x/*y*/", "q": "\\"// \\\\"}', {"u": "http://x/*y*/", "q": '"// \\'}),
     (b"[false, 0, null, \"false\", \"0\"]", [False, 0, None, "false", "0"]),
     (b"[9007199254740991, -9007199254740991]", [2 ** 53 - 1, 1 - 2 ** 53]), (b"[" * 32 + b"]" * 32, None),
+    (b'// ' + b"[" * 40 + b'\n["' + b"[{" * 40 + b'\\"["] /* ' + b"{" * 40 + b"*/", ["[{" * 40 + '"[']),
     ('"é\\ud83d\\ude00"'.encode(), "é\U0001f600")])
 def test_q2d_01_what_is_a_document(raw, value):
     read = D.parse(raw)
@@ -84,8 +85,9 @@ SHAPE = {
 
 @pytest.mark.parametrize("change", SHAPE.values(), ids=SHAPE)
 def test_q2d_04_what_has_not_the_form_is_refused_by_the_schema_of_every_table(tmp_path, change):
-    with pytest.raises(D.Refused, match=r"^changed\.jsonc: \$"):
+    with pytest.raises(D.Refused, match=r"^changed\.jsonc: \$") as refused:
         of(tmp_path, change, form=True)
+    assert "was asked for" not in str(refused.value)  # that is not of the schema
 
 
 OWN = {
@@ -188,12 +190,13 @@ def test_q2d_09_a_comment_and_the_order_of_the_keys_are_of_the_file_and_not_of_t
 
 
 def test_q2d_10_a_schema_is_checked_and_nothing_is_fetched(tmp_path, monkeypatch):
-    import socket
-    monkeypatch.setattr(socket, "socket", lambda *a, **k: pytest.fail("the net"))
+    import urllib.request
+    asked = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: asked.append(a) or 1 / 0)
     assert D.table(HERE / "source.jsonc", "S", OWNER).identity == WAS["S"]
     wrong = tmp_path / "wrong.schema.json"
     for text, why in (('{"type": "objekt"}', "objekt"), ('{"$ref": "http://x.invalid/s"}', "x.invalid")):
         wrong.write_text(text)
         with pytest.raises(Exception, match=why) as raised:  # as it is, and not as a fault of the document
             D.table(HERE / "source.jsonc", "S", wrong)
-        assert not isinstance(raised.value, (D.Refused, OSError))
+        assert not isinstance(raised.value, (D.Refused, OSError)) and not asked

@@ -18,8 +18,8 @@ from sawe.qualification import Table
 
 FORM = Path(__file__).parent / "fixtures" / "qualification" / "table.schema.json"
 BYTES, LEVELS, WHOLE = 256 * 1024, 32, 2 ** 53 - 1
-# A text, a comment, one that does not end, a number, or what opens or closes a level. A text comes first: what is in it is
-# nothing else. One that does not end goes to the end of the document, or it would be looked for again from each quote in it.
+# A text, a comment, one that does not end, a number, or what opens or closes a level. What is in a text or in a
+# comment is nothing else. A text that does not end goes to the end of the document, or it would be looked for again from each quote in it.
 TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\r\n]*|/\*.*?\*/|/\*|-?[0-9][0-9.eE+-]*|-?Infinity|NaN|[\[{\]}]', re.S)
 
 
