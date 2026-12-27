@@ -72,7 +72,7 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 
 **Classes de uma combinação.** Toda combinação é de uma linha. A linha pode concluir que ela é impossível, com o motivo; se um dado de fora pode produzi-la, a recusa também é testada. Desconhecido é um valor declarado da dimensão, com resultado conservador próprio, e nunca é contado como falso. Não explorado nunca é contado como aprovado.
 
-**Identidade.** O resultado leva a versão e o digest da tabela ou do modelo, o traço das regras e os limites. De uma execução externa, também a ferramenta, a versão, o comando, a propriedade, as hipóteses e a base do código; quem reaproveita um resultado confere essa identidade antes. Um digest identifica, não prova. A exploração é em largura e em ordem fixa, sem sorteio; por isso, o primeiro contraexemplo é um dos mais curtos do modelo.
+**Identidade.** O resultado leva a versão e o digest da tabela ou do modelo, o traço das regras e os limites. De uma execução externa, também a ferramenta, a versão, o comando, a propriedade, as hipóteses e a base do código; quem reaproveita um resultado confere essa identidade antes. Um digest identifica, não prova. A exploração é em largura e em ordem fixa, sem sorteio; por isso, o primeiro contraexemplo é um dos mais curtos do modelo. De quais resultados ela é exigida está na D-SEP3-22, proposta.
 
 A decisão e a identidade saem da mesma cópia, que ninguém altera depois. Dois estados só são o mesmo se todos os valores forem iguais, com o tipo.
 
@@ -226,6 +226,7 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-19 | Forma válida, decisão qualificada, implementação e autorização são quatro coisas. Uma configuração não relaxa invariante nem autoriza efeito, e a evidência independente continua obrigatória | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
 | D-SEP3-20 | Levar JSONC ou as funções nativas à execução é direção para a SEP-0004, que decidirá fragmento, compatibilidade e custo. O journal não muda | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
 | D-SEP3-21 | As fronteiras com o Orca e com o GitHub são conferidas no código real, em cada ponto em que ele pergunta algo a alguém, e não ganham modelo em TLA+ no Q3-A. Reabre se uma fronteira repetir pedidos, dividir estado entre atores fora do journal ou prometer progresso | Proposta; o merge da PR que traz o Q3-A ratifica |
+| D-SEP3-22 | A identidade do §3 é exigida do resultado que pode ser reaproveitado fora da execução que o produziu: o da matriz e o de uma ferramenta externa. `compare` e `interleave` respondem dentro de um teste, sobre o commit em execução, e o resultado deles não é guardado nem reaproveitado; por isso não levam digest nem traço. Reabre se um deles passar a ser gravado ou comparado entre execuções | Proposta; o merge da PR que traz o Q3-B ratifica |
 
 ## 10. Emenda de 27/12/2026
 

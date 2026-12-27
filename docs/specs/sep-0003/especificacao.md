@@ -669,7 +669,7 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 
 Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em negrito, o arquivo em `tests/`, sem o `test_` do começo. **Conferido com** diz a mutação que fez falhar um dos testes citados, uma por vez, em cópia descartável: 53 mutações distintas. "O próprio teste" é uma contraprova permanente, que já traz a mutação. **Nada disto está ainda no commit integrado,** que é o que o §7 da SEP pede.
 
-**Três requisitos não têm evidência completa: QS-11, QS-13 e QS-16.** O que fazer com cada um é decisão do mantenedor.
+**Falta a evidência do QS-16,** que só existe na saída. **A do QS-11 depende da D-SEP3-22,** que o mantenedor ratifica ou não no merge.
 
 | Requisito | Evidência | Conferido com | Tem evidência? |
 | --- | --- | --- | --- |
@@ -683,9 +683,9 @@ Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em ne
 | QS-08 | **decision_tables** `test_q1_07_there_are_eight`, **boundaries_tables** `test_q3a_09_the_judgement_of_a_review_is_the_one_of_its_tables` | — | sim |
 | QS-09 | Software: **reconciliation_parity**, **recovery**; fronteira do Orca: **boundaries**; documental: **documents_table**, sem mudar `src/` (Q3B-04) | — | sim |
 | QS-10 | Projeção: **kernel_steps** `test_q2_10a_a_projection_that_lacks_something_is_found`; paridade: **reconciliation_parity**; transição: **kernel_steps**; concorrência: **kernel_orders**; integração: **boundaries**. Mutações: esta tabela e as das PRs | — | sim |
-| QS-11 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_09_the_manifest_says_of_what_the_answer_is`, `test_q2b_09_nothing_of_the_machine_is_kept` | — | **em parte:** a matriz e o TLC levam a identidade; o resultado de `compare` e o de `interleave` não levam o digest da tabela nem o traço das regras |
+| QS-11 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_09_the_manifest_says_of_what_the_answer_is`, `test_q2b_09_nothing_of_the_machine_is_kept` | — | **sim, se a D-SEP3-22 for ratificada:** a matriz e o TLC levam a identidade; `compare` e `interleave` não levam o digest da tabela nem o traço das regras |
 | QS-12 | **public_surface** `test_sp01_page_tables_match_json`, **planning_ir** `test_s3a_11_the_rules_and_tables_of_the_earlier_slices_are_main_s`, `test_s3a_08_the_three_stable_cases_are_their_golden_bytes`, **journal** `test_another_structure_is_refused_whatever_its_version`; workflow Compatibility | uma regra de reconciliação muda | sim |
-| QS-13 | §7 e as medidas de cada PR; limites de `interleave`, de `Table.check` e de cada pergunta ao TLC; `formal` em 10 min (**tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`) | — | **em parte:** o job `tests` não tem um limite de tempo fixado; o orçamento dele é conferido à mão em cada lote |
+| QS-13 | §7 e as medidas de cada PR; limites de `interleave`, de `Table.check` e de cada pergunta ao TLC; na CI, `formal` em 10 min (**tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`) e `tests` em 15 min, fixado depois da baseline: em 12 execuções verdes, a mais longa levou 445 s | — | sim |
 | QS-14 | [qualificacao.md](../../architecture/qualificacao.md), com cada comando executado (Q3B-06) | — | sim |
 | QS-15 | **tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`, `test_q2b_14_the_gate_is_skipped_only_when_it_is_not_required` | o job não exige o TLC | sim |
 | QS-16 | Entrada: [comentário na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129) | — | **falta a saída,** que é do Arquiteto e vem depois da pilha em `main` |
