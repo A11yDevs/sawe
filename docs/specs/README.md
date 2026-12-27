@@ -42,11 +42,11 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [prototipo-e3b.patch](sep-0004/prototipo-e3b.patch) | Protótipo do papel no perfil e das regras sobre `main@c77463a`; descartável |
 | [prototipo-e4.patch](sep-0004/prototipo-e4.patch) | Protótipo do comando sobre `main@6cfcf06`; descartável |
 
-O piloto é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta e pedem "sim" antes de cada efeito. A ordem que espera menos:
+O piloto é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta, falam em inglês e pedem "yes" antes de cada efeito. A ordem que espera menos:
 
-1. `piloto-parecer.py preparo` e `seguir`, na worktree do revisor, em um terminal do Run da tarefa. Ele inicia o revisor e autoriza o parecer por 1 h.
-2. Enquanto essa autorização não vence, `piloto-e3b.py preparo` e `rodar`, em outra worktree, a de onde o papel coordena.
-3. `piloto-parecer.py seguir` de novo: publica com outra autorização e mostra o relatório.
+1. `piloto-parecer.py prepare` e `continue`, na worktree do revisor, em um terminal do Run da tarefa. Ele inicia o revisor e autoriza o parecer por 1 h.
+2. Enquanto essa autorização não vence, `piloto-e3b.py prepare` e `run`, em outra worktree, a de onde o papel coordena.
+3. `piloto-parecer.py continue` de novo: publica com outra autorização e mostra o relatório.
 
 Escolha uma PR aberta que precise mesmo de um parecer e que não receba commits nesse tempo. Com o OpenCode como revisor, o piloto também prova a recusa de um modelo não listado (#116). `--help` de cada roteiro traz os comandos completos.
 

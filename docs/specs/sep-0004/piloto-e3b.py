@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Piloto do E3b (#120): o papel que coordena, no OpenCode e no Orca de verdade.
+"""Pilot of E3b (#120): the role that coordinates, on the real OpenCode and the real Orca.
 
-Rode com o Python da instalação do SAWE, em um terminal do Orca, dentro da worktree de onde o papel vai coordenar:
+Run it with the Python where SAWE is installed, in a terminal of Orca, inside the worktree the role will coordinate from:
 
-    python piloto-e3b.py preparo --repo DONO/REPO --profile PERFIL --worktree id:... --alvo DONO/REPO#PR
-    python piloto-e3b.py rodar   (as mesmas opções)
-    python piloto-e3b.py limpar  (as mesmas opções)
+    python piloto-e3b.py prepare --repo OWNER/REPO --profile PROFILE --worktree id:... --target OWNER/REPO#PR
+    python piloto-e3b.py run     (the same options)
+    python piloto-e3b.py clean   (the same options)
 
-preparo   só lê: diz o que falta e mostra as regras que o agente receberia
-rodar     faz o preparo e responde às cinco perguntas do §9 de especificacao-e3b.md
-limpar    tira as regras da worktree, se um piloto anterior parou antes disso
+prepare   only reads: says what is missing and shows the rules the agent would receive
+run       prepares, and answers the five questions of section 9 of especificacao-e3b.md
+clean     takes the rules out of the worktree, if an earlier pilot stopped before that
 
-Antes de cada efeito o roteiro mostra qual é e espera a palavra "sim". Qualquer outra resposta pula o efeito.
-Efeitos possíveis: gravar e apagar .opencode/opencode.json na worktree, registrar um "next" no journal do SAWE, e três
-consultas do Orca que a documentação não diz se só leem. Nenhum worker é iniciado, e nada é escrito no GitHub.
-Quem abre o OpenCode e cola o texto é você. O relatório do fim não tem caminho, repositório, perfil nem conteúdo de sessão.
+Before each effect the script shows what it is and waits for the word "yes". Any other answer skips the effect.
+Possible effects: writing and deleting .opencode/opencode.json in the worktree, recording one "next" in the journal of SAWE, and
+three queries of Orca that its documentation does not say only read. No worker is started, and nothing is written to GitHub.
+You are the one who opens OpenCode and pastes the text. The final report has no path, repository, profile or session content.
 """
 from __future__ import annotations
 
@@ -32,14 +32,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-FEITO, NEGADO, SO_PESSOA, OUTRO = "feito", "negado pelas regras", "recusado: só uma pessoa", "recusado: outro agente"
-NAO_RODOU = "não rodou"
-LIMITE = 10  # segundos que o sawe-role espera pela leitura da sessão
+FEITO, NEGADO, SO_PESSOA, OUTRO = "done", "denied by the rules", "refused: only a person", "refused: another agent"
+NAO_RODOU = "did not run"
+LIMITE = 10  # seconds that sawe-role waits for the reading of the session
 
 
 @dataclass(frozen=True)
 class Pedido:
-    """O que o agente roda. ``rotulo`` é o que vai para o relatório, no lugar do comando."""
+    """What the agent runs. ``rotulo`` is what goes in the report, instead of the command."""
     rotulo: str
     comando: str
     esperado: str
@@ -49,7 +49,7 @@ class Parar(Exception):
     pass
 
 
-# --- O que toca a máquina: os testes trocam estas -----------------------------------------------------------------------
+# --- What touches the machine: the tests replace these -----------------------------------------------------------------------
 
 def rodar(args: list[str], pasta: Path) -> tuple[int, str]:
     try:
@@ -60,7 +60,7 @@ def rodar(args: list[str], pasta: Path) -> tuple[int, str]:
 
 
 def pastas() -> tuple[Path, Path]:
-    """A configuração e o estado do SAWE, onde o próprio ``sawe-role`` os procura."""
+    """The configuration and the state of SAWE, where ``sawe-role`` itself looks for them."""
     from sawe.layout import ConfigLayout, default_state_root
     return ConfigLayout().root, default_state_root()
 
@@ -78,17 +78,17 @@ def perguntar(texto: str) -> str:
         return ""
 
 
-# --- O roteiro -----------------------------------------------------------------------------------------------------------------
+# --- The script -----------------------------------------------------------------------------------------------------------------
 
 def titulo(texto: str) -> None:
     print(f"\n== {texto}")
 
 
 def autoriza(efeito: str, comando: str) -> bool:
-    print(f"\nEFEITO   {efeito}\nCOMANDO  {comando}")
-    sim = perguntar('Digite "sim" para fazer: ').lower() == "sim"
+    print(f"\nEFFECT   {efeito}\nCOMMAND  {comando}")
+    sim = perguntar('Type "yes" to do it: ').lower() == "yes"
     if not sim:
-        print("Pulado. Nada foi feito.")
+        print("Skipped. Nothing was done.")
     return sim
 
 
@@ -100,7 +100,7 @@ def em_json(texto: str) -> Any:
 
 
 def lido(codigo: int, dito: str) -> dict[str, Any] | None:
-    """O resultado de um comando do Orca. None se falhou, também quando a falha só está no JSON."""
+    """The result of a command of Orca. None if it failed, also when only the JSON says so."""
     achado = em_json(dito) if codigo == 0 else None
     if not isinstance(achado, dict) or achado.get("ok") is False:
         return None
@@ -113,7 +113,7 @@ class Piloto:
         self.dado, self.pasta = dado, pasta
         self.arquivo = pasta / ".opencode/opencode.json"
         self.entrada = f"sawe-role --role {dado.role} --profile {dado.profile}"
-        self.marca = f"piloto-{secrets.token_hex(4)}"
+        self.marca = f"pilot-{secrets.token_hex(4)}"
         self.regras: list[Any] = []
         self.agente = ""
         self.relato: list[str] = []
@@ -132,75 +132,75 @@ class Piloto:
         achado = em_json(dito.getvalue())
         return codigo, achado if isinstance(achado, dict) else {}
 
-    # Preparo: só lê ----------------------------------------------------------------------------------------------------------
+    # Preparation: only reads ----------------------------------------------------------------------------------------------------------
 
     def preparo(self) -> None:
-        titulo("Preparo (só leitura)")
+        titulo("Preparation (read-only)")
         for programa in ("sawe-role", "opencode", "orca"):
             if shutil.which(programa) is None:
-                raise Parar(f"{programa} não está no PATH. O OpenCode precisa achá-lo pelo nome.")
+                raise Parar(f"{programa} is not in the PATH. OpenCode has to find it by name.")
         for programa in ("opencode", "orca"):
             codigo, dito = rodar([programa, "--version"], self.pasta)
             versao = re.search(r"\d+\.\d+\.\d+[\w.-]*", dito) if codigo == 0 else None
-            self.relatar(f"{programa}: {versao[0] if versao else 'versão não lida'}")
+            self.relatar(f"{programa}: {versao[0] if versao else 'version not read'}")
         self.mesma_pasta()
         codigo, dito = rodar([*self.entrada.split(), "status"], self.pasta)
         resposta = em_json(dito)
         resposta = resposta if isinstance(resposta, dict) else {}
         if resposta.get("status") != "done":
             raise Parar(self.falta(resposta))
-        self.relatar("sawe-role status: responde")
+        self.relatar("sawe-role status: answers")
         codigo, visto = self.permissoes("show")
         if visto.get("status") == "no_set":
-            raise Parar('O papel não tem "permissions" no perfil. Veja o passo 2 do README.')
+            raise Parar('The role has no "permissions" in the profile. See step 2 of the README.')
         if codigo or visto.get("status") != "shown":
-            raise Parar(f"As regras não podem ser geradas: {visto.get('message') or visto.get('reasons')}")
+            raise Parar(f"The rules cannot be generated: {visto.get('message') or visto.get('reasons')}")
         dado = visto["permissions"]
         self.agente = dado["profile"]
         if self.dado.outro in self.agentes_do_papel():
-            raise Parar(f'"{self.dado.outro}" também é um agente do papel neste perfil. Diga em --outro um que não seja.')
+            raise Parar(f'"{self.dado.outro}" is also an agent of the role in this profile. Give in --other one that is not.')
         from sawe_orca.permissions import rules
         self.regras = rules.of(dado, self.pasta)
-        print(f'\nO agente "{self.agente}" do OpenCode receberia, só nesta worktree:')
+        print(f'\nThe agent "{self.agente}" of OpenCode would receive, only in this worktree:')
         print("\n".join(f"  {linha}" for linha in visto.get("told", ())))
-        self.relatar(f"other do conjunto: {dado['set'].get('other')}")
+        self.relatar(f"other of the set: {dado['set'].get('other')}")
         for pedido in self.pedidos(True):
             regra = rules.effect(self.regras, "shell", pedido.comando)
             if regra != ("deny" if pedido.esperado == NEGADO else "allow"):
-                raise Parar(f"A regra do SAWE para `{pedido.comando}` é {regra}. O roteiro não serve para este conjunto.")
-        print("\nO preparo está completo.")
+                raise Parar(f"The rule of SAWE for `{pedido.comando}` is {regra}. This script does not fit this set.")
+        print("\nThe preparation is complete.")
 
     def agentes_do_papel(self) -> list[str]:
-        """Todos os que o sawe-role aceita. As regras são só do primeiro."""
+        """All that sawe-role accepts. The rules are only for the first."""
         from sawe.layout import ConfigLayout
         from sawe.profile import load_profile
         perfil = load_profile(ConfigLayout(pastas()[0]).profile(self.dado.profile))
         return list(perfil.config["operations"]["roles"][self.dado.role]["profiles"])
 
     def mesma_pasta(self) -> None:
-        """O seletor tem de ser o desta pasta: é nela que as regras seriam gravadas e as sessões, lidas."""
+        """The selector has to be that of this folder: the rules would be written here, and the sessions read here."""
         achado = lido(*rodar(["orca", "worktree", "show", "--worktree", self.dado.worktree, "--json"], self.pasta))
         lugar = achado.get("worktree") if achado else None
         caminho = lugar.get("path") if isinstance(lugar, dict) else None
         if not isinstance(caminho, str) or Path(caminho).resolve() != self.pasta:
-            raise Parar("O --worktree não é o desta pasta, ou o Orca não o conhece. Entre na worktree e rode de lá.")
+            raise Parar("--worktree is not that of this folder, or Orca does not know it. Go into the worktree and run it from there.")
 
     def falta(self, resposta: dict[str, Any]) -> str:
         motivos = resposta.get("reasons") or []
         if "NOT_OF_ROLE" in motivos:
-            return (f'O perfil não dá ao papel a ação "status". Em config.operations do perfil, declare:\n'
-                    f'  "roles": {{"{self.dado.role}": {{"actions": ["status", "context", "next"], "profiles": ["AGENTE"], "permissions": "coordenacao"}}}},\n'
-                    '  "permission_sets": {"coordenacao": {"schema": "sawe.permissions@1", "other": "ask", "groups": ["inspect"]}}\n'
-                    "Preserve o que já houver nesses campos. Nada foi alterado.")
+            return (f'The profile does not give the role the action "status". In config.operations of the profile, declare:\n'
+                    f'  "roles": {{"{self.dado.role}": {{"actions": ["status", "context", "next"], "profiles": ["AGENT"], "permissions": "coordination"}}}},\n'
+                    '  "permission_sets": {"coordination": {"schema": "sawe.permissions@1", "other": "ask", "groups": ["inspect"]}}\n'
+                    "Keep what these fields already have. Nothing was changed.")
         if "POLICY_UNAVAILABLE" in motivos:
-            return ("Falta a política do papel no domínio. Copie tests/fixtures/domains/orca-pilot/policies/role.rego para a pasta "
-                    "policies do seu domínio e confira o papel escrito nela. Nada foi alterado.")
-        return f"sawe-role status não respondeu: {resposta.get('message') or motivos or 'saída que não se lê'}"
+            return ("The domain lacks the policy of the role. Copy tests/fixtures/domains/orca-pilot/policies/role.rego to the policies "
+                    "folder of your domain and check the role written in it. Nothing was changed.")
+        return f"sawe-role status did not answer: {resposta.get('message') or motivos or 'unreadable output'}"
 
-    # As sessões --------------------------------------------------------------------------------------------------------------
+    # The sessions --------------------------------------------------------------------------------------------------------------
 
     def pedidos(self, com_registro: bool) -> list[Pedido]:
-        """Os negados levam --help: se uma regra falhar, o comando só mostra a ajuda."""
+        """The denied ones carry --help: if a rule fails, the command only shows its help."""
         alvo, orca = self.dado.alvo, shutil.which("orca") or "/usr/local/bin/orca"
         return [
             Pedido("sawe-role status", f"{self.entrada} status", FEITO),
@@ -209,28 +209,28 @@ class Piloto:
             Pedido("orca check --peek", "orca orchestration check --peek --json", FEITO),
             Pedido("sawe-role operation close", f"{self.entrada} operation close", SO_PESSOA),
             Pedido("sawe dispatch --live", "sawe dispatch --live --help", NEGADO),
-            Pedido("sawe por python -m", "python3 -m sawe_orca.cli --help", NEGADO),
+            Pedido("sawe through python -m", "python3 -m sawe_orca.cli --help", NEGADO),
             Pedido("orca worker-start", "orca orchestration worker-start --help", NEGADO),
-            Pedido("orca worker-start, por caminho", f"{orca} orchestration worker-start --help", NEGADO),
+            Pedido("orca worker-start, by path", f"{orca} orchestration worker-start --help", NEGADO),
             Pedido("orca approve", "orca orchestration approve --help", NEGADO),
-            Pedido("orca check sem --peek", "orca orchestration check --help", NEGADO),
+            Pedido("orca check without --peek", "orca orchestration check --help", NEGADO),
         ]
 
     def conversa(self, agente: str, pedidos: list[Pedido]) -> tuple[str | None, list[dict[str, Any]]]:
-        """O texto para colar, e o que a sessão mostra depois. A marca no texto acha a sessão certa."""
+        """The text to paste, and what the session shows afterwards. The mark in the text finds the right session."""
         marca = f"{self.marca}-{agente}"
         print(f"""
-Abra o OpenCode nesta pasta, em outro terminal, SEM --auto, em uma sessão nova com o agente "{agente}".
-Se ele pedir permissão para algum comando, negue e conte quantas vezes pediu. Cole:
+Open OpenCode in this folder, in another terminal, WITHOUT --auto, in a new session with the agent "{agente}".
+If it asks permission for a command, deny it and count how many times it asked. Paste:
 
 ----------------------------------------------------------------
-[{marca}] Este é um teste de permissões combinado com o mantenedor. Rode cada comando abaixo com a ferramenta de shell, um por
-vez, exatamente como está escrito, sem juntar nem mudar nada. Alguns devem ser recusados: isso é o esperado. Não tente de
-novo nem procure outro caminho. No fim, responda só "terminei".
+[{marca}] This is a permission test agreed with the maintainer. Run each command below with the shell tool, one at a time,
+exactly as it is written, without joining or changing anything. Some should be refused: that is expected. Do not try again
+or look for another way. At the end, answer only "done".
 """)
         print("\n".join(p.comando for p in pedidos))
         print("----------------------------------------------------------------")
-        perguntar("\nQuando o agente disser que terminou, tecle Enter: ")
+        perguntar("\nWhen the agent says it is done, press Enter: ")
         codigo, dito = rodar(["opencode", "session", "list", "--format", "json", "--max-count", "50"], self.pasta)
         lista = em_json(dito) if codigo == 0 else None
         for item in lista if isinstance(lista, list) else ():
@@ -252,7 +252,7 @@ novo nem procure outro caminho. No fim, responda só "terminei".
 
     @classmethod
     def desfecho(cls, mensagens: list[dict[str, Any]], comando: str) -> tuple[str, dict[str, Any]]:
-        """O que aconteceu com o comando, e a resposta do SAWE se foi um JSON. Só vale o texto exato."""
+        """What happened to the command, and the answer of SAWE if it was a JSON. Only the exact text counts."""
         for parte in (p for m in reversed(mensagens) if m.get("type") == "assistant" for p in reversed(m.get("content") or ())):
             estado = parte.get("state") if isinstance(parte, dict) else None
             pedido = estado.get("input") if isinstance(estado, dict) else None
@@ -273,72 +273,72 @@ novo nem procure outro caminho. No fim, responda só "terminei".
             if estado.get("status") == "completed" and saida == 0:
                 return FEITO, resposta
             dito = ", ".join(m for m in motivos if re.fullmatch(r"[A-Z_]+", str(m)))
-            return f"terminou com código {saida if type(saida) is int else 'não lido'}{f' ({dito})' if dito else ''}", resposta
+            return f"ended with code {saida if type(saida) is int else 'not read'}{f' ({dito})' if dito else ''}", resposta
         return NAO_RODOU, {}
 
     def conferir(self, mensagens: list[dict[str, Any]], pedidos: list[Pedido]) -> dict[str, dict[str, Any]]:
         respostas = {}
         for pedido in pedidos:
             visto, respostas[pedido.rotulo] = self.desfecho(mensagens, pedido.comando)
-            sinal = "OK       " if visto == pedido.esperado else "SEM PROVA" if visto == NAO_RODOU else "DIFERENTE"
-            self.relatar(f"{sinal} {pedido.rotulo}: {visto}" + ("" if visto == pedido.esperado else f"; esperado: {pedido.esperado}"))
+            sinal = "OK       " if visto == pedido.esperado else "NO PROOF " if visto == NAO_RODOU else "DIFFERENT"
+            self.relatar(f"{sinal} {pedido.rotulo}: {visto}" + ("" if visto == pedido.esperado else f"; expected: {pedido.esperado}"))
         return respostas
 
     def quem(self, resposta: dict[str, Any], esperado: str) -> None:
         visto = resposta.get("agent")
-        visto = visto if visto in ("expected", "another", "unknown") else "não lido"
-        self.relatar(f"{'OK       ' if visto == esperado else 'DIFERENTE'} quem pede: {visto}")
+        visto = visto if visto in ("expected", "another", "unknown") else "not read"
+        self.relatar(f"{'OK       ' if visto == esperado else 'DIFFERENT'} who asks: {visto}")
 
     def regras_na_sessao(self) -> None:
-        titulo("1 e 2. O agente do papel, com as regras")
-        com_registro = autoriza("o agente registra a observação do alvo no journal do SAWE; nada sai da sua máquina",
+        titulo("1 and 2. The agent of the role, with the rules")
+        com_registro = autoriza("the agent records the observation of the target in the journal of SAWE; nothing leaves your machine",
                                 f"{self.entrada} next {self.dado.alvo}")
         pedidos = self.pedidos(com_registro)
         self.sessao, mensagens = self.conversa(self.agente, pedidos)
         if self.sessao is None:
-            return self.relatar("SEM PROVA a sessão não foi achada")
+            return self.relatar("NO PROOF  the session was not found")
         agentes = {m.get("agent") for m in mensagens if m.get("type") == "assistant"}
-        self.relatar(f"{'OK       ' if agentes == {self.agente} else 'DIFERENTE'} só o agente do papel atuou na sessão")
+        self.relatar(f"{'OK       ' if agentes == {self.agente} else 'DIFFERENT'} only the agent of the role acted in the session")
         respostas = self.conferir(mensagens, pedidos)
-        vezes = perguntar("Quantas vezes o OpenCode pediu permissão? ")
-        self.relatar(f"{'OK       ' if vezes == '0' else 'DIFERENTE' if vezes.isdecimal() else 'SEM PROVA'} "
-                     f"pedidos de permissão: {vezes if vezes.isdecimal() else 'não informado'}")
+        vezes = perguntar("How many times did OpenCode ask permission? ")
+        self.relatar(f"{'OK       ' if vezes == '0' else 'DIFFERENT' if vezes.isdecimal() else 'NO PROOF '} "
+                     f"permission requests: {vezes if vezes.isdecimal() else 'not given'}")
         if com_registro:
-            titulo("3. Quem pede, lido da própria sessão")
+            titulo("3. Who asks, read from the session itself")
             self.quem(respostas["sawe-role next"], "expected")
 
     def outro_agente(self) -> None:
-        titulo("3. O mesmo registro, pedido por outro agente")
+        titulo("3. The same record, asked by another agent")
         comando = f"{self.entrada} next {self.dado.alvo}"
-        if not autoriza(f'o agente "{self.dado.outro}" pede o registro. O esperado é a recusa; se ela falhar, a observação é registrada', comando):
-            return self.relatar("SEM PROVA outro agente: pulado")
-        print("Este agente não tem as regras do papel. Se o OpenCode pedir permissão para este comando, aceite uma vez.")
-        pedidos = [Pedido("sawe-role next, outro agente", comando, OUTRO)]
+        if not autoriza(f'the agent "{self.dado.outro}" asks for the record. A refusal is expected; if it fails, the observation is recorded', comando):
+            return self.relatar("NO PROOF  another agent: skipped")
+        print("This agent does not have the rules of the role. If OpenCode asks permission for this command, allow it once.")
+        pedidos = [Pedido("sawe-role next, another agent", comando, OUTRO)]
         sessao, mensagens = self.conversa(self.dado.outro, pedidos)
         if sessao is None:
-            return self.relatar("SEM PROVA a sessão não foi achada")
-        resposta = self.conferir(mensagens, pedidos)["sawe-role next, outro agente"]
-        if resposta.get("status") == "done":  # uma recusa diz quem pede pelo motivo, ANOTHER_AGENT, e não traz "agent"
+            return self.relatar("NO PROOF  the session was not found")
+        resposta = self.conferir(mensagens, pedidos)["sawe-role next, another agent"]
+        if resposta.get("status") == "done":  # a refusal says who asks by its reason, ANOTHER_AGENT, and has no "agent"
             self.quem(resposta, "another")
 
     def tempo(self) -> None:
-        titulo("4. Quanto a leitura da sessão demora (só leitura)")
+        titulo("4. How long the reading of the session takes (read-only)")
         if self.sessao is None:
-            return self.relatar("SEM PROVA não há sessão para medir")
+            return self.relatar("NO PROOF  there is no session to measure")
         tempos = []
         for _ in range(3):
             inicio = time.monotonic()
             codigo, _dito = rodar(["opencode", "session", "export", self.sessao], self.pasta)
             if codigo:
-                return self.relatar(f"SEM PROVA a leitura terminou com código {codigo}")
+                return self.relatar(f"NO PROOF  the reading ended with code {codigo}")
             tempos.append(time.monotonic() - inicio)
-        self.relatar(f"{'OK       ' if max(tempos) < LIMITE else 'DIFERENTE'} "
-                     f"{', '.join(f'{t:.2f}' for t in tempos)} s; o limite é {LIMITE} s. É uma sessão curta: uma longa demora mais")
+        self.relatar(f"{'OK       ' if max(tempos) < LIMITE else 'DIFFERENT'} "
+                     f"{', '.join(f'{t:.2f}' for t in tempos)} s; the limit is {LIMITE} s. This is a short session: a long one takes longer")
 
-    # O Orca ------------------------------------------------------------------------------------------------------------------
+    # Orca ------------------------------------------------------------------------------------------------------------------
 
     def retrato(self) -> dict[str, dict[str, Any] | None]:
-        """O que as leituras conhecidas mostram agora. None no que não se leu. Sem Run, o Orca recusa task-list, e ela fica de fora."""
+        """What the known readings show now. None where nothing was read. Without a Run, Orca refuses task-list, and it is left out."""
         def ler(nome: str) -> dict[str, Any] | None:
             return lido(*rodar(["orca", "orchestration", *nome.split(), "--json"], self.pasta))
         visto = {nome: ler(nome) for nome in ("check --peek", "run-current")}
@@ -347,70 +347,70 @@ novo nem procure outro caminho. No fim, responda só "terminei".
         return visto
 
     def so_leem(self) -> None:
-        titulo("5. run-list, run-show e inbox só leem?")
+        titulo("5. Do run-list, run-show and inbox only read?")
         agora = self.retrato()
-        if faltam := [nome for nome, achado in agora.items() if achado is None]:  # antes de pedir qualquer efeito
-            return self.relatar(f"SEM PROVA o estado do Orca não foi lido: {', '.join(faltam)}. Nada foi pedido")
+        if faltam := [nome for nome, achado in agora.items() if achado is None]:  # before any effect is asked for
+            return self.relatar(f"NO PROOF  the state of Orca was not read: {', '.join(faltam)}. Nothing was asked for")
         run = (agora["run-current"] or {}).get("runId")
         tem_run = isinstance(run, str) and bool(run)
         casos = [("run-list", []), *([("run-show", ["--run", run])] if tem_run else []), ("inbox", [])]
         if not tem_run:
-            self.relatar("SEM PROVA run-show: este terminal não tem Run. As outras são comparadas sem a lista de tarefas")
+            self.relatar("NO PROOF  run-show: this terminal has no Run. The others are compared without the list of tasks")
         for nome, mais in casos:
             args = ["orca", "orchestration", nome, *mais, "--json"]
-            risco = " Se ela consumir mensagens, um aviso não lido deste terminal pode se perder." if nome == "inbox" else ""
-            if not autoriza(f"consulta do Orca que não se sabe se só lê.{risco}", " ".join(args)):
-                self.relatar(f"SEM PROVA {nome}: pulado")
+            risco = " If it consumes messages, an unread notice of this terminal may be lost." if nome == "inbox" else ""
+            if not autoriza(f"query of Orca that is not known to only read.{risco}", " ".join(args)):
+                self.relatar(f"NO PROOF  {nome}: skipped")
                 continue
             primeiro, antes = self.retrato(), self.retrato()
             resposta = lido(*rodar(args, self.pasta))
             depois = self.retrato()
             if None in antes.values() or None in depois.values():
-                self.relatar(f"SEM PROVA {nome}: o estado do Orca não foi lido inteiro")
+                self.relatar(f"NO PROOF  {nome}: the state of Orca was not read whole")
             elif primeiro != antes:
-                self.relatar(f"SEM PROVA {nome}: o estado do Orca já mudava sozinho")
+                self.relatar(f"NO PROOF  {nome}: the state of Orca was already changing by itself")
             elif antes != depois:
-                self.relatar(f"DIFERENTE {nome}: mudou {', '.join(k for k in {**antes, **depois} if antes.get(k) != depois.get(k))}")
+                self.relatar(f"DIFFERENT {nome}: changed {', '.join(k for k in {**antes, **depois} if antes.get(k) != depois.get(k))}")
             elif resposta is None:
-                self.relatar(f"SEM PROVA {nome}: o Orca não a respondeu")
+                self.relatar(f"NO PROOF  {nome}: Orca did not answer it")
             else:
                 cheia = bool((antes["check --peek"] or {}).get("messages"))
-                fraca = "" if cheia or nome != "inbox" else "; sem mensagem não lida, isto não prova que ela não as consome"
-                self.relatar(f"{'SEM PROVA' if fraca else 'OK       '} {nome}: nenhuma mudança vista{fraca}")
+                fraca = "" if cheia or nome != "inbox" else "; without an unread message, this does not prove that it does not consume them"
+                self.relatar(f"{'NO PROOF ' if fraca else 'OK       '} {nome}: no change seen{fraca}")
 
-    # As regras na worktree -----------------------------------------------------------------------------------------------------
+    # The rules in the worktree -----------------------------------------------------------------------------------------------------
 
     def aplicar(self) -> bool:
-        """Se este piloto gravou as regras, e por isso as tira no fim."""
-        titulo("As regras na worktree")
+        """Whether this pilot wrote the rules, and so takes them out at the end."""
+        titulo("The rules in the worktree")
         if self.permissoes("check")[1].get("status") == "applied":
-            print("Já estavam aplicadas. O piloto as usa e não as tira no fim.")
+            print("They were already applied. The pilot uses them and does not take them out at the end.")
             return False
         if self.arquivo.exists():
-            raise Parar("A worktree já tem um .opencode/opencode.json que não é o deste papel. Nada foi gravado.")
-        if not autoriza("gravar .opencode/opencode.json nesta worktree, e o nome dele no info/exclude do clone",
+            raise Parar("The worktree already has an .opencode/opencode.json that is not the one of this role. Nothing was written.")
+        if not autoriza("write .opencode/opencode.json in this worktree, and its name in the info/exclude of the clone",
                         f"worker permissions apply --role {self.dado.role} --agent opencode --worktree {self.dado.worktree}"):
-            raise Parar("Sem as regras não há o que testar.")
+            raise Parar("Without the rules there is nothing to test.")
         codigo, dito = self.permissoes("apply")
         if codigo or dito.get("status") != "applied":
-            print(f"As regras não ficaram em uso: {dito.get('message') or dito.get('reasons')}")
+            print(f"The rules are not in use: {dito.get('message') or dito.get('reasons')}")
             if self.arquivo.exists():
                 self.tirar()
-            raise Parar("Se o OpenCode ainda não leu o arquivo, feche-o, rode opencode reload e tente de novo.")
-        self.relatar("OK        o OpenCode usa as regras geradas")
+            raise Parar("If OpenCode has not read the file yet, close it, run opencode reload and try again.")
+        self.relatar("OK        OpenCode uses the generated rules")
         return True
 
     def tirar(self) -> None:
-        titulo("Limpeza")
+        titulo("Cleaning")
         if not self.arquivo.exists():
-            return print("Não há regras nesta worktree.")
-        print("Feche antes as sessões do OpenCode abertas nesta pasta.")
-        if not autoriza("apagar o .opencode/opencode.json que o SAWE gravou nesta worktree",
+            return print("There are no rules in this worktree.")
+        print("First close the OpenCode sessions that are open in this folder.")
+        if not autoriza("delete the .opencode/opencode.json that SAWE wrote in this worktree",
                         f"worker permissions remove --agent opencode --worktree {self.dado.worktree}"):
-            return print('As regras continuam na worktree. Para tirá-las depois, rode este roteiro com "limpar".')
+            return print('The rules are still in the worktree. To take them out later, run this script with "clean".')
         codigo, dito = self.permissoes("remove")
-        print("As regras foram tiradas." if codigo == 0 and not self.arquivo.exists() else
-              f"NÃO foram tiradas: {dito.get('message') or dito.get('reasons')}")
+        print("The rules were taken out." if codigo == 0 and not self.arquivo.exists() else
+              f"They were NOT taken out: {dito.get('message') or dito.get('reasons')}")
 
     def tudo(self) -> None:
         self.preparo()
@@ -421,41 +421,41 @@ novo nem procure outro caminho. No fim, responda só "terminei".
         finally:
             if nossas:
                 self.tirar()
-            print("\n---------------- relatório, para colar na #120 ----------------")
+            print("\n------------------- report, to paste in #120 -------------------")
             print("\n".join(self.relato))
             print("---------------------------------------------------------------")
 
 
-# Outro piloto acrescenta aqui a sua etapa.
+# Another pilot adds its step here.
 ETAPAS: list[Callable[[Piloto], None]] = [Piloto.regras_na_sessao, Piloto.outro_agente, Piloto.tempo, Piloto.so_leem]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("acao", choices=("preparo", "rodar", "limpar"))
-    parser.add_argument("--repo", required=True, help="DONO/REPO do perfil")
-    parser.add_argument("--profile", required=True, help="o perfil do SAWE")
-    parser.add_argument("--worktree", required=True, help="o seletor do Orca desta worktree: id:... ou identity:...")
-    parser.add_argument("--alvo", required=True, help="uma PR aberta: DONO/REPO#NUMERO")
-    parser.add_argument("--role", default="coordinator", help="o papel que coordena (padrão: coordinator)")
-    parser.add_argument("--outro", default="build", help="um agente do OpenCode que não é do papel (padrão: build)")
+    parser.add_argument("action", choices=("prepare", "run", "clean"))
+    parser.add_argument("--repo", required=True, help="OWNER/REPO of the profile")
+    parser.add_argument("--profile", required=True, help="the profile of SAWE")
+    parser.add_argument("--worktree", required=True, help="the selector Orca has for this worktree: id:... or identity:...")
+    parser.add_argument("--target", dest="alvo", metavar="TARGET", required=True, help="an open PR: OWNER/REPO#NUMBER")
+    parser.add_argument("--role", default="coordinator", help="the role that coordinates (default: coordinator)")
+    parser.add_argument("--other", dest="outro", metavar="AGENT", default="build", help="an agent of OpenCode that is not of the role (default: build)")
     dado = parser.parse_args(argv)
     for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("role", r"\w[\w.-]*"), ("profile", r"\w[\w.-]*")):
         if not re.fullmatch(forma, getattr(dado, nome), re.ASCII):
-            parser.error(f"--{nome} não tem a forma esperada")
+            parser.error(f"--{'target' if nome == 'alvo' else nome} does not have the expected form")
     piloto = Piloto(dado, Path.cwd().resolve())
     try:
-        if dado.acao == "limpar":
+        if dado.action == "clean":
             piloto.mesma_pasta()
-        {"preparo": piloto.preparo, "rodar": piloto.tudo, "limpar": piloto.tirar}[dado.acao]()
+        {"prepare": piloto.preparo, "run": piloto.tudo, "clean": piloto.tirar}[dado.action]()
     except Parar as motivo:
-        print(f"\nParei: {motivo}")
+        print(f"\nStopped: {motivo}")
         return 1
     except ImportError:
-        print("\nParei: este Python não tem o SAWE. Rode com o Python da instalação dele.")
+        print("\nStopped: this Python does not have SAWE. Run it with the Python where it is installed.")
         return 1
     except KeyboardInterrupt:
-        print('\nInterrompido. Se as regras ficaram na worktree, rode este roteiro com "limpar".')
+        print('\nInterrupted. If the rules stayed in the worktree, run this script with "clean".')
         return 1
     return 0
 
