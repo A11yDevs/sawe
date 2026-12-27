@@ -22,7 +22,7 @@ if sys.argv[2] == "authorize":
     text = d.path / "host/exact.md"
     text.write_text(d.body, encoding="utf-8")
     grants._discard_pending = lambda terminal: None
-    sys.stdin, sys.stderr = Typed("AUTORIZO\n"), Typed()
+    sys.stdin, sys.stderr = Typed("AUTHORIZE\n"), Typed()
     code = grants.main(["publish", o["operation_id"], "--profile", "p", "--body-file", str(text), "--config-dir", str(d.path),
                         "--state-dir", str(d.path / "state"), "--output", str(d.path / "host/exact.json")],
                        orca=Orca(runner=d.orca), github=GitHub(runner=d.gh), reach=io.BytesIO, validator=d.validate)

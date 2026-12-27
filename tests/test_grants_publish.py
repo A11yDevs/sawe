@@ -47,7 +47,7 @@ class Ready(Scoped):
         self.op = self.operation(self.dispatch_id)['operation_id']
         self.text, self.output, self.reach = path / 'host/text.md', path / 'host/exact.json', Reached
 
-    def ask(self, line='AUTORIZO\n', *extra, body=TEXT, op=None, terminal=True, screen=True, before=lambda: None, state='state', **given):
+    def ask(self, line='AUTHORIZE\n', *extra, body=TEXT, op=None, terminal=True, screen=True, before=lambda: None, state='state', **given):
         self.text.write_bytes(body if isinstance(body, bytes) else body.encode())
         seen, given = Typed(terminal=screen), {'validator': self.validate, **given}
         with pytest.MonkeyPatch.context() as patch:
@@ -108,7 +108,7 @@ def test_e4_03_a_review_whose_authorization_expired_leaves_through_sawe(ready, t
 
 def test_e4_02_e4_13_the_grant_is_all_and_only_what_was_shown(ready):
     now = datetime.now(timezone.utc)
-    code, out, shown = ready.ask('AUTORIZO\n', '--hours', '2')
+    code, out, shown = ready.ask('AUTHORIZE\n', '--hours', '2')
     grant, operation = json.loads(ready.output.read_text()), ready.operation(ready.dispatch_id)
     asked = publishing.material(operation, json.loads(operation['expectation']), TEXT)
     assert grant == {'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p',
@@ -120,7 +120,7 @@ def test_e4_02_e4_13_the_grant_is_all_and_only_what_was_shown(ready):
                    'expires_at': grant['expires_at']}
     summary = shown.rpartition('  | ')[2]  # E4-08: after the last line of the text
     for seen in (TARGET, H1, BASE, ready.op, 'dispatched by SAWE', 'technical-review', out['version'], f'{len(TEXT.encode())} bytes',
-                 '2 h', out['expires_at'], str(ready.output), 'AUTORIZO'):
+                 '2 h', out['expires_at'], str(ready.output), 'AUTHORIZE'):
         assert seen in summary, seen
     ready.output.unlink()
     assert ready.granted()['authority_id'] != grant['authority_id']
@@ -180,7 +180,7 @@ def test_e4_05_a_text_that_would_not_be_published(ready, body, why):
 
 
 def test_e4_05_a_text_that_is_not_a_file(ready):
-    ready.refused('AUTORIZO\n', '--body-file', str(ready.path), why='not a regular file')
+    ready.refused('AUTHORIZE\n', '--body-file', str(ready.path), why='not a regular file')
 
 
 @pytest.mark.parametrize('change', [{'head': H3}, {'base': H3}, {'state': 'CLOSED'}], ids=str)
@@ -294,7 +294,7 @@ def test_e4_09_the_ends_of_its_lines_are_kept(ready):
     assert code == 0 and [p['body'] for _, p in ready.posted] == [body]
 
 
-@pytest.mark.parametrize('line', ['', '\n', 'sim\n', 'autorizo\n', 'AUTORIZO tudo\n'])
+@pytest.mark.parametrize('line', ['', '\n', 'sim\n', 'authorize\n', 'AUTHORIZE all\n', 'AUTORIZO\n'])
 def test_e4_12_nothing_is_written_unless_the_word_is_typed(ready, line):
     ready.refused(line, why='not authorized', asked=True)
 
@@ -306,7 +306,7 @@ def test_e4_12_without_a_terminal_nobody_authorizes(ready, streams):
 
 @pytest.mark.parametrize('extra', [('--hours', '0'), ('--hours', '9'), ('--body', 'x'), ('--authorization', 'x')], ids=str)
 def test_e4_01_no_other_option_or_validity(ready, extra):
-    ready.refused('AUTORIZO\n', *extra, why='')
+    ready.refused('AUTHORIZE\n', *extra, why='')
 
 
 def test_e4_12_the_file_is_new_and_private(ready):
@@ -339,7 +339,7 @@ runpy.run_module('sawe_orca.grants', run_name='__main__', alter_sys=True)
 '''
 
 
-@pytest.mark.parametrize('early, line, code', [('', 'AUTORIZO\n', 0), ('', 'no\n', 1), ('AUTORIZO\n', '\n', 1)],
+@pytest.mark.parametrize('early, line, code', [('', 'AUTHORIZE\n', 0), ('', 'no\n', 1), ('AUTHORIZE\n', '\n', 1)],
                          ids=['authorized', 'given up', 'typed before the screen'])
 def test_e4_12_the_module_runs_on_a_real_terminal(ready, early, line, code):
     """The process itself, on a pseudo-terminal, with what Orca and GitHub would answer already judged."""

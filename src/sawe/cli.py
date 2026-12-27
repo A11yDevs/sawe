@@ -64,7 +64,7 @@ class Context:
     def _resolved(self) -> tuple[ProjectProfile, Domain, Runtime]:
         name = getattr(self.args, "profile", None)
         if not name:
-            raise ValueError("informe --profile NAME (veja: sawe profile list)")
+            raise ValueError("give --profile NAME (see: sawe profile list)")
         found = self.composition.resolve(self.layout.profile(name), self.layout.domains_dir)
         extension = getattr(self.args, "extension", None)
         if extension is not None and extension.domain not in (None, found[2].domain):
@@ -122,7 +122,7 @@ class Context:
         profile, domain, runtime = self._resolved
         requested = capability or (next(iter(domain.capabilities)) if len(domain.capabilities) == 1 else None)
         if requested is None or requested not in domain.capabilities:
-            raise ValueError(f"informe --capability ({', '.join(sorted(domain.capabilities))})")
+            raise ValueError(f"give --capability ({', '.join(sorted(domain.capabilities))})")
         spec, parameters = domain.capabilities[requested], dict(parameters or {})
         registered = runtime.capability(spec["adapter"], requested, spec, profile=profile, parameters=parameters,
                                         authorization=self.authorization, journal=self.journal)
