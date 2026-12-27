@@ -36,6 +36,9 @@ SAMPLES = {q.name: (q, *answer) for q, *answer in (  # what was asked, how TLC e
     (small("progress-loops", properties=("Rests",), spec="Loop"), 13, VIOLATED, "Rests", None),
     (small("progress-of-two", properties=("GetsThere", "Returns"), spec="Fair"), 13, INCONCLUSIVE, None, "is asked alone"),
     (small("progress-and-more", invariants=("Small",), properties=("GetsThere",)), 13, INCONCLUSIVE, None, "is asked alone"),
+    (small("progress-back", properties=("Back",), spec="Fair"), 13, VIOLATED, "Back", None),
+    (small("progress-with-a-view", properties=("Back",), spec="Fair", view="Hide"), 0, INCONCLUSIVE, None, "may be cut off"),
+    (small("progress-with-a-constraint", properties=("Back",), spec="Fair", action_constraint="Cut"), 0, INCONCLUSIVE, None, "may be cut off"),
     (small("nothing-asked"), 0, INCONCLUSIVE, None, "nothing was asked"),
     (small("nobody", start="{}", invariants=("Small",)), 0, INCONCLUSIVE, None, "there is no state"),
     (small("deadlock", invariants=("Small",), spec="Stops"), 11, INCONCLUSIVE, None, "Deadlock reached."),
@@ -109,11 +112,24 @@ def test_q2b_07_a_violation_is_only_of_what_was_asked():
         assert "is asked alone" in why(replace(SAMPLES["progress-stops"][0], **more), stops, 13)
 
 
+def test_r131_01_progress_is_not_asked_of_a_graph_that_may_be_cut():
+    """TLC finds nothing in what it was left to look at, and says that it is complete. Invariants may still be asked so."""
+    for name in ("progress-with-a-view", "progress-with-a-constraint"):
+        question, out = SAMPLES[name][0], said(name)
+        assert tlc.DONE in out and " 0 states left" in out and SAMPLES["progress-back"][2] == VIOLATED
+        assert "may be cut off" in why(question, out, 0)
+    for more in ({"view": "Hide"}, {"action_constraint": "Cut"}):
+        assert "may be cut off" in why(replace(SAMPLES["progress"][0], **more), said("progress"), 0)
+        assert read(replace(SAMPLES["whole"][0], **more), said("whole"), 0).verdict == APPROVED
+
+
 def test_q2b_07_a_violation_without_a_sequence_is_no_answer():
     asked, out = SAMPLES["broken"][0], said("broken")
     for spoiled in (re.sub(r"(?s)State 1:.*?(?=\d+ states generated)", "", out), re.sub(r"(?s)State 2:.*?(?=State 3)", "", out),
                     out.replace("n = 2", "n = 2 $"), out.replace("seen = {0}", "seen = {0")):
         assert spoiled != out and "sequence that cannot be read" in why(asked, spoiled, 12)
+    for spoiled in (out.replace("/\\ n = 1\n", ""), out.replace("/\\ n = 1\n", "/\\ n = 1\n/\\ n = 9\n")):  # R131-02
+        assert spoiled != out and "the same variables, each one once" in why(asked, spoiled, 12)
     stops = said("progress-stops")
     assert "for ever" in why(SAMPLES["progress-stops"][0], re.sub(r"State \d+: Stuttering\n", "", stops), 13)
 

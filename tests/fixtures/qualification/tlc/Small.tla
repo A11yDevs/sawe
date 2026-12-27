@@ -18,4 +18,7 @@ NotZero == n # 0
 GetsThere == <>(n = Top)
 Rests == <>[](n = Top)
 Returns == [](n = Top => <>(n = 0))
+Back == []<>(n = 0)     \* it is violated, and each of the next two hides it from TLC
+Hide == 0
+Cut == n' < Top
 =============================================================================

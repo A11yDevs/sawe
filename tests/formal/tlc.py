@@ -27,7 +27,8 @@ AMBIENT = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"
 @dataclass(frozen=True)
 class Question:
     """What is asked of the first of ``modules``. The others are those that it extends. ``constants`` are (name, text in
-    TLA+), and ``hypotheses`` says in words what the answer rests on. A property of progress is asked alone (Q2B-06)."""
+    TLA+), and ``hypotheses`` says in words what the answer rests on. A property of progress is asked alone (Q2B-06), and with no ``view`` nor ``action_constraint``.
+    Whoever asks invariants with an ``action_constraint`` answers for it cutting nothing off: the runner cannot tell."""
     name: str
     modules: tuple[Path, ...]
     constants: tuple[tuple[str, str], ...] = ()
@@ -119,6 +120,8 @@ def trace(out: str) -> tuple[Step, ...]:
     for _, action, said in blocks:
         parts = re.split(r"^/\\ ", said, flags=re.M)
         pairs = [part.split(" = ", 1) for part in (parts[1:] if len(parts) > 1 else parts)]
+        if len(names := [name.strip() for name, _ in pairs]) != len({*names}) or steps and {*names} != {*steps[0].state}:
+            raise ValueError("its states do not have the same variables, each one once")
         steps.append(Step(action, {name.strip(): value(text) for name, text in pairs}))
     return tuple(steps)
 
@@ -146,6 +149,8 @@ def read(question: Question, out: str, code: int) -> Answer:
         return no("nothing was asked: there is no property")
     if question.properties and len(asked) != 1:
         return no("a property of progress is asked alone: TLC does not say which one was violated")
+    if question.properties and (question.view or question.action_constraint):
+        return no("a property of progress is asked of the whole graph: with a view or a constraint, what violates it may be cut off")
     if not re.search(r"^Finished in .*\n?\Z", out, re.M):
         return no(f"TLC did not get to its end (exit {code})")
     errors = re.findall(r"^Error: (.*)$", out, re.M)
