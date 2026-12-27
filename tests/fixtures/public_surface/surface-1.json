@@ -1028,6 +1028,19 @@
     "--config-dir"
    ]
   },
+  "python -m sawe_orca.grants publish": {
+   "positionals": [
+    "operation"
+   ],
+   "options": [
+    "--profile",
+    "--body-file",
+    "--state-dir",
+    "--output",
+    "--hours",
+    "--config-dir"
+   ]
+  },
   "python -m sawe_orca.grants settle": {
    "positionals": [
     "operation"

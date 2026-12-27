@@ -406,7 +406,8 @@ def test_e3b_10_what_a_role_does_not_run(shell):
         assert shell(f"/usr/bin/{command}") == "deny", command
     for command in ("python -m sawe_orca.cli status", ".venv/bin/python3 -m sawe_orca.grants settle x", "/x/python -I -m sawe_orca.cli status", "uv run python -m sawe",
                     "python3 -msawe_orca.cli status", "/x/python3 -msawe_orca.grants settle op_1", "python3 -Im sawe_orca.cli status",
-                    "python3 -Imsawe_orca.cli status", "python3 -m  sawe_orca.cli", "python3 -m 'sawe_orca.cli'", "python3 -msawe_orca.cli status 2>&1"):
+                    "python3 -Imsawe_orca.cli status", "python3 -m  sawe_orca.cli", "python3 -m 'sawe_orca.cli'", "python3 -msawe_orca.cli status 2>&1",
+                    "python -m sawe_orca.grants publish op_1 --profile p --body-file t.md --output g.json"):  # E4-15
         assert shell(command) == "deny", command
     for command in ("orca orchestration worker-start --task t", "sawe dispatch t --live", "gh pr merge 3", "gh pr edit 3", "git push origin x"):
         for cut in (*CUTS, " > a > b", " 2>/dev/null", " 2>&1 >x"):

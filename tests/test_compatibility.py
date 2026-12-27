@@ -369,6 +369,17 @@ def test_cp19_v1_1_0_grants_nothing_more_on_what_only_the_candidate_records(comp
         assert got["state"] == got["state_after"] == "intended"
 
 
+def test_cp20_v1_1_0_publishes_with_the_authorization_that_the_candidate_writes(compat_env, worlds, tmp_path):
+    """E4-16: ``grants publish`` writes the exact authorization there already was."""
+    py, tree = compat_env
+    world = tmp_path / "w"
+    shutil.copytree(worlds("guided", "arch-to-publish"), world)
+    made = json.loads(_run(py, tree, "nova", "exact.py", world, "authorize"))
+    assert (made["code"], made["told"]["status"], made["posted"]) == (0, "written", 0), made
+    got = json.loads(_run(py, tree, "1.1.0", "exact.py", world, "publish"))
+    assert (got["code"], got["told"]["status"], got["posted"]) == (0, "submitted", 1), got
+
+
 def test_the_version_of_the_package_has_its_notes_and_its_way_back():
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     notes = (ROOT / f"docs/releases/{version}.md").read_text(encoding="utf-8")

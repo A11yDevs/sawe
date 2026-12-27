@@ -16,9 +16,9 @@ O E4 tinha três itens em aberto. Só um vira código.
 
 **O problema da M-4.** `grants review` cria uma autorização que vale até 8 horas e só publica o que ela mesma despachou. Se ela vence com o parecer pronto, uma nova não serve. O SAWE já aceita uma autorização exata para aquele texto, mas ela tem de ser escrita à mão, com um digest calculado por script. A alternativa é despachar o parecer outra vez.
 
-## 2. Decisões propostas
+## 2. Decisões
 
-O merge da PR que traz este documento as ratifica.
+Ratificadas em 27/12/2026, no merge da [#150](https://github.com/A11yDevs/sawe/pull/150).
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |

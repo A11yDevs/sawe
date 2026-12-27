@@ -31,7 +31,7 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [prompt-e3a.md](sep-0004/prompt-e3a.md) | O que foi entregue ao Developer do E3a ([#147](https://github.com/A11yDevs/sawe/pull/147)) |
 | [especificacao-e3b.md](sep-0004/especificacao-e3b.md) | O lote E3b: o papel no perfil, o comando `sawe-role` e as regras do OpenCode, com as decisões ratificadas na [#148](https://github.com/A11yDevs/sawe/pull/148), requisitos e mutações |
 | [prompt-e3b.md](sep-0004/prompt-e3b.md) | O que foi entregue ao Developer do E3b ([#149](https://github.com/A11yDevs/sawe/pull/149)) |
-| [especificacao-e4.md](sep-0004/especificacao-e4.md) | O lote E4: autorizar de novo um parecer pronto, com decisões propostas, requisitos e mutações, e o que não será feito |
+| [especificacao-e4.md](sep-0004/especificacao-e4.md) | O lote E4: autorizar de novo um parecer pronto, com as decisões ratificadas na [#150](https://github.com/A11yDevs/sawe/pull/150), requisitos e mutações, e o que não será feito |
 | [prompt-e4.md](sep-0004/prompt-e4.md) | O que entregar ao Developer do E4 |
 | [prompt-developer.md](sep-0004/prompt-developer.md) | O que foi entregue ao Developer do primeiro lote de código da SEP (E2, [#144](https://github.com/A11yDevs/sawe/pull/144)) |
 | [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que foi entregue ao Developer das correções que não esperam a SEP (C0, [#143](https://github.com/A11yDevs/sawe/pull/143)) |

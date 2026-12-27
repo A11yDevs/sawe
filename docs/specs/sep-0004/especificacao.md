@@ -31,8 +31,8 @@ Parte do §5B da SEP-0003, que diz o estado na saída. Esta tabela diz para onde
 | M-2 (a) | Atendida: nove testes falham com a mutação (§5B) | Nenhum trabalho | — |
 | M-2 (b) | Aberta: a suíte passa sem o filtro em `grants settle` | Lote de correções | — |
 | M-3 | Conferida à mão: a `v1.1.0` lê um journal escrito por esta base. Uma chamada não enviada aparece nela como chamada em dúvida, que é a leitura conservadora. Falta teste automático | Lote de correções, no job de Compatibility | Antes de qualquer mudança de formato |
-| M-4 | Aberta | Fora do E3. É um comando novo de autorização humana exata. Decidir no E4; nunca renovar sozinho | Decisão do mantenedor |
-| M-5 | Aberta: `reopen` manda reconciliar um caso que `reconcile` não trata | A mensagem, no lote de correções. A recuperação desse estado, no E4, se houver caso real | Decisão, na segunda parte |
+| M-4 | Implementada no E4 | `grants publish`: uma autorização humana exata, que nunca se renova sozinha ([D-E4-1 a 5](especificacao-e4.md#2-decisões)) | Piloto |
+| M-5 | A mensagem, corrigida no C0 ([#143](https://github.com/A11yDevs/sawe/pull/143)) | A recuperação desse estado não será feita sem um caso real ([D-E4-7](especificacao-e4.md#2-decisões)) | — |
 | [#103](https://github.com/A11yDevs/sawe/issues/103) | Aberta | Separada. Nenhuma simulação a atende | PR real com achado bloqueante |
 
 ### Lote de correções (C0)
@@ -57,7 +57,7 @@ Mutações: gravar o texto cru em `notes`; em `unread`; em `integrity`; trocar a
 | T1 | `journal.py`: `_TRANSITIONS` e as guardas de cada transação | Que passagem de estado pode ser gravada, com geração, tentativa e revisão | Journal | Sim | **Fica.** Qualificado por `Kernel.tla`. Não é gerado de máquina (D-SEP4-5) |
 | T2 | `journal.py`: tentativas | Início e fim de cada tentativa | Journal | Sim | Fica |
 | T3 | `journal.py`: chamadas, derivadas dos eventos | Se outra chamada pode ser tomada | Journal | Sim | Fica |
-| T4 | `managed.py`: `next_state` e `admitted` | Para onde uma observação ou um encerramento leva a operação | Journal | Quem chama | Reavaliar no E4. O protótipo tem paridade, sem ganho claro (§5) |
+| T4 | `managed.py`: `next_state` e `admitted` | Para onde uma observação ou um encerramento leva a operação | Journal | Quem chama | **Fica** ([D-E4-6](especificacao-e4.md#2-decisões)). O protótipo tem paridade, sem ganho claro (§5) |
 | T5 | `reconciliation` (CLIPS, tabelas S e O) | Se o fim de uma execução pode ser gravado | Journal | Sim, na revisão | Fica. É julgamento de evidência |
 | T6 | `recovery` nos dois pacotes (CLIPS C e K, e Python) | Se um recibo ou um não início está provado | Journal | Sim, com autorização humana | Fica |
 | T7 | `transitions.py` e o perfil | Próximo passo da Work Unit | Fatos observados | Não | Fica. É configuração pública. Ela junta "falso" e "desconhecido" em `unmet`, e por isso não serve de interpretador |

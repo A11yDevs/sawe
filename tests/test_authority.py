@@ -44,7 +44,8 @@ def effect(command):
 def test_the_coordinator_observes_and_records_and_nothing_else():
     assert {c: effect(f'sawe {c}') for c in MAY} == dict.fromkeys(MAY, ALLOWED)
     assert {c: effect(f'sawe {c}') for c in MAY_NOT} == dict.fromkeys(MAY_NOT, DENIED)
-    for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'python -m sawe_orca.grants settle op_1 --profile p --output g.json', 'env sawe status', 'uv tool run sawe status'):
+    for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'python -m sawe_orca.grants settle op_1 --profile p --output g.json',
+                  'python -m sawe_orca.grants publish op_1 --profile p --body-file t.md --output g.json', 'env sawe status', 'uv tool run sawe status'):
         assert effect(other) == DENIED
     assert not {'sawe *', 'sawe operation *', '*'} & {r['resource'] for r in RULES if r['effect'] == 'allow'}
 
