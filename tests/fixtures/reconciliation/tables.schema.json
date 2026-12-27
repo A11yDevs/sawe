@@ -1,0 +1,188 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "The tables S and H of the reconciliation (SEP-0003)",
+ "type": "object",
+ "required": [
+  "id",
+  "first",
+  "dimensions",
+  "rows"
+ ],
+ "properties": {
+  "id": {
+   "enum": [
+    "S",
+    "H"
+   ]
+  },
+  "first": {
+   "const": false
+  }
+ },
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "id": {
+      "const": "S"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "dimensions": {
+      "required": [
+       "identity",
+       "complete",
+       "current",
+       "worker"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "identity": {
+        "const": [
+         "match",
+         "conflict",
+         "unknown"
+        ]
+       },
+       "complete": {
+        "const": [
+         "true",
+         "false"
+        ]
+       },
+       "current": {
+        "const": [
+         "true",
+         "false",
+         "unknown"
+        ]
+       },
+       "worker": {
+        "const": [
+         "queued",
+         "running",
+         "ended",
+         "unknown"
+        ]
+       }
+      }
+     },
+     "rows": {
+      "items": {
+       "properties": {
+        "says": {
+         "type": "object",
+         "required": [
+          "verdict",
+          "code"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "verdict": {
+           "enum": [
+            "reason",
+            "impossible",
+            "attributed"
+           ]
+          },
+          "code": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         },
+         "allOf": [
+          {
+           "if": {
+            "properties": {
+             "verdict": {
+              "const": "attributed"
+             }
+            }
+           },
+           "then": {
+            "properties": {
+             "code": {
+              "type": "null"
+             }
+            }
+           },
+           "else": {
+            "properties": {
+             "code": {
+              "type": "string",
+              "minLength": 1
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "id": {
+      "const": "H"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "dimensions": {
+      "required": [
+       "followed",
+       "claim"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "followed": {
+        "const": [
+         "true",
+         "false"
+        ]
+       },
+       "claim": {
+        "const": [
+         "succeeded",
+         "failed",
+         "cancelled",
+         "other"
+        ]
+       }
+      }
+     },
+     "rows": {
+      "items": {
+       "properties": {
+        "says": {
+         "type": "object",
+         "required": [
+          "override"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "override": {
+           "enum": [
+            "none",
+            "failed"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ ]
+}

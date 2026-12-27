@@ -1,4 +1,5 @@
-"""The S-1b2 decision tables, read from ``fixtures/reconciliation/tables.json``: the oracle of the reconciliation.
+"""The S-1b2 decision tables, the oracle of the reconciliation. S and H are in ``fixtures/reconciliation``, one JSONC file each
+(SEP-0003, Q2-D). O is in ``tables.json`` there, with how many combinations each row of the three has.
 
 ``sawe.qualification`` has the rows and says which one a combination is of. Here is what is of this subject: how the
 readings of one operation are put together, and what the tables answer of it.
@@ -9,10 +10,13 @@ import json
 from functools import cache
 from pathlib import Path
 
+from declared_tables import table
 from sawe.qualification import Table
 
-TABLES = json.loads((Path(__file__).parent / "fixtures/reconciliation/tables.json").read_text())
-S, O, H = (Table(TABLES[t]["dimensions"], TABLES[t]["rows"]) for t in ("source", "operation", "host"))
+HERE = Path(__file__).parent / "fixtures" / "reconciliation"
+TABLES = json.loads((HERE / "tables.json").read_text())
+S, H = (table(HERE / file, name, HERE / "tables.schema.json") for file, name in (("source.jsonc", "S"), ("host.jsonc", "H")))
+O = Table(TABLES["operation"]["dimensions"], TABLES["operation"]["rows"])
 ACTIVE = ["submitted", "uncertain"]
 IDENT = ["attempt_receipt", "registered"]
 

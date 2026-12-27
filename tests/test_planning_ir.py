@@ -282,7 +282,7 @@ PINNED = {
     "src/sawe_orca/rules/reconciliation.clp": "3151138da026a132",
     "src/sawe/planning_binding/rules/binding.clp": "b58549dc2b611145",
     "src/sawe/recovery/rules/recovery.clp": "d2f2f6b7ed9a7953",
-    "tests/fixtures/reconciliation/tables.json": "8c6a3c612a9331cb",
+    "tests/fixtures/reconciliation/tables.json": "f5e32804515c48aa",
     "tests/fixtures/binding/tables.json": "7b1d8b30cd8aa33f",
     "tests/fixtures/recovery/tables.json": "00dc2abe0e375942"}
 

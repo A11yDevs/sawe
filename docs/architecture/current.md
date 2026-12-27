@@ -680,6 +680,34 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a `1.0.0`
 
 O modelo da operação do núcleo (geração, tentativa, revisão, recurso, chamada e recibo) está escrito só em TLA+ (`tests/formal/Kernel.tla`), e o TLC o verifica no job `formal` da CI: os invariantes IQ-01 a IQ-05, IQ-07 e IQ-08, os repousos declarados, uma propriedade de progresso sob justiça fraca e o que tem de ser possível. Uma propriedade só é aceita se, na mesma execução, uma mutação a viola. O grafo que o TLC imprime é inteiro: as transições impressas são as que ele diz ter gerado, e os números de estados e de transições são fixos no teste. Quem os muda explica por quê, porque não há outro texto do modelo com que comparar. Cada passo distinto dele, gravado em `tests/fixtures/qualification/kernel_steps.json`, é feito no `Journal` real pela suíte base, sem Java, e o contraexemplo de cada guarda que existe no journal é repetido nele, com a guarda e sem ela. O que não é resposta conhecida do TLC é `inconclusive`. Cada pergunta deixa um manifesto, publicado como artefato do job. Instalar e usar o SAWE, e rodar a suíte base, não exige Java nem TLC. Sem `SAWE_REQUIRE_TLC=1`, as perguntas ao TLC são puladas, o que não é aprovação.
 
+As tabelas S e H são escritas em JSONC, num piloto só do suporte de testes: [`source.jsonc`](../../tests/fixtures/reconciliation/source.jsonc) e [`host.jsonc`](../../tests/fixtures/reconciliation/host.jsonc). `tests/declared_tables.py` as lê com limites, confere cada uma por dois JSON Schemas, sem rede, e as entrega como a `Table` de sempre. O que não vale é recusado, com o documento, o lugar e o motivo. O esquema só diz que a forma vale: que nada falta é de `Table.check`, e que a decisão está certa, da identidade fixada no teste e da paridade com o CLIPS. O formato não é público, `jsonschema` só vem no extra `dev`, e nada em execução lê JSONC.
+
+Para mudar uma linha, edite o `.jsonc` e rode:
+
+```sh
+python -m pip install '.[dev]'
+python -m pytest -q tests/test_declared_tables.py tests/test_reconciliation_tables.py tests/test_reconciliation_parity.py
+```
+
+Se a decisão mudou, a identidade fixada e a paridade falham, e isso é o esperado: ela só muda por uma decisão, junto com a regra. Para ver uma lacuna, apague a linha S07 de `source.jsonc` (e a vírgula que sobra na S06) e rode o que segue. A resposta é `violated`, com os quatro casos que ficaram sem linha.
+
+```sh
+PYTHONPATH=src:tests python - <<'EOF'
+from reconciliation_tables import S
+found = S.check()
+print(found.status, *(dict(v["case"]) for v in found.violations), sep="\n")
+EOF
+```
+
+O esquema é ligado ao editor na configuração dele, e não por uma chave no documento, que seria recusada. No VS Code, em `.vscode/settings.json`:
+
+```json
+{"json.schemas": [
+  {"fileMatch": ["tests/fixtures/reconciliation/*.jsonc"], "url": "./tests/fixtures/qualification/table.schema.json"},
+  {"fileMatch": ["tests/fixtures/reconciliation/*.jsonc"], "url": "./tests/fixtures/reconciliation/tables.schema.json"}
+]}
+```
+
 <a id="verificacao"></a>
 ## Como verificar
 
@@ -689,6 +717,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | --- | --- |
 | Fronteiras, dependências, empacotamento | `tests/test_packaging.py`, `tests/test_composition.py` |
 | Qualificação de tabelas (SEP-0003, Q1-01 a Q1-14) | `tests/test_qualification.py`, `tests/test_decision_tables.py`, `tests/test_reconciliation_parity.py`, `tests/test_recovery.py` |
+| Tabelas S e H em JSONC (SEP-0003, Q2D-01 a Q2D-12) | `tests/declared_tables.py`, `tests/test_declared_tables.py`, `tests/fixtures/qualification/table.schema.json`, `tests/fixtures/reconciliation/` |
 | Qualificação de sequências e concorrência (SEP-0003, Q2-01 a Q2-15) | `tests/test_interleaving.py`, `tests/kernel_model.py`, `tests/test_kernel_steps.py`, `tests/test_kernel_orders.py` |
 | Modelo do núcleo verificado pelo TLC (SEP-0003, Q2B-01 a Q2B-17, Q2C-01 a Q2C-09) | `tests/formal/`, `tests/test_tlc.py`, `tests/test_kernel_formal.py`, `tests/test_kernel_steps.py`, `tests/fixtures/qualification/`; job `formal` do workflow `CI` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |

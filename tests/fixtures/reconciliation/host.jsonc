@@ -1,0 +1,19 @@
+// Table H of the S-1b2: whether what the host claims of a worker takes the place of what was read.
+{
+  "kind": "qualification-table",
+  "version": 1,
+  "id": "H",
+  "first": false,  // each combination is of exactly one row
+  "dimensions": {
+    "followed": ["true", "false"],
+    "claim": ["succeeded", "failed", "cancelled", "other"]
+  },
+  "rows": [
+    {"id": "H01", "when": {"followed": ["true"]},
+     "says": {"override": "none"}},
+    {"id": "H02", "when": {"followed": ["false"], "claim": ["succeeded", "other"]},
+     "says": {"override": "none"}},
+    {"id": "H03", "when": {"followed": ["false"], "claim": ["failed", "cancelled"]},
+     "says": {"override": "failed"}}
+  ]
+}
