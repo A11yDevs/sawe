@@ -419,6 +419,13 @@ def test_e3b_10_what_a_role_does_not_run(shell):
         assert shell(command) == shell.other, command
 
 
+def test_e3b_10_what_run_names_does_not_open_them_either(tmp_path):
+    """``problem_of_role`` refuses such a set. The rules do not count on it."""
+    named = (["sawe", "dispatch", "t"], ["sawe-role", "status"], ["orca", "orchestration", "worker-start"], ["python3", "-m", "sawe_orca.cli"], ["git", "push"])
+    found = rules.of_role({**SET, "run": [*map(list, named), ["make", "x"]]}, tmp_path, "coordinator", "p")
+    assert {rules.effect(found, "shell", " ".join(run)) for run in named} == {"deny"} and rules.effect(found, "shell", "make x") == "allow"
+
+
 def test_e3b_10_no_other_agent_and_no_folder_of_sawe(shell):
     assert shell("general", "subagent") == "deny"
     for folder in FOLDERS:

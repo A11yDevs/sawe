@@ -289,7 +289,7 @@ _ORCA_ONLY = ("orca orchestration check --peek", "orca orchestration check --pee
 _PROGRAMS = ("sawe", "sawe-role", "orca", "orca-ide")
 _MODULES = "*python* -m sawe*"
 # By name, and by a path only before the groups: after them, a path would also close ``ls src/sawe``.
-_AFTER = ("sawe*", "orca*", "git push*", _MODULES)
+_AFTER = ("sawe*", "orca*", _MODULES)  # git push is never open, whatever the set says
 _BEFORE = (*_AFTER, "gh*", *(f"*/{p}{end}" for p in (*_PROGRAMS, "gh", "git") for end in (" *", "\t*", ">*", "<*")))
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # neither a wildcard, nor what a shell would need quotes for
 
