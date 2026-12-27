@@ -32,13 +32,23 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [especificacao-e3b.md](sep-0004/especificacao-e3b.md) | O lote E3b: o papel no perfil, o comando `sawe-role` e as regras do OpenCode, com as decisões ratificadas na [#148](https://github.com/A11yDevs/sawe/pull/148), requisitos e mutações |
 | [prompt-e3b.md](sep-0004/prompt-e3b.md) | O que foi entregue ao Developer do E3b ([#149](https://github.com/A11yDevs/sawe/pull/149)) |
 | [especificacao-e4.md](sep-0004/especificacao-e4.md) | O lote E4: autorizar de novo um parecer pronto, com as decisões ratificadas na [#150](https://github.com/A11yDevs/sawe/pull/150), requisitos e mutações, e o que não será feito |
-| [prompt-e4.md](sep-0004/prompt-e4.md) | O que entregar ao Developer do E4 |
+| [prompt-e4.md](sep-0004/prompt-e4.md) | O que foi entregue ao Developer do E4 ([#152](https://github.com/A11yDevs/sawe/pull/152)) |
+| [piloto-e3b.py](sep-0004/piloto-e3b.py) | O piloto, parte do papel: o OpenCode com as regras geradas e a `sawe-role` (#120) |
+| [piloto-parecer.py](sep-0004/piloto-parecer.py) | O piloto, parte do parecer: a M-4 e o que falta provar da 1.2.0 (#114 a #119), com um revisor e uma publicação |
 | [prompt-developer.md](sep-0004/prompt-developer.md) | O que foi entregue ao Developer do primeiro lote de código da SEP (E2, [#144](https://github.com/A11yDevs/sawe/pull/144)) |
 | [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que foi entregue ao Developer das correções que não esperam a SEP (C0, [#143](https://github.com/A11yDevs/sawe/pull/143)) |
 | [prototipo.patch](sep-0004/prototipo.patch) | Protótipo da máquina e da mediação sobre `main@82d5a77`; descartável |
 | [prototipo-e3a.patch](sep-0004/prototipo-e3a.patch) | Protótipo da entrada do papel sobre `main@4a77308`; descartável |
 | [prototipo-e3b.patch](sep-0004/prototipo-e3b.patch) | Protótipo do papel no perfil e das regras sobre `main@c77463a`; descartável |
 | [prototipo-e4.patch](sep-0004/prototipo-e4.patch) | Protótipo do comando sobre `main@6cfcf06`; descartável |
+
+O piloto é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta e pedem "sim" antes de cada efeito. A ordem que espera menos:
+
+1. `piloto-parecer.py preparo` e `seguir`, na worktree do revisor, em um terminal do Run da tarefa. Ele inicia o revisor e autoriza o parecer por 1 h.
+2. Enquanto essa autorização não vence, `piloto-e3b.py preparo` e `rodar`, em outra worktree, a de onde o papel coordena.
+3. `piloto-parecer.py seguir` de novo: publica com outra autorização e mostra o relatório.
+
+Escolha uma PR aberta que precise mesmo de um parecer e que não receba commits nesse tempo. Com o OpenCode como revisor, o piloto também prova a recusa de um modelo não listado (#116). `--help` de cada roteiro traz os comandos completos.
 
 ## Adiada: 1.2.0
 
