@@ -23,9 +23,11 @@ from typing import Any, Callable, Mapping
 
 from sawe.authorization import parameters_digest
 from sawe.journal import JournalReading
+from sawe.stateful_observation import identity
 
 from ..orca import directory as path_of
-from ..transcript import RuntimeEvidenceError
+from ..orca import noted
+from ..transcript import RuntimeEvidenceError, Session
 from . import rules
 from .judge import Judge, refused
 
@@ -369,3 +371,59 @@ def recorded(state_dir: Path, operation: str | None = None, refused_only: bool =
     path = Path(state_dir) / LOG
     lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()] if path.exists() else []
     return [x for x in lines if operation in (None, x["operation"]) and not (refused_only and x["answer"] == "auto_approve")]
+
+
+def ruled(expectation: Mapping[str, Any]) -> bool:
+    """Whether the operation was dispatched with a set that is rules of OpenCode: only those name the profile they are of."""
+    given = expectation.get("permissions") or {}
+    return "set" in given and "profile" in given
+
+
+def in_force(given: Mapping[str, Any], session: Session | None) -> tuple[bool | None, str | None]:
+    """(whether every message of the dispatch is of the profile that has the rules, what to say if not); None: not known.
+
+    ``session``: what was read now, of this very execution. An earlier reading does not tell who acted since."""
+    if session is None:
+        return None, None  # why is already told
+    acted = sorted(set(session.profiles))
+    if set(acted) - {given["profile"]}:
+        return False, (f"the rules of the permission set {given['ref']['name']} did not apply: they are of the agent "
+                       f"{given['profile']}, and who acted was {', '.join(acted)}")
+    if not acted or session.unnamed:
+        return None, "the session does not say which agent wrote every message: whether the rules of the permission set applied is not known"
+    return True, None
+
+
+def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(what OpenCode refused to each operation it served, the operations of which nobody knows it, with why).
+
+    It is read now, of the sessions of OpenCode, and copied nowhere (D-120-11). ``rejected`` is all that OpenCode says: not
+    whether a rule or a person refused it."""
+    found, unread = [], []
+    with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:
+        if not journal.available:
+            return [], [{"operation": operation, "why": f"the journal cannot be read: {journal.detail}"}]
+        for row in journal.every():
+            expected = json.loads(row["expectation"] or "{}")
+            execution = expected.get("execution") or {}
+            runtime = execution.get("runtime") or {}
+            if operation not in (None, row["operation_id"]) or not (
+                    ruled(expected) or (runtime.get("launched") or runtime.get("requested")) == OPENCODE):
+                continue
+            if row["state"] == "not_committed" and not row["dispatch_id"]:
+                continue  # nothing was started, so there is no session
+            try:
+                missing = identity(row, journal.attempts(row["operation_id"]))[1]
+                if missing:
+                    raise RuntimeEvidenceError(f"its execution is not identified ({', '.join(missing)})", ours=True)
+                if opencode is None:
+                    raise RuntimeEvidenceError("nothing here reads the sessions of OpenCode", ours=True)
+                session = opencode.session(path_of(execution["worktree"]), row["dispatch_id"], expected["started_at"])
+                if session is None:
+                    raise RuntimeEvidenceError("no single session of OpenCode has its dispatch in the brief", ours=True)
+            except RuntimeEvidenceError as exc:
+                unread.append({"operation": row["operation_id"], "why": noted(exc)})
+                continue
+            found += [{"at": r["at"], "operation": row["operation_id"], "tool": r["tool"], "asked": r["asked"],
+                       "answer": "rejected", "source": "opencode_session"} for r in session.refused]
+    return found, unread

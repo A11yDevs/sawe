@@ -47,7 +47,7 @@ from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
 from sawe_dev.variants import work_class
 
-from . import preflight, publishing, review_transport
+from . import permissions, preflight, publishing, review_transport
 from . import recovery as recovery_module
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
@@ -722,6 +722,9 @@ class OrcaRuntime:
             rules = {k: v for k, v in evaluate(session.rules, expectation["requires"]).items() if v != UNKNOWN}
             seen = {**session.summary(), "rules": rules}
         compatibility, configuration = self._compatibility(expectation, before, seen, notes)
+        ruled = permissions.ruled(expectation)  # told, and nothing is judged by it: ``compatibility`` is (C-02 of 1.2.0)
+        in_force, doubt = permissions.in_force(expectation["permissions"], None if missing else session) if ruled else (None, None)
+        notes += [doubt] if doubt else []
 
         unit = units.record(journal, expectation["work_unit"]) or {}
         pr = expectation["pr"] or unit.get("pr")
@@ -764,6 +767,7 @@ class OrcaRuntime:
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
             "snapshots": produced["snapshots"], "compatibility": compatibility, "configuration": configuration,
             "session": seen, "notes": notes, "divergences": divergences,
+            **({"permissions_in_force": in_force} if ruled else {}),
             **({"calls": produced["calls"]} if produced.get("calls") else {}),
             **({"integrity": produced["integrity"]} if produced.get("integrity") else {}),
             **({"unread": produced["unread"]} if produced["unread"] else {})}
