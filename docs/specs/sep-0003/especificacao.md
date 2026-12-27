@@ -93,8 +93,8 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Integrado, PR [#135](https://github.com/A11yDevs/sawe/pull/135), em `4c6a577` |
-| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | Em revisão, PR [#137](https://github.com/A11yDevs/sawe/pull/137), empilhada sobre a [#136](https://github.com/A11yDevs/sawe/pull/136) |
-| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, PR [#139](https://github.com/A11yDevs/sawe/pull/139), empilhada sobre o Q3-A, com a [tabela de saída](#tabela-de-saída) |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | Integrado, PR [#137](https://github.com/A11yDevs/sawe/pull/137), em `c6d036d` |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, PR [#139](https://github.com/A11yDevs/sawe/pull/139), com a [tabela de saída](#tabela-de-saída) |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -609,7 +609,7 @@ O TLC continua o verificador oficial dos modelos de transição, e o gate não m
 
 ## 5A. Lote Q3-B: outro domínio, página de uso e saída
 
-**Depende do** Q3-A, em PR empilhada. **Cobre:** QS-09, QS-14 e QS-16 (saída). O CQ-22 já é exercitado em `tests/test_kernel_orders.py` desde o Q2-A, e fica.
+**Depende do** Q3-A, integrado (`c6d036d`). **Cobre:** QS-09, QS-14 e QS-16 (saída). O CQ-22 já é exercitado em `tests/test_kernel_orders.py` desde o Q2-A, e fica.
 
 **Entrega:** um teste novo do exemplo documental, com tabelas próprias, e uma página de uso. Nada em `src/`, em `examples/`, em `Kernel.tla` nem no runner do TLC muda. Se for preciso mudar o mecanismo para o documental entrar, o QS-09 falhou, e isso é o achado.
 
@@ -839,7 +839,7 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21 é proposta aqui, e o merge da [#136](https://github.com/A11yDevs/sawe/pull/136) a ratifica.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21, no da [#136](https://github.com/A11yDevs/sawe/pull/136). A D-SEP3-22 é proposta aqui, e o merge da [#139](https://github.com/A11yDevs/sawe/pull/139) a ratifica.
 
 **Aplicar o protótipo do Q3-B:** em `4b99a60`, `git apply docs/specs/sep-0003/prototipo-q3b.patch` e `python -m pytest -q tests/test_documents_table.py`.
 
