@@ -21,8 +21,10 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from sawe import cli, guided
+from sawe import cli, guided, role
+from sawe.layout import ConfigLayout, default_state_root
 from sawe.machine import ADMITTED
+from sawe.role import QUERY, SENSITIVE, Asked
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
@@ -40,7 +42,7 @@ CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
 _EVENTS = {"operation track": "track", "reconcile": "reconcile", "operation recover": "recover", "operation close": "close"}
 
 
-PERMISSIONS = {"show": "the set of a purpose and its digest", "apply": "give the agent of a worktree its set",
+PERMISSIONS = {"show": "the set of a purpose, or of a role that coordinates, and its digest", "apply": "give the agent of a worktree its set",
                "check": "whether a worktree has its set applied", "log": "what agents asked, and what was refused",
                "remove": "take the file of SAWE out of a worktree"}
 
@@ -52,9 +54,12 @@ def _permission_options(name: str, parser: argparse.ArgumentParser) -> None:
         parser.add_argument("--refused", action="store_true", help="only what was not allowed")
         return
     parser.add_argument("--profile", required=True)
-    for option in (() if name == "remove" else ("--purpose",), ("--agent",), () if name == "show" else ("--worktree",)):
-        for given in option:
-            parser.add_argument(given, required=True)
+    if name != "remove":
+        whose = parser.add_mutually_exclusive_group(required=True)
+        whose.add_argument("--purpose")
+        whose.add_argument("--role", help="a role of the profile that coordinates, in place of a purpose")
+    for option in ("--agent",) if name == "show" else ("--agent", "--worktree"):
+        parser.add_argument(option, required=True)
 
 
 def _revisions(head: str | None, base: str | None) -> dict[str, str]:
@@ -63,6 +68,15 @@ def _revisions(head: str | None, base: str | None) -> dict[str, str]:
     if head is not None and not (_SHA.fullmatch(head) and _SHA.fullmatch(base or "")):
         raise ValueError("--head and --base must be full commit SHAs")
     return {"head": head, "base": base} if head is not None else {}
+
+
+class _Unsupported(Exception):
+    def __init__(self, missing: Sequence[str]):
+        self.missing = missing
+
+
+def _not_supported(agent: str, missing: Sequence[str]) -> dict[str, Any]:
+    return {"status": "refused", "reasons": ["not_supported"], "agent": agent, "missing": [{"id": n, "why": permissions.FOR_A_ROLE[n]} for n in missing]}
 
 
 class DispatchPilotExtension:
@@ -75,6 +89,13 @@ class DispatchPilotExtension:
     namespace = "worker"  # "dispatch" is a command of every composition
     help = "pilot dispatch with an expected effect (composed explicitly by a trusted host)"
     domain = DOMAIN
+    # What ``sawe-role`` takes of it. The rules of a role are looked at by whoever applies them, so ``--role`` is not there.
+    role_actions = {
+        "worker permissions show": Asked(QUERY, ("--purpose", "--agent"), True),
+        "worker permissions check": Asked(QUERY, ("--purpose", "--agent", "--worktree"), True),
+        "worker permissions log": Asked(QUERY, ("--operation", "--refused"), of=True),
+        **{f"worker {name}": Asked(SENSITIVE, person=f"worker {name}, by the host of the dispatch")
+           for name in ("permissions apply", "permissions remove", "dispatch")}}
 
     def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
         dispatch = commands.add_parser("dispatch", parents=parents, help="dispatch a developer, a reviewer or an architect for a purpose")
@@ -115,6 +136,10 @@ class DispatchPilotExtension:
     def _show(ctx: cli.Context) -> Mapping[str, Any]:
         """The set of a purpose and its reference, which an exact authorization has in its material as ``permissions``, and
         ``task_text``: what to paste in the task, so that it asks for the report and for nothing the set refuses (B-12)."""
+        if ctx.args.role is not None:
+            found, missing = DispatchPilotExtension._of_role(ctx)
+            return {"status": "no_set"} if found is None else _not_supported(ctx.args.agent, missing) if missing else {
+                "status": "shown", "permissions": found, "told": permissions.described(found, ctx.args.agent)}
         found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
         if found is None:
             return {"status": "not_covered", "permissions": uncovered} if uncovered else {"status": "no_set"}
@@ -122,15 +147,38 @@ class DispatchPilotExtension:
                 "task_text": task_text(ctx.profile.config, purpose_of(ctx.profile.config, ctx.args.purpose), found, ctx.args.agent)}
 
     @staticmethod
+    def _of_role(ctx: cli.Context) -> tuple[dict[str, Any] | None, list[str]]:
+        """The set of a role that coordinates, and what this agent cannot be held to of it (D-E3B-8)."""
+        config, name = ctx.profile.config, ctx.args.role
+        roles = role.declared(config, role.offered(ctx.composition.extensions))
+        if name not in roles:
+            raise ValueError(f"no role of the profile that coordinates: {name}")
+        return permissions.of_role(config, ctx.profile.name, name, roles[name], ctx.args.agent,
+                                   [ctx.layout.root, ctx.journal_path.parent, ConfigLayout().root, default_state_root()])
+
+    @staticmethod
     def _of_worktree(ctx: cli.Context) -> tuple[dict[str, Any], str]:
-        found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
+        """The set asked for, of a role or of a purpose, and the worktree."""
+        if ctx.args.role is not None:
+            found, missing = DispatchPilotExtension._of_role(ctx)
+            if missing:
+                raise _Unsupported(missing)
+            why = f"the profile gives {ctx.args.role} no permission set"
+        else:
+            found, uncovered = permissions.of(ctx.profile.config, ctx.args.purpose, ctx.args.agent)
+            why = uncovered["why"] if uncovered else f"the profile gives {ctx.args.purpose} no permission set"
         if found is None:
-            raise ValueError(uncovered["why"] if uncovered else f"the profile gives {ctx.args.purpose} no permission set")
+            raise ValueError(why)
         return found, ctx.runtime.orca.worktree_info(ctx.args.worktree)["directory"]
 
     @staticmethod
     def _apply(ctx: cli.Context) -> Mapping[str, Any]:
-        found, directory = DispatchPilotExtension._of_worktree(ctx)
+        try:
+            found, directory = DispatchPilotExtension._of_worktree(ctx)
+        except _Unsupported as exc:
+            return _not_supported(ctx.args.agent, exc.missing)
+        if ctx.args.role is not None and (why := permissions.serving(directory, ctx.journal_path.parent)):
+            raise ValueError(f"{why}: nothing was written")
         path = permissions.apply(found, directory, ctx.args.agent, ctx.journal_path.parent,
                                  ctx.runtime.runtimes.get(permissions.OPENCODE))
         warnings = permissions.linked_out(found, directory, ctx.args.agent)
@@ -138,24 +186,35 @@ class DispatchPilotExtension:
 
     @staticmethod
     def _check(ctx: cli.Context) -> Mapping[str, Any]:
-        found, directory = DispatchPilotExtension._of_worktree(ctx)
+        try:
+            found, directory = DispatchPilotExtension._of_worktree(ctx)
+        except _Unsupported as exc:
+            return _not_supported(ctx.args.agent, exc.missing)
         why = permissions.difference(found, directory, ctx.args.agent, ctx.journal_path.parent)
         warnings = permissions.linked_out(found, directory, ctx.args.agent)
         if ctx.args.agent == permissions.OPENCODE:  # a dispatch compares the file; here OpenCode is asked too
             why = why or permissions.in_use(found, directory, ctx.runtime.runtimes.get(permissions.OPENCODE))
-            warning = permissions.left_behind(directory, ctx.journal_path.parent, time.time())
+            # The rules of a role are of no operation, so none of them ended with one.
+            warning = None if ctx.args.role is not None else permissions.left_behind(directory, ctx.journal_path.parent, time.time(), ctx.owner)
             warnings += [warning] if warning is not None else []
         return {"status": "applied" if why is None else "refused", "permissions": found["ref"],
                 **({"reasons": [why]} if why is not None else {}), **({"warnings": warnings} if warnings else {})}
 
     @staticmethod
     def _log(ctx: cli.Context) -> Mapping[str, Any]:
-        """What agy asked SAWE, from its file, and what OpenCode refused, from its sessions as they are now (#119)."""
+        """What agy asked SAWE, from its file, and what OpenCode refused, from its sessions as they are now (#119).
+
+        To a role, only what is of the operations of its profile, and how many requests of others there are (E3B-08)."""
         state_dir, operation = ctx.journal_path.parent, ctx.args.operation
         asked = [{**line, "source": "sawe"} for line in permissions.recorded(state_dir, operation, ctx.args.refused)]
+        elsewhere = {}
+        if ctx.owner is not None:
+            mine = {row["operation_id"] for row in ctx.journal.every() if (row["domain"], row["profile"]) == ctx.owner}
+            own = [line for line in asked if line["operation"] in mine]
+            elsewhere, asked = {"requests_elsewhere": len(asked) - len(own)} if operation is None else {}, own
         readers = getattr(ctx.composition.of(DOMAIN), "runtimes", {})  # it is of no profile: the log is of the journal
-        refused, unread = permissions.refused_by_opencode(state_dir, readers.get(permissions.OPENCODE), operation)
-        return {"requests": [*asked, *refused], "unread": unread}
+        refused, unread = permissions.refused_by_opencode(state_dir, readers.get(permissions.OPENCODE), operation, ctx.owner)
+        return {"requests": [*asked, *refused], "unread": unread, **elsewhere}
 
     @staticmethod
     def _remove(ctx: cli.Context) -> Mapping[str, Any]:

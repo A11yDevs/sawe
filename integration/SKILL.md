@@ -4,6 +4,10 @@ description: Resume a work with what is known of it (sawe context), read SAWE's 
 ---
 SAWE is in shadow mode: it informs, the workflow decides. It never authorizes anything.
 
+## Which command
+
+If the rules of your session came from the profile (`sawe` alone is refused), ask everything below as `sawe-role --role ROLE --profile PROFILE COMMAND ...`, with the role and the profile that the maintainer gave you, and without another `--profile`: `sawe-role --role coordinator --profile PROFILE next OWNER/REPO#PR --compact`. What you asked is in `result`; `reasons` says why it was refused. `HUMAN_ONLY` is for the maintainer: pass on the command, do not look for another way. With `NOT_ADMITTED`, `STATE_UNKNOWN` or `CHANGED_MEANWHILE` nothing is wrong with the command: what is known does not allow the record now. `ANOTHER_AGENT` means that you are not the agent of that role: stop and tell the maintainer. `sawe reconcile` takes one operation there.
+
 ## Resuming a work
 
 When a session starts, or you lost track of a PR or an issue, run `sawe context OWNER/REPO#N --profile PROFILE --compact` once, instead of reading the PR and listing workers. It writes nothing and authorizes nothing. At each later moment of the lifecycle `sawe next` is enough.

@@ -2,5 +2,33 @@
   "schema_version": 1,
   "name": "documents",
   "domain": "documents-demo",
-  "config": {"library": "../library"}
+  "config": {
+    "library": "../library",
+    "operations": {
+      "roles": {
+        "coordinator": {
+          "actions": [
+            "status",
+            "doctor",
+            "check",
+            "context",
+            "plan",
+            "step",
+            "next",
+            "domain list",
+            "domain show",
+            "profile list",
+            "profile show",
+            "model verify",
+            "operation show",
+            "operation register",
+            "operation track",
+            "operation associate",
+            "reconcile",
+            "reconcile --dry-run"
+          ]
+        }
+      }
+    }
+  }
 }

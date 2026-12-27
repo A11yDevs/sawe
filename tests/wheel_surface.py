@@ -99,6 +99,16 @@ for command in ("operation register", "operation track", "operation show", "oper
     target = "a/b#1" if command == "operation register" else "op_absent"
     run(command, target, *more.get(command, ("--profile", "p")), code=1, error=True)
 
+# The entry of a role is installed too, beside ``sawe`` (SEP-0004, E3B-03).
+for words, code, told in ((("dispatch", "a/b#1"), 2, {"status": "refused", "reasons": ["HUMAN_ONLY"]}),
+                          (("worker", "permissions", "apply"), 2, {"status": "refused", "reasons": ["HUMAN_ONLY"]}),
+                          (("status", "--state-dir", "x"), 1, {"status": "error", "type": "UsageError"}),
+                          (("status",), 1, {"status": "error", "action": "status"})):
+    done = subprocess.run([str(pathlib.Path(sys.executable).parent / "sawe-role"), "--role", "coordinator", "--profile", "absent", *words],
+                          capture_output=True, text=True, env=ENV, cwd=work)
+    if done.returncode != code or not told.items() <= json.loads(done.stdout or "{}").items():
+        bad.append(("sawe-role", words, done.returncode, done.stdout, done.stderr[-200:]))
+
 # A host of the minimal contract: main(runtimes=, extensions=), over the wheel kernel.
 P = ("report", "--profile", "documents")
 run("domain show", "documents-demo", host=DOCS)

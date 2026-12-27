@@ -66,6 +66,15 @@ class OpenCode:
                 found.append(session)
         return found[0] if len(found) == 1 else None
 
+    def acting(self, directory: str, session: str) -> str | None:
+        """The agent of the last message that this session generated: the one whose command is running now. None if it has no name."""
+        data = self._json(["session", "export", session], directory)
+        messages = data.get("messages") if isinstance(data, Mapping) else None
+        if not isinstance(messages, list) or not all(isinstance(m, Mapping) for m in messages):
+            raise RuntimeEvidenceError("invalid session export from opencode", ours=True)
+        last = next((m for m in reversed(messages) if m.get("type") == "assistant"), {}).get("agent")
+        return last if isinstance(last, str) and last else None
+
     def rules(self, directory: str, profile: str) -> list[Any]:
         """The rules that ``profile`` has now in this directory, in the order OpenCode reads them."""
         agents = self._json(["debug", "agents"], directory)

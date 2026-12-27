@@ -280,7 +280,7 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 
 | Comando | Faz |
 | --- | --- |
-| `show` | Mostra o conjunto de uma finalidade e a referência que a autorização leva. Desde a 1.2.0, traz `task_text` |
+| `show` | Mostra o conjunto de uma finalidade (ou de um [papel](#regras-do-papel), com `--role`) e a referência que a autorização leva. Desde a 1.2.0, traz `task_text` |
 | `apply` | Grava `.agents/hooks.json` na worktree (no OpenCode, `.opencode/opencode.json`). Recusa um arquivo que não seja do SAWE, um link ou um arquivo versionado; confere `must`; acrescenta o arquivo ao `info/exclude` do clone; e testa o próprio comando gravado, desfazendo tudo, inclusive o `info/exclude`, se algo falhar |
 | `check` | Diz se a worktree tem o conjunto aplicado, e por que não (código `2`) |
 | `log` | Lista os pedidos julgados e as recusas (`--refused`, `--operation`). Desde a 1.2.0, também [as recusas do OpenCode](#sessao-do-opencode) |
@@ -391,7 +391,7 @@ O campo informa e não decide: a conformidade é julgada como antes, e já trata
 `worker permissions log` responde com duas listas:
 
 - **`requests`.** As linhas do agy, com `source: "sawe"` (só na resposta; o arquivo não muda), e as recusas do OpenCode, com `source: "opencode_session"` e `answer: "rejected"`. De cada recusa saem o instante, a ferramenta e o comando ou caminho, em até 300 caracteres e sem o que parece credencial; nunca o que seria gravado num arquivo, nem o texto de um here-document. Sem data ou sem comando nem caminho, o campo é `null`. O OpenCode não diz se quem recusou foi uma regra ou uma pessoa.
-- **`unread`.** As operações do OpenCode cujas recusas não se conhecem, cada uma com o motivo: sessão ausente ou ilegível, pasta apagada, execução não identificada. Só com `unread` vazio a falta de recusas quer dizer que não houve nenhuma. Uma operação `not_committed` sem dispatch não entra, porque nada iniciou. Se o journal não pôde ser lido, há uma entrada que diz isso.
+- **`unread`.** As operações do OpenCode cujas recusas não se conhecem, cada uma com o motivo: sessão ausente ou ilegível, pasta apagada, execução não identificada, registro antigo sem worktree ou sem data de início. Só com `unread` vazio a falta de recusas quer dizer que não houve nenhuma. Uma operação `not_committed` sem dispatch não entra, porque nada iniciou. Se o journal não pôde ser lido, há uma entrada que diz isso.
 
 Entram todas as operações que o registro diz serem do OpenCode, com ou sem conjunto. Um despacho antigo, sem finalidade, não registra o agente e não aparece. As recusas não são copiadas para o journal (D-120-11). Sem `--operation`, a sessão de cada operação é lida, o que pode demorar.
 
@@ -725,24 +725,46 @@ Os campos `awaits`, `worker` e `publication` continuam a ser escritos por `Guide
 O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma forma, para o editor e para a CI, e um teste confere que ele e o leitor concordam.
 
 <a id="entrada-do-papel"></a>
-## Entrada de um papel que coordena (SEP-0004, lote E3a)
+## Entrada de um papel que coordena (SEP-0004, lotes E3a e E3b)
 
-`sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. **Ainda não há comando instalado:** um host a chama em código e diz as ações de cada papel. O comando `sawe-role` e o campo do perfil são do lote E3b. A CLI `sawe` não mudou, e a entrada não faz parte da [superfície pública](public-surface.md).
+`sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. O comando instalado é **`sawe-role`** ([#120](https://github.com/A11yDevs/sawe/issues/120)), **experimental** até o piloto: usa as mesmas pastas de configuração e de estado do `sawe`, e nenhuma opção as muda. A CLI `sawe` não mudou.
+
+**O papel é declarado no perfil.** A lista `actions` só restringe, e um papel sem ela não coordena:
+
+```json
+"operations": {
+  "roles": {
+    "coordinator": {
+      "profiles": ["NOME-DO-AGENTE-NO-OPENCODE"],
+      "actions": ["status", "context", "next", "operation show", "operation register", "operation track", "worker permissions log"],
+      "permissions": "coordenacao"
+    }
+  },
+  "permission_sets": {"coordenacao": {"schema": "sawe.permissions@1", "other": "deny", "groups": ["inspect"]}}
+}
+```
+
+- **`actions`:** nomes da tabela abaixo. Uma ação sensível, desconhecida ou repetida, ou uma lista vazia, é erro do perfil.
+- **`profiles`:** opcional, uma lista não vazia de nomes. É com ela que se compara quem pede, e as regras do OpenCode são para o primeiro.
+- **`permissions`:** opcional, o conjunto das [regras do papel](#regras-do-papel).
+- Um papel com `actions` não pode ser o de uma finalidade de despacho.
 
 | Classe | Ações | Journal |
 | --- | --- | --- |
-| Consulta | `status`, `doctor`, `check`, `context`, `plan`, `step`, `reconcile --dry-run`, `domain list` e `show`, `profile list` e `show`, `model verify`, `operation show` | Uma cópia. Se o arquivo existe e não pode ser lido, é erro, e não um journal vazio |
+| Consulta | `status`, `doctor`, `check`, `context`, `plan`, `step`, `reconcile --dry-run`, `domain list` e `show`, `profile list` e `show`, `model verify`, `operation show`; e, em `sawe-role`, `worker permissions show`, `check` e `log` | Uma cópia. Se o arquivo existe e não pode ser lido, é erro, e não um journal vazio |
 | Registro local, sem operação | `next`, `operation register` | O de sempre |
 | Registro local, com operação | `operation track`, `operation associate`, `reconcile` | Aberto só no fim, e gravado só sobre a revisão julgada |
-| Sensível | `dispatch`, `operation close`, `operation recover` | Não é aberto. A resposta é `HUMAN_ONLY`, com o comando para uma pessoa |
+| Sensível | `dispatch`, `operation close`, `operation recover`; e `worker dispatch`, `worker permissions apply` e `remove` | Não é aberto. A resposta é `HUMAN_ONLY`, com o comando para uma pessoa |
 
-**A ordem de um pedido:** argumentos (`UsageError`); classe (`UNKNOWN_ACTION`, `HUMAN_ONLY`); ação do papel (`NOT_OF_ROLE`); operação do perfil (`UNKNOWN_OPERATION`); runtime que sabe mediar (`NOT_MEDIATED`); máquina (`NOT_ADMITTED`, `STATE_UNKNOWN`); política (as razões dela, ou `POLICY_UNAVAILABLE`); e revisão. Cada uma tem de dizer sim.
+**A ordem de um pedido:** argumentos (`UsageError`); classe (`UNKNOWN_ACTION`, `HUMAN_ONLY`); perfil, que só então é lido, e por isso `role` é nulo até aqui; ação do papel (`NOT_OF_ROLE`); operação do perfil (`UNKNOWN_OPERATION`); runtime que sabe mediar (`NOT_MEDIATED`); máquina (`NOT_ADMITTED`, `STATE_UNKNOWN`); política (as razões dela, ou `POLICY_UNAVAILABLE`); e revisão. Cada uma tem de dizer sim.
 
 - **Revisão:** se algo foi gravado depois do julgamento, tudo é observado e julgado de novo, uma vez. Na segunda, a resposta é `CHANGED_MEANWHILE`. Quando `track` precisa gravar antes o recibo ou a PR que a operação criou, ele grava só isso, e o pedido é julgado de novo. Se então for recusado, `prepared: true` diz que algo ficou gravado.
 - **Política:** `policies/role.rego`, no domínio, com a decisão em `data.sawe.role.decision`. Não é a que decide os efeitos. Sem o arquivo, tudo que chega a ela é recusado. Cada domínio tem a sua, no mesmo pacote Rego, e por isso `opa check` e `opa test` rodam um domínio por vez.
 - **Máquina:** o runtime a diz em `role_machine`, com os fatos em `role_facts` e as opções do domínio em `role_options` (`sawe.role.Mediated`). Um runtime sem isso continua válido: as consultas funcionam, menos `reconcile --dry-run`, e o registro de uma operação responde `NOT_MEDIATED`.
 - **Perfil:** `status`, `operation show`, `reconcile` e os registros só alcançam as operações do domínio e do perfil do pedido. `status` diz em `pending_elsewhere` quantas pendentes ficaram de fora. As contagens do journal e a lista de workers continuam globais, e `check`, `context`, `plan` e `step` continuam a considerar toda operação, de qualquer perfil, como na CLI.
-- **Quem age:** o host pode dizer que o agente observado é o esperado, outro, ou desconhecido. Outro não registra nada. Desconhecido registra, e a resposta diz `agent: unknown`. Ninguém ainda faz essa leitura.
+- **Quem age:** o host pode dizer que o agente observado é o esperado, outro, ou desconhecido. Outro não registra nada. Desconhecido registra, e a resposta diz `agent: unknown`. `sawe-role` lê a sessão que `OPENCODE_SESSION_ID` nomeia, só num registro, e espera até 10 s: decide o agente da última mensagem gerada, comparado com `profiles`. Sem a variável, sem `profiles` ou sem conseguir ler, é desconhecido. É observação, e não prova: um processo pode mudar a variável. Nem o texto da sessão nem o nome lido saem dali.
+- **Extensões:** uma extensão dá classe aos seus comandos em `role_actions`, só como consulta ou sensível. Um comando sem classe é `UNKNOWN_ACTION`.
+- **Log de permissões:** `worker permissions log` pela entrada só mostra as operações do perfil do pedido, e só lê as sessões delas. `requests_elsewhere` diz quantas linhas ficaram de fora. `--operation` de outro perfil é `UNKNOWN_OPERATION`. Pela CLI, uma pessoa continua a ver tudo.
 - **Parecer não publicado:** em software, o papel não registra `track` nem `reconcile` enquanto a operação deve a publicação do parecer, salvo se o worker falhou ou, para `track`, se a PR mudou. Uma pessoa continua podendo, pela CLI.
 
 **O que é mediado, e o que não é:**
@@ -751,11 +773,24 @@ O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma 
 | --- | --- |
 | Pedido por esta entrada | Mediado |
 | Efeito sensível pela CLI de uma pessoa | Não passa por aqui. Vale a autorização, a política e a conferência do último ponto, como sempre |
-| `sawe`, `orca` ou `gh` direto, na sessão que coordena | Só as regras do host. Não é garantia |
+| `sawe`, `orca` ou `gh` direto, na sessão que coordena | Só as [regras do host](#regras-do-papel). Não é garantia |
 | Um script, outro processo ou outro shell | **Fora.** Nenhuma regra os vê |
 | Perfil, política ou pacote alterados por quem tem acesso à máquina | **Fora** |
 | Mudança da política, ou do que foi observado fora do journal, entre o julgamento e a gravação local | Intervalo declarado |
 | Mudança externa entre a última conferência e um envio | Intervalo declarado, que já existia |
+
+<a id="regras-do-papel"></a>
+**As regras do papel no OpenCode (experimental).** `worker permissions apply --role PAPEL --agent opencode --worktree W`, no host piloto, escreve em `.opencode/opencode.json` as regras do conjunto do papel. `show` e `check` também aceitam `--role`, no lugar de `--purpose`. Nada é autorizado nem gravado no journal.
+
+- **Liberado sem perguntas:** `sawe-role` com aquele papel e aquele perfil, as leituras do grupo `inspect`, o que `read` e `run` do conjunto nomeiam, e as leituras do Orca: `run-current`, `task-list`, `worker-list`, `worker-show`, `worker-read`, `dispatch-show` e `check --peek`.
+- **Negado:** o resto de `sawe`, `orca` e `gh`, também por caminho; `git push`; `check` sem `--peek`, que consome a mensagem; lançar outro agente, porque no OpenCode ele usa as próprias permissões; e editar as pastas do SAWE.
+- **O conjunto** só pode ter o grupo `inspect`. Outro grupo, `write`, ou `sawe`, `orca`, `git` ou `gh` em `run` é erro.
+- **Não aplica** numa worktree em que uma operação aberta tem regras do SAWE, para não trocar as do worker.
+- **O agy não serve:** o hook dele responde por uma operação, e um papel não tem nenhuma. A resposta é uma recusa com `not_supported` e o que falta, e nada é gerado.
+
+As regras restringem um agente, não um processo, e valem até `worker permissions remove`. **O que uma regra não vê:** `export`, um redirecionamento fora de um comando simples e o que roda dentro de outro programa. Um programa negado que venha atrás de outro (`env orca …`) ou entre aspas (`"orca" …`) segue `other`. Com `other: "ask"`, o OpenCode iniciado com `--auto` o aprova: **para usar `--auto`, `other` tem de ser `deny`**. Nada disto foi provado com o OpenCode ou o Orca reais.
+
+`integration/opencode/coordinator-sawe.json` continua valendo para quem não declara o papel.
 
 O modelo `tests/formal/Mediation.tla` descreve um pedido enquanto outros gravam, a política muda e o mundo muda. O TLC o verifica no job `formal`: oito propriedades, cada uma quebrada quando se retira uma guarda, e os dois intervalos acima, que ele mostra abertos. O modelo é escrito à mão a partir da especificação. Quem confere o código são os testes, também com dois atores em todas as ordens.
 
@@ -821,6 +856,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Tabelas do exemplo documental (SEP-0003, Q3B-01 a Q3B-03) | `tests/test_documents_table.py` |
 | Transições declaradas (SEP-0004, E2-01 a E2-12) | `tests/test_machine.py`, `tests/test_follow.py`, `tests/fixtures/machines/machine.schema.json`, `tests/test_packaging.py`, `tests/wheel_surface.py` |
 | Entrada de um papel que coordena (SEP-0004, E3A-01 a E3A-22) | `tests/test_role.py`, `tests/test_role_software.py`, `tests/test_mediation_formal.py`, `tests/formal/Mediation.tla`, `role_test.rego` de cada domínio; job `formal` do workflow `CI` |
+| O papel no perfil, `sawe-role` e as regras do host (SEP-0004, E3B-01 a E3B-18) | `tests/test_role_profile.py`, `role_test.rego` do domínio piloto, `tests/test_public_surface.py`, `tests/wheel_surface.py`. Dos cenários do §6.6 da SEP: o 10 em `test_q3a_04_wherever_it_expires_nothing_is_started_after_it` e `…nothing_is_sent_after_it` (`tests/test_boundaries.py`); o 13 em `test_a_crash_leaves_an_uncertain_operation_that_is_not_repeated` (`tests/test_documents.py`) e `test_uncertainty_keeps_the_worktree_across_a_restart` (`tests/test_exclusivity.py`); o 15 em `test_e3b_17_scenario_15_an_effect_is_not_asked_through_the_entry` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |
