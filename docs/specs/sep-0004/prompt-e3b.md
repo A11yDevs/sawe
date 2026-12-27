@@ -10,7 +10,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E3b**: o pape
 
 **Título da PR:** `feat(role): the profile declares a role, and sawe-role takes its requests`
 
-**Do protótipo:** [`prototipo-e3b.patch`](prototipo-e3b.patch) aplica com `git apply` sobre `c77463a`. Servem de ponto de partida `declared` e `offered` em `role.py`, `role_cli.py`, `acting` em `opencode.py` e `of_role` em `rules.py`. Ele não tem `--role` em `worker permissions`, o recorte do log, a correção da E3B-09, as conferências da E3B-12, a negação de editar as pastas do SAWE nem o adaptador de teste. O teste da borda da #145 nele mostra o defeito, e não a correção. Com ele, seis testes de `test_role.py` falham, porque ainda são da forma do E3a. É descartável, e a PR é sua.
+**Do protótipo:** [`prototipo-e3b.patch`](prototipo-e3b.patch) aplica com `git apply` sobre `c77463a`. Servem de ponto de partida `declared` e `offered` em `role.py`, `role_cli.py`, `acting` em `opencode.py` e `of_role` em `rules.py`. `refused_by_opencode` e `_log` mostram o recorte do log, mas passam o perfil por um atributo dos argumentos: procure uma forma melhor. Ele não tem `--role` em `worker permissions`, o recorte do aviso de `check`, a correção da E3B-09, as conferências da E3B-12, a negação de editar as pastas do SAWE nem o adaptador de teste. O teste da borda da #145 nele mostra o defeito, e não a correção. Com ele, seis testes de `test_role.py` falham, porque ainda são da forma do E3a. É descartável, e a PR é sua.
 
 **Ordem que ajuda:**
 
@@ -29,6 +29,10 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E3b**: o pape
 - Uma ação sensível é recusada sem ler o perfil. Não o leia antes para preencher `role`.
 - No OpenCode, a última regra que casa decide. `run` e o grupo `inspect` vêm depois da primeira negação: por isso a segunda existe.
 - O OpenCode lê barra invertida como `/`. Uma regra que nega `/` também nega `OWNER/REPO#N`.
+- Um programa por caminho (`*/orca *`) só é negado antes dos grupos. Depois deles, a negação fecharia `ls src/sawe`.
+- `profiles` como texto passa num `in` do Python. A conferência é na leitura do perfil, e só para papel com `actions`.
+- No log pela entrada, filtre antes de ler a sessão do OpenCode, e não depois.
+- `sawe-role` tem o seu `--role` antes do comando. O `--role` de `worker permissions` não entra por ela.
 - `gh` é negado antes do grupo `inspect`, que reabre as leituras. Negá-lo de novo depois fecharia tudo.
 - `worker permissions log` pela CLI não tem perfil. O recorte só vale quando o pedido vem da entrada.
 - A última mensagem gerada pode ser de outro agente mesmo que o papel tenha atuado antes. É ela que decide.

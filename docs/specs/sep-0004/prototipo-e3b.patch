@@ -52,7 +52,7 @@ index b6463db..ac21401 100644
  [tool.setuptools.packages.find]
  where = ["src"]
 diff --git a/src/sawe/role.py b/src/sawe/role.py
-index 38fec09..49339a7 100644
+index 38fec09..74506c4 100644
 --- a/src/sawe/role.py
 +++ b/src/sawe/role.py
 @@ -22,7 +22,7 @@ from .engine import Action, DecisionEngine
@@ -64,7 +64,7 @@ index 38fec09..49339a7 100644
  
  QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"  # it only reads; it records here; anything else, which is for a person
  
-@@ -59,6 +59,30 @@ POLICY, DECISION = Path("policies") / "role.rego", "data.sawe.role.decision"
+@@ -59,6 +59,33 @@ POLICY, DECISION = Path("policies") / "role.rego", "data.sawe.role.decision"
  EXPECTED, ANOTHER = "expected", "another"
  
  
@@ -78,6 +78,9 @@ index 38fec09..49339a7 100644
 +            raise ProfileError(f"role {name}: actions must list different actions")
 +        if wrong := sorted(a for a in told if a not in actions or actions[a].kind == SENSITIVE):
 +            raise ProfileError(f"role {name}: not for a role: {', '.join(wrong)}")
++        who = given.get("profiles", ["-"])
++        if not isinstance(who, list) or not who or not all(isinstance(w, str) and w.strip() for w in who):
++            raise ProfileError(f"role {name}: profiles must list the names of its agents")
 +    return found
 +
 +
@@ -95,7 +98,7 @@ index 38fec09..49339a7 100644
  class Prepared(Exception):
      """What was asked needed another record first, and it was made, on what was judged. All is judged again on what there is now."""
  
-@@ -91,6 +115,7 @@ class Gate:
+@@ -91,6 +118,7 @@ class Gate:
      allows: Collection[str]
      policy: DecisionEngine
      agent: Callable[[], str | None] = field(default=lambda: None)
@@ -103,7 +106,7 @@ index 38fec09..49339a7 100644
  
      def ask(self, action: str, target: str, act: Callable[[Seen | None], Any], *, machine: Machine | None = None,
              observe: Callable[[], Seen] | None = None) -> dict[str, Any]:
-@@ -98,7 +123,7 @@ class Gate:
+@@ -98,7 +126,7 @@ class Gate:
  
          If something else was recorded meanwhile, it is all observed and judged once more, and then left to whoever asks again.
          A record that has to come first (``Prepared``) also leads to a new judgement, once, and is no change of another."""
@@ -112,7 +115,7 @@ index 38fec09..49339a7 100644
          if asked is None:
              return refused("UNKNOWN_ACTION")
          if asked.kind == SENSITIVE:  # whatever the role, the machine or the policy says
-@@ -205,21 +230,22 @@ def _asked(argv: list[str]) -> tuple[str, str, list[str]]:
+@@ -205,21 +233,22 @@ def _asked(argv: list[str]) -> tuple[str, str, list[str]]:
      return given["--role"], given["--profile"], argv[4:]
  
  
@@ -140,7 +143,7 @@ index 38fec09..49339a7 100644
      options = {*asked.options, *getattr(runtime, "role_options", {}).get(command, ())} - {*FORBIDDEN}
      if any(w.startswith("-") and w.partition("=")[0] not in options for w in given):
          raise _Usage
-@@ -237,12 +263,12 @@ def _parsed(action: str, given: list[str], profile: str, composition: Compositio
+@@ -237,12 +266,12 @@ def _parsed(action: str, given: list[str], profile: str, composition: Compositio
  
  
  def _readings(action: str, given: list[str], profile: str, composition: Composition,
@@ -155,7 +158,7 @@ index 38fec09..49339a7 100644
          except _Usage:
              pass
      if not read:
-@@ -270,9 +296,9 @@ def _recorded(ctx: cli.Context, action: str, record: Mapping[str, Any], seen: Se
+@@ -270,9 +299,9 @@ def _recorded(ctx: cli.Context, action: str, record: Mapping[str, Any], seen: Se
      return ctx.ask(_event(action), record, command=action, revision=seen.revision)
  
  
@@ -168,7 +171,7 @@ index 38fec09..49339a7 100644
      profile, domain, runtime = ctx._resolved
      record = None
      if asked.operation:
-@@ -280,7 +306,7 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
+@@ -280,7 +309,7 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
              record = copy.get(args.operation) or copy.by_dispatch(args.operation)
          if record is None or (record["domain"], record["profile"]) != (runtime.domain, profile.name):
              return refused("UNKNOWN_OPERATION")
@@ -177,7 +180,7 @@ index 38fec09..49339a7 100644
      target = record["target"] if record is not None else getattr(args, "target", "")
      machine = getattr(runtime, "role_machine", None)
      if action.startswith("reconcile") and (machine is None or "reconcile" not in machine.events):
-@@ -300,38 +326,37 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
+@@ -300,41 +329,43 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
      return gate.ask(action, target, lambda seen: _recorded(ctx, action, record, seen), machine=machine, observe=observe)
  
  
@@ -223,14 +226,20 @@ index 38fec09..49339a7 100644
              raise _Usage
          args = read[domain]
          args.config_dir, args.state_dir, args.authorization, args.config = Path(config_dir), Path(state_dir), None, None
++        args.of_profile = (domain, profile.name)
          ctx = (_Query if asked.kind == QUERY else cli.Context)(args, composition)
 -        answer = _answer(ctx, action, role, roles[role], agent)
 +        answer = _answer(ctx, action, role, roles[role], agent, actions)
          if answer["status"] != "done":
              return _told(answer, told, 2)
          result = answer["result"]
++        if isinstance(result, Mapping) and result.get("unknown_operation"):
++            return _told(refused("UNKNOWN_OPERATION"), told, 2)
+         if action == "status":
+             answer["result"] = result = {**result, "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
+         if asked.kind == QUERY:
 diff --git a/src/sawe_orca/dispatch_pilot.py b/src/sawe_orca/dispatch_pilot.py
-index 0245fc3..e7d7c47 100644
+index 0245fc3..78a3855 100644
 --- a/src/sawe_orca/dispatch_pilot.py
 +++ b/src/sawe_orca/dispatch_pilot.py
 @@ -23,6 +23,7 @@ from typing import Any, Mapping, Sequence
@@ -255,6 +264,25 @@ index 0245fc3..e7d7c47 100644
  
      def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
          dispatch = commands.add_parser("dispatch", parents=parents, help="dispatch a developer, a reviewer or an architect for a purpose")
+@@ -153,9 +161,16 @@ class DispatchPilotExtension:
+         """What agy asked SAWE, from its file, and what OpenCode refused, from its sessions as they are now (#119)."""
+         state_dir, operation = ctx.journal_path.parent, ctx.args.operation
+         asked = [{**line, "source": "sawe"} for line in permissions.recorded(state_dir, operation, ctx.args.refused)]
++        mine = getattr(ctx.args, "of_profile", None)  # PROTOTYPE: only the entry of a role says it
++        if mine is not None:
++            known = {r["operation_id"] for r in ctx.journal.every() if (r["domain"], r["profile"]) == mine}  # unreadable: an error
++            if operation is not None and operation not in known:
++                return {"unknown_operation": True}
++            others, asked = [x for x in asked if x["operation"] not in known], [x for x in asked if x["operation"] in known]
+         readers = getattr(ctx.composition.of(DOMAIN), "runtimes", {})  # it is of no profile: the log is of the journal
+-        refused, unread = permissions.refused_by_opencode(state_dir, readers.get(permissions.OPENCODE), operation)
+-        return {"requests": [*asked, *refused], "unread": unread}
++        refused, unread = permissions.refused_by_opencode(state_dir, readers.get(permissions.OPENCODE), operation,
++                                                         lambda row: mine is None or row["operation_id"] in known)
++        return {"requests": [*asked, *refused], "unread": unread, **({"requests_elsewhere": len(others)} if mine is not None and operation is None else {})}
+ 
+     @staticmethod
+     def _remove(ctx: cli.Context) -> Mapping[str, Any]:
 diff --git a/src/sawe_orca/opencode.py b/src/sawe_orca/opencode.py
 index 02ff5e2..a3ea12d 100644
 --- a/src/sawe_orca/opencode.py
@@ -274,17 +302,52 @@ index 02ff5e2..a3ea12d 100644
      def rules(self, directory: str, profile: str) -> list[Any]:
          """The rules that ``profile`` has now in this directory, in the order OpenCode reads them."""
          agents = self._json(["debug", "agents"], directory)
+diff --git a/src/sawe_orca/permissions/__init__.py b/src/sawe_orca/permissions/__init__.py
+index a7f6c19..acdbe9a 100644
+--- a/src/sawe_orca/permissions/__init__.py
++++ b/src/sawe_orca/permissions/__init__.py
+@@ -394,7 +394,8 @@ def in_force(given: Mapping[str, Any], session: Session | None) -> tuple[bool |
+     return True, None
+ 
+ 
+-def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
++def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None = None,
++                        only: Callable[[Mapping[str, Any]], bool] = lambda row: True) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+     """(what OpenCode refused to each operation it served, the operations of which nobody knows it, with why).
+ 
+     It is read now, of the sessions of OpenCode, and copied nowhere (D-120-11). ``rejected`` is all that OpenCode says: not
+@@ -407,7 +408,7 @@ def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None =
+             expected = json.loads(row["expectation"] or "{}")
+             execution = expected.get("execution") or {}
+             runtime = execution.get("runtime") or {}
+-            if operation not in (None, row["operation_id"]) or not (
++            if not only(row) or operation not in (None, row["operation_id"]) or not (
+                     ruled(expected) or (runtime.get("launched") or runtime.get("requested")) == OPENCODE):
+                 continue
+             if row["state"] == "not_committed" and not row["dispatch_id"]:
 diff --git a/src/sawe_orca/permissions/rules.py b/src/sawe_orca/permissions/rules.py
-index 8e7d206..515a967 100644
+index 8e7d206..ee7166f 100644
 --- a/src/sawe_orca/permissions/rules.py
 +++ b/src/sawe_orca/permissions/rules.py
-@@ -275,6 +275,25 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
+@@ -11,6 +11,7 @@ What OpenCode does not show to any rule cannot be refused here: a redirection th
+ from __future__ import annotations
+ 
+ import itertools
++import json
+ import os
+ import re
+ import shlex
+@@ -275,6 +276,32 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
      return found
  
  
 +# PROTOTYPE (E3b): what a role that coordinates runs. Orca only reads here; ``check`` alone, without --peek, takes a message.
 +ORCA_READS = ("run-current", "task-list", "worker-list", "worker-show", "worker-read", "dispatch-show")
-+_ELSEWHERE = ("sawe", "sawe *", "*/sawe", "*/sawe *", "*sawe_orca*", "*-m sawe*", "orca", "orca *", "orca-ide *", "gh *", "git push*")
++_PROGRAMS = ("sawe", "sawe-role", "orca", "orca-ide")
++# By name, or by a path. A path is closed only before the groups: after them, it would close ``ls src/sawe`` too.
++_BEFORE = (*(f"{at}{p} *" for p in (*_PROGRAMS, "gh") for at in ("", "*/")), "git push*", "*/git *", "*python* -m sawe*")
++_AFTER = (*(f"{p} *" for p in _PROGRAMS), "git push*", "*python* -m sawe*")
++_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # neither a wildcard, nor what a shell would need quotes for
 +
 +
 +def of_role(given: Mapping[str, Any], directory: str | Path, role: str, profile: str) -> list[dict[str, str]]:
@@ -292,11 +355,14 @@ index 8e7d206..515a967 100644
 +    again after ``run``."""
 +    def say(told: str, *resources: str) -> list[dict[str, str]]:
 +        return [{"action": "shell", "resource": r, "effect": told} for r in resources]
++    for name in (role, profile):
++        if not _NAME.fullmatch(name):
++            raise ValueError(f"a rule cannot name it exactly: {json.dumps(name)}")
 +    base, *rest = rules(given, directory)
 +    entry = f"sawe-role --role {role} --profile {profile} "
 +    reads = [f"orca orchestration {c}" for c in ORCA_READS]
-+    return [base, {"action": "subagent", "resource": "*", "effect": "deny"}, *say("deny", *_ELSEWHERE), *rest,
-+            *say("deny", "sawe-role", "sawe-role *", *(x for x in _ELSEWHERE if x != "gh *")),
++    return [base, {"action": "subagent", "resource": "*", "effect": "deny"}, *say("deny", *_BEFORE), *rest,
++            *say("deny", *_AFTER),
 +            *say("allow", f"{entry}*", *(f"{r} *" for r in reads), "orca orchestration check --peek", "orca orchestration check --peek --json"),
 +            *say("deny", *(f"{head}*{c}*" for head in ("sawe-role", "orca") for c in (">", "<", "`", "$", "{", "\n", "\t")))]
 +
@@ -386,10 +452,10 @@ index 37c9e8a..da2fb14 100644
  
 diff --git a/tests/test_role_e3b_prototype.py b/tests/test_role_e3b_prototype.py
 new file mode 100644
-index 0000000..1d2a2d3
+index 0000000..b286f1c
 --- /dev/null
 +++ b/tests/test_role_e3b_prototype.py
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,131 @@
 +"""PROTOTYPE (SEP-0004, E3b)."""
 +import json, time
 +import pytest
@@ -425,6 +491,16 @@ index 0000000..1d2a2d3
 +              "sawe-role --role other --profile p status", "sawe-role --role coordinator --profile q status", ENTRY + "status > x", ENTRY + "status 2>&1",
 +              ENTRY + "next $(sawe dispatch x --live)", ENTRY + "next `x`"):
 +        assert says(c) == "deny", (c, says(c))
++    for at in ("/usr/local/bin/", "./", "../x/"):
++        for c in ("orca orchestration worker-start --task t", "orca orchestration task-list", "orca-ide status", "gh pr merge 3", "gh pr view 3", "git push origin x",
++                  "git log", "sawe status", ENTRY + "status", "sawe-role --role other --profile p status"):
++            assert says(at + c) == "deny", at + c
++    for c in ("ls src/sawe", "grep -rn x src/sawe", "ls src/sawe_orca", "cat src/sawe_orca/cli.py", "cat docs/orca x", "grep -rn x /y/gh z"):
++        assert says(c) == "allow", (c, says(c))
++    for wrong in ("a*", "a?", "a\\b", "a b", "a'b", "$a", "a/b", "-a", "", "a\n"):
++        for names in ((wrong, "p"), ("coordinator", wrong)):
++            with pytest.raises(ValueError):
++                rules.of_role(SET, tmp_path, *names)
 +    assert rules.effect(found, "subagent", "general") == "deny"
 +    for rule in RULES:
 +        if rule["effect"] == "deny":
@@ -439,6 +515,10 @@ index 0000000..1d2a2d3
 +    for wrong in ([], "status", ["status", "status"], ["dispatch"], ["nothing"], [1], ["operation close"], ["step --live"]):
 +        with pytest.raises(ProfileError):
 +            role.declared(of(wrong))
++    for wrong in ("coordinator", [], [""], [" "], [1], None, {"a": 1}):
++        with pytest.raises(ProfileError):
++            role.declared({"operations": {"roles": {"c": {"actions": ["status"], "profiles": wrong}}}})
++    assert role.declared({"operations": {"roles": {"c": {"profiles": "x"}}}}) == {}  # who does not coordinate is as before
 +    offered = role.offered([DispatchPilotExtension()])
 +    assert set(role.declared(of(["worker permissions log"]), offered)) == {"coordinator"}
 +    with pytest.raises(ProfileError):
@@ -455,22 +535,42 @@ index 0000000..1d2a2d3
 +
 +
 +@needs_opa
-+def test_log_of_the_entry_shows_what_is_of_another_profile(desk, monkeypatch):
-+    """What it is today: the log is of the journal, and of no profile."""
-+    offered = role.offered([DispatchPilotExtension()])
-+    dispatch = desk.host.dispatch(1, "developer")
-+    desk.register(dispatch)
++def test_log_of_the_entry_is_of_its_profile(desk, monkeypatch):
++    from sawe_orca import permissions
++    import sqlite3
++    mine = desk.register(desk.host.dispatch(1, "developer"))["operation_id"]
++    db = desk.path / "state/journal.db"
++    with sqlite3.connect(db) as at:  # the same record, of another profile
++        names = [r[1] for r in at.execute("pragma table_info(operations)")]
++        new = {"operation_id": "'op_of_another'", "profile": "'q'", "dispatch_id": "'ctx_other'", "operation_key": "'other'"}
++        at.execute(f"insert into operations ({','.join(names)}) select {','.join(new.get(n, n) for n in names)} from operations")
 +    desk.ask("status")
 +    policy = desk.path / "domains/d/policies/role.rego"
 +    policy.write_text(policy.read_text().replace('"role.status",', '"role.status", "role.worker.permissions.log",'))
 +    f = desk.path / "profiles/p.json"
 +    d = json.loads(f.read_text()); d["config"]["operations"]["roles"]["coordinator"]["actions"].append("worker permissions log"); f.write_text(json.dumps(d))
-+    (desk.path / "state/permissions.jsonl").write_text(json.dumps({"operation": "op_of_another", "answer": "deny"}) + "\n")
-+    code = role.main(["--role", "coordinator", "--profile", "p", "worker", "permissions", "log"], config_dir=desk.path, state_dir=desk.path / "state",
-+                     runtimes=[desk.composed()], extensions=[DispatchPilotExtension()])
-+    out = json.loads(desk.capsys.readouterr().out)
-+    print(code, out)
-+    assert code == 0 and [r["operation"] for r in out["result"]["requests"]] == ["op_of_another"]
++    (desk.path / "state/permissions.jsonl").write_text("".join(json.dumps({"operation": o, "answer": "deny"}) + "\n" for o in (mine, "op_of_another", "gone")))
++    looked = []
++    monkeypatch.setattr(permissions, "ruled", lambda expected: True)
++    monkeypatch.setattr(OpenCode, "session", lambda self, where, dispatch, since: looked.append(dispatch))
++
++    def ask(*more):
++        desk.capsys.readouterr()
++        host = desk.composed()
++        host.runtimes = {**host.runtimes, "opencode": OpenCode()}
++        code = role.main(["--role", "coordinator", "--profile", "p", "worker", "permissions", "log", *more], config_dir=desk.path,
++                         state_dir=desk.path / "state", runtimes=[host], extensions=[DispatchPilotExtension()])
++        return code, json.loads(desk.capsys.readouterr().out)
++    code, out = ask()
++    assert code == 0, out
++    assert [r["operation"] for r in out["result"]["requests"]] == [mine] == [u["operation"] for u in out["result"]["unread"]]
++    assert out["result"]["requests_elsewhere"] == 2 and len(looked) == 1 and "ctx_other" not in looked and "op_of_another" not in json.dumps(out)
++    assert ask("--operation", mine)[0] == 0
++    for other in ("op_of_another", "gone"):
++        assert (ask("--operation", other)[0], ask("--operation", other)[1]["reasons"]) == (2, ["UNKNOWN_OPERATION"])
++    db.write_text("no journal")
++    code, out = ask()
++    assert (code, out["status"]) == (1, "error"), out
 +
 +
 +@pytest.mark.parametrize("lacks", ["worktree", "started_at"])
