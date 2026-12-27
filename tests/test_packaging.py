@@ -176,6 +176,16 @@ def test_q1_11_nothing_that_runs_imports_the_qualification():
     assert files and not [f for f in files if _uses_qualification(f)]
 
 
+def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_one():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    asked = {name: [d for d in needed if "jsonschema" in d] for name, needed in
+             {"": project["dependencies"], **project["optional-dependencies"]}.items()}
+    assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
+    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"]
+    assert files and not [f for f in files if f.suffix == ".jsonc" or b".jsonc" in f.read_bytes()]
+    assert not [f for f in files if f.suffix == ".py" and {n.split(".")[0] for n in _named(f)} & {"jsonschema", "declared_tables"}]
+
+
 def test_q1_11_every_way_to_import_it_is_seen(tmp_path, monkeypatch):
     monkeypatch.setitem(globals(), "SRC", tmp_path)
     file = tmp_path / "sawe" / "sub" / "module.py"

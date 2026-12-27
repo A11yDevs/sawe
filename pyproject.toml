@@ -13,7 +13,7 @@ readme = "README.md"
 dependencies = ["clipspy>=1.0.6,<1.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "build>=1.2,<2"]
+dev = ["pytest>=8,<10", "build>=1.2,<2", "jsonschema>=4.18,<5"]
 
 [project.scripts]
 sawe = "sawe_orca.cli:main"

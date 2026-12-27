@@ -1,0 +1,30 @@
+// Table S of the S-1b2: what one reading of a source says of its worker. "true" and "false" are texts, next to "unknown".
+// In the row that is impossible, the code is why.
+{
+  "kind": "qualification-table",
+  "version": 1,
+  "id": "S",
+  "first": false,  // each combination is of exactly one row
+  "dimensions": {
+    "identity": ["match", "conflict", "unknown"],
+    "complete": ["true", "false"],
+    "current": ["true", "false", "unknown"],
+    "worker": ["queued", "running", "ended", "unknown"]
+  },
+  "rows": [
+    {"id": "S01", "when": {"identity": ["conflict"]},
+     "says": {"verdict": "reason", "code": "execution_identity_conflict"}},
+    {"id": "S02", "when": {"identity": ["unknown"]},
+     "says": {"verdict": "reason", "code": "execution_identity_unknown"}},
+    {"id": "S03", "when": {"identity": ["match"], "complete": ["false"], "current": ["unknown"]},
+     "says": {"verdict": "reason", "code": "execution_incomplete"}},
+    {"id": "S04", "when": {"identity": ["match"], "complete": ["false"], "current": ["true", "false"]},
+     "says": {"verdict": "impossible", "code": "current is computed only of a complete reading"}},
+    {"id": "S05", "when": {"identity": ["match"], "complete": ["true"], "current": ["unknown"]},
+     "says": {"verdict": "reason", "code": "freshness_unknown"}},
+    {"id": "S06", "when": {"identity": ["match"], "complete": ["true"], "current": ["false"]},
+     "says": {"verdict": "reason", "code": "source_stale"}},
+    {"id": "S07", "when": {"identity": ["match"], "complete": ["true"], "current": ["true"]},
+     "says": {"verdict": "attributed", "code": null}}
+  ]
+}
