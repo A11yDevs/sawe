@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import collections
+import inspect
 import json
 import os
 import subprocess
 import sys
 import threading
+import types
 from pathlib import Path
 from typing import NamedTuple
 
@@ -324,6 +326,36 @@ def test_r129_01_an_actor_that_answers_did_not_do_all_that_it_does(answer, name)
     assert found.why == f"A: TypeError: it answered with {name}, and an actor answers nothing"
 
 
+def test_q2c_06_a_coroutine_that_was_answered_is_closed():
+    looks, acts = awaited(), awaited()
+    of_who_looks = interleave(lambda stage: ({"A": walker(stage, "A", 1)}, lambda: looks))
+
+    def scene(stage):
+        def act():
+            stage.gate("one")
+            return acts
+        return {"A": act}, lambda: None
+    of_an_actor = interleave(scene)
+    assert [inspect.getcoroutinestate(one) for one in (looks, acts)] == [inspect.CORO_CLOSED] * 2
+    assert of_who_looks.status == of_an_actor.status == INCONCLUSIVE
+
+
+def test_q2c_06_a_coroutine_that_does_not_let_itself_be_closed_changes_no_verdict():
+    @types.coroutine
+    def once():
+        yield
+
+    async def refuses():
+        try:
+            await once()
+        except GeneratorExit:
+            raise AssertionError("not of the scene")
+    begun = refuses()
+    begun.send(None)
+    found = interleave(lambda stage: ({"A": walker(stage, "A", 1)}, lambda: begun))
+    assert (found.status, found.violations) == (INCONCLUSIVE, ()) and "answered with coroutine" in found.why
+
+
 @pytest.mark.parametrize("gate, order", [(True, ("A.one",)), (False, ())])
 def test_q2_05_an_actor_that_says_it_does_not_hold_is_a_violation_with_its_order(gate, order):
     found = interleave(lambda stage: ({"A": raising(stage, AssertionError("twice \ud800"), gate=gate), "B": walker(stage, "B", 1)}, lambda: None))
@@ -457,6 +489,32 @@ def test_q2_07_an_actor_that_does_not_leave_is_no_approval():
     free.set()
     here[0].join(10)
     assert not here[0].is_alive()
+
+
+@pytest.mark.parametrize("wrong, status, why", [
+    (ZeroDivisionError("x"), INCONCLUSIVE, "what looks after each step: ZeroDivisionError: x"), (AssertionError("x"), VIOLATED, None)],
+    ids=["an error", "a violation"])
+def test_q2c_06_the_wait_for_whoever_leaves_is_not_the_time_of_the_orders(monkeypatch, wrong, status, why):
+    clock = Clock(monkeypatch)
+
+    def scene(late):
+        def made(stage):
+            def act():
+                try:
+                    stage.gate("one")
+                    stage.gate("two")
+                except BaseException:
+                    clock.now += 6  # it takes long to leave
+
+            def after():
+                clock.now += 6 * late
+                raise wrong
+            return {"A": act}, after
+        return made
+    found = interleave(scene(False), seconds=5)
+    assert (found.status, found.why) == (status, why)
+    found = interleave(scene(True), seconds=5)  # the time was over before that wait: it is still told
+    assert (found.status, found.why) == (status, "; ".join(filter(None, [why, "more than 5 seconds"])))
 
 
 def test_q2_07_the_identity_is_of_the_graph_the_names_and_the_limits_that_count():

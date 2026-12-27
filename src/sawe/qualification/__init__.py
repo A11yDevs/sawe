@@ -7,11 +7,13 @@ of the steps of real actors. None of them authorizes or starts anything. What wa
 """
 from __future__ import annotations
 
+import inspect
 import itertools
 import json
 import math
 import threading
 from collections.abc import Set
+from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
 from time import monotonic
@@ -280,6 +282,14 @@ def explore(initial: Any, moves: Callable[[Any], Iterable[tuple[str, Any]]], inv
                   cut or (None if holds else "no invariant"), None if cut else digest(whole)), found
 
 
+def _answered(said: Any) -> bool:
+    """Whether it answered something. A coroutine is closed, because nobody will wait for it: how that ends says nothing."""
+    if inspect.iscoroutine(said):
+        with suppress(Exception):
+            said.close()
+    return said is not None
+
+
 class _Over(BaseException):
     """The order ended: whoever still waits for its turn leaves. No ``except Exception`` keeps it."""
 
@@ -322,7 +332,7 @@ class Stage:
     def _run(self, actor: _Actor) -> None:
         self._mine.actor = actor
         try:
-            if (said := actor.act()) is not None:  # as a coroutine, whose body did not run
+            if _answered(said := actor.act()):  # as a coroutine, whose body did not run
                 raise TypeError(f"it answered with {type(said).__name__}, and an actor answers nothing")
         except BaseException as exc:  # told by whoever waits for it
             actor.error = exc
@@ -360,7 +370,7 @@ class Stage:
             self._taken.append((who, can))
             self._actors[who].go.release()
             self._wait(who, left)
-            if (said := after()) is not None:  # nor True: that it holds is said in one way only
+            if _answered(said := after()):  # nor True: that it holds is said in one way only
                 raise _Fault(f"what looks after each step answered with {type(said).__name__}, and it answers nothing")
 
     def _end(self, seconds: float) -> bool:
@@ -415,10 +425,11 @@ def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], C
         except Exception as exc:
             why = [str(exc) if isinstance(exc, _Fault) else f"what looks after each step: {type(exc).__name__}: {exc}"]
         finally:
+            late = left() < 0  # before the wait for whoever did not leave, which is not of the order
             gone = stage._end(step)
         taken = stage._taken
         done, steps = done + 1, steps + len(taken)
-        why += [f"more than {seconds} seconds"] * (left() < 0) + ["an actor did not end"] * (not gone)
+        why += [f"more than {seconds} seconds"] * late + ["an actor did not end"] * (not gone)
         if wrong or why:
             return told(VIOLATED if wrong else INCONCLUSIVE, "; ".join(why) or None, wrong)
         for n in range(len(prefix), len(taken)):
