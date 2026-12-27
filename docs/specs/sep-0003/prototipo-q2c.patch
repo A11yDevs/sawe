@@ -1,0 +1,828 @@
+diff --git a/src/sawe/qualification/__init__.py b/src/sawe/qualification/__init__.py
+index 38809e0..9a5cc3e 100644
+--- a/src/sawe/qualification/__init__.py
++++ b/src/sawe/qualification/__init__.py
+@@ -1,24 +1,23 @@
+ """Whether what was decided holds (SEP-0003). Experimental: nothing that runs imports it.
+ 
+ ``Table`` says what is expected of every combination of a few finite dimensions. ``compare`` puts what is expected next
+-to what was observed. ``explore`` goes through every state that a model may get to, and ``interleave`` through every order
+-of the steps of real actors. None of them authorizes or starts anything. What was not looked at whole is
++to what was observed. ``interleave`` goes through every order of the steps of real actors. None of them authorizes or starts anything. What was not looked at whole is
+ ``inconclusive``, which is no approval.
+ """
+ from __future__ import annotations
+ 
++import inspect
+ import itertools
+ import json
+ import math
+ import threading
+-from collections.abc import Set
+ from dataclasses import dataclass, field
+ from hashlib import sha256
+ from time import monotonic
+ from types import MappingProxyType
+ from typing import Any, Callable, Iterable, Mapping, Sequence
+ 
+-__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Stage", "Table", "compare", "digest", "explore", "interleave"]
++__all__ = ["APPROVED", "INCONCLUSIVE", "VIOLATED", "Report", "Stage", "Table", "compare", "digest", "interleave"]
+ 
+ APPROVED, VIOLATED, INCONCLUSIVE = "approved", "violated", "inconclusive"
+ 
+@@ -58,7 +57,7 @@ class Report:
+     counts: Mapping[str, Any]
+     violations: Sequence[Mapping[str, Any]] = ()
+     why: str | None = None  # of an inconclusive one
+-    identity: str | None = None  # of the table, or of the graph
++    identity: str | None = None  # of the table
+ 
+     def __post_init__(self) -> None:
+         for name in ("counts", "violations"):
+@@ -194,90 +193,11 @@ def _text(value: Any, what: str) -> str:
+     return value
+ 
+ 
+-def _key(state: Any) -> Any:
+-    """What makes a state the one it is, with the type of each value: in Python ``(False,)`` and ``(0,)`` are equal."""
+-    kind = type(state)
+-    if kind is tuple or (kind.__bases__ == (tuple,) and hasattr(kind, "_fields")):
+-        return kind, tuple(map(_key, state))
+-    if kind is frozenset:
+-        return kind, frozenset(map(_key, state))
+-    if kind is str:
+-        state.encode()
+-    elif state is not None and kind not in (bool, int):
+-        raise TypeError(f"{kind.__name__} cannot be in a state")
+-    return kind, state
+-
+-
+-def _written(state: Any) -> Any:
+-    """A state (``_key`` took it) as JSON, the same in every process: a set has no order of its own."""
+-    if isinstance(state, frozenset):
+-        return {"set": sorted(map(_written, state), key=_said)}
+-    if isinstance(state, tuple):
+-        return {"tuple": [_written(v) for v in state], **({} if type(state) is tuple else {"class": type(state).__name__})}
+-    return state
+-
+-
+-def explore(initial: Any, moves: Callable[[Any], Iterable[tuple[str, Any]]], invariants: Mapping[str, Callable[[Any], bool]],
+-            *, states: int = 100_000, transitions: int = 1_000_000, events: int = 50, seconds: float = 120
+-            ) -> tuple[Report, list[Any]]:
+-    """Every state that ``moves`` (state -> each (event, next state), always in one order) gets to, once and the nearest
+-    first, and those states. Each invariant that does not hold comes with one of the shortest sequences that break it.
+-    ``identity`` is of the whole graph, not of the code of the invariants; a search that was cut has none. The time is
+-    looked at between two transitions: one that does not end is not stopped."""
+-    limits = _limits({"states": states, "transitions": transitions, "events": events}, {"seconds": seconds})
+-    if not isinstance(invariants, Mapping) or not all(map(callable, invariants.values())):
+-        raise TypeError("the invariants are an object of functions, by name")
+-    holds, begun = {_text(name, "the name of an invariant"): f for name, f in invariants.items()}, monotonic()
+-    number, found, came = {_key(initial): 0}, [initial], [(0, "", 0)]  # from which state, by which event, how far
+-    steps: list[tuple[int, str, int]] = []
+-    broken: dict[str, dict[str, Any]] = {}
+-
+-    def look(at: int) -> None:
+-        for name, function in holds.items():
+-            if name in broken:
+-                continue
+-            if type(held := function(found[at])) is not bool:
+-                raise TypeError(f"{name} answers true or false, and not {held!r}")
+-            if not held:
+-                path, back = [], at
+-                while back:
+-                    back, event, _ = came[back]
+-                    path.append(event)
+-                broken[name] = {"invariant": name, "events": path[::-1], "state": _written(found[at])}
+-
+-    def search() -> str | None:
+-        """Why it was cut, or None."""
+-        look(0)
+-        for at, state in enumerate(found):  # which grows meanwhile
+-            given = moves(state)
+-            if isinstance(given, (str, bytes, Mapping, Set)):  # a set has no order
+-                raise TypeError(f"not a list of (event, state): {given!r}")
+-            for step in given:
+-                if type(step) not in (tuple, list) or len(step) != 2:
+-                    raise TypeError(f"not a pair of an event and a state: {step!r}")
+-                event, key = _text(step[0], "an event"), _key(step[1])
+-                if len(steps) == transitions:
+-                    return f"more than {transitions} transitions"
+-                if key not in number:
+-                    if came[at][2] == events:
+-                        return f"more than {events} events"
+-                    if len(found) == states:
+-                        return f"more than {states} states"
+-                    number[key] = len(found)
+-                    found.append(step[1])
+-                    came.append((at, event, came[at][2] + 1))
+-                    look(number[key])
+-                steps.append((at, event, number[key]))
+-                if monotonic() - begun > seconds:
+-                    return f"more than {seconds} seconds"
+-            if monotonic() - begun > seconds:
+-                return f"more than {seconds} seconds"
+-        return None
+-    cut = search()
+-    whole = None if cut else _encoded([list(map(_written, found)), steps, sorted(holds), [states, transitions, events]])
+-    return Report(VIOLATED if broken else INCONCLUSIVE if cut or not holds else APPROVED,
+-                  {"states": len(found), "transitions": len(steps), "limits": limits}, list(broken.values()),
+-                  cut or (None if holds else "no invariant"), None if cut else digest(whole)), found
++def _answered(said: Any) -> bool:
++    """Whether it answered something. A coroutine is closed: nobody will wait for it."""
++    if inspect.iscoroutine(said):
++        said.close()
++    return said is not None
+ 
+ 
+ class _Over(BaseException):
+@@ -322,7 +242,7 @@ class Stage:
+     def _run(self, actor: _Actor) -> None:
+         self._mine.actor = actor
+         try:
+-            if (said := actor.act()) is not None:  # as a coroutine, whose body did not run
++            if _answered(said := actor.act()):  # as a coroutine, whose body did not run
+                 raise TypeError(f"it answered with {type(said).__name__}, and an actor answers nothing")
+         except BaseException as exc:  # told by whoever waits for it
+             actor.error = exc
+@@ -360,7 +280,7 @@ class Stage:
+             self._taken.append((who, can))
+             self._actors[who].go.release()
+             self._wait(who, left)
+-            if (said := after()) is not None:  # nor True: that it holds is said in one way only
++            if _answered(said := after()):  # nor True: that it holds is said in one way only
+                 raise _Fault(f"what looks after each step answered with {type(said).__name__}, and it answers nothing")
+ 
+     def _end(self, seconds: float) -> bool:
+@@ -415,10 +335,11 @@ def interleave(scene: Callable[[Stage], tuple[Mapping[str, Callable[[], Any]], C
+         except Exception as exc:
+             why = [str(exc) if isinstance(exc, _Fault) else f"what looks after each step: {type(exc).__name__}: {exc}"]
+         finally:
++            late = left() < 0  # before it waits for whoever did not leave
+             gone = stage._end(step)
+         taken = stage._taken
+         done, steps = done + 1, steps + len(taken)
+-        why += [f"more than {seconds} seconds"] * (left() < 0) + ["an actor did not end"] * (not gone)
++        why += [f"more than {seconds} seconds"] * late + ["an actor did not end"] * (not gone)
+         if wrong or why:
+             return told(VIOLATED if wrong else INCONCLUSIVE, "; ".join(why) or None, wrong)
+         for n in range(len(prefix), len(taken)):
+diff --git a/tests/kernel_model.py b/tests/kernel_model.py
+index 1996eb8..73f6724 100644
+--- a/tests/kernel_model.py
++++ b/tests/kernel_model.py
+@@ -1,17 +1,11 @@
+-"""What two actors and one rival may do to one operation of the kernel (SEP-0003, Q2-08): its generation, its attempts, its
+-calls and its resource. It is written from IQ-01 to IQ-08 of the SEP, and not from ``Journal``: ``test_kernel_steps`` and
+-``test_kernel_orders`` are what put the two next to each other. Each event is one transaction, or one reading.
+-
+-``moves(guards)`` without one of ``GUARDS`` is the model without that check: what it was for has to be found broken."""
++"""A state of ``formal/Kernel.tla`` in Python, what of it the file of the journal has, and the invariants that are asked of what
++the real one has (SEP-0003). What may happen is only in the model in TLA+."""
+ from __future__ import annotations
+ 
+-from typing import Any, Callable, Iterable, Mapping, NamedTuple
++from typing import Any, Callable, NamedTuple
+ 
+ BEGUN = ("started", "uncertain")  # an attempt that may have had its effect
+ HOLDS = ("intended", "submitted", "uncertain")  # an operation that keeps its resource
+-GUARDS = frozenset({
+-    "begin_generation", "begin_attempt", "begin_resource", "release_generation", "release_attempt", "reopen_attempt",
+-    "reopen_resource", "reserve_resource", "revision", "last_attempt", "receipt", "one_call", "another_if_unsent"})
+ 
+ 
+ class Actor(NamedTuple):
+@@ -38,90 +32,6 @@ def projected(s: State) -> tuple[Any, ...]:
+     return s[:len(PROJECTED)]
+ 
+ 
+-def moves(guards: frozenset[str] = GUARDS, generations: int = 3, calls: int = 2) -> Callable[[State], Iterable[tuple[str, State]]]:
+-    def of(s: State) -> Iterable[tuple[str, State]]:
+-        for n in range(len(s.actors)):
+-            yield from _actor(s, n, guards, generations, calls)
+-        if s.rival:
+-            yield "R.end", s._replace(rival=False)
+-        elif s.operation in HOLDS:
+-            yield "R.reserve_refused", s
+-            yield "R.adopt", s._replace(rival=True)  # it already happened: it is recorded, and not refused
+-        else:
+-            yield "R.reserve", s._replace(rival=True)
+-    return of
+-
+-
+-def _actor(s: State, n: int, guards: frozenset[str], generations: int, calls: int) -> Iterable[tuple[str, State]]:
+-    a, last = s.actors[n], len(s.attempts) - 1
+-    begun = bool(s.attempts) and s.attempts[-1] in BEGUN
+-    old = a.generation != s.generation
+-
+-    def to(event: str, who: Actor = Actor(), *, wrote: bool = True, breaks: Mapping[str, bool] | None = None, **change: Any):
+-        """``breaks``: {what must not be done: whether this step does it}."""
+-        actors = [who if i == n else b._replace(fresh=b.fresh and not wrote) for i, b in enumerate(s.actors)]
+-        done = {name for name, so in (breaks or {}).items() if so}
+-        return f"{'AB'[n]}.{event}", s._replace(actors=tuple(actors), broken=s.broken | done, **change)
+-
+-    def now(items: tuple[str, ...], value: str) -> tuple[str, ...]:
+-        return (*items[:a.mine], value, *items[a.mine + 1:])
+-    if a.at == "idle" and s.operation is None:
+-        if s.rival and "reserve_resource" in guards:
+-            yield to("reserve_refused", wrote=False)
+-        else:
+-            yield to("reserve", Actor("held", 1), operation="intended", generation=1, breaks={TAKEN: s.rival})
+-    elif a.at == "idle":
+-        if s.operation == "intended":
+-            yield to("take", Actor("held", s.generation), wrote=False)
+-            if not begun:
+-                yield to("close", operation="not_committed")
+-        if s.operation == "uncertain":
+-            yield to("read", Actor("reader", mine=last, fresh=True), wrote=False)
+-        yield to("observe")  # it changes the revision, and nothing else (CQ-06)
+-        if s.operation == "not_committed" and s.generation < generations and not (
+-                "reopen_attempt" in guards and "started" in s.attempts):
+-            if s.rival and "reopen_resource" in guards:
+-                yield to("reopen_refused", wrote=False)
+-            else:
+-                yield to("reopen", Actor("held", s.generation + 1), operation="intended", generation=s.generation + 1,
+-                         breaks={TAKEN: s.rival})
+-        if s.operation == "submitted":
+-            yield to("complete", operation="worker_completed")
+-        if s.operation in ("submitted", "worker_completed"):
+-            if "one_call" in guards and any(c != "unsent" or "another_if_unsent" not in guards for c in s.calls):
+-                yield to("call_known", wrote=False)
+-            elif len(s.calls) < calls:
+-                yield to("call", Actor("caller", mine=len(s.calls)), calls=(*s.calls, "begun"))
+-    elif a.at == "held":
+-        yield to("refuse", a._replace(at="closing"), wrote=False)
+-        if (s.operation != "intended" or ("begin_attempt" in guards and begun) or ("begin_generation" in guards and old)
+-                or ("begin_resource" in guards and s.rival)):
+-            yield to("begin_refused", a._replace(at="closing"), wrote=False)
+-        else:
+-            yield to("begin", Actor("started", a.generation, last + 1), attempts=(*s.attempts, "started"),
+-                     breaks={BEGINS: old, TAKEN: s.rival})
+-    elif a.at == "closing":
+-        if s.operation != "intended" or ("release_attempt" in guards and begun) or ("release_generation" in guards and old):
+-            yield to("release_refused", wrote=False)
+-        else:
+-            yield to("release", operation="not_committed", breaks={RELEASES: old})
+-    elif a.at == "started" and s.operation == "intended":
+-        for outcome in ("submitted", "not_committed", "uncertain"):
+-            lost = outcome == "uncertain" and "receipt" not in guards  # a doubt told as a success
+-            yield to(outcome, operation="submitted" if lost else outcome, attempts=now(s.attempts, outcome), breaks={OUTCOME: old})
+-    elif a.at == "reader":
+-        for event, operation, attempt in (("settle", "not_committed", "not_committed"), ("give_up", "abandoned", "uncertain"),
+-                                          ("recover", "submitted", "submitted")):
+-            if s.operation != "uncertain" or ("revision" in guards and not a.fresh) or ("last_attempt" in guards and a.mine != last):
+-                yield to(event + "_refused", wrote=False)
+-            else:
+-                yield to(event, operation=operation, attempts=now(s.attempts, attempt),
+-                         breaks={STALE: not a.fresh, ANOTHER: a.mine != last})
+-    elif a.at == "caller":
+-        for outcome in ("answered", "doubt", "unsent"):
+-            yield to("call_" + outcome, calls=now(s.calls, outcome))
+-
+-
+ # What a step must not do, and what must not be so in any state.
+ ANOTHER = "IQ-01 a decision is of the last attempt"
+ BEGINS = "IQ-03 an attempt is of the generation it was checked for"
+diff --git a/tests/test_exploration.py b/tests/test_exploration.py
+index 5c81aaa..4ef3bd1 100644
+--- a/tests/test_exploration.py
++++ b/tests/test_exploration.py
+@@ -1,105 +1,13 @@
+-"""Q2-01 to Q2-07A (SEP-0003): what ``explore`` and ``interleave`` find, and what they do not approve, on small scenes."""
++"""Q2-03 to Q2-07 (SEP-0003): what ``interleave`` finds, and what it does not approve, on small scenes."""
+ from __future__ import annotations
+ 
+-import collections
+-import json
+-import os
+-import subprocess
+-import sys
++import inspect
+ import threading
+-from pathlib import Path
+-from typing import NamedTuple
+ 
+ import pytest
+ 
+ from sawe import qualification
+-from sawe.qualification import APPROVED, INCONCLUSIVE, VIOLATED, Report, Stage, digest, explore, interleave
+-
+-ALWAYS = {"always": lambda s: True}
+-
+-
+-def graph(steps):
+-    """``{state: [(event, next state)]}`` as a function."""
+-    return lambda s: steps.get(s, [])
+-
+-
+-def counting(up_to):
+-    return lambda n: [("more", n + 1)] if n < up_to else []
+-
+-
+-# --- Q2-01 · every state once, and the shortest way ---------------------------------------------------------------------
+-
+-def test_q2_01_each_state_is_visited_once_the_nearest_first_and_always_in_the_same_order():
+-    asked = []
+-
+-    def moves(s):
+-        asked.append(s)
+-        return graph({"a": [("x", "b"), ("y", "c")], "b": [("x", "d")], "c": [("x", "d"), ("y", "a")], "d": [("x", "d")]})(s)
+-    found, states = explore("a", moves, ALWAYS)
+-    assert states == asked == ["a", "b", "c", "d"]
+-    assert (found.status, found.violations, found.why) == (APPROVED, (), None)
+-    assert (found.counts["states"], found.counts["transitions"]) == (4, 6)
+-
+-
+-def test_q2_01_each_invariant_that_breaks_has_one_of_the_shortest_sequences():
+-    steps = {"a": [("long", "b"), ("short", "c")], "b": [("on", "d")], "c": [("end", "bad")], "d": [("on", "bad"), ("out", "worse")]}
+-    found, states = explore("a", graph(steps), {"no bad": lambda s: s != "bad", "no worse": lambda s: s != "worse",
+-                                                "no a": lambda s: s != "a", "fine": lambda s: True})
+-    assert found.status == VIOLATED and found.why is None and len(states) == 6
+-    assert {v["invariant"]: (v["events"], v["state"]) for v in found.violations} == {
+-        "no a": ((), "a"), "no bad": (("short", "end"), "bad"), "no worse": (("long", "on", "out"), "worse")}
+-
+-
+-# --- Q2-02 · which states are the same ----------------------------------------------------------------------------------
+-
+-class Pair(NamedTuple):
+-    x: object
+-    y: object
+-
+-
+-Other = collections.namedtuple("Pair", "x y")  # another class, though it has the same name
+-
+-
+-@pytest.mark.parametrize("inside", [lambda v: v, lambda v: (v,), lambda v: frozenset({v}), lambda v: Pair((v,), frozenset({(v,)}))],
+-                         ids=["alone", "in a tuple", "in a set", "deeper"])
+-def test_q2_02_states_that_python_takes_for_one_are_all_visited(inside):
+-    values = [inside(v) for v in (False, 0, None, "", True, 1)]
+-    moves = lambda s: [(str(n), v) for n, v in enumerate(values)] if s == "start" else []  # noqa: E731
+-    found, states = explore("start", moves, ALWAYS)
+-    assert found.counts["states"] == len(states) == 7 and list(map(repr, states[1:])) == list(map(repr, values))
+-    for n, bad in enumerate(values):
+-        found, _ = explore("start", moves, {"never": lambda s: s is not bad})
+-        assert found.status == VIOLATED and found.violations[0]["events"] == (str(n),)
+-
+-
+-def test_q2_02_a_tuple_and_two_classes_with_the_same_values_are_three_states():
+-    values = [(1, 2), Pair(1, 2), Other(1, 2), frozenset({1, 2})]
+-    assert values[0] == values[1] == values[2]
+-    found, states = explore("start", lambda s: [("to", v) for v in values] if s == "start" else [], ALWAYS)
+-    assert [type(s) for s in states] == [str, tuple, Pair, Other, frozenset]
+-
+-
+-class Longer(Pair):
+-    pass
+-
+-
+-class Text(str):
+-    pass
+-
+-
+-@pytest.mark.parametrize("value", [1.0, float("nan"), [1], {"a": 1}, {1}, b"a", object(), Longer(1, 2), Text("a"), ("a", [1])],
+-                         ids=lambda v: type(v).__name__)
+-def test_q2_02_what_is_not_a_value_of_a_state_is_refused(value):
+-    for made in (lambda: explore(value, lambda s: [], ALWAYS), lambda: explore("a", lambda s: [("to", value)], ALWAYS)):
+-        with pytest.raises(TypeError, match="cannot be in a state"):
+-            made()
+-
+-
+-def test_q2_02_a_text_that_is_no_text_is_refused():
+-    for made in (lambda: explore("\ud800", lambda s: [], ALWAYS), lambda: explore("a", lambda s: [("to", ("\ud800",))], ALWAYS),
+-                 lambda: explore("a", lambda s: [("\ud800", "a")], ALWAYS), lambda: explore("a", lambda s: [], {"\ud800": bool})):
+-        with pytest.raises(UnicodeEncodeError):
+-            made()
++from sawe.qualification import APPROVED, INCONCLUSIVE, VIOLATED, Report, Stage, digest, interleave
+ 
+ 
+ # --- Q2-03 · every order ------------------------------------------------------------------------------------------------
+@@ -152,48 +60,9 @@ class Clock:
+ 
+ 
+ def test_q2_04_the_limits_there_are_when_nobody_says():
+-    assert explore("a", lambda s: [], ALWAYS)[0].counts["limits"] == {
+-        "states": 100_000, "transitions": 1_000_000, "events": 50, "seconds": 120}
+     assert interleave(scene_of(A=1)).counts["limits"] == {"orders": 5_000, "step": 30, "seconds": 120}
+ 
+ 
+-@pytest.mark.parametrize("name, enough, why", [
+-    ("states", 11, "more than 10 states"), ("transitions", 10, "more than 9 transitions"), ("events", 10, "more than 9 events")])
+-def test_q2_04_a_limit_of_the_search_is_no_approval(name, enough, why):
+-    assert explore(0, counting(10), ALWAYS, **{name: enough})[0].status == APPROVED
+-    found, _ = explore(0, counting(10), ALWAYS, **{name: enough - 1})
+-    assert (found.status, found.why, found.identity) == (INCONCLUSIVE, why, None)
+-    found, _ = explore(0, counting(10), {"not 2": lambda n: n != 2}, **{name: enough - 1})  # what was found is not lost
+-    assert (found.status, found.why, found.identity) == (VIOLATED, why, None)
+-    assert found.violations == ({"invariant": "not 2", "events": ("more", "more"), "state": 2},)
+-
+-
+-def test_q2_04_a_search_without_end_ends():
+-    def always_more(n):
+-        while True:
+-            yield "again", n
+-    assert explore(0, always_more, ALWAYS, transitions=100)[0].why == "more than 100 transitions"
+-    assert explore(0, lambda n: [("more", n + 1)], ALWAYS)[0].why == "more than 50 events"
+-
+-
+-@pytest.mark.parametrize("slow", ["the moves", "a move that is the last", "the invariants"])
+-def test_q2_04_the_time_of_the_search_is_a_limit_too(monkeypatch, slow):
+-    clock = Clock(monkeypatch)
+-
+-    def moves(n):
+-        clock.now += {"the moves": 6, "a move that is the last": 11 * (n == 3)}.get(slow, 0)
+-        return counting(3)(n)
+-
+-    def holds(n):
+-        clock.now += 6 * (slow == "the invariants")
+-        return n != 1
+-    found, _ = explore(0, moves, {"not 1": holds}, seconds=10)
+-    assert (found.status, found.why, len(found.violations)) == (VIOLATED, "more than 10 seconds", 1)
+-    clock.now = 1000.0
+-    assert explore(0, moves, {"any": lambda n: holds(n) or True}, seconds=10)[0].status == INCONCLUSIVE
+-    assert explore(0, moves, {"any": lambda n: holds(n) or True}, seconds=100)[0].status == APPROVED
+-
+-
+ def test_q2_04_a_limit_of_the_orders_is_no_approval():
+     assert interleave(scene_of(A=3, B=4), orders=35).status == APPROVED
+     found = interleave(scene_of(A=3, B=4), orders=34)
+@@ -240,10 +109,6 @@ def test_q2_04_a_step_that_does_not_end_is_no_approval():
+ 
+ # --- Q2-05 · what is no approval, and what is no violation ----------------------------------------------------------------
+ 
+-def test_q2_05_without_invariants_nothing_is_approved_and_the_states_are_told():
+-    found, states = explore(0, counting(3), {})
+-    assert (found.status, found.why, states) == (INCONCLUSIVE, "no invariant", [0, 1, 2, 3])
+-
+ 
+ def raising(stage, error, *, gate=True):
+     def act():
+@@ -346,14 +211,6 @@ def test_q2_05_a_step_with_another_name_is_another_scene():
+     assert "not always the same" in interleave(scene).why
+ 
+ 
+-def test_q2_05_whatever_the_search_calls_and_fails_is_an_error():
+-    def fails(*_):
+-        raise AssertionError("mine")
+-    for made in (lambda: explore(0, fails, ALWAYS), lambda: explore(0, counting(1), {"x": fails})):
+-        with pytest.raises(AssertionError, match="mine"):
+-            made()
+-
+-
+ # --- Q2-06 · what is not of the form ------------------------------------------------------------------------------------
+ 
+ ODD = [float("nan"), float("inf"), True, None, "9", {}, [], (), 0, -1]
+@@ -361,47 +218,26 @@ ODD = [float("nan"), float("inf"), True, None, "9", {}, [], (), 0, -1]
+ 
+ @pytest.mark.parametrize("value", [*ODD, 1.5], ids=repr)
+ def test_q2_06_a_limit_that_counts_nothing_is_refused(value):
+-    for name in ("states", "transitions", "events"):
+-        with pytest.raises(ValueError, match=name):
+-            explore(0, counting(1), ALWAYS, **{name: value})
+     with pytest.raises(ValueError, match="orders"):
+         interleave(scene_of(A=1), orders=value)
+ 
+ 
+ @pytest.mark.parametrize("value", [*ODD, 10 ** 400], ids=lambda v: repr(v)[:9])
+ def test_q2_06_a_time_without_end_is_refused(value):
+-    with pytest.raises(ValueError, match="seconds"):
+-        explore(0, counting(1), ALWAYS, seconds=value)
+     for name in ("step", "seconds"):
+         with pytest.raises(ValueError, match=name):
+             interleave(scene_of(A=1), **{name: value})
+ 
+ 
+-@pytest.mark.parametrize("given", [
+-    None, 1, True, float("nan"), "ab", b"ab", {"go": 1}, {("go", 1)}, frozenset({("go", 1)}), ("go", 1), ["go"], [("go",)],
+-    [("go", 1, 2)], [()], [None], [{"go": 1, "to": 2}], [(1, "go")], [(None, 1)], [Pair("go", 1)]], ids=repr)
+-def test_q2_06_what_is_not_a_list_of_events_and_states_is_refused(given):
+-    with pytest.raises(TypeError):
+-        explore(0, lambda s: given, ALWAYS)
+-
+-
+-@pytest.mark.parametrize("said", [None, 0, 1, "", "yes", float("nan"), [], {}, ()], ids=repr)
+-def test_q2_06_an_invariant_answers_true_or_false(said):
+-    with pytest.raises(TypeError, match="true or false"):
+-        explore(0, counting(1), {"x": lambda s: said})
+-
+-
+ @pytest.mark.parametrize("odd", [None, True, float("nan"), 1, "ab", ["ab"], (), [], {1: bool}, {None: bool}, {"x": None}, {"x": True}], ids=repr)
+ def test_q2_06_what_is_not_an_object_of_functions_is_refused(odd):
+-    with pytest.raises(TypeError):
+-        explore(0, counting(1), odd)
+     with pytest.raises(TypeError):
+         interleave(lambda stage: (odd, lambda: None))
+ 
+ 
+ @pytest.mark.parametrize("odd", [None, True, float("nan"), 1, "ab", {}, [], ()], ids=repr)
+ def test_q2_06_what_is_not_a_function_or_a_scene_is_refused(odd):
+-    for made in (lambda: explore(0, odd, ALWAYS), lambda: interleave(odd), lambda: interleave(lambda stage: odd)):
++    for made in (lambda: interleave(odd), lambda: interleave(lambda stage: odd)):
+         with pytest.raises(TypeError):
+             made()
+     if odd is not None:  # that nobody looks is Q2-05
+@@ -459,57 +295,30 @@ def test_q2_07_an_actor_that_does_not_leave_is_no_approval():
+     assert not here[0].is_alive()
+ 
+ 
+-def test_q2_07_the_identity_is_of_the_graph_the_names_and_the_limits_that_count():
+-    steps = {"a": [("x", "b"), ("y", "c")], "b": [("x", "c")]}
++# --- Q2-07A · how a state is written --------------------------------------------------------------------------------------
+ 
+-    def identity(initial="a", steps=steps, invariants=ALWAYS, **limits):
+-        return explore(initial, graph(steps), invariants, **limits)[0].identity
+-    same = identity()
+-    assert len(same) == 64 and same == identity(invariants={"always": lambda s: s != "z"}, seconds=9)  # and not of their code
+-    others = [identity("b"), identity(steps={**steps, "b": [("z", "c")]}), identity(steps={**steps, "b": [("x", "a")]}),
+-              identity(steps={**steps, "a": steps["a"][::-1]}), identity(steps={**steps, "c": [("x", "c")]}), identity(steps={"a": steps["a"]}),
+-              identity(invariants={"other": bool}), identity(invariants={**ALWAYS, "other": bool}), identity(invariants={}),
+-              identity(states=9), identity(transitions=9), identity(events=9)]
+-    assert None not in others and len({same, *others}) == len(others) + 1
+-    assert identity(invariants={"never": lambda s: False}) is not None  # it was found broken, and searched to the end
+ 
++def test_q2c_the_time_is_that_of_the_order_and_not_of_the_wait_for_who_does_not_leave():
++    free = threading.Event()
++
++    def scene(stage):
++        def act():
++            try:
++                stage.gate("one")
++                stage.gate("two")
++            except BaseException:
++                free.wait()
++        return {"A": act}, lambda: 1 / 0
++    found = interleave(scene, step=0.4, seconds=0.2)
++    free.set()
++    assert found.why == "what looks after each step: ZeroDivisionError: division by zero; an actor did not end"
+ 
+-# --- Q2-07A · how a state is written --------------------------------------------------------------------------------------
+ 
+-def test_q2_07a_a_violation_says_the_state_and_its_types():
+-    bad = Pair(frozenset({"b", "a", 0, None, (1, True)}), (Pair(0, "x"), False, ()))
+-    found, states = explore("start", lambda s: [("go", bad)] if s == "start" else [], {"never": lambda s: s == "start"})
+-    assert found.violations[0]["state"] == {"class": "Pair", "tuple": (
+-        {"set": ("a", "b", 0, None, {"tuple": (1, True)})},
+-        {"tuple": ({"class": "Pair", "tuple": (0, "x")}, False, {"tuple": ()})})}
+-    assert states[1] is bad  # the ones that are answered are the ones there were
+-
+-
+-def test_q2_07a_what_differs_only_in_a_type_has_another_identity():
+-    values = [False, 0, (0,), frozenset({0}), Pair(0, 0), (0, 0), "0", None]
+-    assert len({explore(v, lambda s: [], ALWAYS)[0].identity for v in values}) == len(values)
+-    twice = [explore("start", lambda s: [("x", Pair(0, 0)), ("y", last)] if s == "start" else [], ALWAYS)[0].identity
+-             for last in (Pair(0, 0), Other(0, 0))]
+-    assert twice[0] != twice[1]  # two states or one, though they are written the same
+-
+-
+-def test_q2_07a_the_identity_is_the_same_in_another_process():
+-    code = """
+-from typing import NamedTuple
+-from sawe.qualification import explore
+-class State(NamedTuple):
+-    names: frozenset
+-    more: tuple = ()
+-def moves(s):
+-    return [] if len(s.names) > 2 else [(n, State(s.names | {n}, (frozenset({n, "x", "y", "z"}),))) for n in ("one", "two", "three", "four")]
+-found, _ = explore(State(frozenset()), moves, {"few": lambda s: len(s.names) < 3})
+-import json
+-print(json.dumps([found.identity, found.violations[0]["events"], found.violations[0]["state"]["tuple"][0]["set"], list(frozenset("abcdefgh"))]))
+-"""
+-    src = str(Path(qualification.__file__).parents[2])
+-    told = [json.loads(subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": src, "PYTHONHASHSEED": seed},
+-                                      check=True, capture_output=True, text=True).stdout) for seed in ("1", "2")]
+-    assert told[0][:3] == told[1][:3] and told[0][3] != told[1][3]  # and the sets were in another order
++def test_q2c_a_coroutine_that_was_answered_is_closed():
++    said = [awaited(), awaited()]
++    interleave(lambda stage: ({"A": walker(stage, "A", 1)}, lambda: said[0]))
++    interleave(lambda stage: ({"A": lambda: (stage.gate("one"), said[1])[1]}, lambda: None))
++    assert [inspect.getcoroutinestate(one) for one in said] == [inspect.CORO_CLOSED] * 2
+ 
+ 
+ def test_q2_07a_neither_the_result_nor_the_digest_takes_a_state_as_it_is():
+diff --git a/tests/test_kernel_formal.py b/tests/test_kernel_formal.py
+index 4c65823..2cca367 100644
+--- a/tests/test_kernel_formal.py
++++ b/tests/test_kernel_formal.py
+@@ -13,6 +13,7 @@ import inspect
+ import json
+ import os
+ import random
++import re
+ import tempfile
+ import textwrap
+ from functools import cache, lru_cache
+@@ -24,7 +25,6 @@ import pytest
+ import kernel_model as M
+ import test_kernel_steps as S
+ from sawe import journal as J
+-from sawe.qualification import explore
+ from test_tlc import FORMAL, SAMPLES, session, tlc
+ 
+ APPROVED, INCONCLUSIVE, VIOLATED, Answer, Question = tlc.APPROVED, tlc.INCONCLUSIVE, tlc.VIOLATED, tlc.Answer, tlc.Question
+@@ -39,6 +39,7 @@ IDS = {  # property -> (its ID in the SEP or in the specification, its name in t
+     "IQ03_Outcome": ("IQ-03", M.OUTCOME, "IQ03o"), "IQ04_Taken": ("IQ-04", M.TAKEN, "IQ04r"),
+     "IQ04_Closed": ("IQ-04", M.CLOSED, None), "IQ05_Fresh": ("IQ-05", M.STALE, "IQ05"),
+     "IQ07_Receipt": ("IQ-07", M.UNPROVEN, None), "IQ08_OneCall": ("IQ-08", M.CALLS, None)}
++GUARDS = {*re.findall(r'"(\w+)"', re.search(r"(?s)^Guards == \{(.*?)\}", KERNEL.read_text(encoding="utf-8"), re.M)[1])}
+ ALL = ("TypeOK", *IDS, "OnlyKnownRests")
+ RESTS = ("completed", "abandoned", "taken", "exhausted")
+ WITNESSES = ("Never_LastBegins", "Never_LastReceipt", "Never_AnotherCall", "Never_Recovers", "Never_Known")
+@@ -139,7 +140,9 @@ def test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mu
+ @pytest.mark.parametrize("out", [*((guard,) for guard in TARGET), *PAIRS], ids=" ".join)
+ def test_q2b_03_without_a_guard_its_property_is_broken(out):
+     answer = ask(without(*out))
+-    assert (answer.verdict, answer.broken) == (VIOLATED, (TARGET | PAIRS)[out if len(out) > 1 else out[0]]), answer.why
++    broken = (TARGET | PAIRS)[out if len(out) > 1 else out[0]]
++    assert (answer.verdict, answer.broken) == (VIOLATED, broken), answer.why
++    assert not M.INVARIANTS[IDS[broken][1]](states(answer)[-1])  # what looks at the real one knows it too
+ 
+ 
+ @pytest.mark.parametrize("guard", ALONE)
+@@ -149,7 +152,7 @@ def test_q2b_03_the_other_guards_break_nothing_alone(guard):
+ 
+ 
+ def test_q2b_01_every_guard_is_asked_about():
+-    assert {*TARGET, *ALONE} == M.GUARDS and {guard for pair in PAIRS for guard in pair} <= M.GUARDS
++    assert {*TARGET, *ALONE} == GUARDS and {guard for pair in PAIRS for guard in pair} <= GUARDS
+     assert {name for name, _, _ in IDS.values()} == {f"IQ-0{n}" for n in (1, 2, 3, 4, 5, 7, 8)}
+ 
+ 
+@@ -230,48 +233,14 @@ def graph(generations: int = 3, out: tuple[str, ...] = ()) -> tuple[Edge, ...]:
+     assert answer.verdict == APPROVED, answer.why
+     found = tuple(Edge(read(before), *tlc.value(did), read(after)) for before, did, after in tlc.printed(answer.out, "EDGE"))
+     assert len({edge.before for edge in found}) == answer.counts["distinct"]  # every state has a next one: each was printed
++    assert len(found) == answer.counts["generated"] - 1  # none was cut off by ``Edge``, nor kept silent: the other is the first state
++    assert all(holds(state) for state in {edge.after for edge in found} for holds in M.INVARIANTS.values())
+     return found
+ 
+ 
+-def exact(s: M.State) -> str:
+-    """Every value with its sort: False, 0 and None are three. It is not cached: a cache would take 1 for True."""
+-    return repr((*s[:-1], sorted(s.broken)))
+-
+-
+-def compared(found: Iterable[Edge]) -> set[tuple[str, str, str]]:
+-    return {(exact(e.before), f"{e.actor}.{e.event}", exact(e.after)) for e in found}
+-
+-
+-@lru_cache(maxsize=2)
+-def native(generations: int = 3, out: tuple[str, ...] = ()) -> set[tuple[str, str, str]]:
+-    moves = M.moves(M.GUARDS - {*out}, generations)
+-    return {(exact(s), event, exact(after)) for s in explore(M.State(), moves, M.INVARIANTS)[1] for event, after in moves(s)}
+-
+-
+-@pytest.mark.parametrize("generations, out", [*((3, (g,)) for g in sorted(M.GUARDS)), *((3, p) for p in PAIRS), (3, ()), (2, ())],
+-                         ids=lambda v: str(v) if isinstance(v, int) else " ".join(v) or "nothing")
+-def test_q2b_10_the_two_models_have_the_same_transitions(generations, out):
+-    of_tlc, of_python = compared(graph(generations, out)), native(generations, out)
+-    assert not (of_tlc ^ of_python), (min(of_tlc - of_python, default=None), min(of_python - of_tlc, default=None))
+-    if not out:
+-        assert len(of_tlc) == {3: 22966, 2: 8767}[generations]
+-
+-
+-def test_q2b_10_what_is_lacking_changed_or_erased_is_told_and_a_repetition_is_not():
+-    edges = list(graph(2))
+-    n = next(n for n, e in enumerate(edges) if e.after.attempts and e.after.rival and e.after != e.before)
+-    one = edges[n]
+-
+-    def same(*instead: Edge) -> bool:
+-        return compared([*edges[:n], *instead, *edges[n + 1:]]) == native(2)
+-    assert same(one) and same(one, one)
+-    assert not same()
+-    assert not same(one._replace(event="observed")) and not same(one._replace(actor="B" if one.actor == "A" else "A"))
+-    assert not same(one._replace(after=one.before))  # as many as before
+-    for name in M.State._fields:
+-        erased = one._replace(after=one.after._replace(**{name: M.State._field_defaults[name]}))
+-        assert erased == one or not same(erased), name
+-    assert not same(one._replace(after=one.after._replace(rival=1)))  # it is not True
++def test_q2c_the_graph_is_whole():
++    for generations, many in ((2, 8767), (3, 22966)):
++        assert len({*graph(generations)}) == many
+ 
+ 
+ # --- the steps ------------------------------------------------------------------------------------------------------------
+diff --git a/tests/test_kernel_model.py b/tests/test_kernel_model.py
+deleted file mode 100644
+index 3ffceea..0000000
+--- a/tests/test_kernel_model.py
++++ /dev/null
+@@ -1,96 +0,0 @@
+-"""Q2-08, Q2-09 and Q2-14 (SEP-0003): the model of ``kernel_model`` keeps IQ-01 to IQ-05, IQ-07 and IQ-08, each of its
+-guards is needed, and what has to be possible is."""
+-from __future__ import annotations
+-
+-from functools import cache
+-
+-import pytest
+-
+-import kernel_model as M
+-from sawe.qualification import APPROVED, VIOLATED, explore
+-
+-
+-@cache
+-def explored(out=frozenset()):
+-    return explore(M.State(), M.moves(M.GUARDS - out), M.INVARIANTS)
+-
+-
+-def broken(*out):
+-    return {v["invariant"]: " ".join(v["events"]) for v in explored(frozenset(out))[0].violations}
+-
+-
+-def test_q2_08_the_model_keeps_its_invariants():
+-    found, states = explored()
+-    assert found.status == APPROVED and not found.violations
+-    assert (found.counts["states"], found.counts["transitions"]) == (4144, 22966)
+-    assert max(s.generation for s in states) == 3 and max(len(s.calls) for s in states) == 2
+-
+-
+-NEEDED = {  # guard -> what breaks without it, and the first of the shortest ways
+-    "begin_generation": (M.BEGINS, "A.reserve B.close B.reopen A.begin"),
+-    "release_generation": (M.RELEASES, "A.reserve A.refuse B.close B.reopen A.release"),
+-    "release_attempt": (M.CLOSED, "A.reserve A.refuse B.take B.begin A.release"),
+-    "begin_attempt": (M.TWICE, "A.reserve A.begin B.take B.begin"),
+-    "begin_resource": (M.TAKEN, "A.reserve R.adopt A.begin"),
+-    "reopen_resource": (M.TAKEN, "A.reserve B.close R.reserve B.reopen"),
+-    "reserve_resource": (M.TAKEN, "R.reserve A.reserve"),
+-    "revision": (M.STALE, "A.reserve A.begin A.uncertain A.read B.observe A.settle"),
+-    "receipt": (M.UNPROVEN, "A.reserve A.begin A.uncertain"),
+-    "one_call": (M.CALLS, "A.reserve A.begin A.submitted A.call B.call")}
+-SECOND = {  # guard -> the first one, and what breaks only without both
+-    "last_attempt": ("revision", M.ANOTHER), "reopen_attempt": ("release_attempt", M.OUTCOME)}
+-
+-
+-@pytest.mark.parametrize("guard", NEEDED)
+-def test_q2_08_without_a_guard_the_way_that_breaks_it_is_found(guard):
+-    invariant, way = NEEDED[guard]
+-    assert explored(frozenset({guard}))[0].status == VIOLATED
+-    assert broken(guard)[invariant] == way
+-
+-
+-@pytest.mark.parametrize("guard", SECOND)
+-def test_q2_08_a_second_guard_is_needed_when_the_first_one_is_not_there(guard):
+-    first, invariant = SECOND[guard]
+-    assert not broken(guard) and invariant not in broken(first)
+-    assert invariant in broken(first, guard)
+-
+-
+-def test_q2_08_every_guard_has_its_test():
+-    """``another_if_unsent`` only keeps out what is admissible, so no invariant sees it: Q2-09 does."""
+-    assert NEEDED.keys() | SECOND.keys() | {"another_if_unsent"} == M.GUARDS and not broken("another_if_unsent")
+-
+-
+-POSSIBLE = {
+-    "an attempt begins in the last generation": lambda s: s.generation == 3 and s.attempts[-1:] == ("started",),
+-    "its receipt is recorded": lambda s: s.generation == 3 and s.operation == "submitted",
+-    "another call after one that was not sent": lambda s: s.calls == ("unsent", "answered")}
+-
+-
+-def recovers(states):
+-    """What a person gets to by recovering the receipt of an attempt that was uncertain."""
+-    known = set(states)
+-    return [after for s in states if s.operation == "uncertain" for event, after in M.moves()(s)
+-            if event.endswith(".recover") and after in known and after.operation == after.attempts[-1] == "submitted"]
+-
+-
+-def test_q2_09_what_has_to_be_possible_is():
+-    states = explored()[1]
+-    assert [name for name, so in POSSIBLE.items() if not any(map(so, states))] == [] and recovers(states)
+-
+-
+-def test_q2_09_a_model_that_refuses_what_is_admissible_is_not_whole():
+-    states = explored(frozenset({"another_if_unsent"}))[1]
+-    assert [name for name, so in POSSIBLE.items() if not any(map(so, states))] == ["another call after one that was not sent"]
+-    nothing = explore(M.State(), lambda s: [], M.INVARIANTS)  # it breaks nothing, and does nothing
+-    assert nothing[0].status == APPROVED and not any(so(s) for so in POSSIBLE.values() for s in nothing[1]) and not recovers(nothing[1])
+-
+-
+-def test_q2_14_a_domain_that_repeats_an_uncertain_attempt_is_found():
+-    """MQ-13, IQ-10: a domain may add an event of its own, and what the kernel guarantees is asked of it all the same."""
+-    def with_a_domain(s):
+-        yield from M.moves()(s)
+-        if s.operation == "uncertain":
+-            yield "D.retry", s._replace(operation="intended", attempts=(*s.attempts, "started"))
+-    found, _ = explore(M.State(), with_a_domain, M.INVARIANTS)
+-    assert found.status == VIOLATED
+-    assert {v["invariant"]: v["events"] for v in found.violations}[M.TWICE] == ("A.reserve", "A.begin", "A.uncertain", "D.retry")
+diff --git a/tests/test_kernel_orders.py b/tests/test_kernel_orders.py
+index ab51589..357faca 100644
+--- a/tests/test_kernel_orders.py
++++ b/tests/test_kernel_orders.py
+@@ -19,9 +19,9 @@ import pytest
+ import kernel_model as M
+ from sawe import coordination
+ from sawe.journal import Journal, JournalError, StaleError
+-from sawe.qualification import APPROVED, VIOLATED, Report, explore, interleave
++from sawe.qualification import APPROVED, VIOLATED, Report, interleave
+ from test_documents import Library, demo, needs_opa
+-from test_kernel_steps import KEY, PLACE, read
++from test_kernel_steps import KEY, PLACE, moves, read
+ 
+ 
+ class Gated(Journal):
+@@ -54,7 +54,7 @@ def quietly(act: Callable[[], Any]) -> Callable[[], None]:
+ @cache
+ def reached() -> frozenset[Any]:
+     """What the file may have, in the model."""
+-    return frozenset(map(M.projected, explore(M.State(), M.moves(), M.INVARIANTS)[1]))
++    return frozenset(state for move in moves(3) for state in (move.before, move.after))
+ 
+ 
+ def holding(path) -> set[str]:

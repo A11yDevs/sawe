@@ -1,7 +1,8 @@
 # SEP-0003 — Infraestrutura genérica de modelagem e qualificação simbólica de workflows
 
 **Estado:** aceita. O mantenedor ratificou as decisões do §9 em 26/12/2026, no merge da PR que trouxe esta SEP ([#126](https://github.com/A11yDevs/sawe/pull/126)). A conclusão segue o §7.
-**Emenda de 27/12/2026:** o TLC passa a verificador oficial dos modelos de transição, com um marco formal antes do lote Q3. O que mudou está no §10; as decisões D-SEP3-12 a D-SEP3-15 são ratificadas no merge da PR que traz a emenda.
+**Emenda de 27/12/2026:** o TLC passa a verificador oficial dos modelos de transição, com um marco formal antes do lote Q3. O que mudou está no §10; as decisões D-SEP3-12 a D-SEP3-15 foram ratificadas no merge da [#130](https://github.com/A11yDevs/sawe/pull/130).
+**Segunda emenda de 27/12/2026:** um piloto de tabelas escritas em JSONC, conferidas por JSON Schema, entra antes do lote Q3. O que mudou está no §11; as decisões D-SEP3-16 a D-SEP3-20 são ratificadas no merge da PR que a traz.
 **Horizonte:** depois da PR B da 1.2.0 e antes da PR C, conforme o [checkpoint #125](https://github.com/A11yDevs/sawe/issues/125). Não reserva versão, não pressupõe 1.3.0 nem 2.0.0.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [current.md](../current.md) (estado implementado) · [especificação dos lotes](../../specs/sep-0003/especificacao.md)
 
@@ -14,11 +15,12 @@ Esta SEP cria um mecanismo comum, pequeno, para:
 - comparar o esperado com o observado, com contraexemplo;
 - explorar sequências limitadas de eventos e conferir invariantes em cada estado;
 - executar o código real de dois atores em todas as ordens entre as suas transações, com journal temporário;
-- verificar com o TLC os modelos de transição, escritos em TLA+, e fazer no código real cada passo que eles preveem.
+- verificar com o TLC os modelos de transição, escritos em TLA+, e fazer no código real cada passo que eles preveem;
+- experimentar, em duas tabelas que já existem, a escrita em JSONC com JSON Schema.
 
 Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras, modelo, propriedades e a ligação dos eventos ao seu código.
 
-**Não objetivos:** outro executor de regras; um verificador de modelos próprio; exigir TLC, Z3 ou Java de quem instala ou usa o SAWE, ou de quem roda a suíte base; traduzir automaticamente regras CLIPS, políticas Rego ou código; mudar `sawe.rules`; levar a lógica transacional ou as políticas Rego para tabelas; DSL, ontologia, plugins ou formato público; metodologia ou presets da SEP-0002; provar ausência de defeitos por exploração finita; usar qualquer resultado de qualificação para autorizar ou iniciar um efeito; escolher a linguagem declarativa de execução, que é assunto da futura SEP-0004.
+**Não objetivos:** outro executor de regras; um verificador de modelos próprio; exigir TLC, Z3 ou Java de quem instala ou usa o SAWE, ou de quem roda a suíte base; traduzir automaticamente regras CLIPS, políticas Rego ou código; mudar `sawe.rules`; levar a lógica transacional ou as políticas Rego para tabelas; DSL universal, ontologia, plugins ou formato público (o perfil JSONC do piloto é experimental e só dos testes); metodologia ou presets da SEP-0002; provar ausência de defeitos por exploração finita; usar qualquer resultado de qualificação para autorizar ou iniciar um efeito; escolher a linguagem declarativa de execução, que é assunto da futura SEP-0004.
 
 ## 2. Fronteiras
 
@@ -37,6 +39,7 @@ Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras,
 | TLC, sobre modelos em TLA+ | Verificador oficial dos modelos de transição: invariantes, progresso sob hipótese declarada, repousos e o grafo de passos. Não diz nada do código que o modelo descreve |
 | Intercalação (`interleave`) | Roda o código real em todas as ordens dos passos marcados. Não cobre quedas nem o que acontece dentro de uma transação |
 | Z3 | Não adotado; reabre pelo critério da D-SEP3-15. Responde a uma pergunta lógica sobre um universo declarado. Não conta casos nem mostra que um estado é alcançável |
+| JSON Schema, sobre tabelas em JSONC | Confere a forma do documento. Não diz se a tabela é completa nem se a decisão está certa: isso é da matriz e da comparação. Só nos testes, no piloto do Q2-D |
 | SQLite | Decide, numa transação, o que depende do estado atual |
 | Rego, PDDL | Admissibilidade; planejamento |
 
@@ -86,6 +89,7 @@ A decisão e a identidade saem da mesma cópia, que ninguém altera depois. Dois
 5. Uma transição atômica no modelo é uma hipótese. A intercalação a confere no código, com duas instâncias do journal no mesmo arquivo, sem espera por relógio, e só aceita estados que o modelo também alcança. Isso não basta: também se confere, transição por transição, que o código termina onde o modelo diz, porque dois passos errados podem terminar em estados permitidos. Cada evento do modelo diz a ação real que lhe corresponde, ou que não há nenhuma, e a recusa é conferida pelo motivo. Um passo que diverge é relatado, e nada parte dele.
 6. Um modelo certo não prova o código, e um contraexemplo não substitui o grafo: cada passo distinto do modelo verificado é feito no código real. O contraexemplo de uma ferramenta externa é repetido no código real, com a guarda e sem ela. Se não puder ser repetido, diz-se por quê.
 7. Dois artefatos gerados da mesma fonte não se confirmam um ao outro.
+8. Uma tabela que passa no esquema não está certa por isso. A equivalência com a anterior é conferida contra uma referência fixada antes da migração e contra as regras reais.
 
 ## 5. Invariantes
 
@@ -158,7 +162,12 @@ Cada fronteira tem a sua matriz pequena. Não há matriz única: as interações
 | QS-19 | A instalação, a wheel e a suíte base funcionam sem as ferramentas externas; nada em execução as importa, e o QS-12 continua valendo *(emendado)* |
 | QS-20 | A decisão de adotar ou não cada ferramenta registrada, com cobertura por propriedade, custo e limite. Uma prova que não foi feita não conta como aprovada. A decisão é tomada antes do Q3 *(emendado)* |
 
-**Concluída** quando os vinte tiverem evidência no commit integrado, com CI, gate formal, Compatibility e wheel qualificada, e o mantenedor aceitar. A PR C, o teste real e a publicação da 1.2.0 não são condição: dependem desta conclusão.
+| QS-21 | Duas tabelas reais (S e H) escritas em JSONC, conferidas por JSON Schema sem rede. Um documento que não vale é erro, com o lugar e o motivo, e nada volta em silêncio ao JSON antigo *(segunda emenda)* |
+| QS-22 | Os 72 casos de S e os 8 de H com os mesmos IDs, resultados, contagens e identidade de antes, e a paridade com o CLIPS verde. Cada tabela tem uma só fonte mantida *(segunda emenda)* |
+| QS-23 | Nenhuma dependência nova em execução nem na wheel; o custo do piloto medido contra a base *(segunda emenda)* |
+| QS-24 | Identidade da configuração: um comentário ou a ordem das chaves não muda a da tabela; uma decisão muda. Nenhum documento inválido nem conferência incompleta aprova *(segunda emenda)* |
+
+**Concluída** quando os vinte e quatro tiverem evidência no commit integrado, com CI, gate formal, Compatibility e wheel qualificada, e o mantenedor aceitar. A PR C, o teste real e a publicação da 1.2.0 não são condição: dependem desta conclusão.
 
 **Um defeito real achado pelo mecanismo** é relatado e corrigido em PR própria, pelo ciclo normal. Não entra escondido num lote desta SEP.
 
@@ -187,6 +196,11 @@ Uma por vez, em cópia descartável.
 | MQ-17 | Tratar `unknown`, tempo esgotado, ferramenta ausente, saída ilegível ou universo vazio como aprovação, ou como violação | a leitura do resultado externo |
 | MQ-18 | Mudar a tabela, o modelo ou a configuração sem mudar a identidade, usar um resultado de outro modelo, ou comparar um resultado com ele mesmo | a identidade; a contraprova |
 
+| MQ-19 | Numa tabela em JSONC: tirar linha, repetir ID, sobrepor condição, citar dimensão ou valor que não existe, esvaziar o universo, sombrear uma linha | o esquema ou a matriz |
+| MQ-20 | Tratar `false`, `0`, nulo e `"false"` como iguais na leitura do documento | os testes do leitor e a comparação |
+| MQ-21 | Trocar a decisão de uma linha sem mudar a forma, ou entregar o documento de outra tabela | a identidade fixada e a paridade; o leitor, que sabe qual tabela pediu |
+| MQ-22 | Tirar a conferência do esquema, aceitar versão desconhecida ou engolir um erro de leitura | contraprovas próprias |
+
 Uma mutação equivalente é justificada, não contada como detectada. A mesma mutação achada por duas ferramentas é um defeito só.
 
 ## 9. Decisões
@@ -204,10 +218,15 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-9 | A #125 continua aberta e registra a classificação de entrada e de saída | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. A última frase é substituída pela D-SEP3-12 |
 | D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. Decidida pela D-SEP3-15 |
-| D-SEP3-12 | TLA+ é a linguagem dos modelos de transição da qualificação, e o TLC, o verificador oficial. A adoção vale quando o lote Q2-B for integrado com os critérios dele atendidos. O Q3 não começa antes. Se o Q2-B não puder atendê-los, o avanço para, e o mantenedor decide | Proposta; o merge da emenda ratifica |
-| D-SEP3-13 | Não se mantém um segundo verificador de modelos. `explore` e a função de transição em Python ficam congelados e saem quando: o grafo do TLC for igual ao deles nas configurações e mutações do Q2; todos os passos e históricos forem feitos no journal a partir do TLC; e cada mutação que eles detectam tiver outro teste que a detecte. `interleave`, `Table`, `compare`, `Report` e `digest` ficam | Proposta; o merge da emenda ratifica |
-| D-SEP3-14 | O gate formal é obrigatório e isolado: um job do workflow `CI`, em Linux, em todo push e PR, sem filtro de caminhos e sem reaproveitar resultado. A versão e o digest da ferramenta são fixos | Proposta; o merge da emenda ratifica |
-| D-SEP3-15 | Z3 não é adotado: nas oito tabelas e nas mutações, não achou nada que a enumeração não ache, e não dá as contagens. Reabre com uma tabela acima do limite da matriz, uma restrição sobre números ou uma pergunta lógica que a enumeração não termine | Proposta; o merge da emenda ratifica |
+| D-SEP3-12 | TLA+ é a linguagem dos modelos de transição da qualificação, e o TLC, o verificador oficial. A adoção vale quando o lote Q2-B for integrado com os critérios dele atendidos. O Q3 não começa antes. Se o Q2-B não puder atendê-los, o avanço para, e o mantenedor decide | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
+| D-SEP3-13 | Não se mantém um segundo verificador de modelos. `explore` e a função de transição em Python ficam congelados e saem quando: o grafo do TLC for igual ao deles nas configurações e mutações do Q2; todos os passos e históricos forem feitos no journal a partir do TLC; e cada mutação que eles detectam tiver outro teste que a detecte. `interleave`, `Table`, `compare`, `Report` e `digest` ficam | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
+| D-SEP3-14 | O gate formal é obrigatório e isolado: um job do workflow `CI`, em Linux, em todo push e PR, sem filtro de caminhos e sem reaproveitar resultado. A versão e o digest da ferramenta são fixos | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
+| D-SEP3-15 | Z3 não é adotado: nas oito tabelas e nas mutações, não achou nada que a enumeração não ache, e não dá as contagens. Reabre com uma tabela acima do limite da matriz, uma restrição sobre números ou uma pergunta lógica que a enumeração não termine | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
+| D-SEP3-16 | Para as operações próprias do SAWE, preferem-se funções nativas pequenas, restritas e qualificadas. Ferramentas de qualificação não são dependência de execução, e verificadores gerais não são reimplementados | Proposta; o merge da segunda emenda ratifica |
+| D-SEP3-17 | O piloto escreve tabelas em JSONC estrito, conferidas por JSON Schema, e as transforma na `Table` que já existe, com a identidade que já existe. `jsonschema` é dependência só de desenvolvimento. Nada disso é formato público | Proposta; o merge da segunda emenda ratifica |
+| D-SEP3-18 | O piloto é o lote Q2-D, depois do Q2-C e antes do Q3-A, só no suporte de testes. Se não atender aos critérios, é retirado, e o mantenedor decide se o Q3-A começa sem ele | Proposta; o merge da segunda emenda ratifica |
+| D-SEP3-19 | Forma válida, decisão qualificada, implementação e autorização são quatro coisas. Uma configuração não relaxa invariante nem autoriza efeito, e a evidência independente continua obrigatória | Proposta; o merge da segunda emenda ratifica |
+| D-SEP3-20 | Levar JSONC ou as funções nativas à execução é direção para a SEP-0004, que decidirá fragmento, compatibilidade e custo. O journal não muda | Proposta; o merge da segunda emenda ratifica |
 
 ## 10. Emenda de 27/12/2026
 
@@ -227,3 +246,15 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | QS-20: decisão no Q3 | Decisão antes do Q3 |
 
 **Não mudam:** as IQ, os CQ, as MQ, os outros QS e as decisões D-SEP3-1 e D-SEP3-3 a D-SEP3-9. Na D-SEP3-5, `sawe.qualification` continua experimental e fora da execução. A concordância de dois modelos do mesmo autor confere a escrita, não a intenção: quem julga o código é a repetição no journal real.
+
+## 11. Segunda emenda de 27/12/2026: piloto de tabelas em JSONC
+
+**Motivo.** O mantenedor escolheu a direção: funções nativas pequenas na execução, especificações declarativas na autoria e ferramentas formais na qualificação. Esta SEP só experimenta a parte da autoria, em duas tabelas reais e pequenas. A execução fica para a SEP-0004.
+
+**O que o piloto pode provar.** Que uma tabela existente cabe no formato sem mudar uma decisão, e quanto isso custa. **O que não prova:** que um workflow possa ser declarado assim, que haja ganho de desempenho ou que a decisão escrita esteja certa.
+
+**O que foi conferido na base integrada** (`62c77c0`), com um leitor escrito pelo Arquiteto e os documentos da proposta: os 80 casos, as contagens e as duas identidades são os mesmos, e as tabelas alimentam os testes de paridade com o CLIPS sem outra mudança. O leitor e os esquemas da proposta não servem como estão; o que corrigir está na [especificação do Q2-D](../../specs/sep-0003/especificacao.md#4c-lote-q2-d-piloto-de-tabelas-em-jsonc).
+
+**Perguntas para a SEP-0004,** registradas e não respondidas aqui: que fragmento de estados e transições executar; o que uma guarda pode dizer; como distinguir fato observado, efeito esperado e autorização; como compilar sem que o modelo e o código confirmem um ao outro; como respeitar a transação do journal.
+
+**Não mudam:** as IQ, os CQ, as MQ-01 a 18, os QS-01 a 20 e as decisões D-SEP3-1 a D-SEP3-15. O TLC continua o verificador oficial, e o Z3, não adotado.
