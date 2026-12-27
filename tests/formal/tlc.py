@@ -26,9 +26,10 @@ AMBIENT = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"
 
 @dataclass(frozen=True)
 class Question:
-    """What is asked of the first of ``modules``. The others are those that it extends. ``constants`` are (name, text in
-    TLA+), and ``hypotheses`` says in words what the answer rests on. A property of progress is asked alone (Q2B-06), and with no ``view`` nor ``action_constraint``.
-    Whoever asks invariants with an ``action_constraint`` answers for it cutting nothing off: the runner cannot tell."""
+    """What is asked of the first of ``modules``, which extends the others. ``constants`` are (name, text in TLA+), and
+    ``hypotheses`` says in words what the answer rests on. A property of progress is asked alone (Q2B-06), with no ``view``
+    nor ``action_constraint``. Whoever asks invariants with an ``action_constraint`` answers for it cutting nothing off:
+    the runner cannot tell."""
     name: str
     modules: tuple[Path, ...]
     constants: tuple[tuple[str, str], ...] = ()
