@@ -3,6 +3,7 @@
 **Estado:** concluída. O mantenedor ratificou as decisões do §9 a partir de 26/12/2026, no merge da PR que trouxe esta SEP ([#126](https://github.com/A11yDevs/sawe/pull/126)), e aceita a conclusão do §7 no merge da PR que muda este estado. A evidência está na [saída](../../specs/sep-0003/especificacao.md#5b-saída-da-sep).
 **Emenda de 27/12/2026:** o TLC passa a verificador oficial dos modelos de transição, com um marco formal antes do lote Q3. O que mudou está no §10; as decisões D-SEP3-12 a D-SEP3-15 foram ratificadas no merge da [#130](https://github.com/A11yDevs/sawe/pull/130).
 **Segunda emenda de 27/12/2026:** um piloto de tabelas escritas em JSONC, conferidas por JSON Schema, entra antes do lote Q3. O que mudou está no §11; as decisões D-SEP3-16 a D-SEP3-20 foram ratificadas no merge da [#132](https://github.com/A11yDevs/sawe/pull/132).
+**Terceira emenda de 27/12/2026:** a ordem depois desta SEP muda: a SEP-0004 vem antes da próxima release. O que mudou está no §12; a decisão D-SEP3-24 está proposta.
 **Horizonte:** depois da PR B da 1.2.0 e antes da PR C, conforme o [checkpoint #125](https://github.com/A11yDevs/sawe/issues/125). Não reserva versão, não pressupõe 1.3.0 nem 2.0.0.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [current.md](../current.md) (estado implementado) · [especificação dos lotes](../../specs/sep-0003/especificacao.md)
 
@@ -212,7 +213,7 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-5 | `sawe.qualification` é experimental e não é importado em execução | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-6 | Tabelas, regras e modelos ficam com o dono: núcleo, software, integração ou outro domínio | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-7 | Os lotes desta SEP não mudam módulos existentes de `src/`. Se um consumidor provar que isso é necessário, o lote para e a mudança é decidida à parte | Ratificada pelo mantenedor, 26/12/2026 |
-| D-SEP3-8 | Ordem: PR B, esta SEP, PR C, release 1.2.0 com as três PRs | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-8 | Ordem: PR B, esta SEP, PR C, release 1.2.0 com as três PRs | Ratificada pelo mantenedor, 26/12/2026. Emendada pela D-SEP3-24 |
 | D-SEP3-9 | A #125 continua aberta e registra a classificação de entrada e de saída | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. A última frase é substituída pela D-SEP3-12 |
 | D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. Decidida pela D-SEP3-15 |
@@ -227,7 +228,8 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-20 | Levar JSONC ou as funções nativas à execução é direção para a SEP-0004, que decidirá fragmento, compatibilidade e custo. O journal não muda | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
 | D-SEP3-21 | As fronteiras com o Orca e com o GitHub são conferidas no código real, em cada ponto em que ele pergunta algo a alguém, e não ganham modelo em TLA+ no Q3-A. Reabre se uma fronteira repetir pedidos, dividir estado entre atores fora do journal ou prometer progresso | Ratificada pelo mantenedor, 27/12/2026, no merge da [#136](https://github.com/A11yDevs/sawe/pull/136) |
 | D-SEP3-22 | A identidade do §3 é exigida do resultado que pode ser reaproveitado fora da execução que o produziu: o da matriz e o de uma ferramenta externa. `compare` e `interleave` respondem dentro de um teste, sobre o commit em execução, e o resultado deles não é guardado nem reaproveitado; por isso não levam digest nem traço. Reabre se um deles passar a ser gravado ou comparado entre execuções | Ratificada pelo mantenedor, 27/12/2026, no merge da [#139](https://github.com/A11yDevs/sawe/pull/139) |
-| D-SEP3-23 | Precisa a D-SEP3-22. O resultado da matriz leva o digest da tabela. Leva o limite só quando ele é ultrapassado, porque só então ele muda a resposta. Não leva o traço das regras, porque a matriz não executa regra nenhuma: o traço é da conclusão que `sawe.rules` devolve a quem a pede | Proposta; o merge da PR da saída a ratifica |
+| D-SEP3-23 | Precisa a D-SEP3-22. O resultado da matriz leva o digest da tabela. Leva o limite só quando ele é ultrapassado, porque só então ele muda a resposta. Não leva o traço das regras, porque a matriz não executa regra nenhuma: o traço é da conclusão que `sawe.rules` devolve a quem a pede | Ratificada pelo mantenedor, 27/12/2026, no merge da [#140](https://github.com/A11yDevs/sawe/pull/140) |
+| D-SEP3-24 | Emenda a D-SEP3-8. Ordem: conclusão desta SEP, SEP-0004, qualificação e release quando o escopo novo for aceito. A PR C da 1.2.0 não é feita como estava escrita. Defeitos e segurança não esperam. A versão da release é decisão do mantenedor | Proposta; o merge da PR que traz o §12 a ratifica |
 
 ## 10. Emenda de 27/12/2026
 
@@ -259,3 +261,19 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 **Perguntas para a SEP-0004,** registradas e não respondidas aqui: que fragmento de estados e transições executar; o que uma guarda pode dizer; como distinguir fato observado, efeito esperado e autorização; como compilar sem que o modelo e o código confirmem um ao outro; como respeitar a transação do journal.
 
 **Não mudam:** as IQ, os CQ, as MQ-01 a 18, os QS-01 a 20 e as decisões D-SEP3-1 a D-SEP3-15. O TLC continua o verificador oficial, e o Z3, não adotado.
+
+## 12. Terceira emenda de 27/12/2026: a SEP-0004 vem antes da release
+
+**Motivo.** A PR C da 1.2.0 geraria mais regras de texto para um host. O mantenedor decidiu tratar antes a coordenação por papel, estado e autorização, na [SEP-0004](sep-0004-transicoes-declarativas.md), para não fazer duas vezes o mesmo trabalho.
+
+| | Antes (D-SEP3-8) | Depois (D-SEP3-24) |
+| --- | --- | --- |
+| Ordem | PR B, SEP-0003, PR C, release 1.2.0 | Conclusão da SEP-0003, SEP-0004, qualificação e release |
+| Release 1.2.0 | Com as três PRs | Adiada. Conteúdo e número são decididos depois do escopo novo aceito |
+| [#120](https://github.com/A11yDevs/sawe/issues/120) | Na PR C | Redesenhada na SEP-0004 |
+| [#119](https://github.com/A11yDevs/sawe/issues/119) | Na PR C | PR própria e pequena, antes da #120 |
+| M-1, M-2 (b), M-3 e a mensagem da M-5 | Na PR C ou a rever | PR própria, sem esperar a SEP-0004 |
+
+O destino de cada item está na [especificação da SEP-0004](../../specs/sep-0004/especificacao.md#2-destino-dos-itens-da-125). Nenhum foi cancelado, e esta emenda não fecha nenhuma issue.
+
+**Não mudam:** os critérios de conclusão desta SEP, com CI, gate formal, Compatibility e wheel; as IQ, os CQ, as MQ, os QS e as demais decisões. O código da SEP-0004 só começa depois da conclusão desta. O desenho e o protótipo descartável puderam vir antes.

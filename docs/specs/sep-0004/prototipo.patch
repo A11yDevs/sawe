@@ -1,0 +1,852 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index f11d00e..b6463db 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -22,7 +22,7 @@ sawe = "sawe_orca.cli:main"
+ where = ["src"]
+ 
+ [tool.setuptools.package-data]
+-"*" = ["rules/*.clp"]
++"*" = ["rules/*.clp", "machines/*.jsonc"]
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+diff --git a/src/sawe/machine.py b/src/sawe/machine.py
+new file mode 100644
+index 0000000..7f00202
+--- /dev/null
++++ b/src/sawe/machine.py
+@@ -0,0 +1,176 @@
++"""PROTOTYPE (SEP-0004). A small extended state machine: what may be done from a state, given facts that may be unknown.
++
++A machine is data, in strict JSONC: states, facts with their values, events and transitions. It says whether a transition
++is admitted; it executes, records and authorizes nothing. The state is not kept here: whoever asks reads it from the
++journal, with its revision, and records there. Two transitions of one event may not hold together: that is refused when
++the machine is read, so there is no precedence. A fact that is not known is ``None``, and never a value.
++"""
++from __future__ import annotations
++
++import hashlib
++import itertools
++import json
++import re
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, Mapping
++
++SCHEMA = "sawe.machine@0"
++ADMITTED, REFUSED, UNKNOWN = "admitted", "refused", "unknown"
++BYTES, LEVELS = 64 * 1024, 16
++LIMITS = {"states": 32, "facts": 32, "events": 32, "transitions": 128, "values": 16, "effects": 8}
++_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\r\n]*|/\*.*?\*/|/\*|-?[0-9][0-9.eE+-]*|-?Infinity|NaN|[\[{\]}]', re.S)
++_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
++_ID = re.compile(r"[A-Za-z][A-Za-z0-9._-]{0,63}")
++
++
++class MachineError(ValueError):
++    """It is no machine, or was asked what it does not have. It is never an answer of what may be done."""
++
++
++def parse(raw: bytes) -> Any:
++    """Strict JSON with comments. No key twice, and no number that is not whole."""
++    if len(raw) > BYTES:
++        raise MachineError(f"more than {BYTES} bytes")
++    level = 0
++
++    def seen(found: re.Match[str]) -> str:
++        nonlocal level
++        token = found[0]
++        if token == "/*":
++            raise MachineError("a comment that does not end")
++        if token[0] == "/":
++            return re.sub(r"[^\r\n]", " ", token)
++        if token in "[{":
++            level += 1
++            if level > LEVELS:
++                raise MachineError(f"more than {LEVELS} levels")
++        elif token in "]}":
++            level -= 1
++        elif token[0] != '"' and not re.fullmatch(r"[0-9]{1,9}", token):
++            raise MachineError(f"not a whole number: {token[:20]}")
++        return token
++
++    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++        if len({k for k, _ in pairs}) != len(pairs):
++            raise MachineError("an object has a key twice")
++        return dict(pairs)
++    try:
++        return json.loads(_TOKEN.sub(seen, raw.decode("utf-8")), object_pairs_hook=once)
++    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
++        raise MachineError(str(exc)) from None
++
++
++@dataclass(frozen=True)
++class Decision:
++    kind: str
++    machine: str
++    digest: str
++    event: str
++    state: str | None
++    transition: str | None = None
++    to: str | None = None
++    effects: tuple[str, ...] = ()
++    unmet: tuple[str, ...] = ()    # facts that are known, and are not what some transition asks
++    missing: tuple[str, ...] = ()  # facts that are not known, and would decide
++    code: str | None = None
++
++
++def _keys(value: Any, need: set[str], may: set[str], where: str) -> Mapping[str, Any]:
++    if not isinstance(value, dict) or not need <= set(value) <= need | may:
++        raise MachineError(f"{where} has {', '.join(sorted(need))}" + (f" and may have {', '.join(sorted(may))}" if may else ""))
++    return value
++
++
++def _names(value: Any, where: str, limit: int, known: Any = None) -> tuple[str, ...]:
++    if not isinstance(value, list) or not value or len(value) > limit or not all(isinstance(v, str) and _NAME.fullmatch(v) for v in value):
++        raise MachineError(f"{where} is a list of 1 to {limit} names")
++    if len(set(value)) != len(value) or (known is not None and not set(value) <= set(known)):
++        raise MachineError(f"{where} has a name twice, or one that is not declared")
++    return tuple(value)
++
++
++def _is_id(value: Any) -> bool:
++    return isinstance(value, str) and _ID.fullmatch(value) is not None
++
++
++def _same(a: Any, b: Any) -> bool:
++    return type(a) is type(b) and a == b  # false is not 0
++
++
++class Machine:
++    def __init__(self, told: Any):
++        d = _keys(told, {"schema", "id", "version", "states", "terminal", "facts", "events", "transitions"}, set(), "a machine")
++        if d["schema"] != SCHEMA or not _is_id(d["id"]) or type(d["version"]) is not int or d["version"] < 1:
++            raise MachineError(f"a machine is of {SCHEMA}, with an id and a version")
++        self.name = f"{d['id']}@{d['version']}"
++        self.states = _names(d["states"], "states", LIMITS["states"])
++        self.terminal = _names(d["terminal"], "terminal", LIMITS["states"], self.states)
++        self.events = _names(d["events"], "events", LIMITS["events"])
++        if not isinstance(d["facts"], dict) or len(d["facts"]) > LIMITS["facts"]:
++            raise MachineError("facts are an object")
++        self.facts: dict[str, tuple[Any, ...]] = {}
++        for name, values in d["facts"].items():
++            if not _NAME.fullmatch(name) or not isinstance(values, list) or not 1 < len(values) <= LIMITS["values"] or not (
++                    values == [True, False] and all(type(v) is bool for v in values)
++                    or all(isinstance(v, str) and _NAME.fullmatch(v) for v in values) and len(set(values)) == len(values)):
++                raise MachineError(f"fact {name}: [true, false], or a list of different names")
++            self.facts[name] = tuple(values)
++        if not isinstance(d["transitions"], list) or not 0 < len(d["transitions"]) <= LIMITS["transitions"]:
++            raise MachineError("transitions are a list")
++        self.transitions, ids = [], set()
++        for n, t in enumerate(d["transitions"]):
++            t = _keys(t, {"id", "event", "from", "when"}, {"to", "effects"}, f"transition {n}")
++            if not _is_id(t["id"]) or t["id"] in ids:
++                raise MachineError(f"transition {n} needs an id of its own")
++            ids.add(t["id"])
++            if t["event"] not in self.events or ("to" in t and t["to"] not in self.states):
++                raise MachineError(f"{t['id']}: an event or a state that is not declared")
++            origin = _names(t["from"], f"{t['id']}.from", LIMITS["states"], self.states)
++            if set(origin) & set(self.terminal):
++                raise MachineError(f"{t['id']} leaves a terminal state")
++            if not isinstance(t["when"], dict):
++                raise MachineError(f"{t['id']}.when is an object")
++            for name, values in t["when"].items():
++                if name not in self.facts or not isinstance(values, list) or not values or not all(
++                        any(_same(v, k) for k in self.facts[name]) for v in values):
++                    raise MachineError(f"{t['id']}: {name} is no fact of the machine, or has no such value")
++                if len(set(values)) != len(values):  # by now they are all booleans or all names
++                    raise MachineError(f"{t['id']}: {name} has a value twice")
++            self.transitions.append({"id": t["id"], "event": t["event"], "from": origin, "when": {k: tuple(v) for k, v in t["when"].items()},
++                                     "to": t.get("to"), "effects": _names(t["effects"], f"{t['id']}.effects", LIMITS["effects"]) if "effects" in t else ()})
++        for a, b in itertools.combinations(self.transitions, 2):
++            if a["event"] == b["event"] and set(a["from"]) & set(b["from"]) and not any(
++                    not any(_same(x, y) for x in a["when"][k] for y in b["when"][k]) for k in set(a["when"]) & set(b["when"])):
++                raise MachineError(f"{a['id']} and {b['id']} may hold together: no fact tells them apart")
++        # Of what was read, and not of how it was written: comments and the order of the keys change nothing.
++        self.digest = hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
++
++    @classmethod
++    def load(cls, path: Path) -> Machine:
++        return cls(parse(Path(path).read_bytes()))
++
++    def decide(self, state: str | None, event: str, facts: Mapping[str, Any]) -> Decision:
++        def said(kind: str, **more: Any) -> Decision:
++            return Decision(kind, self.name, self.digest, event, state, **more)
++        if event not in self.events or not (state is None or state in self.states):
++            raise MachineError(f"{self.name} has no event {event!r}, or no state {state!r}")
++        for name, value in facts.items():
++            if name not in self.facts or not (value is None or any(_same(value, v) for v in self.facts[name])):
++                raise MachineError(f"{self.name}: {name}={value!r} is no fact of it")
++        if state is None:
++            return said(UNKNOWN, missing=("state",), code="state_unknown")
++        mine = [t for t in self.transitions if t["event"] == event and state in t["from"]]
++        if not mine:
++            return said(REFUSED, code="terminal" if state in self.terminal else "no_transition")
++        unmet, missing = set(), set()
++        for t in mine:
++            wrong = {k for k, v in t["when"].items() if facts.get(k) is not None and not any(_same(facts[k], x) for x in v)}
++            open_ = {k for k in t["when"] if facts.get(k) is None}
++            if not wrong and not open_:
++                return said(ADMITTED, transition=t["id"], to=t["to"] or state, effects=t["effects"])
++            unmet |= wrong
++            missing |= open_ if not wrong else set()
++        if missing:
++            return said(UNKNOWN, missing=tuple(sorted(missing)), unmet=tuple(sorted(unmet)), code="facts_unknown")
++        return said(REFUSED, unmet=tuple(sorted(unmet)), code="guard")
+diff --git a/src/sawe/machines/settlement.jsonc b/src/sawe/machines/settlement.jsonc
+new file mode 100644
+index 0000000..e43a303
+--- /dev/null
++++ b/src/sawe/machines/settlement.jsonc
+@@ -0,0 +1,35 @@
++{
++  // What an observation lets an operation be moved to: the pure decision that is in sawe.managed (next_state, admitted).
++  "schema": "sawe.machine@0", "id": "sawe.settlement", "version": 1,
++  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
++  "terminal": ["committed", "failed", "not_committed", "abandoned"],
++  "facts": {
++    "worker": ["running", "ended"],
++    "objective": ["proven", "not_proven"],
++    "accepted": [true, false],       // the compliance, by the rules of the domain
++    "nothing_done": [true, false],   // seen to have done nothing, and it says that it failed
++    "answers_whole": [true, false],  // no answer was of something else
++    "calls_resolved": [true, false],
++    "judged": [true, false],         // the rules got to an answer
++    "all_read": [true, false]
++  },
++  "events": ["observe", "abandon"],
++  "transitions": [
++    {"id": "S1", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "committed",
++     "when": {"worker": ["ended"], "objective": ["proven"], "accepted": [true], "answers_whole": [true]}},
++    {"id": "S2", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "worker_completed",
++     "when": {"worker": ["ended"], "objective": ["proven"], "accepted": [false]}},
++    {"id": "S3", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "worker_completed",
++     "when": {"worker": ["ended"], "objective": ["proven"], "accepted": [true], "answers_whole": [false]}},
++    {"id": "S4", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "failed",
++     "when": {"worker": ["ended"], "objective": ["not_proven"], "nothing_done": [true], "answers_whole": [true], "calls_resolved": [true]}},
++    {"id": "S5", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "worker_completed",
++     "when": {"worker": ["ended"], "objective": ["not_proven"], "nothing_done": [false]}},
++    {"id": "S6", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "worker_completed",
++     "when": {"worker": ["ended"], "objective": ["not_proven"], "nothing_done": [true], "answers_whole": [false]}},
++    {"id": "S7", "event": "observe", "from": ["submitted", "uncertain", "worker_completed"], "to": "worker_completed",
++     "when": {"worker": ["ended"], "objective": ["not_proven"], "nothing_done": [true], "answers_whole": [true], "calls_resolved": [false]}},
++    {"id": "A1", "event": "abandon", "from": ["worker_completed"], "to": "abandoned",
++     "when": {"worker": ["ended"], "judged": [true], "all_read": [true], "calls_resolved": [true], "answers_whole": [true]}}
++  ]
++}
+diff --git a/src/sawe/mediation.py b/src/sawe/mediation.py
+new file mode 100644
+index 0000000..ec76581
+--- /dev/null
++++ b/src/sawe/mediation.py
+@@ -0,0 +1,71 @@
++"""PROTOTYPE (SEP-0004, #120). One request of somebody who acts in a role: what the role has, what the state admits, and
++what the policy allows are three questions, and each one has to say yes. None of them authorizes an effect outside.
++
++It mediates only what goes through it. It is no sandbox: whoever can run another process is not stopped here.
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import Any, Callable, Mapping
++
++from .engine import Action, DecisionEngine
++from .journal import StaleError
++from .machine import ADMITTED, UNKNOWN, Machine
++
++QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"  # reads; records here; anything else, which is for a human
++
++
++@dataclass(frozen=True)
++class Seen:
++    """What was observed of the work, at one revision of the journal. ``agent``: expected, another, or None: not known."""
++    state: str | None
++    revision: int | None
++    facts: Mapping[str, Any]
++    agent: str | None = None
++
++
++@dataclass(frozen=True)
++class Gate:
++    role: str
++    allows: frozenset[str]           # of the profile
++    kinds: Mapping[str, str]         # of whoever makes the commands, and never of a configuration
++    machine: Machine
++    policy: DecisionEngine
++    told: list[dict[str, Any]] = field(default_factory=list, compare=False)
++
++    def ask(self, action: str, target: str, observe: Callable[[], Seen], act: Callable[[Seen], Any]) -> dict[str, Any]:
++        kind = self.kinds.get(action)
++        if kind is None:
++            return self._no(action, "UNKNOWN_ACTION")
++        if kind == SENSITIVE:  # whatever the profile, the machine or the policy says
++            return self._no(action, "HUMAN_ONLY")
++        if action not in self.allows:
++            return self._no(action, "NOT_OF_ROLE")
++        for _ in range(2):  # judged once more if it changed, and then left to whoever asks again
++            seen = observe()
++            said, facts = None, {"role": self.role, "kind": kind, "agent": seen.agent}
++            if kind == LOCAL:
++                said = self.machine.decide(seen.state, action, seen.facts)
++                facts.update(admitted=said.kind == ADMITTED, machine=said.machine, machine_digest=said.digest,
++                             state=seen.state, revision=seen.revision)
++                if said.kind != ADMITTED:
++                    return self._no(action, "STATE_UNKNOWN" if said.kind == UNKNOWN else "NOT_ADMITTED",
++                                    unmet=said.unmet, missing=said.missing, state=seen.state)
++            try:
++                allowed = self.policy.evaluate(Action(f"role.{action}", target), facts)
++            except Exception:
++                return self._no(action, "POLICY_UNAVAILABLE")
++            if allowed.allowed is not True:
++                return self._no(action, *allowed.reasons)
++            try:
++                done = act(seen)
++            except StaleError:
++                continue
++            return {"status": "done", "action": action, "agent": seen.agent or "unknown", "result": done,
++                    **({"transition": said.transition, "machine": said.machine, "digest": said.digest} if said else {})}
++        return self._no(action, "CHANGED_MEANWHILE")
++
++    def _no(self, action: str, *reasons: str, **more: Any) -> dict[str, Any]:
++        found = {"status": "refused", "action": action, "reasons": list(reasons), **{k: v for k, v in more.items() if v}}
++        self.told.append(found)
++        return found
+diff --git a/tests/fixtures/sep4/edition.jsonc b/tests/fixtures/sep4/edition.jsonc
+new file mode 100644
+index 0000000..4384193
+--- /dev/null
++++ b/tests/fixtures/sep4/edition.jsonc
+@@ -0,0 +1,11 @@
++{
++  // Documents, another domain and another method: the same interpreter, without a change in sawe.
++  "schema": "sawe.machine@0", "id": "documents.follow", "version": 1,
++  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
++  "terminal": ["committed", "failed", "not_committed", "abandoned"],
++  "facts": {"log": ["finished", "open"], "source_same": [true, false]},
++  "events": ["track"],
++  "transitions": [
++    {"id": "D1", "event": "track", "from": ["intended", "submitted", "uncertain", "worker_completed"], "when": {"log": ["finished"], "source_same": [true]}}
++  ]
++}
+diff --git a/tests/fixtures/sep4/follow.jsonc b/tests/fixtures/sep4/follow.jsonc
+new file mode 100644
+index 0000000..4ec03a3
+--- /dev/null
++++ b/tests/fixtures/sep4/follow.jsonc
+@@ -0,0 +1,24 @@
++{
++  // Software: what whoever coordinates may do next about an operation. Today it is in GuidedRuntime.guided_operations.
++  "schema": "sawe.machine@0", "id": "dev.follow", "version": 1,
++  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
++  "terminal": ["committed", "failed", "not_committed", "abandoned"],
++  "facts": {
++    "owes_publication": [true, false],          // it has to publish, and no call was sent, or may have been
++    "worker": ["running", "succeeded", "failed", "cancelled"],
++    "still_applies": [true, false]              // what it judged is still what there is
++  },
++  "events": ["track", "reconcile", "recover", "close"],
++  "transitions": [
++    {"id": "F1", "event": "track", "from": ["submitted", "worker_completed"], "when": {"owes_publication": [false]}, "effects": ["record_observation"]},
++    {"id": "F2", "event": "track", "from": ["intended", "uncertain"], "when": {}, "effects": ["record_observation"]},
++    {"id": "F3", "event": "track", "from": ["submitted"], "when": {"owes_publication": [true], "worker": ["failed", "cancelled"]}, "effects": ["record_observation"]},
++    {"id": "F4", "event": "track", "from": ["submitted"], "when": {"owes_publication": [true], "worker": ["succeeded"], "still_applies": [false]}, "effects": ["record_observation"]},
++    {"id": "R1", "event": "reconcile", "from": ["submitted", "worker_completed"], "when": {"owes_publication": [false]}, "effects": ["record_end"]},
++    {"id": "R2", "event": "reconcile", "from": ["intended", "uncertain"], "when": {}, "effects": ["record_end"]},
++    {"id": "R3", "event": "reconcile", "from": ["submitted"], "when": {"owes_publication": [true], "worker": ["failed", "cancelled"]}, "effects": ["record_end"]},
++    // Only a human asks for these two. That the state admits them authorizes nobody.
++    {"id": "V1", "event": "recover", "from": ["uncertain"], "when": {}, "effects": ["recover_receipt"]},
++    {"id": "C1", "event": "close", "from": ["worker_completed"], "when": {"owes_publication": [true]}, "effects": ["give_up"]}
++  ]
++}
+diff --git a/tests/fixtures/sep4/machine.schema.json b/tests/fixtures/sep4/machine.schema.json
+new file mode 100644
+index 0000000..39b26ba
+--- /dev/null
++++ b/tests/fixtures/sep4/machine.schema.json
+@@ -0,0 +1,20 @@
++{
++  "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "sawe.machine@0", "type": "object",
++  "required": ["schema", "id", "version", "states", "terminal", "facts", "events", "transitions"], "additionalProperties": false,
++  "$defs": {
++    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"},
++    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}(?![\\s\\S])"},
++    "names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
++  },
++  "properties": {
++    "schema": {"const": "sawe.machine@0"}, "id": {"$ref": "#/$defs/id"}, "version": {"type": "integer", "minimum": 1},
++    "states": {"$ref": "#/$defs/names"}, "terminal": {"$ref": "#/$defs/names"}, "events": {"$ref": "#/$defs/names"},
++    "facts": {"type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {
++      "oneOf": [{"const": [true, false]}, {"type": "array", "minItems": 2, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}]}},
++    "transitions": {"type": "array", "minItems": 1, "maxItems": 128, "items": {
++      "type": "object", "required": ["id", "event", "from", "when"], "additionalProperties": false, "properties": {
++        "id": {"$ref": "#/$defs/id"}, "event": {"$ref": "#/$defs/name"}, "from": {"$ref": "#/$defs/names"}, "to": {"$ref": "#/$defs/name"},
++        "effects": {"$ref": "#/$defs/names", "maxItems": 8},
++        "when": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": ["boolean", "string"]}}}}}}
++  }
++}
+diff --git a/tests/fixtures/sep4/role.rego b/tests/fixtures/sep4/role.rego
+new file mode 100644
+index 0000000..f339347
+--- /dev/null
++++ b/tests/fixtures/sep4/role.rego
+@@ -0,0 +1,15 @@
++package sawe.role
++import rego.v1
++
++local := {"role.track", "role.reconcile"}
++queries := {"role.show", "role.plan", "role.context"}
++
++reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in (local | queries) }
++reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator" }
++reasons contains "NOT_ADMITTED" if { input.action.name in local; not input.facts.admitted == true }
++# A query may be made by an agent that was not identified; what another one than the expected records is refused.
++reasons contains "ANOTHER_AGENT" if { input.action.name in local; input.facts.agent == "another" }
++
++default allow := false
++allow if { count(reasons) == 0 }
++decision := {"allow": allow, "reasons": sort([r | some r in reasons])}
+diff --git a/tests/formal/Mediation.tla b/tests/formal/Mediation.tla
+new file mode 100644
+index 0000000..72a760b
+--- /dev/null
++++ b/tests/formal/Mediation.tla
+@@ -0,0 +1,60 @@
++----------------------------- MODULE Mediation -----------------------------
++(* PROTOTYPE (SEP-0004). One request of a role: it observes, judges and records, while others record, the policy changes and
++   the world does too. `Out` has the guards that are taken out. What is recorded is guarded by the revision of the journal;
++   the policy and the world are not under it, and the properties called Gap say what that leaves open. *)
++EXTENDS Naturals, FiniteSets, TLC
++CONSTANTS MaxRevision, Out
++Guards == {"machine", "policy", "revision", "unknown", "sensitive", "bound"}
++ASSUME Out \subseteq Guards
++VARIABLES op, rev, readable, policy, world, pc, action, seen, tries, bad
++vars == <<op, rev, readable, policy, world, pc, action, seen, tries, bad>>
++On(g) == g \notin Out
++States == {"submitted", "uncertain", "committed"}
++None == [op |-> "none", rev |-> 0, world |-> 0, policy |-> FALSE]
++Admits(s) == s \in {"submitted", "uncertain"}
++Init == /\ op = "submitted" /\ rev = 0 /\ readable \in BOOLEAN /\ policy \in BOOLEAN /\ world = 0 /\ pc = "idle"
++        /\ action = "none" /\ seen = None /\ tries = 0 /\ bad = {}
++If(c, x) == IF c THEN {x} ELSE {}
++(* The others. *)
++Other == /\ rev < MaxRevision /\ rev' = rev + 1 /\ op' \in {s \in States : op # "committed" /\ s # op}
++         /\ UNCHANGED <<readable, policy, world, pc, action, seen, tries, bad>>
++Policy == policy' = ~policy /\ UNCHANGED <<op, rev, readable, world, pc, action, seen, tries, bad>>
++Reach == readable' = ~readable /\ UNCHANGED <<op, rev, policy, world, pc, action, seen, tries, bad>>
++World == world = 0 /\ world' = 1 /\ UNCHANGED <<op, rev, readable, policy, pc, action, seen, tries, bad>>
++(* The mediation. *)
++Ask(a) == pc = "idle" /\ pc' = "observe" /\ action' = a /\ tries' = 0 /\ seen' = None /\ UNCHANGED <<op, rev, readable, policy, world, bad>>
++Refuse == pc' = "idle" /\ seen' = None /\ action' = "none" /\ UNCHANGED <<op, rev, readable, policy, world, tries, bad>>
++Human == pc = "observe" /\ action = "sensitive" /\ On("sensitive") /\ Refuse
++Observe == /\ pc = "observe" /\ (action = "local" \/ ~On("sensitive"))
++           /\ seen' = [op |-> IF readable THEN op ELSE "unknown", rev |-> rev, world |-> world, policy |-> FALSE]
++           /\ pc' = "judge" /\ tries' = tries + 1 /\ UNCHANGED <<op, rev, readable, policy, world, action, bad>>
++Admitted == ~On("machine") \/ Admits(seen.op) \/ (seen.op = "unknown" /\ ~On("unknown"))
++Judge == /\ pc = "judge" /\ Admitted /\ (policy \/ ~On("policy")) /\ pc' = "act" /\ seen' = [seen EXCEPT !.policy = policy]
++         /\ UNCHANGED <<op, rev, readable, policy, world, action, tries, bad>>
++No == pc = "judge" /\ (~Admitted \/ (~policy /\ On("policy"))) /\ Refuse
++Record == /\ pc = "act" /\ rev < MaxRevision /\ (seen.rev = rev \/ ~On("revision"))
++          /\ rev' = rev + 1 /\ op' \in {op, "committed"} /\ pc' = "done"
++          /\ bad' = bad \cup If(seen.op = "unknown", "unknown") \cup If(seen.rev # rev, "stale") \cup If(~Admits(op), "closed")
++                        \cup If(~seen.policy, "policy") \cup If(action = "sensitive", "outside")
++                        \cup If(~policy, "GapPolicy") \cup If(world # seen.world, "GapWorld")
++          /\ UNCHANGED <<readable, policy, world, action, seen, tries>>
++Again == /\ pc = "act" /\ seen.rev # rev /\ On("revision") /\ (tries < 2 \/ ~On("bound")) /\ pc' = "observe"
++         /\ UNCHANGED <<op, rev, readable, policy, world, action, seen, tries, bad>>
++Meanwhile == pc = "act" /\ seen.rev # rev /\ On("revision") /\ On("bound") /\ tries >= 2 /\ Refuse
++Next == Other \/ Policy \/ Reach \/ World \/ (\E a \in {"local", "sensitive"} : Ask(a)) \/ Human \/ Observe \/ Judge \/ No \/ Record \/ Again \/ Meanwhile
++Spec == Init /\ [][Next]_vars
++TypeOK == op \in States /\ rev \in 0..MaxRevision /\ pc \in {"idle", "observe", "judge", "act", "done"} /\ tries \in 0..3
++NoUnknown == "unknown" \notin bad
++NoStale == "stale" \notin bad
++NoClosed == "closed" \notin bad
++NoPolicy == "policy" \notin bad
++NoOutside == "outside" \notin bad
++Bounded == tries <= 2
++(* Asked to be violated. The first three: that something is done, also after it changed once, and after two changes nothing.
++   The Gap ones: what no local mediation closes. *)
++NeverDone == pc # "done"
++NeverAgain == ~(pc = "done" /\ tries = 2)
++NeverHuman == action # "sensitive"
++GapPolicy == "GapPolicy" \notin bad
++GapWorld == "GapWorld" \notin bad
++=============================================================================
+diff --git a/tests/test_packaging.py b/tests/test_packaging.py
+index 1857242..f02171c 100644
+--- a/tests/test_packaging.py
++++ b/tests/test_packaging.py
+@@ -109,7 +109,7 @@ def test_every_file_of_rules_is_named_in_the_source_next_to_it():
+ def test_the_rules_go_in_the_package():
+     """``rules/*.clp`` is package data of every package that has them, and nothing else is."""
+     data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+-    assert data == {"*": ["rules/*.clp"]}
++    assert data == {"*": ["rules/*.clp", "machines/*.jsonc"]}
+     for file in SRC.rglob("*.clp"):
+         assert (file.parent.parent / "__init__.py").is_file(), file
+ 
+@@ -182,7 +182,7 @@ def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_o
+              {"": project["dependencies"], **project["optional-dependencies"]}.items()}
+     assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
+     files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"]
+-    assert files and not [f for f in files if f.suffix == ".jsonc" or b".jsonc" in f.read_bytes()]
++    assert files and not [f for f in files if f.suffix == ".jsonc" and f.parent.name != "machines"]
+     assert not [f for f in files if f.suffix == ".py" and {n.split(".")[0] for n in _named(f)} & {"jsonschema", "declared_tables"}]
+ 
+ 
+diff --git a/tests/test_sep4_prototype.py b/tests/test_sep4_prototype.py
+new file mode 100644
+index 0000000..dbac1f7
+--- /dev/null
++++ b/tests/test_sep4_prototype.py
+@@ -0,0 +1,351 @@
++"""PROTOTYPE (SEP-0004): the machine, the mediation of a role, and a slice of documents. Nothing here is of production."""
++from __future__ import annotations
++
++import itertools
++import json
++import os
++import shutil
++import sqlite3
++import sys
++from contextlib import closing
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from sawe.guided import operation_commands
++from sawe.journal import Journal
++from sawe.machine import ADMITTED, REFUSED, UNKNOWN, Machine, MachineError, parse
++from sawe.managed import admitted, assess
++from sawe.mediation import LOCAL, QUERY, SENSITIVE, Gate, Seen
++from sawe.opa import OPA
++from sawe.qualification import compare, interleave
++from sawe_orca.dispatch_pilot import GuidedRuntime
++from sawe_orca.permissions.rules import effect
++from test_documents import demo, library, needs_opa  # noqa: F401
++from test_kernel_orders import KEY, PLACE, Gated
++
++sys.path.insert(0, str(Path(__file__).parent / "formal"))
++import tlc  # noqa: E402
++
++ROOT = Path(__file__).parents[1]
++AT = ROOT / "tests/fixtures/sep4"
++SETTLEMENT = Machine.load(ROOT / "src/sawe/machines/settlement.jsonc")
++FOLLOW, EDITION = (Machine.load(AT / f"{n}.jsonc") for n in ("follow", "edition"))
++STATES = SETTLEMENT.states
++KINDS = {"show": QUERY, "track": LOCAL, "reconcile": LOCAL, "close": SENSITIVE, "publish": SENSITIVE, "authorize": SENSITIVE}
++
++
++# --- the same answer as the code that there is (EF-08) --------------------------------------------------------------------
++
++def observation(ended, objective, nothing, integrity, pending, judged, unread):
++    return {"worker": {"status": {True: "ended", False: "running", None: "unknown"}[ended], "claimed": "failed" if nothing else "succeeded"},
++            "objective": {"status": "proven" if objective else "unmet", "effects": {"e": not nothing}},
++            "delivery": {"status": "none" if nothing else "confirmed"}, "integrity": integrity,
++            "calls": [{"call_id": "c", "unresolved": "no answer"}] if pending else [],
++            **({} if judged else {"evaluation": {"unsupported": "rules_failed", "requirements": [{"absent": nothing}]}}),
++            "unread": unread}
++
++
++def settlement_cases():
++    # An objective is proven only by who did something: assess never gives the other pair.
++    for state, ended, (proven, nothing), accepted, integrity, pending, judged, unread, event in itertools.product(
++            STATES, (True, False, None), ((True, False), (False, True), (False, False)), (True, False), (None, "other"), (False, True),
++            (True, False), ({}, {"pr": "why"}), ("observe", "abandon")):
++        yield state, event, ended, proven, nothing, accepted, integrity, pending, judged, unread
++
++
++def test_the_machine_moves_an_operation_as_the_code_does():
++    expected, observed = [], []
++    for case in settlement_cases():
++        state, event, ended, proven, nothing, accepted, integrity, pending, judged, unread = case
++        told = observation(ended, proven, nothing, integrity, pending, judged, unread)
++        to, _ = admitted(event, state, told, accepted=accepted)
++        said = SETTLEMENT.decide(state, event, {
++            "worker": {True: "ended", False: "running", None: None}[ended], "objective": "proven" if proven else "not_proven",
++            "accepted": accepted, "nothing_done": nothing, "answers_whole": integrity is None, "calls_resolved": not pending,
++            "judged": judged, "all_read": not unread})
++        expected.append((repr(case), to))
++        observed.append((repr(case), said.to if said.kind == ADMITTED else state))
++        assert (said.kind == ADMITTED) or to == state
++    assert len(expected) == 8 * 3 * 3 * 2 * 2 * 2 * 2 * 2 * 2 and compare(expected, observed).violations == ()
++
++
++@pytest.mark.parametrize("state", ["intended", "submitted", "uncertain", "worker_completed"])
++@pytest.mark.parametrize("owes", [True, False])
++@pytest.mark.parametrize("worker", ["running", "succeeded", "failed", "cancelled", None])
++@pytest.mark.parametrize("possible", [True, False, None])
++def test_the_machine_offers_what_the_guided_step_does(monkeypatch, state, owes, worker, possible):
++    monkeypatch.setattr(GuidedRuntime, "_worker_told", lambda *_: worker)
++    monkeypatch.setattr(GuidedRuntime, "_publication", lambda *_: {"possible": possible})
++    record = {"expectation": json.dumps({"writes": False, "contract": {"id": "c"}})}
++    journal = SimpleNamespace(get=lambda _: record, calls=lambda _: [] if owes else [{"unsent": None}])
++    op = {"operation_id": "o", "state": state, "commands": operation_commands(state, offered=("operation track", "reconcile", "operation recover"))}
++    told, = GuidedRuntime.guided_operations(object.__new__(GuidedRuntime), journal, [op])
++    facts = {"owes_publication": owes, "worker": worker, "still_applies": possible}
++    said = {name: FOLLOW.decide(state, name, facts) for name in FOLLOW.events}
++    assert {n for n, s in said.items() if s.kind == ADMITTED} == {c.split()[-1] for c in told["commands"]}
++    if state == "submitted" and owes and worker is None:
++        assert said["track"].kind == UNKNOWN and "worker" in said["track"].missing
++
++
++# --- what is a machine (EF-01, EF-02, EF-05) ------------------------------------------------------------------------------
++
++def base(**change):
++    return {"schema": "sawe.machine@0", "id": "t", "version": 1, "states": ["a", "b"], "terminal": ["b"], "events": ["go"],
++            "facts": {"x": [True, False], "y": ["m", "n"]}, "transitions": [
++                {"id": "T1", "event": "go", "from": ["a"], "to": "b", "when": {"x": [True]}},
++                {"id": "T2", "event": "go", "from": ["a"], "to": "a", "when": {"x": [False], "y": ["m"]}}], **change}
++
++
++def test_what_is_not_known_is_told_apart_and_the_input_order_changes_nothing():
++    m = Machine(base())
++    assert [m.decide("a", "go", f).kind for f in ({"x": True}, {"x": False, "y": "n"}, {"x": None}, {}, {"y": "n"})] == [
++        ADMITTED, REFUSED, UNKNOWN, UNKNOWN, UNKNOWN]
++    assert m.decide(None, "go", {"x": True}).kind == UNKNOWN and m.decide("b", "go", {"x": True}).code == "terminal"
++    turned = base()
++    turned["transitions"] = turned["transitions"][::-1]
++    for x, y, s in itertools.product((True, False, None), ("m", "n", None), ("a", "b", None)):
++        one, other = (n.decide(s, "go", {"x": x, "y": y}) for n in (m, Machine(turned)))
++        assert (one.kind, one.transition, one.missing, one.unmet) == (other.kind, other.transition, other.missing, other.unmet)
++    for wrong in (lambda: m.decide("a", "other", {}), lambda: m.decide("z", "go", {}), lambda: m.decide("a", "go", {"z": True}),
++                  lambda: m.decide("a", "go", {"x": 1}), lambda: m.decide("a", "go", {"y": "k"})):
++        with pytest.raises(MachineError):
++            wrong()
++
++
++T = base()["transitions"]
++@pytest.mark.parametrize("change", [
++    {"transitions": [T[0], {**T[1], "when": {"y": ["m"]}}]},                  # both may hold
++    {"transitions": [T[0], {**T[1], "id": "T1"}]}, {"transitions": []}, {"transitions": [{**T[0], "run": "os.system"}]},
++    {"transitions": [{**T[0], "from": ["b"]}]}, {"transitions": [{**T[0], "to": "c"}]}, {"transitions": [{**T[0], "event": "z"}]},
++    {"transitions": [{**T[0], "when": {"x": [1]}}]}, {"transitions": [{**T[0], "when": {"z": [True]}}]},
++    {"transitions": [{**T[0], "when": {"x": []}}]}, {"transitions": [{**T[0], "when": "x and y"}]},
++    {"schema": "sawe.machine@9"}, {"version": True}, {"more": 1}, {"states": ["a", "a", "b"]}, {"facts": {"x": [1, 2]}}])
++def test_what_is_no_machine_is_refused_whole(change):
++    with pytest.raises(MachineError):
++        Machine(base(**change))
++
++
++@pytest.mark.parametrize("raw", [b'{"a":1,"a":2}', b"[NaN]", b"[1.5]", b"[1e999]", b"/* no end", b"[" * 40 + b"]" * 40, b"[1,]", b"\xff",
++                                 b" " * 70000])
++def test_the_reader_is_strict(raw):
++    with pytest.raises(MachineError):
++        parse(raw)
++    assert parse(b'{"a": "// no comment" /* one */}') == {"a": "// no comment"}
++
++
++def test_the_digest_is_of_what_it_says():
++    raw = json.dumps(base())
++    again = json.dumps(dict(reversed(base().items())), indent=3).replace("{", "{ // a comment\n", 1)
++    other = base()
++    other["transitions"][0]["when"] = {"x": [True], "y": ["m"]}
++    assert Machine(parse(raw.encode())).digest == Machine(parse(again.encode())).digest != Machine(other).digest
++
++
++def forms():
++    """(whether it is of the form, what changes): one thing at a time, in a document that is good."""
++    def t(**change):
++        return {"transitions": [{**T[0], **change}]}
++    names = ["", "A", "a\n", "a b", "a" * 65, 1, None]
++    for bad in names:
++        yield from ((False, {"states": [bad]}), (False, {"events": [bad]}), (False, {"facts": {"x": ["m", bad]}}), (False, t(effects=[bad])))
++    for bad in ("", "a\n", "a b", "1", "a" * 65, 1, None):
++        yield from ((False, {"id": bad}), (False, t(id=bad)))
++    for bad in ([], None, False, 0, "", "a", ["a", "a"], [f"e{i}" for i in range(9)]):
++        yield False, t(effects=bad)
++    for bad in ([], [True, True], None, "x", True):
++        yield False, t(when={"x": bad})
++    yield from ((False, t(run="x")), (False, {"more": 1}), (False, {"schema": "z"}), (False, {"facts": {"x": [1, 2]}}), (False, {"transitions": []}),
++                (False, {"version": True}), (False, {"version": 0}), (False, {"states": [f"s{i}" for i in range(33)]}), (False, t(to=None)))
++    yield from ((True, {}), (True, {"id": "sawe.a-B_1"}), (True, {"id": "a" * 64}), (True, t(effects=[f"e{i}" for i in range(8)])),
++                (True, t(id="S-1.a")), (True, t(when={"x": [True, False]})), (True, t(when={})))
++
++
++def test_the_schema_and_the_reader_agree_on_the_form():
++    from jsonschema import Draft202012Validator
++    check = Draft202012Validator(json.loads((AT / "machine.schema.json").read_text()))
++    for path in (ROOT / "src/sawe/machines/settlement.jsonc", AT / "follow.jsonc", AT / "edition.jsonc"):
++        assert list(check.iter_errors(parse(path.read_bytes()))) == []
++    for good, change in forms():
++        told = base(**change)
++        assert check.is_valid(told) == good, change
++        if good:
++            Machine(told)
++        else:
++            with pytest.raises(MachineError):
++                Machine(told)
++                pytest.fail(repr(change))
++
++
++# --- the mediation of a role (#120) ---------------------------------------------------------------------------------------
++
++def operation(journal, *, ended=True):
++    op, _ = journal.reserve(operation_key=KEY, capability="c", target="t", resource=PLACE, expectation={"effects": ["e"]})
++    a = journal.begin_attempt(op["operation_id"], generation=1)
++    journal.record_receipt(op["operation_id"], a, {"id": "w"}, dispatch_id="w")
++    return op["operation_id"]
++
++
++def looks(journal, op, *, agent="expected", state=True, **facts):
++    def observe():
++        now, revision = journal.current(op)
++        return Seen(now["state"] if state else None, revision, {"owes_publication": False, "worker": "succeeded", "still_applies": True, **facts}, agent)
++    return observe
++
++
++def tracks(journal, op):
++    told = assess(ended=True, claimed="succeeded", effects={"e": True}, confirmed=["r"], associated=[], consistent=[])
++    return lambda seen: journal.record_observation(op, told, states=("worker_completed", "committed"), revision=seen.revision)["state"]
++
++
++class Says:
++    def __init__(self, allow=True):
++        self.allow, self.asked = allow, []
++
++    def evaluate(self, action, facts):
++        self.asked.append((action, facts))
++        if isinstance(self.allow, Exception):
++            raise self.allow
++        return SimpleNamespace(allowed=self.allow, reasons=() if self.allow else ("NO",))
++
++
++def gate(policy=None, *, allows=("show", "track", "reconcile"), machine=FOLLOW):
++    return Gate("coordinator", frozenset(allows), KINDS, machine, policy or OPA(AT / "role.rego", "data.sawe.role.decision"))
++
++
++@needs_opa
++def test_admitted_refused_and_unknown(tmp_path):
++    journal = Journal(tmp_path / "j.db")
++    op = operation(journal)
++    before = journal.current(op)[1]
++
++    def ask(action="track", g=None, **seen):
++        return (g or gate()).ask(action, op, looks(journal, op, **seen), tracks(journal, op))
++    # 9 and 11: the policy would allow, and the state does not admit it; the contrary; and what nobody knows.
++    assert ask(owes_publication=True)["reasons"] == ["NOT_ADMITTED"]
++    assert ask(owes_publication=True, worker=None) == {"status": "refused", "action": "track", "reasons": ["STATE_UNKNOWN"],
++                                                       "missing": ("worker",),
++                                                       "unmet": ("owes_publication", "still_applies"), "state": "submitted"}
++    assert ask(state=False)["reasons"] == ["STATE_UNKNOWN"]
++    assert ask(g=gate(Says(False)))["reasons"] == ["NO"]
++    assert ask(g=gate(Says(OSError("no opa"))))["reasons"] == ["POLICY_UNAVAILABLE"]
++    assert ask(agent="another")["reasons"] == ["ANOTHER_AGENT"]
++    assert ask("other")["reasons"] == ["UNKNOWN_ACTION"] and ask(g=gate(allows=("show",)))["reasons"] == ["NOT_OF_ROLE"]
++    assert journal.current(op)[1] == before  # nothing was recorded of any
++    done = ask(agent=None)
++    assert (done["status"], done["result"], done["transition"], done["agent"]) == ("done", "committed", "F1", "unknown")
++    assert ask()["reasons"] == ["NOT_ADMITTED"]  # it is settled, and is not tracked again
++
++
++def test_what_goes_outside_is_never_of_a_role_whatever_is_configured():
++    says = Says(True)
++    g = gate(says, allows=("show", "close", "publish", "authorize"))
++    done = []
++    for name in ("close", "publish", "authorize"):
++        assert g.ask(name, "t", lambda: pytest.fail("observed"), done.append)["reasons"] == ["HUMAN_ONLY"]
++    assert done == [] and says.asked == []
++
++
++@needs_opa
++def test_what_changed_meanwhile_is_judged_again_and_only_once_more(tmp_path):
++    for times, status in ((1, "done"), (2, "refused")):
++        journal = Journal(tmp_path / f"{times}.db")
++        op, left = operation(journal), [times]
++        act = tracks(journal, op)
++
++        def after(seen):
++            if left[0]:
++                left[0] -= 1
++                journal.record_observation(op, {"other": left[0]})
++            return act(seen)
++        out = gate().ask("track", op, looks(journal, op), after)
++        assert out["status"] == status and (status == "done" or out["reasons"] == ["CHANGED_MEANWHILE"])
++        assert journal.current(op)[0]["state"] == ("committed" if status == "done" else "submitted")
++
++
++@pytest.mark.parametrize("cut", [False, True])
++def test_two_that_mediate_in_every_order_record_what_they_judged(tmp_path, cut):
++    """The barrier is before each connection to the file. Without the revision, one records over what it did not see."""
++    base, number, done = tmp_path / "base.db", itertools.count(), []
++    op = operation(Journal(base))
++
++    def scene(stage):
++        path = tmp_path / f"{next(number)}.db"
++        shutil.copyfile(base, path)
++        answers = []
++        done.append(answers)
++
++        def one(name):
++            mine = Gated(path, stage)
++
++            def act(seen):
++                mine.record_observation(op, {"by": name, "judged_at": seen.revision}, revision=None if cut else seen.revision)
++            answers.append(gate(Says()).ask("track", op, looks(mine, op), act)["status"])
++
++        def kept():
++            with closing(sqlite3.connect(path)) as c:
++                events = [(n, kind, detail) for n, kind, detail in c.execute("select id, kind, detail from events order by id")]
++            for before, (n, kind, detail) in zip(events, events[1:]):
++                assert '"judged_at"' not in detail or json.loads(detail)["judged_at"] == before[0], events
++        return {name: lambda name=name: one(name) for name in "AB"}, kept
++    found = interleave(scene)
++    assert found.status == ("violated" if cut else "approved") and (cut or all(a == ["done", "done"] for a in done))
++
++
++# --- documents (EF-07) ----------------------------------------------------------------------------------------------------
++
++@needs_opa
++def test_the_same_mediation_serves_documents(library):
++    out = library.do("extract_structure", track=False)
++    execution, journal = out["receipt"]["execution"], library.journal
++    op = journal.by_dispatch(execution)["operation_id"]
++
++    def observe(log="finished"):
++        now, revision = journal.current(op)
++        return Seen(now["state"], revision, {"log": log, "source_same": True}, None)
++    g = gate(machine=EDITION, allows=("track",))
++    track = lambda seen: library.run("operation", "track", execution, "--profile", "documents")["state"]  # noqa: E731
++    assert g.ask("track", op, lambda: observe(None), track)["reasons"] == ["STATE_UNKNOWN"]
++    assert g.ask("track", op, lambda: observe("open"), track)["reasons"] == ["NOT_ADMITTED"]
++    assert g.ask("track", op, observe, track)["result"] == "committed"
++
++
++# --- what a host says of it (CO-09) ---------------------------------------------------------------------------------------
++
++def test_what_the_host_leaves_to_the_mediation_and_what_it_did_not():
++    static = json.loads((ROOT / "integration/opencode/coordinator-sawe.json").read_text())
++    ours = [{"action": "shell", "resource": "*", "effect": "deny"}, {"action": "shell", "resource": "sawe-role *", "effect": "allow"},
++            *({"action": "shell", "resource": f"sawe-role *{c}*", "effect": "deny"} for c in (">", "<", "|", ";", "&", "$", "`", "\n"))]
++    say = lambda rules, text: effect(rules, "shell", text)  # noqa: E731
++    # Today: allowed by its text, in whatever state the operation is; and what is not named is asked, not refused.
++    assert say(static, "sawe operation track d1 --profile p") == "allow" and say(static, "sawe model verify d1") == "ask"
++    assert say(ours, "sawe-role operation track d1 --profile p") == "allow"
++    for text in ("sawe-role next x; gh pr merge 1", "sawe-role next x > f", "sawe-role next $(gh pr merge 1)", "sawe dispatch x --live",
++                 "gh pr merge 1", "orca orchestration dispatch", "env sawe-role next x"):
++        assert say(ours, text) == "deny", text
++    # It is the host that says so of a text. A script with the same command in it is one more process: no rule sees it.
++    assert say([*ours, {"action": "shell", "resource": "sh *", "effect": "allow"}], "sh run.sh") == "allow"
++
++
++# --- the model ------------------------------------------------------------------------------------------------------------
++
++SAFE = ("TypeOK", "NoUnknown", "NoStale", "NoClosed", "NoPolicy", "NoOutside", "Bounded")
++JAR = os.environ.get("SAWE_TLC_JAR")
++
++
++def asked(out="", *properties):
++    found = tlc.ask(tlc.Question(f"mediation-{out or 'whole'}", (ROOT / "tests/formal/Mediation.tla",), (
++        ("MaxRevision", "4"), ("Out", f'{{"{out}"}}' if out else "{}")), properties), Path(JAR))
++    return found
++
++
++@pytest.mark.skipif(not JAR, reason="TLC was not given")
++def test_the_model():
++    assert asked("", *SAFE).verdict == tlc.APPROVED
++    for guard, broken in (("machine", "NoClosed"), ("policy", "NoPolicy"), ("revision", "NoStale"), ("unknown", "NoUnknown"),
++                          ("sensitive", "NoOutside"), ("bound", "Bounded")):
++        found = asked(guard, broken)
++        assert (found.verdict, found.broken) == (tlc.VIOLATED, broken), guard
++    for witness in ("NeverDone", "NeverAgain", "NeverHuman", "GapPolicy", "GapWorld"):
++        assert asked("", witness).verdict == tlc.VIOLATED

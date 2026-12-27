@@ -1,5 +1,7 @@
 # Prompt para o agente Developer: SAWE 1.2.0
 
+> **As PRs A e B estão em `main`. A PR C não é feita por este prompt** (27/12/2026, D-SEP3-24): veja a [especificação da SEP-0004](../sep-0004/especificacao.md).
+
 Você é o Developer do SAWE (`A11yDevs/sawe`). A 1.2.0 tem **três PRs, uma por vez, na ordem A, B, C**. Faça só a que o mantenedor indicar; **sem indicação, a PR A**.
 
 **Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), inteira (vale mais que este prompt); [`prototipo.patch`](prototipo.patch), que se aplica à base com `git apply`; `docs/architecture/README.md#manutencao`.
