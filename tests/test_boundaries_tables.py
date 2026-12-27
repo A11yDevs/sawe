@@ -15,7 +15,7 @@ from sawe.rules import Module, Rules
 from sawe_dev import effects
 from sawe_dev.effect_verification import reviews
 from test_binding_chain import OBSERVABLE, _facts
-from test_clips_attribution import BINDING, LEAF
+from test_clips_attribution import BINDING, LEAF, review
 from test_guided_step import _table_answer
 from test_report_published_baseline import LATE, look
 
@@ -95,24 +95,30 @@ ABOUT = Table({"head": [SAME, OTHER, UNSAID], "base": [SAME, OTHER, UNSAID]}, [
 STATE = {True: CURRENT, False: HISTORICAL, None: UNDETERMINED}  # the revisions of the contract, next to those of now
 
 
-def seen(review, about, now):
-    """(realization, reference, applicability) of a review that is so, about these revisions, when the PR is at those."""
-    artifact = {"snapshot": LATE if review["date"] == "known" else None, "edited": review["edited"],
-                **({"inadmissible": "superseded"} if review["refused"] else {})}
+def seen(shown, now):
+    """Each review of ``shown``, (how it is, which revisions it is about), all of them candidates of one evaluation, when the PR is
+    at the revisions of ``now``: (case, [realization, reference, applicability]). Each one is told by its number."""
     head, base = {SAME: H1, OTHER: H2}, {SAME: BASE, OTHER: H3}
-    content = {**({"head_sha": head[about["head"]]} if about["head"] != UNSAID else {}),
-               **({"base": {"sha": base[about["base"]]}} if about["base"] != UNSAID else {})}
-    (found,), complete, _ = effects.publications(
-        {"id": LEAF, "with": {"report": "technical-review"}}, BINDING, judge=reviews._judged, traces=[],
-        **look(artifact, report={"content": content, **({} if review["verified"] else {"unverified": True})},
-               now={"head": head.get(now["head"]), "base": base.get(now["base"])}))
+    given, reports = {}, []
+    for number, (how, about) in enumerate(shown, 7):  # 7 is the one that the receipt names
+        given[number] = [how, about, now]
+        artifact = review(number=number, node=f"PRR_{number}", url=None, edited=how["edited"],
+                          snapshot=LATE if how["date"] == "known" else None, **({"inadmissible": "superseded"} if how["refused"] else {}))
+        content = {**({"head_sha": head[about["head"]]} if about["head"] != UNSAID else {}),
+                   **({"base": {"sha": base[about["base"]]}} if about["base"] != UNSAID else {})}
+        reports.append({"report_type": "technical-review", "report_id": f"r{number}", "content": content, "artifacts": [artifact],
+                        **({} if how["verified"] else {"unverified": True})})
+    read = {**look(now={"head": head.get(now["head"]), "base": base.get(now["base"])}), "accepted": reports}
+    found, complete, _ = effects.publications({"id": LEAF, "with": {"report": "technical-review"}}, BINDING, judge=reviews._judged,
+                                              traces=[], **read)
     assert complete
-    return [found["realization"], found["reference"], found["applicability"]]
+    return [(given[said["evidence"]["number"]], [said["realization"], said["reference"], said["applicability"]]) for said in found]
 
 
 def test_q3a_09_the_judgement_of_a_review_is_the_one_of_its_tables():
     assert REALIZED.check().status == ABOUT.check().status == APPROVED
-    cases = [list(case) for case in itertools.product(REALIZED.combinations(), ABOUT.combinations(), ABOUT.combinations())]
-    found = compare([(case, [REALIZED.row(case[0])["is"], ABOUT.row(case[1])["is"], STATE[ABOUT.row(case[2])["is"]]]) for case in cases],
-                    [(case, seen(*case)) for case in cases])
+    shown = list(itertools.product(REALIZED.combinations(), ABOUT.combinations()))
+    found = compare([([how, about, now], [REALIZED.row(how)["is"], ABOUT.row(about)["is"], STATE[ABOUT.row(now)["is"]]])
+                     for now in ABOUT.combinations() for how, about in shown],
+                    [answer for now in ABOUT.combinations() for answer in seen(shown, now)])
     assert (found.status, found.counts["cases"]) == (APPROVED, 1944), found.violations[:3]
