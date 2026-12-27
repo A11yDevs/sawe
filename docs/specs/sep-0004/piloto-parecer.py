@@ -8,11 +8,13 @@ Run it with the Python where SAWE is installed, in the worktree of the reviewer,
         --purpose technical_review --agent AGENT --model MODEL --worktree id:... --body-file parecer.md
     python piloto-parecer.py continue --folder ~/sawe-pilot
     python piloto-parecer.py outside --folder ~/sawe-pilot       (when "continue" asks for it, in a terminal outside Orca)
+    python piloto-parecer.py clean --folder ~/sawe-pilot         (if the pilot stops for good before its end)
     python piloto-parecer.py report --folder ~/sawe-pilot
 
 prepare    checks the machine and keeps the options in --folder; shows the text that the task of Orca needs
 continue   takes the next step. When it has to wait, it says for what and leaves: run it again later
 outside    asks for a dispatch, without executing it, from where there is no Run: SAWE has to refuse
+clean      takes out of the worktree the permissions that the pilot wrote. At the end, "continue" already offers it
 report     shows what is already known
 
 Before each effect the script shows what it is and waits for the word "yes". Any other answer stops there, and nothing is done.
@@ -188,6 +190,7 @@ class Piloto:
             print("\n".join(f"  | {linha}" for linha in texto.splitlines()))
         else:
             self.relatar("#118 text of the task", "NO PROOF", "the profile gives no permissions to this purpose with this agent")
+        self.guardar(preparado=True)
         print('\nThe review has to be in the file of --body-file, in the worktree, and the reviewer must not publish it.\n'
               'Create the task in the terminal of the Run (orca orchestration task-create --help) and run "continue" in that terminal.')
 
@@ -261,15 +264,15 @@ class Piloto:
 
     def regras(self) -> None:
         """The permissions of the purpose, if the profile gives them: unless they are applied, the dispatch is refused."""
-        if not self.dado.get("conjunto") or self.dado.get("dispatch") or self.dado.get("aplicadas"):
+        if not self.dado.get("conjunto") or self.dado.get("dispatch"):
             return
         onde = ["--purpose", self.dado["purpose"], "--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
-        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":
+        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":  # also after an interruption: only what is there counts
             return
         titulo("The permissions of the reviewer in the worktree")
         if not autoriza("write in the worktree the permissions that the preparation read", f"worker permissions apply {shlex.join(onde)}"):
             raise Parar("Without the permissions the dispatch would be refused.")
-        self.guardar(aplicadas=True)  # before writing: if it stops in the middle, the end still offers to take them out
+        self.guardar(aplicadas=True)  # before writing: if it stops in the middle, "clean" still takes them out
         codigo, dito = self.resposta(self.casa.permissoes, ["apply", *onde])
         if codigo or dito.get("status") != "applied":
             self.guardar(aplicadas=False)
@@ -421,19 +424,22 @@ class Piloto:
 
     def limpar(self) -> None:
         if not self.dado.get("aplicadas"):
-            return
+            return print("\nThere are no permissions of this pilot in the worktree.")
         titulo("Cleaning")
+        if self.dado.get("dispatch") and not self.dado.get("acompanhada"):
+            print("The reviewer may still be working. Without the permissions, it can no longer work.")
         onde = ["--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
         if not autoriza("take out of the worktree the permissions that this pilot wrote", f"worker permissions remove {shlex.join(onde)}"):
-            return
+            return print('They are still there. To take them out later, run "clean".')
         codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
         if codigo:
             print(f"They were NOT taken out: {self.recusa(dito)}")
         else:
             self.guardar(aplicadas=False)
+            print("The permissions were taken out.")
 
     def seguir(self) -> None:
-        if not self.dado.get("relato"):
+        if not self.dado.get("preparado"):
             raise Parar('The preparation did not end. Run "prepare" again.')
         for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.outra, self.sair, self.limpar):
             passo()
@@ -466,7 +472,7 @@ def comecar(dado: argparse.Namespace, pasta: Path) -> Piloto:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("action", choices=("prepare", "continue", "outside", "report"))
+    parser.add_argument("action", choices=("prepare", "continue", "outside", "clean", "report"))
     parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the progress and the authorizations are kept, outside any repository")
     for nome, ajuda in (("repo", "OWNER/REPO of the profile"), ("profile", "the profile of SAWE"), ("alvo", "an open PR: OWNER/REPO#NUMBER"),
                         ("purpose", "the purpose of the review, as in the profile"), ("agent", "the agent, as Orca calls it"), ("model", "the model, by its exact name"),
@@ -474,24 +480,26 @@ def main(argv: list[str] | None = None) -> int:
         flag = FLAGS.get(nome, nome)
         parser.add_argument(f"--{flag}", dest=nome, metavar=flag.upper(), help=ajuda)
     dado = parser.parse_args(argv)
-    pasta = dado.pasta.expanduser().resolve()
+    pasta, piloto = dado.pasta.expanduser().resolve(), Piloto(dado.pasta, {})
     try:
         if dado.action == "prepare":
             comecar(dado, pasta).preparo()
         else:
             piloto = Piloto.lido(pasta)
-            {"continue": piloto.seguir, "outside": piloto.fora, "report": piloto.relatorio}[dado.action]()
+            {"continue": piloto.seguir, "outside": piloto.fora, "clean": piloto.limpar, "report": piloto.relatorio}[dado.action]()
     except Esperar as motivo:
         print(f'\nThat is all for now. {motivo}\nTo go on: run "continue" again.')
         return 0
     except Parar as motivo:
         print(f"\nStopped: {motivo}")
+        if dado.action == "continue" and piloto.dado.get("aplicadas"):
+            print('The permissions of the reviewer are still in the worktree. If you will not go on, run "clean".')
         return 1
     except ImportError:
         print("\nStopped: this Python does not have SAWE with E4. Run it with the Python where it is installed.")
         return 1
     except KeyboardInterrupt:
-        print('\nInterrupted. The progress is kept: run "continue" to go on.')
+        print('\nInterrupted. The progress is kept: run "continue" to go on, or "clean" to give up.')
         return 1
     return 0
 

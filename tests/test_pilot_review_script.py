@@ -278,6 +278,43 @@ def test_an_interruption_never_publishes_twice(scene, monkeypatch):
     assert scene.play() == 0 and len(scene.posted) == 1 and "DIFFERENT" not in scene.report
 
 
+def test_an_interruption_as_the_permissions_are_applied_asks_for_them_again(scene, monkeypatch):
+    real = scene.script.Casa.permissoes
+
+    def stopped(house, args):
+        if args[0] == "apply":
+            raise KeyboardInterrupt  # ``permissions.apply`` leaves no file then
+        return real(house, args)
+    assert scene.begin() == 0
+    monkeypatch.setattr(scene.script.Casa, "permissoes", stopped)
+    assert scene.play() == 1 and not scene.hooks.exists() and scene.started == []
+    monkeypatch.setattr(scene.script.Casa, "permissoes", real)
+    assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1, scene.text
+
+
+@pytest.mark.parametrize("dispatched", [False, True])
+def test_a_pilot_that_stops_for_good_can_be_cleaned(scene, dispatched):
+    scene.no = () if dispatched else ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == (0 if dispatched else 1) and scene.hooks.exists()
+    assert dispatched or 'run "clean"' in scene.text
+    scene.no = ("take out of the worktree",)
+    assert scene.play("clean") == 0 and scene.hooks.exists()
+    scene.no = ()
+    assert scene.play("clean") == 0 and not scene.hooks.exists() and ("may still be working" in scene.text) is dispatched
+    assert scene.play("clean") == 0 and "There are no permissions" in scene.text and scene.effects.count("remove") == 1
+    if not dispatched:  # and it can still go on: they are asked for again
+        assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1
+
+
+@pytest.mark.parametrize("broken", ["connection", "permissions"])
+def test_a_preparation_that_did_not_end_is_not_followed(scene, broken, monkeypatch):
+    if broken == "connection":
+        scene.tls = False
+    else:
+        monkeypatch.setattr(scene.script.Casa, "permissoes", lambda *_: 1)
+    assert scene.begin() == 1 and scene.play() == 1 and "The preparation did not end" in scene.text and scene.effects == []
+
+
 def test_a_pr_that_moved_publishes_nothing(scene):
     ready(scene)
     scene.pull.push(H2) if hasattr(scene.pull, "push") else setattr(scene.pull, "head", H2)
