@@ -93,8 +93,8 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Integrado, PR [#135](https://github.com/A11yDevs/sawe/pull/135), em `4c6a577` |
-| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo** |
-| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Especificado, empilhado sobre o Q3-A |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | Integrado, PR [#137](https://github.com/A11yDevs/sawe/pull/137), em `c6d036d` |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, PR [#139](https://github.com/A11yDevs/sawe/pull/139), com a [tabela de saída](#tabela-de-saída) |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -609,7 +609,7 @@ O TLC continua o verificador oficial dos modelos de transição, e o gate não m
 
 ## 5A. Lote Q3-B: outro domínio, página de uso e saída
 
-**Depende do** Q3-A, em PR empilhada. **Cobre:** QS-09, QS-14 e QS-16 (saída). O CQ-22 já é exercitado em `tests/test_kernel_orders.py` desde o Q2-A, e fica.
+**Depende do** Q3-A, integrado (`c6d036d`). **Cobre:** QS-09, QS-14 e QS-16 (saída). O CQ-22 já é exercitado em `tests/test_kernel_orders.py` desde o Q2-A, e fica.
 
 **Entrega:** um teste novo do exemplo documental, com tabelas próprias, e uma página de uso. Nada em `src/`, em `examples/`, em `Kernel.tla` nem no runner do TLC muda. Se for preciso mudar o mecanismo para o documental entrar, o QS-09 falhou, e isso é o achado.
 
@@ -665,6 +665,106 @@ A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou na
 - **Que qualquer domínio cabe no mecanismo.** São dois domínios, e o segundo é um exemplo.
 - **Tudo combinado com tudo.** A fonte de agora só varia nos 81 casos. Quem fez o artefato e o que foi feito não são cruzados com ela.
 - **A leitura da pasta.** As tabelas partem do que já foi lido. A leitura é dos testes de `test_documents.py`.
+
+### Tabela de saída
+
+Conferida em `73c9aa3`, a base do lote, com os arquivos desta PR (Q3B-08). Em negrito, o arquivo em `tests/`, sem o `test_` do começo. **Conferido com** diz a mutação que fez falhar um dos testes citados, uma por vez, em cópia descartável: 53 mutações distintas. "O próprio teste" é uma contraprova permanente, que já traz a mutação. **Nada disto está ainda no commit integrado,** que é o que o §7 da SEP pede.
+
+**Falta a evidência do QS-16,** que só existe na saída. **A do QS-11 depende da D-SEP3-22,** que o mantenedor ratifica ou não no merge.
+
+| Requisito | Evidência | Conferido com | Tem evidência? |
+| --- | --- | --- | --- |
+| QS-01 | §7 e [comentário de entrada na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129) | — | sim |
+| QS-02 | **packaging** `test_q1_11_nothing_that_runs_imports_the_qualification`, `test_the_kernel_has_no_words_of_a_domain` | `coordination` importa a qualificação | sim |
+| QS-03 | **qualification** `test_q1_03_what_is_wrong_with_a_table_is_told`, `test_q1_14_more_combinations_than_the_limit_are_no_approval` | acima do limite aprova | sim |
+| QS-04 | **packaging** `test_rules_only_conclude`, `test_dependencies_point_to_the_kernel` | outro módulo do núcleo importa `clips` | sim |
+| QS-05 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, `test_q2c_04_the_graph_is_whole`. Só com `SAWE_REQUIRE_TLC=1`: job `formal` | — | sim |
+| QS-06 | **qualification** `test_q1_05_each_case_is_answered_once_and_no_other_is` | um caso não pedido é aceito | sim |
+| QS-07 | As linhas IQ e CQ abaixo, e **boundaries** `test_q3a_10_each_scenario_has_a_test_that_is_there`. Duas conexões: **kernel_orders** e **kernel_steps** | — | sim |
+| QS-08 | **decision_tables** `test_q1_07_there_are_eight`, **boundaries_tables** `test_q3a_09_the_judgement_of_a_review_is_the_one_of_its_tables` | — | sim |
+| QS-09 | Software: **reconciliation_parity**, **recovery**; fronteira do Orca: **boundaries**; documental: **documents_table**, sem mudar `src/` (Q3B-04) | — | sim |
+| QS-10 | Projeção: **kernel_steps** `test_q2_10a_a_projection_that_lacks_something_is_found`; paridade: **reconciliation_parity**; transição: **kernel_steps**; concorrência: **kernel_orders**; integração: **boundaries**. Mutações: esta tabela e as das PRs | — | sim |
+| QS-11 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_09_the_manifest_says_of_what_the_answer_is`, `test_q2b_09_nothing_of_the_machine_is_kept` | — | **sim, se a D-SEP3-22 for ratificada:** a matriz e o TLC levam a identidade; `compare` e `interleave` não levam o digest da tabela nem o traço das regras |
+| QS-12 | **public_surface** `test_sp01_page_tables_match_json`, **planning_ir** `test_s3a_11_the_rules_and_tables_of_the_earlier_slices_are_main_s`, `test_s3a_08_the_three_stable_cases_are_their_golden_bytes`, **journal** `test_another_structure_is_refused_whatever_its_version`; workflow Compatibility | uma regra de reconciliação muda | sim |
+| QS-13 | §7 e as medidas de cada PR; limites de `interleave`, de `Table.check` e de cada pergunta ao TLC; na CI, `formal` em 10 min (**tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`) e `tests` em 15 min, fixado depois da baseline: em 12 execuções verdes, a mais longa levou 445 s | — | sim |
+| QS-14 | [qualificacao.md](../../architecture/qualificacao.md), com cada comando executado (Q3B-06) | — | sim |
+| QS-15 | **tlc** `test_q2b_14_the_job_asks_it_of_every_push_with_the_jar_that_is_pinned`, `test_q2b_14_the_gate_is_skipped_only_when_it_is_not_required` | o job não exige o TLC | sim |
+| QS-16 | Entrada: [comentário na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129) | — | **falta a saída,** que é do Arquiteto e vem depois da pilha em `main` |
+| QS-17 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, `test_q2b_04_what_is_admissible_does_happen`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does`, **kernel_formal** `test_q2b_13_the_journal_refuses_the_counterexample_of_each_guard_and_does_it_without_it` | — | sim |
+| QS-18 | [verificacao/](verificacao/README.md), com os scripts e os resultados. Não roda na CI | — | sim |
+| QS-19 | **tlc** `test_q2b_16_the_wheel_has_no_model_and_nothing_that_runs_knows_the_tools`, `test_q2b_16_the_base_suite_needs_no_java` | um módulo de `src/` cita o TLC | sim |
+| QS-20 | §1A; D-SEP3-12 e D-SEP3-15 na [SEP](../../architecture/sep/sep-0003-qualificacao-simbolica.md#9-decisões) | — | sim |
+| QS-21 | **declared_tables** `test_q2d_01_what_is_no_document_is_refused`, `test_q2d_10_a_schema_is_checked_and_nothing_is_fetched`, `test_q2d_04_both_schemas_are_asked` | — | sim |
+| QS-22 | **declared_tables** `test_q2d_06_the_tables_are_the_ones_that_there_were`, **reconciliation_parity** `test_s1b2_24_each_single_reading_is_its_row_of_table_s`, `test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h` | — | sim |
+| QS-23 | **packaging** `test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_one`; custo na PR [#135](https://github.com/A11yDevs/sawe/pull/135) | `jsonschema` em execução | sim |
+| QS-24 | **declared_tables** `test_q2d_06_the_tables_are_the_ones_that_there_were`, `test_q2d_09_a_comment_and_the_order_of_the_keys_are_of_the_file_and_not_of_the_table`, `test_mq_21_another_answer_is_another_table_and_the_form_does_not_see_it` | a identidade sem as linhas | sim |
+
+| Invariante | Teste que falha sem ele | Conferido com |
+| --- | --- | --- |
+| IQ-01 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_orders** `test_q2_12_two_people_decide_on_an_uncertain_attempt`, **recovery** `test_s1b3_05_recover_receipt_refuses_and_writes_nothing`, **reconciliation_parity** `test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h` | sem a guarda de revisão; execução desconhecida tida como encerrada |
+| IQ-02 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | sem a guarda da tentativa anterior |
+| IQ-03 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | sem a geração no início; sem a geração no fechamento |
+| IQ-04 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does`, **before_dispatch** `test_R124_12_an_uncertain_attempt_that_is_reopened_ends_as_it_was_proven` | fechar sem olhar a tentativa; reabrir uma incerta |
+| IQ-05 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_orders** `test_q2_12_two_people_decide_on_an_uncertain_attempt`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | sem a guarda de revisão; uma observação conta como geração nova |
+| IQ-06 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_started_after_it`, `test_q3a_04_wherever_it_expires_nothing_is_sent_after_it` | sem conferir a validade ao iniciar; nem depois de reservar a chamada |
+| IQ-07 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **boundaries** `test_q3a_02_what_a_start_that_failed_leaves` | 0 como `false` |
+| IQ-08 | **kernel_formal** `test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mutation`, **kernel_orders** `test_q2_12_two_calls_for_one_effect`, **boundaries** `test_q3a_07_of_two_that_publish_in_any_order_one_is_sent` | outra chamada depois de uma em dúvida |
+| IQ-09 | **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start`, `test_q3a_05_whatever_is_not_answered_is_no_publication` | gravar a mensagem da falha, no despacho; e na publicação |
+| IQ-10 | **kernel_formal** `test_q2b_05_a_domain_that_repeats_an_uncertain_attempt_is_found` | o próprio teste: um domínio repete uma tentativa incerta |
+
+| Cenário | Teste que falha sem ele | Conferido com |
+| --- | --- | --- |
+| CQ-01 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens` | iniciar duas vezes |
+| CQ-02 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, `test_q2_13_without_its_guard_a_reservation_is_taken_from_whoever_has_it` | sem a geração no início |
+| CQ-03 | **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does`, **kernel_orders** `test_q2_13_without_its_guard_a_reservation_is_taken_from_whoever_has_it` | fechar sem olhar a tentativa |
+| CQ-04 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | iniciar o que já foi fechado |
+| CQ-05 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | sem a geração no fechamento |
+| CQ-06 | **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does` | uma observação conta como geração nova |
+| CQ-07 | **kernel_steps** `test_q2_10_the_real_one_ends_each_step_where_the_model_does`, **kernel_orders** `test_q2_12_two_people_decide_on_an_uncertain_attempt`, **before_dispatch** `test_R124_12_an_uncertain_attempt_that_is_reopened_ends_as_it_was_proven` | reabrir uma incerta |
+| CQ-08 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_started_after_it` | sem conferir a validade ao iniciar |
+| CQ-09 | **boundaries** `test_q3a_01_whether_the_terminal_is_of_the_run_of_the_task`, **before_dispatch** `test_B02_a_terminal_of_another_run_dispatches_nothing_and_nothing_is_recorded` | a tarefa sempre é do Run |
+| CQ-10 | **boundaries** `test_q3a_01_whether_the_terminal_is_of_the_run_of_the_task`, `test_q3a_01_whether_the_agent_lists_the_model`, `test_q3a_05_whatever_is_not_answered_is_no_start` | Run não lido recusa; lista de modelos não lida recusa |
+| CQ-11 | **boundaries** `test_q3a_01_whether_the_agent_lists_the_model` | a lista do agy como completa |
+| CQ-12 | **boundaries** `test_q3a_02_what_a_start_that_failed_leaves` | a recusa provada como dúvida |
+| CQ-13 | **boundaries** `test_q3a_02_what_a_start_that_failed_leaves`, `test_q3a_02_what_is_no_refusal_proves_nothing` | 0 como `false` |
+| CQ-14 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_sent_after_it` | sem conferir a validade depois de conectar |
+| CQ-15 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_sent_after_it` | sem conferir a validade depois de reservar |
+| CQ-16 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_sent_after_it`, `test_q3a_05_whatever_is_not_answered_is_no_publication` | resposta perdida como não enviada |
+| CQ-17 | **kernel_orders** `test_q2_12_two_calls_for_one_effect`, **boundaries** `test_q3a_07_of_two_that_publish_in_any_order_one_is_sent` | nenhuma outra depois de uma não enviada |
+| CQ-18 | **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start`, `test_q3a_05_whatever_is_not_answered_is_no_publication` | gravar a mensagem da falha, no despacho; e na publicação |
+| CQ-19 | **kernel_orders** `test_q2_12_two_people_decide_on_an_uncertain_attempt`, **recovery** `test_s1b3_05_recover_receipt_refuses_and_writes_nothing` | sem a guarda de revisão |
+| CQ-20 | **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start`, `test_q3a_05_whatever_is_not_answered_is_no_publication`, **boundaries_tables** `test_q3a_09_the_judgement_of_a_review_is_the_one_of_its_tables` | Run não lido recusa; fato não lido não impede publicar; edição desconhecida como não editada |
+| CQ-21 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, `test_q2_13_without_its_guard_a_reservation_is_taken_from_whoever_has_it` | sem a geração no início |
+| CQ-22 | **kernel_orders** `test_q2_12_the_retry_of_the_documents`, **documents** `test_R124_15_a_retry_is_of_what_it_reopened` | a repetição não diz a sua geração |
+
+| Mutação | Teste que falha sem ele | Conferido com |
+| --- | --- | --- |
+| MQ-01 | **kernel_orders** `test_q2_12_who_asked_and_who_closes_and_reopens`, `test_q2_12_the_retry_of_the_documents`, **kernel_formal** `test_q2b_13_the_journal_refuses_the_counterexample_of_each_guard_and_does_it_without_it` | ela mesma |
+| MQ-02 | **kernel_orders** `test_q2_13_without_its_guard_a_reservation_is_taken_from_whoever_has_it` | o próprio teste troca `release` pela leitura fora da transação |
+| MQ-03 | **reconciliation_parity** `test_s1b2_24_each_single_reading_is_its_row_of_table_s`, `test_s1b2_24_every_operation_is_its_row_of_tables_o_and_h`, **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start` | ela mesma, na tabela O; ela mesma, na S |
+| MQ-04 | **boundaries** `test_q3a_04_wherever_it_expires_nothing_is_sent_after_it` | depois da reserva; depois de conectar |
+| MQ-05 | **boundaries** `test_q3a_02_what_a_start_that_failed_leaves` | ela mesma |
+| MQ-06 | **kernel_orders** `test_q2_12_two_calls_for_one_effect` | ela mesma |
+| MQ-07 | **kernel_orders** `test_q2_12_two_people_decide_on_an_uncertain_attempt`, **recovery** `test_s1b3_05_recover_receipt_refuses_and_writes_nothing`, **kernel_steps** `test_q2_10_without_a_guard_the_real_one_does_otherwise` | sem a guarda de revisão; sem a da tentativa |
+| MQ-08 | **boundaries** `test_q3a_05_whatever_is_not_answered_is_no_start`, `test_q3a_06_what_orca_says_as_it_refuses_a_start_is_told_and_not_kept` | ela mesma |
+| MQ-09 | **qualification** `test_q1_03_what_is_wrong_with_a_table_is_told`, **decision_tables** `test_q1_07_every_combination_is_of_one_row` | a matriz não acusa a lacuna; uma linha a menos na tabela S |
+| MQ-10 | **reconciliation_parity** `test_s1b2_24_each_single_reading_is_its_row_of_table_s`, `test_q1_08_a_rule_that_says_something_else_of_a_reading_is_found`, **recovery** `test_q1_09_a_rule_that_says_something_else_is_found`, **boundaries_tables** `test_q3a_08_a_rule_that_says_something_else_of_an_action_is_found` | ela mesma, na regra S06 |
+| MQ-11 | **interleaving** `test_q2_04_a_limit_of_the_orders_is_no_approval`, **tlc** `test_q2b_07_a_search_that_is_not_whole_is_no_approval` | na intercalação; na leitura do TLC |
+| MQ-12 | **packaging** `test_dependencies_point_to_the_kernel`, **reconciliation_parity** `test_q1_08_a_rule_that_says_something_else_of_a_reading_is_found` | o núcleo importa um domínio |
+| MQ-13 | **kernel_formal** `test_q2b_05_a_domain_that_repeats_an_uncertain_attempt_is_found` | o próprio teste |
+| MQ-14 | **qualification** `test_q1_14_a_row_of_false_is_not_the_one_of_0` | ela mesma |
+| MQ-15 | **qualification** `test_q1_03_what_is_wrong_with_a_table_is_told` | a linha sombreada não é acusada |
+| MQ-16 | **kernel_formal** `test_q2b_03_without_a_guard_its_property_is_broken`, `test_q2b_13_the_journal_refuses_the_counterexample_of_each_guard_and_does_it_without_it` | o journal sem a guarda |
+| MQ-17 | **tlc** `test_q2b_07_what_tlc_said_is_read_for_what_it_proves`, `test_q2b_15_no_java_no_time_and_no_answer_are_inconclusive`, `test_q2b_15_another_jar_or_none_is_not_run` | tempo esgotado aprova; universo vazio aprova |
+| MQ-18 | **qualification** `test_q1_06_the_identity_is_of_the_dimensions_the_rows_and_the_precedence`, **tlc** `test_q2b_15_a_manifest_of_another_model_or_configuration_is_told`, **kernel_steps** `test_q2b_11_the_steps_are_of_the_model_as_it_is` | a identidade sem as linhas; o modelo muda, e os passos não |
+| MQ-19 | **declared_tables** `test_mq_19_what_is_wrong_in_the_rows_is_for_the_table_to_say`, `test_mq_19_a_row_in_the_shade_of_another_is_unreachable` | a matriz não acusa a lacuna; nem a linha sombreada |
+| MQ-20 | **declared_tables** `test_mq_20_the_sorts_are_kept_from_the_document_to_the_answer` | `false` lido como 0 |
+| MQ-21 | **declared_tables** `test_q2d_06_the_tables_are_the_ones_that_there_were`, `test_mq_21_the_document_of_another_table_is_refused` | outra decisão em S01; o leitor não confere o nome |
+| MQ-22 | **declared_tables** `test_q2d_04_both_schemas_are_asked`, `test_q2d_04_what_has_not_the_form_is_refused_by_the_schema_of_every_table` | sem esquema nenhum |
+
+Os testes de **kernel_formal** só rodam com `SAWE_REQUIRE_TLC=1`. Neles, cada propriedade só é aceita se, na mesma execução, uma mutação do modelo a viola.
+
+**Uma observação da conferência.** O modelo nunca pede a reabertura de uma operação incerta, porque ela não é admissível. Por isso, retirar essa recusa do `Journal` não é acusado pelos passos nem pelas cenas, e sim por **before_dispatch** `test_R124_12_an_uncertain_attempt_that_is_reopened_ends_as_it_was_proven`, citado na IQ-04 e no CQ-07.
 
 ### A saída da SEP, depois do lote
 
@@ -723,7 +823,7 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q3-A**, em `6b4f155`, que tem os mesmos arquivos de código de `main@4c6a577`: 5.180 passaram e 124 puladas, em 97 s (mediana de três) com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
-**Para o Q3-B**, a base é a PR do Q3-A, e o Developer a mede antes de começar.
+**Para o Q3-B**, em `73c9aa3`, na PR do Q3-A: 5.228 passaram e 124 puladas, em 102 s (mediana de três) com quatro processos; Rego 58/58; CI e Compatibility verdes.
 
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
@@ -739,7 +839,7 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21 é proposta aqui, e o merge da [#136](https://github.com/A11yDevs/sawe/pull/136) a ratifica.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132). A D-SEP3-21, no da [#136](https://github.com/A11yDevs/sawe/pull/136). A D-SEP3-22 é proposta aqui, e o merge da [#139](https://github.com/A11yDevs/sawe/pull/139) a ratifica.
 
 **Aplicar o protótipo do Q3-B:** em `4b99a60`, `git apply docs/specs/sep-0003/prototipo-q3b.patch` e `python -m pytest -q tests/test_documents_table.py`.
 

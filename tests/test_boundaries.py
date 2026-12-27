@@ -338,6 +338,8 @@ def test_q3a_07_of_two_that_publish_in_any_order_one_is_sent(press, expires):  #
     def scene(stage):
         path = press.path / f"order{next(number)}"
         shutil.copytree(made.kept, path)
+        press.posted.clear()  # what another order published is not of this one
+        press.pull.reviews.clear()
         sent, run = [], {}
         ends.append(run)
 
