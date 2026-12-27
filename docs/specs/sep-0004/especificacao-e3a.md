@@ -39,6 +39,8 @@ O mantenedor as ratificou em 27/12/2026, no merge da PR que trouxe este document
 
 Em `submitted`, se o worker não pôde ser lido, ou se terminou bem e a PR não pôde ser lida, a resposta para `track` é `STATE_UNKNOWN`; para `reconcile`, só no primeiro caso. Sem publicação devida, os dois são admitidos em todo estado que não é terminal.
 
+**Diferenças ratificadas no merge da [#147](https://github.com/A11yDevs/sawe/pull/147), 27/12/2026.** O código recusa o registro de outro agente antes da política. Uma opção proibida numa ação sensível é `UsageError`, e não `HUMAN_ONLY`. `role` e `action` são nulos quando não foram reconhecidos. `opa check` e `opa test` rodam um domínio por vez. O recorte da D-E3A-9 vale só para `status`, `operation show`, `reconcile` e os registros: `check`, `context`, `plan` e `step` veem todos os perfis, como na CLI.
+
 ## 3. O que o protótipo mostrou
 
 Só o exemplo documental, sem efeito externo nem worker. Treze testes passam, um deles com o TLC 1.7.4.

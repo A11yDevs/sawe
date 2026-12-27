@@ -28,11 +28,14 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [parecer.md](sep-0004/parecer.md) | O resultado em uma página: o que mudou, riscos, recomendação e o que depende do mantenedor |
 | [especificacao.md](sep-0004/especificacao.md) | Destino dos itens da #125, inventário, alternativas, protótipo, a #120 redesenhada, qualificação e lotes |
 | [especificacao-e3a.md](sep-0004/especificacao-e3a.md) | O lote E3a: a entrada do papel e a mediação da #120, com as decisões ratificadas na [#146](https://github.com/A11yDevs/sawe/pull/146), requisitos e mutações |
-| [prompt-e3a.md](sep-0004/prompt-e3a.md) | O que entregar ao Developer do E3a |
+| [prompt-e3a.md](sep-0004/prompt-e3a.md) | O que foi entregue ao Developer do E3a ([#147](https://github.com/A11yDevs/sawe/pull/147)) |
+| [especificacao-e3b.md](sep-0004/especificacao-e3b.md) | O lote E3b: o papel no perfil, o comando `sawe-role` e as regras do OpenCode, com decisões propostas, requisitos e mutações |
+| [prompt-e3b.md](sep-0004/prompt-e3b.md) | O que entregar ao Developer do E3b |
 | [prompt-developer.md](sep-0004/prompt-developer.md) | O que foi entregue ao Developer do primeiro lote de código da SEP (E2, [#144](https://github.com/A11yDevs/sawe/pull/144)) |
 | [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que foi entregue ao Developer das correções que não esperam a SEP (C0, [#143](https://github.com/A11yDevs/sawe/pull/143)) |
 | [prototipo.patch](sep-0004/prototipo.patch) | Protótipo da máquina e da mediação sobre `main@82d5a77`; descartável |
 | [prototipo-e3a.patch](sep-0004/prototipo-e3a.patch) | Protótipo da entrada do papel sobre `main@4a77308`; descartável |
+| [prototipo-e3b.patch](sep-0004/prototipo-e3b.patch) | Protótipo do papel no perfil e das regras sobre `main@c77463a`; descartável |
 
 ## Adiada: 1.2.0
 
