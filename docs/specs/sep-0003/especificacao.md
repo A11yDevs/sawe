@@ -92,7 +92,7 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
-| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | **Próximo** |
+| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Em revisão, PR [#135](https://github.com/A11yDevs/sawe/pull/135) |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo**, empilhado sobre o Q2-D |
 | **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
 
@@ -661,6 +661,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 **Para o Q2-C**, em `dcdb9a4`, que tem os mesmos arquivos de `main@62c77c0`: 5.152 passaram e 133 puladas; gate formal com 139, em 3 min 15 s num processo só; Rego 58/58; CI e Compatibility verdes.
 
 **Para o Q2-D**, em `4372572`: 5.082 passaram e 124 puladas, em 98 s (mediana de três) com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
+
+**Para o Q3-A**, em `15dc34f`, na PR do Q2-D: 5.179 passaram e 124 puladas, em 101 s com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
