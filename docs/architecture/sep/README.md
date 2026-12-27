@@ -7,7 +7,7 @@ Uma SEP registra requisitos e decisões de arquitetura ou de escopo que valem pa
 | [SEP-0001](sep-0001-escopo-1.0.0.md) | Escopo e critérios de conclusão da SAWE 1.0.0 | Concluída; a V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103) |
 | [SEP-0002](sep-0002-extensibilidade.md) | Extensibilidade, pacotes, presets e perfis | Aceita como direção; etapas posteriores à 1.0.0 |
 | [SEP-0003](sep-0003-qualificacao-simbolica.md) | Infraestrutura genérica de modelagem e qualificação simbólica | Concluída |
-| [SEP-0004](sep-0004-transicoes-declarativas.md) | Transições declarativas e coordenação contextual | Proposta |
+| [SEP-0004](sep-0004-transicoes-declarativas.md) | Transições declarativas e coordenação contextual | Aceita |
 
 ## Regras
 

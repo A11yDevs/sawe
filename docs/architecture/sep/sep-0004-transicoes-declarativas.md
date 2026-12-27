@@ -1,6 +1,6 @@
 # SEP-0004 — Transições declarativas e coordenação contextual
 
-**Estado:** proposta. As decisões do §8 estão pendentes. O merge da PR que traz este texto as ratifica e muda o estado para aceita.
+**Estado:** aceita. O mantenedor ratificou as decisões do §8 em 27/12/2026, no merge da PR que trouxe esta SEP ([#141](https://github.com/A11yDevs/sawe/pull/141)). A conclusão segue o §7.
 **Horizonte:** depois da conclusão da [SEP-0003](sep-0003-qualificacao-simbolica.md) e antes da próxima release, pela D-SEP3-24. Não reserva versão e não pressupõe quebra de compatibilidade.
 **Relação:** [SEP-0002](sep-0002-extensibilidade.md) · [SEP-0003](sep-0003-qualificacao-simbolica.md) · [current.md](../current.md) (estado implementado) · [especificação, protótipo e lotes](../../specs/sep-0004/especificacao.md)
 
@@ -114,13 +114,13 @@ Aprovar o modelo formal ou gerar um arquivo de regras não conclui a #120.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-SEP4-1 | A EFSM responde só à admissibilidade. Não autoriza, não executa e não guarda estado | Proposta |
-| D-SEP4-2 | O interpretador é nativo e restrito ao fragmento do §3, sem dependência nova. Uma biblioteca é reavaliada se um caso real pedir hierarquia, paralelismo ou tempo | Proposta |
-| D-SEP4-3 | Ambiguidade é erro de leitura. Não há precedência entre transições | Proposta |
-| D-SEP4-4 | As máquinas são JSONC estrito dentro do pacote do dono, com leitor nativo. `jsonschema` continua só no desenvolvimento. O formato é interno, sem promessa de compatibilidade | Proposta |
-| D-SEP4-5 | As transições do journal ficam onde estão e não são geradas de uma máquina. A decisão de encerramento por observação (`sawe.managed`) só migra se um lote mostrar ganho | Proposta |
-| D-SEP4-6 | O primeiro uso é a decisão, só de leitura, sobre que comandos oferecer para uma operação. O segundo é a mediação da #120 | Proposta |
-| D-SEP4-7 | A classe de uma ação é código. Despacho real, publicação, encerramento, recuperação, autorização e mudança de configuração nunca são de um papel que coordena | Proposta |
-| D-SEP4-8 | A mediação tem uma entrada própria e restrita, separada da CLI pública, e a política é Rego com nomes de ação novos. A forma final da entrada e do campo no perfil é decidida na PR da #120 | Proposta |
-| D-SEP4-9 | Registros locais que o Coordinator já faz sem confirmação continuam assim quando a identidade dele não pôde ser observada, e a resposta diz que ela é desconhecida. Com outra identidade observada, são recusados | Proposta |
-| D-SEP4-10 | O modelo da mediação, a tabela do contrato e os testes do código real são três evidências. O interpretador não gera o modelo que o qualifica | Proposta |
+| D-SEP4-1 | A EFSM responde só à admissibilidade. Não autoriza, não executa e não guarda estado | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-2 | O interpretador é nativo e restrito ao fragmento do §3, sem dependência nova. Uma biblioteca é reavaliada se um caso real pedir hierarquia, paralelismo ou tempo | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-3 | Ambiguidade é erro de leitura. Não há precedência entre transições | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-4 | As máquinas são JSONC estrito dentro do pacote do dono, com leitor nativo. `jsonschema` continua só no desenvolvimento. O formato é interno, sem promessa de compatibilidade | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-5 | As transições do journal ficam onde estão e não são geradas de uma máquina. A decisão de encerramento por observação (`sawe.managed`) só migra se um lote mostrar ganho | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-6 | O primeiro uso é a decisão, só de leitura, sobre que comandos oferecer para uma operação. O segundo é a mediação da #120 | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-7 | A classe de uma ação é código. Despacho real, publicação, encerramento, recuperação, autorização e mudança de configuração nunca são de um papel que coordena | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-8 | A mediação tem uma entrada própria e restrita, separada da CLI pública, e a política é Rego com nomes de ação novos. A forma final da entrada e do campo no perfil é decidida na PR da #120 | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-9 | Registros locais que o Coordinator já faz sem confirmação continuam assim quando a identidade dele não pôde ser observada, e a resposta diz que ela é desconhecida. Com outra identidade observada, são recusados | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
+| D-SEP4-10 | O modelo da mediação, a tabela do contrato e os testes do código real são três evidências. O interpretador não gera o modelo que o qualifica | Ratificada pelo mantenedor, 27/12/2026, no merge da [#141](https://github.com/A11yDevs/sawe/pull/141) |
