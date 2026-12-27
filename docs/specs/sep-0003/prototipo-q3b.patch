@@ -1,0 +1,106 @@
+diff --git a/tests/test_documents_table.py b/tests/test_documents_table.py
+new file mode 100644
+index 0000000..b09873f
+--- /dev/null
++++ b/tests/test_documents_table.py
+@@ -0,0 +1,100 @@
++"""Prototype of the Q3-B (SEP-0003): the export of a document, judged by tables of its own domain. The mechanism is the one there is.
++
++The tables are written from EFFECTS of the example and from C22 and PR18-01, and not from ``documents.clp``.
++"""
++from __future__ import annotations
++
++import itertools
++
++import pytest
++
++from sawe.qualification import APPROVED, VIOLATED, Table, compare
++from test_documents import demo
++
++ID, TEXT = "att_mine", ("equal", "another", "no structure", "another structure")
++# Who made it is shown by the receipt of its own write, of these very bytes, and by nothing else.
++MADE = Table({"execution": ("logged", "not known"), "producer": ("mine", "other", "unsaid"),
++              "receipt": ("of it", "of other bytes", "of another hand", "of another artifact", "none")}, [
++    {"id": "P1", "when": {"execution": ["logged"], "producer": ["mine"], "receipt": ["of it"]}, "is": "confirmed"},
++    {"id": "P2", "when": {"execution": ["logged"], "producer": ["mine"]}, "is": "associated"},
++    {"id": "P3", "when": {}, "is": "none"}], first=True)
++# ``written`` asks for a whole artifact, and ``faithful`` also for the text of the structure it was made from.
++DONE = Table({"effect": ("written", "faithful"), "whole": (True, False), "text": TEXT}, [
++    {"id": "D1", "when": {"whole": [False]}, "is": False},
++    {"id": "D2", "when": {"whole": [True], "effect": ["written"]}, "is": True},
++    {"id": "D3", "when": {"whole": [True], "effect": ["faithful"], "text": ["equal"]}, "is": True},
++    {"id": "D4", "when": {"whole": [True], "effect": ["faithful"], "text": ["another"]}, "is": False},
++    {"id": "D5", "when": {"whole": [True], "effect": ["faithful"], "text": ["no structure", "another structure"]}, "is": None}])
++# It is about the revisions that were asked: one that differs is enough to say no.
++SAID = ("same", "other", "not known when asked")
++OF = Table({"source": SAID, "structure": SAID}, [
++    {"id": "V1", "when": {"source": ["other"]}, "is": False}, {"id": "V2", "when": {"structure": ["other"]}, "is": False},
++    {"id": "V3", "when": {"source": ["same"], "structure": ["same"]}, "is": True}, {"id": "V4", "when": {}, "is": None}], first=True)
++# Next to the revisions there are now: it never takes back what was shown.
++STILL = Table({"text": TEXT}, [
++    {"id": "N1", "when": {"text": ["equal", "another"]}, "is": "current"},
++    {"id": "N2", "when": {"text": ["another structure"]}, "is": "historical"}, {"id": "N3", "when": {"text": ["no structure"]}, "is": "unknown"}])
++# What was looked for: that it could not be read never says that it is not there.
++LOOKED = Table({"there": ("yes", "no", "unreadable")}, [
++    {"id": "L1", "when": {"there": ["yes"]}, "is": (True, None, 1)}, {"id": "L2", "when": {"there": ["no"]}, "is": (True, "export_missing", 0)},
++    {"id": "L3", "when": {"there": ["unreadable"]}, "is": (False, "export_unreadable", 0)}])
++TABLES = {"MADE": MADE, "DONE": DONE, "OF": OF, "STILL": STILL, "LOOKED": LOOKED}
++
++
++def look(folder, made, done, start, there="yes"):
++    """The real ``look`` of the example, over the facts a case says."""
++    structure = {"blocks": [{"type": "text", "text": "bye" if done["text"] == "another" else "hello"}]}
++    of, told = {"source": "s1", "structure": "t1"}, done["text"] != "no structure"
++    now = {"source": "s1", "structure": {"no structure": None, "another structure": "t9"}.get(done["text"], "t1")}
++    content = {**{"mine": {"producer": ID}, "other": {"producer": "att_other"}, "unsaid": {}}[made["producer"]],
++               "of": of, "text": "hello", "sha256": demo._digest("hello") if done["whole"] else "0"}
++    wrote = {"of it": ("export", ID, "r1"), "of other bytes": ("export", ID, "r2"), "of another hand": ("export", "att_other", "r1"),
++             "of another artifact": ("structure", ID, "r1"), "none": None}[made["receipt"]]
++    log = {**({"execution": ID} if made["execution"] == "logged" else {}), **({"wrote": demo._receipt(*wrote)} if wrote else {})}
++    asked = {k: {"same": of[k], "other": "z", "not known when asked": None}[start[k]] for k in of}
++    export = {"yes": (True, content, "r1"), "no": (False, {}, None), "unreadable": (None, {}, None)}[there]
++    return demo.look(folder, {"snapshot": asked, "target": "d"}, {"id": "l", "effect": done["effect"], "with": {"artifact": "export"}}, log,
++                     seen=(now, {"export": export, "structure": (told, structure if told else {}, now["structure"])}))
++
++
++def cases():
++    return itertools.product(MADE.combinations(), DONE.combinations(), OF.combinations())
++
++
++def test_every_table_answers_each_case_once():
++    assert {name: (t.check().status, len(list(t.combinations()))) for name, t in TABLES.items()} == {
++        "MADE": (APPROVED, 30), "DONE": (APPROVED, 16), "OF": (APPROVED, 9), "STILL": (APPROVED, 4), "LOOKED": (APPROVED, 3)}
++
++
++def test_the_example_concludes_what_the_tables_say(tmp_path):
++    def expected(made, done, of):
++        return MADE.row(made)["is"], DONE.row(done)["is"], OF.row(of)["is"], STILL.row({"text": done["text"]})["is"]
++
++    def observed(*case):
++        [w], *_ = look(tmp_path, *case)
++        return w["attribution"], w["realization"], w["reference"], w["applicability"]
++    found = compare([(c, expected(*c)) for c in cases()], [(c, observed(*c)) for c in cases()])
++    assert (found.status, found.counts["cases"]) == (APPROVED, 4320), found.violations[:3]
++
++
++def test_what_was_looked_for(tmp_path):
++    def observed(there):
++        found, complete, why = look(tmp_path, *next(iter(cases())), there)
++        return complete, why, len(found)
++    found = compare([(c, LOOKED.row(c)["is"]) for c in LOOKED.combinations()], [(c, observed(c["there"])) for c in LOOKED.combinations()])
++    assert found.status == APPROVED, found.violations
++
++
++@pytest.mark.parametrize("said", ["source", "structure"])
++def test_an_artifact_that_does_not_say_what_it_is_of(tmp_path, monkeypatch, said):
++    conclude = demo.RULES.conclude
++    def without(facts, shown):
++        return conclude([(t, {**f, said: None}) if t == "artifact" else (t, f) for t, f in facts], shown)
++    monkeypatch.setattr(demo, "RULES", type("R", (), {"conclude": staticmethod(without)}))
++    [w], *_ = look(tmp_path, *next(iter(cases())))
++    assert (w["reference"], w["applicability"]) == (None, "unknown")
++
++
++def test_another_answer_is_violated(tmp_path):
++    case = next(iter(cases()))
++    assert compare([(case, "x")], [(case, look(tmp_path, *case)[0][0]["attribution"])]).status == VIOLATED

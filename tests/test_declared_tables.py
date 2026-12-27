@@ -43,6 +43,7 @@ def test_q2d_01_what_is_a_document(raw, value):
     (b"\n/* a", "line 2: a comment that does not end"), (b"/* /* */ */ 1", "line 1"), (b"/*/ 1", "does not end"), (b"{} x", "Extra data"),
     (b"1/**/2", "Extra data"), (b"/", "line 1"), (b"", "line 1"), (b"// a", "line 1"), (b"{'a': 1}", "line 1"), (b'"a\nb"', "control character"),
     (b'"a // b', "Unterminated"), (b"\xef\xbb\xbf{}", "BOM"), (b'"\xff"', "utf-8"), (b'"\\ud800"', "surrogate pair"), (b'{"\\udc00": 1}', "surrogate pair"),
+    (b'"a\\ud800b"', "surrogate pair"),
     (b"NaN", "whole number"), (b"-Infinity", "whole number"), (b"1.0", "whole number"), (b"1e3", "whole number"), (b"-0", "whole number"),
     (b"9007199254740992", "whole number"), (b"-9007199254740992", "whole number"), (b"9" * 5000, "whole number"),
     (b"[" * 33 + b"]" * 33, "more than 32 levels"), (b"[" * 100_000, "more than 32 levels"), (b'{"a":' * 50_000, "more than 32 levels"),
@@ -195,7 +196,7 @@ def test_q2d_10_a_schema_is_checked_and_nothing_is_fetched(tmp_path, monkeypatch
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: asked.append(a) or 1 / 0)
     assert D.table(HERE / "source.jsonc", "S", OWNER).identity == WAS["S"]
     wrong = tmp_path / "wrong.schema.json"
-    for text, why in (('{"type": "objekt"}', "objekt"), ('{"$ref": "http://x.invalid/s"}', "x.invalid")):
+    for text, why in (('{"maxItems": -1}', "less than the minimum"), ('{"$ref": "http://x.invalid/s"}', "x.invalid")):
         wrong.write_text(text)
         with pytest.raises(Exception, match=why) as raised:  # as it is, and not as a fault of the document
             D.table(HERE / "source.jsonc", "S", wrong)

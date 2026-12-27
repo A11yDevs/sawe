@@ -94,7 +94,7 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Em revisão, PR [#135](https://github.com/A11yDevs/sawe/pull/135) |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | **Próximo**, empilhado sobre o Q2-D |
-| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Especificado, empilhado sobre o Q3-A |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -607,15 +607,72 @@ O TLC continua o verificador oficial dos modelos de transição, e o gate não m
 - **A PR mudar entre a última leitura e o envio.** O parecer sai preso ao commit que julgou.
 - **As outras fronteiras:** registro, reconciliação e recuperação têm as suas tabelas, já cobertas no Q1.
 
-## 5A. Lote Q3-B: o que já se sabe
+## 5A. Lote Q3-B: outro domínio, página de uso e saída
 
-**Depende do** Q3-A, em PR empilhada ou integrado. Os requisitos e o prompt são escritos sobre a base dele.
+**Depende do** Q3-A, em PR empilhada. **Cobre:** QS-09, QS-14 e QS-16 (saída). O CQ-22 já é exercitado em `tests/test_kernel_orders.py` desde o Q2-A, e fica.
 
-**Q3-B: outro domínio e saída.** CQ-22; QS-09, 14 e 16.
+**Entrega:** um teste novo do exemplo documental, com tabelas próprias, e uma página de uso. Nada em `src/`, em `examples/`, em `Kernel.tla` nem no runner do TLC muda. Se for preciso mudar o mecanismo para o documental entrar, o QS-09 falhou, e isso é o achado.
 
-- **O documental entra por último**, com uma tabela própria e a intercalação. O diff não pode tocar `sawe.qualification`, `Kernel.tla` nem o runner (QS-09).
-- **Uma página curta:** acrescentar um caso, um modelo ou uma cena, e repetir um contraexemplo.
-- **Saída:** cada QS e cada MQ com a evidência no commit integrado, wheel qualificada e os itens da #125 classificados, sem fechar nada de forma implícita.
+### O que o protótipo mostrou, sobre `4b99a60`
+
+[`prototipo-q3b.patch`](prototipo-q3b.patch): 6 testes, 11 s num processo só. **O documental entrou sem mudar o mecanismo, e nenhum defeito do produto foi achado.** O `look` real do exemplo, com as regras CLIPS dele, é comparado a cinco tabelas:
+
+| Tabela | Pergunta | Casos |
+| --- | --- | --- |
+| `MADE` | Quem fez o artefato: execução registrada, produtor declarado e recibo | 30 |
+| `DONE` | O que foi feito: efeito pedido, inteireza e texto da estrutura | 16 |
+| `OF` | É da revisão que foi pedida? | 9 |
+| `STILL` | Essa revisão ainda é a de agora? | 4 |
+| `LOOKED` | O que se procurou: existe, não existe ou não pôde ser lido | 3 |
+
+As quatro primeiras são combinadas em 4.320 casos, por `compare`. As 19 mutações tentadas, 16 nas regras do exemplo e 3 na projeção dos fatos, foram acusadas.
+
+A wheel de `4b99a60` foi construída duas vezes, com um só SHA-256, e passou nas cinco checagens. Isso mostra que o caminho da saída funciona. Não substitui a wheel do commit integrado.
+
+### Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| Q3B-01 | **Tabelas próprias do documental,** as cinco acima, no teste e em Python. São escritas a partir de `EFFECTS`, do C22 e do PR18-01, sem copiar `documents.clp`. Cada uma passa por `Table.check`, com o número de casos fixado |
+| Q3B-02 | **Paridade** por `compare` com o `look` real, combinando as quatro primeiras tabelas: atribuição, realização, referência e aplicabilidade. O que não pôde ser lido nunca vira ausência |
+| Q3B-03 | **Um artefato que não diz de que revisão é,** em cada um dos dois campos, tem referência desconhecida, e não falsa |
+| Q3B-04 | **O mecanismo não muda** (QS-09). O diff contra a base do lote não toca `src/`, `examples/`, `tests/formal/` nem os testes do mecanismo. Os testes do CQ-22 e os do documental ficam |
+| Q3B-05 | **Página de uso** (QS-14), em `docs/architecture/qualificacao.md`, com até 120 linhas: acrescentar um caso a uma tabela; acrescentar uma cena concorrente; mudar o modelo e regravar os passos; repetir um contraexemplo de tabela, de cena e do TLC; e o que cada resultado (`approved`, `violated`, `inconclusive`) permite dizer. Exemplos curtos, sobre arquivos que existem |
+| Q3B-06 | **Cada comando da página é executado** antes da entrega, e o relatório traz a saída. O contraexemplo é produzido de propósito, em cópia descartável. O que `current.md` já explica é ligado, e não repetido |
+| Q3B-07 | **`current.md`** diz o que a qualificação cobre agora e o que não cobre, com as fronteiras do Q3-A e o documental, e aponta para a página. A frase que deixa as fronteiras para o Q3 sai |
+| Q3B-08 | **Tabela de saída** neste documento: cada QS, IQ, CQ e MQ com o teste ou a evidência que o prova, conferido na base do lote. O que não tiver evidência aparece como tal |
+| Q3B-09 | **Medidas** em três execuções: testes novos, até 15 s num processo; suíte, com até 10% a mais na mediana, ou a explicação |
+
+### Mutações do Q3-B
+
+| Onde | Mutação | Quem acusa |
+| --- | --- | --- |
+| `documents.clp`, recibo | Aceitar recibo de outra mão, de outro artefato ou de outros bytes; associado como confirmado | Q3B-02 |
+| `documents.clp`, conteúdo | Não olhar a inteireza; texto desconhecido como igual ou como diferente; `written` pedir o texto; `faithful` não pedir | Q3B-02 |
+| `documents.clp`, revisão | Conferir só a fonte ou só a estrutura; trocar a revisão pedida pela de agora, e o contrário; desconhecida como atual ou como histórica | Q3B-02 e 03 |
+| `documents.clp`, leitura | Não lido como ausente | Q3B-02, pela tabela `LOOKED` |
+| `look` | Comparar com outra estrutura; tirar a execução do que o artefato diz; aceitar o recibo sem olhar o que ele diz | Q3B-02 |
+| Tabelas | Trocar o resultado de uma linha | Q3B-02 |
+
+### Quando parar
+
+- Se for preciso mudar `src/`, `examples/`, o modelo ou o runner.
+- Se um caso mostrar um defeito real do exemplo ou do núcleo. Ele vai para uma PR própria.
+- Se um requisito da SEP ficar sem evidência na tabela de saída. Quem decide o que fazer é o mantenedor.
+
+### O que o Q3-B não prova
+
+- **Que qualquer domínio cabe no mecanismo.** São dois domínios, e o segundo é um exemplo.
+- **A leitura da pasta.** As tabelas partem do que já foi lido. A leitura é dos testes de `test_documents.py`.
+
+### A saída da SEP, depois do lote
+
+É do Arquiteto e do mantenedor, e não do Developer. Só começa com a pilha inteira em `main`:
+
+1. A wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel), sem publicar.
+2. CI, gate formal e Compatibility verdes nesse commit.
+3. Os itens da [#125](https://github.com/A11yDevs/sawe/issues/125), reclassificados contra a [entrada](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129). A issue continua aberta, e nenhuma outra é fechada por esta SEP.
+4. O mantenedor decide se a SEP está concluída. A PR C só recomeça depois disso.
 
 ## 6. Rastreio
 
@@ -664,6 +721,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q3-A**, em `15dc34f`, na PR do Q2-D: 5.179 passaram e 124 puladas, em 101 s com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
+**Para o Q3-B**, a base é a PR do Q3-A, e o Developer a mede antes de começar.
+
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
 ## 8. Gates de cada PR
@@ -674,11 +733,13 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 - as mutações do lote, com o teste que detectou cada uma;
 - o tempo da suíte, comparado ao do §7 para o lote;
 - a partir do Q2-B, o gate formal verde no commit exato (§4A);
-- no Q3-B, a wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel).
+- depois do Q3-B, na saída (§5A), a wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel).
 
 ## 9. Decisões
 
 As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132).
+
+**Aplicar o protótipo do Q3-B:** em `4b99a60`, `git apply docs/specs/sep-0003/prototipo-q3b.patch` e `python -m pytest -q tests/test_documents_table.py`.
 
 **Aplicar o protótipo do Q3-A:** em `61e86b0`, `git apply docs/specs/sep-0003/prototipo-q3a.patch` e `python -m pytest -q tests/test_boundaries.py tests/test_boundaries_tables.py`.
 
