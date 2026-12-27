@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sawe.machine@1",
+  "description": "The form of a machine, for the editor and for CI. What names something else of the document, and whether two transitions may hold together, is for sawe.machine to check.",
+  "type": "object",
+  "required": ["schema", "id", "version", "states", "terminal", "facts", "events", "transitions"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "sawe.machine@1"},
+    "id": {"$ref": "#/$defs/id"},
+    "version": {"type": "integer", "minimum": 1, "maximum": 999999999},
+    "states": {"$ref": "#/$defs/names"},
+    "terminal": {"$ref": "#/$defs/names"},
+    "events": {"$ref": "#/$defs/names"},
+    "facts": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {"oneOf": [
+        {"const": [true, false]},
+        {"type": "array", "minItems": 2, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
+      ]}
+    },
+    "transitions": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/transition"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"},
+    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}(?![\\s\\S])"},
+    "names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "transition": {
+      "type": "object",
+      "required": ["id", "event", "from", "when"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "event": {"$ref": "#/$defs/name"},
+        "from": {"$ref": "#/$defs/names"},
+        "to": {"$ref": "#/$defs/name"},
+        "effects": {"$ref": "#/$defs/names", "maxItems": 8},
+        "when": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {
+            "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+            "items": {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/name"}]}
+          }
+        }
+      }
+    }
+  }
+}

@@ -32,6 +32,7 @@ from sawe.coordination import attempt, held, operation_key, pending_facts, submi
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
+from sawe.machine import ADMITTED, Machine
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -61,6 +62,8 @@ TRANSITIONS = (
     {"name": "correct", "capability": "correct_structure", "requires": {"validated": True, "findings_open": True}},
     {"name": "decide_export", "capability": "export_document", "human_only": True, "requires": {"exported": False}},
 )
+# Which open operations are told to be tracked, in the answer of a guided step.
+FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
 # The version of each tool, for ``plan --bindings`` (S-2b). The observer of its executions says its own (``binding``).
 IMPLEMENTATIONS = {("local", name): f"documents.{name}@1" for name in PRODUCES}
 # What a human has to see proven before deciding on an export.
@@ -393,6 +396,11 @@ class DocumentsHost:
                 or ("local", capability) not in self.capabilities):
             raise ValueError(f"capability {capability!r} does not match step {action!r}")
         return capability, {"snapshot": dict(answer["snapshot"])}
+
+    def guided_operations(self, journal: JournalReading, operations: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Whether each open operation is told to be tracked is for the machine of this domain. Other commands stay as they are."""
+        return [{**op, "commands": [c for c in op["commands"] if c != "operation track"
+                                    or FOLLOW.decide(op["state"], "track", {}).kind == ADMITTED]} for op in operations]
 
     @staticmethod
     def _reading(folder: Path, target: str, now: Mapping[str, Any], journal, first, last) -> dict[str, Any]:
