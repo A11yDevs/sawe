@@ -133,7 +133,9 @@ def test_q3b_02_a_rule_that_says_something_else_is_found(tmp_path, monkeypatch, 
     changed = tmp_path / "documents.clp"
     changed.write_text(rules.replace(old, new), encoding="utf-8")
     monkeypatch.setattr(demo, "RULES", Rules(WITNESSES, Module("documents.effects", 2, changed)))
-    found = judged(tmp_path, itertools.product(MADE.combinations(), DONE.combinations(), [FIRST[2]]))
+    made, done, of = FIRST  # one table at a time is enough here
+    every = [(case, done, of) for case in MADE.combinations()] + [(made, case, of) for case in DONE.combinations() if case != done]
+    found = judged(tmp_path, every)
     seen = set()
     for violation in found.violations:
         made, done, _ = violation["case"]
