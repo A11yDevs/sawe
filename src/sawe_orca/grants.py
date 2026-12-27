@@ -1,6 +1,8 @@
-"""Authorizations that a human types on a terminal: one for a review (#106), or one to close an attempt (#114).
+"""Authorizations that a human types on a terminal: one for a review (#106), one to publish a
+review that is ready (SEP-0004, E4), or one to close an attempt (#114).
 
     python -m sawe_orca.grants review OWNER/REPO#PR --profile P --purpose U --agent A --model M --output FILE [--hours N]
+    python -m sawe_orca.grants publish OPERATION --profile P --body-file TEXT --output FILE [--state-dir DIR] [--hours N]
     python -m sawe_orca.grants settle OPERATION --profile P --output FILE [--state-dir DIR] [--hours N]
 
 Each shows on the terminal what would be authorized, and writes a new file only after ``AUTORIZO`` is typed there. None
@@ -11,6 +13,10 @@ it: a review that could not be published is not authorized. Nor is one that the 
 model OpenCode does not list in the directory where this is run; of agy, whose list is not whole, it is only said. The file is what the pilot hosts take as ``authorization``:
 ``dispatch_pilot`` for the dispatch and ``review_pilot`` for the publication. It has to be kept between the two: no host
 removes it.
+
+``publish`` is for a review that is ready and has no valid authorization, such as one whose grant expired. It shows the whole
+text, asks what a publication asks right before its call, and writes the exact authorization for that text, by that operation,
+about those revisions: it dispatches nothing, and publishes nothing else.
 
 ``settle`` reads the journal and Orca, as the closing it authorizes will again. It is for an attempt left ``uncertain``
 without a receipt: one that Orca proves to have started nothing (``operation recover --not-started``), or one whose brief
@@ -35,18 +41,21 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
 from sawe.authorization import parameters_digest
+from sawe.engine import Action
 from sawe.journal import JournalReading
 from sawe.layout import ConfigLayout, default_state_root
 from sawe.profile import ProjectProfile, load_profile, resolve_domain
+from sawe_dev import DOMAIN
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions, preflight, recovery, review_transport
+from . import permissions, preflight, publishing, recovery, review_transport
 from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
 from .github import GitHub, GitHubError
 from .orca import Orca, shown_text
 from .publishing import ADAPTER as PUBLISHER
 from .publishing import CAPABILITY as PUBLISH
+from .runtime import OrcaRuntime
 
 WORD = "AUTORIZO"
 DEFAULT_HOURS, MAX_HOURS = 4, 8
@@ -83,7 +92,13 @@ def parser() -> argparse.ArgumentParser:
     settle.add_argument("operation", help="the id of the operation, as SAWE says it")
     settle.add_argument("--profile", required=True)
     settle.add_argument("--state-dir", type=Path, default=default_state_root())
-    for command in (review, settle):
+    publish = commands.add_parser("publish", allow_abbrev=False,
+                                  help="authorize publishing one text, as the review of one operation")
+    publish.add_argument("operation", help="the id of the operation, as SAWE says it")
+    publish.add_argument("--profile", required=True)
+    publish.add_argument("--body-file", type=Path, required=True, help="the review, UTF-8: the file that will be published")
+    publish.add_argument("--state-dir", type=Path, default=default_state_root())
+    for command in (review, publish, settle):
         command.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
         command.add_argument("--hours", type=int, default=DEFAULT_HOURS,
                              help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
@@ -109,11 +124,11 @@ def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
     return spec
 
 
-def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str) -> None:
-    """Refused if the domain does not declare both things that the grant is for, each with the adapter that serves it: they
+def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str | None = None) -> None:
+    """Refused if the domain does not declare what the grant is for, to publish and maybe to dispatch, each with the adapter that serves it: they
     would fail once it was typed (B-09)."""
     domain = resolve_domain(profile, layout.domains_dir)
-    needed, found = {capability: EXECUTOR, PUBLISH: PUBLISHER}, domain.capabilities
+    needed, found = {**({capability: EXECUTOR} if capability else {}), PUBLISH: PUBLISHER}, domain.capabilities
     wrong = {name: {"adapter": adapter} for name, adapter in needed.items() if name not in found or found[name]["adapter"] != adapter}
     if wrong:
         said = " nor ".join(name if name not in found else f"{name} with that adapter (it has {json.dumps(found[name]['adapter'])})"
@@ -256,6 +271,80 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
             "expires_at": grant["expires_at"], **({"permissions": allowed["ref"]} if allowed is not None else {})}
 
 
+def _visible(text: str) -> str:
+    """The whole text, each line marked. What a terminal would obey, or would not show, is written as its code: the text is
+    of an agent, and could otherwise hide what is being authorized."""
+    return "\n".join("  | " + "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in line)
+                     for line in text.split("\n"))
+
+
+def _publish(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: TextIO, screen: TextIO,
+             reach: Callable[[], Any], validator: Any) -> dict[str, Any]:
+    """Authorize publishing this text, by this operation, about the revisions it was asked for (M-4)."""
+    _askable(args, terminal, screen)
+    body, output = publishing.read_body(args.body_file.expanduser()), _output(args)  # read once: it is what is shown and bound
+    layout = ConfigLayout(args.config_dir.expanduser())
+    profile = load_profile(layout.profile(args.profile), ATTESTATIONS)
+    _shown("profile name", profile.name)
+    _declared(profile, layout)
+    with closing(JournalReading(args.state_dir.expanduser() / "journal.db")) as journal:  # a copy: nothing is written in it
+        if not journal.exists or not journal.available:
+            raise Refused(f"the journal could not be read: {journal.detail or 'there is none'}")
+        row = journal.get(args.operation)
+        if row is None:
+            raise Refused(f"unknown operation: {args.operation}")
+        if (row["domain"], row["profile"]) != (DOMAIN, profile.name) or (row.get("executor") or "") not in ("", EXECUTOR):
+            raise Refused(f"{args.operation} is not an operation of Orca of profile {profile.name}")
+        runtime = OrcaRuntime(orca=orca, github=github, validator=validator, runtimes={}, allow_dispatch=False)
+        expectation = runtime.followed(profile, row)
+        if runtime.unsupported(expectation.get("contract")) or contracted_effects.requirement(expectation.get("contract")) is None:
+            raise Refused(f"{args.operation} has no contract to publish a report")
+        asked, expires_at = publishing.material(row, expectation, body), _until(args.hours)
+        grant = {"approved": True, "authority_id": f"publish-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
+                 "profile": profile.name, "target": row["target"], "capabilities": [PUBLISH],
+                 "parameters_digest": parameters_digest(asked)}
+        # Judged with the grant itself, by what judges it again when it is published. The publisher has nothing to send with.
+        judge = publishing.Publishing(runtime, publishing.ReviewPublisher(_nothing_is_sent, profile.config.get("repository")),
+                                      profile, grant, journal)
+        facts, intent, notes = judge.judged(Action(PUBLISH, row["target"], {"operation": args.operation, "body": body}))
+    if facts["already_called"]:
+        raise Refused(f"{args.operation} already made its call, or may have, and it is not made again: see sawe operation track")
+    if lacking := publishing.missing(facts):
+        if judge.validation is not None and judge.validation.status != "available":
+            notes.append(f"nobody validated the report (acp_validator: {judge.validation.status}"
+                         f"{', ' + judge.validation.detail if judge.validation.detail else ''})")
+        why = "; ".join(shown_text(note) or "not said" for note in notes)  # they may be the words of gh, Orca or the validator
+        raise Refused(f"it could not be published now: {', '.join(lacking)}{': ' if why else ''}{why}")
+    _reached(reach)
+    origin = "dispatched by SAWE" if row.get("origin") is None else "started outside SAWE, and registered"
+    print(f"""The text that would be published:
+
+{_visible(body)}
+
+One authorization to publish the text above as a comment, by one operation, and nothing else.
+
+  PR:        {_shown('target', row['target'])}
+  HEAD:      {asked['head']}
+  base:      {asked['base']}
+  operation: {args.operation} (profile {profile.name}), {origin}
+  report:    {_shown('report', intent['report'])} ({intent['report_type']})
+  text:      {str(args.body_file)!r}, {len(body.encode())} bytes, sha256 {asked['version']}
+  valid:     {args.hours} h, until {grant['expires_at']}
+  file:      {str(output)!r}
+
+If the text, the HEAD or the base changes, nothing is published. It dispatches nothing.
+""", file=screen, flush=True)
+    _typed(terminal, screen)
+    _write_new(output, grant)
+    return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"], "operation": args.operation,
+            "target": grant["target"], "head": asked["head"], "base": asked["base"], "version": asked["version"],
+            "expires_at": grant["expires_at"]}
+
+
+def _nothing_is_sent(*_: Any, **__: Any) -> Any:
+    raise RuntimeError("an authorization sends nothing")
+
+
 def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
     """Authorize closing one attempt, in the only way that what Orca says of it now allows (A-30)."""
     _askable(args, terminal, screen)
@@ -319,11 +408,14 @@ Its work may then be dispatched again, with --supersedes and an authorization of
 
 def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
          reach: Callable[[], Any] | None = None, orca: Orca | None = None,
-         model_readers: Mapping[str, Any] | None = None) -> int:
+         model_readers: Mapping[str, Any] | None = None, validator: Callable[[Mapping[str, Any]], bool] | None = None) -> int:
+    """``validator``: of a host that has its own, for ``publish``; without it, it is the one of the profile."""
     try:
         args = parser().parse_args(argv)
         if args.command == "settle":
             told = _settle(args, orca or Orca(), sys.stdin, sys.stderr)
+        elif args.command == "publish":
+            told = _publish(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect, validator)
         else:
             told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect,
                            preflight.model_readers() if model_readers is None else model_readers)

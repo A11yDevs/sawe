@@ -25,19 +25,6 @@ from .runtime import OrcaRuntime
 _TARGET = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]{0,18}")
 
 
-def _body(path: Path) -> str:
-    """The text of the review: a regular file, UTF-8, with something in it. Read before anything else is."""
-    if not path.is_file():
-        raise ValueError(f"--body-file is not a regular file: {path}")
-    try:
-        body = path.read_bytes().decode("utf-8")
-    except UnicodeDecodeError:
-        raise ValueError("--body-file is not UTF-8") from None
-    if not body.strip():
-        raise ValueError("--body-file is empty")
-    return body
-
-
 class ReviewPilotExtension:
     """``review publish``: evaluates, and with ``--live`` makes, the publication of one review of one operation."""
 
@@ -56,7 +43,7 @@ class ReviewPilotExtension:
 
     @staticmethod
     def _publish(ctx: cli.Context) -> Mapping[str, Any]:
-        body = _body(ctx.args.body_file)
+        body = publishing.read_body(ctx.args.body_file)
         asked = ctx.args.operation
         record = ctx.journal.get(asked) or ctx.journal.by_dispatch(asked, EXECUTOR)
         if record is None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import builtins
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
@@ -140,12 +141,41 @@ def of_revisions(pull: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool |
     return pull["state"] == "OPEN" and found == dict(snapshot)
 
 
+def read_body(path: Path) -> str:
+    """The text of the review: a regular file, UTF-8, with something in it."""
+    if not path.is_file():
+        raise ValueError(f"--body-file is not a regular file: {path}")
+    try:
+        body = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("--body-file is not UTF-8") from None
+    if not body.strip():
+        raise ValueError("--body-file is empty")
+    return body
+
+
+def missing(facts: Mapping[str, Any]) -> list[str]:
+    """What still has to hold for the call to be made. A call already made is not lacking: whoever asks looks at it apart.
+
+    That it runs is told to the policy; what has to hold is that what it made may be published. It is authorized by an
+    exact grant or by a scoped one: either is enough, and neither is lacking alone."""
+    return sorted([k for k, v in facts.items() if not v and k not in (
+        "already_called", "execution_running", "authorized", "authorized_scoped")]
+        + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
+
+
 class Publishing:
     """The capability, for one request: what has to hold, which the policy decides on, and the call itself."""
 
     def __init__(self, runtime: Any, publisher: Any, profile: ProjectProfile, authorization: Mapping[str, Any], journal: Journal):
         self.runtime, self.publisher, self.profile = runtime, publisher, profile
         self.authorization, self.journal = authorization, journal
+        self.validation: Any = None  # of the last reading of the PR: whether there was who judged the report
+
+    def judged(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        """(facts, the call there would be, why not), as they are judged right before the call, for whoever only asks
+        (M-4). Nothing is recorded, sent or connected."""
+        return self._examined(action)
 
     def capability(self) -> Capability:
         return Capability(self._observe, self._execute)
@@ -223,6 +253,7 @@ class Publishing:
             notes.append(str(exc))
         try:
             read = self.runtime.read(self.profile, binding["pr"], binding["repository"])
+            self.validation = read.validation
             current = of_revisions(read.pull, binding["snapshot"]) is True
             reports, _ = collect_reports(
                 [{"channel": "review", "kind": REVIEW, "body": body}], repository=binding["repository"], pr=binding["pr"],
@@ -258,11 +289,7 @@ class Publishing:
         call, mine, ready = self._call(operation, binding, leaf), False, None
         try:
             if call is None:
-                # That it runs is told to the policy; what has to hold is that what it made may be published. It is
-                # authorized by an exact grant or by a scoped one: either is enough, and neither is lacking alone.
-                lacking = sorted([k for k, v in facts.items() if not v and k not in (
-                    "already_called", "execution_running", "authorized", "authorized_scoped")]
-                    + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
+                lacking = missing(facts)
                 if lacking:
                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
