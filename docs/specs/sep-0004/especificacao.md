@@ -266,7 +266,7 @@ O tamanho é relativo, pelo risco.
 | **#119** | C-01 a C-05, como na 1.2.0 | Campos novos em `track` e em `permissions log` | M | — |
 | **E2** | Interpretador e a decisão T9 (§8.1) | Não | M | SEP-0003 concluída e SEP-0004 aceita |
 | **E3a** ([especificação](especificacao-e3a.md)) | Classes, leitura que não cria o journal, `track` com revisão esperada, mediação e modelo | Uma entrada nova, sem mudar a CLI | G | E2 |
-| **E3b** | Papel no perfil, regras do OpenCode, host de teste e documentação | Campo novo e opcional no perfil | M | E3a, #119 |
+| **E3b** ([especificação](especificacao-e3b.md)) | Papel no perfil, comando `sawe-role`, regras do OpenCode, host de teste e documentação | Campo novo e opcional no perfil | M | E3a, #119 |
 | **E4** | Reavaliar T4; decidir M-4 e a recuperação da M-5 | Só com decisão | — | E3b |
 | **E5** | Versão, wheel, piloto com o mantenedor e release | — | — | O escopo aceito |
 
