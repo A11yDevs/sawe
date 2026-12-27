@@ -186,7 +186,8 @@ def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_o
     asked = {name: [d for d in needed if "jsonschema" in d] for name, needed in
              {"": project["dependencies"], **project["optional-dependencies"]}.items()}
     assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
-    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"]
+    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"
+             and not any(part.endswith(".egg-info") for part in f.parts)]  # what a build says of the files is none of them
     assert files and not [f for f in files if f.suffix == ".jsonc" and f.parent.name != "machines"]
     assert not [f for f in files if b".jsonc" in (MACHINE.sub("", f.read_text(encoding="utf-8")).encode()
                                                   if f.suffix == ".py" else f.read_bytes())]
