@@ -480,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
         flag = FLAGS.get(nome, nome)
         parser.add_argument(f"--{flag}", dest=nome, metavar=flag.upper(), help=ajuda)
     dado = parser.parse_args(argv)
-    pasta, piloto = dado.pasta.expanduser().resolve(), Piloto(dado.pasta, {})
+    pasta = dado.pasta.expanduser().resolve()
+    piloto: Piloto | None = None  # creating it already imports SAWE, which may be missing
     try:
         if dado.action == "prepare":
             comecar(dado, pasta).preparo()
@@ -492,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except Parar as motivo:
         print(f"\nStopped: {motivo}")
-        if dado.action == "continue" and piloto.dado.get("aplicadas"):
+        if dado.action == "continue" and piloto and piloto.dado.get("aplicadas"):
             print('The permissions of the reviewer are still in the worktree. If you will not go on, run "clean".')
         return 1
     except ImportError:
