@@ -23,6 +23,7 @@ from typing import Any, Mapping, Sequence
 
 from sawe import cli, guided
 from sawe.authorization import valid_at
+from sawe.machine import ADMITTED, Machine
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
@@ -39,6 +40,9 @@ _TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#[1-9][0-9]{0,18}")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _OPERATION = re.compile(r"op_[A-Za-z0-9_-]+")
 CAPABILITIES = ("dispatch_developer", "dispatch_reviewer", "dispatch_architect")
+# What may follow an open operation, and the event of it that each command asks for.
+FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
+_EVENTS = {"operation track": "track", "reconcile": "reconcile", "operation recover": "recover", "operation close": "close"}
 
 
 PERMISSIONS = {"show": "the set of a purpose and its digest", "apply": "give the agent of a worktree its set",
@@ -220,37 +224,45 @@ class GuidedRuntime(OrcaRuntime):
             reasons.append("AUTHORIZATION_EXPIRED")
         return {"possible": possible, "reasons": reasons, "authorization": given}
 
+    @staticmethod
+    def _awaited(state: str, worker: str, told_of: Mapping[str, Any] | None) -> dict[str, Any]:
+        """What a review that owes its publication waits for, with what was read to say it (D-G3-1, A-05)."""
+        possible = told_of is not None and told_of["possible"] is not False
+        more = {} if told_of is None else {"publication": told_of}
+        if state == "worker_completed":
+            return {"worker": worker, "awaits": "publication" if possible else "another_attempt", **more}
+        if worker in ("failed", "cancelled"):
+            return {"worker": worker}
+        return {"awaits": "publication" if possible or told_of is None else "another_attempt", "worker": worker, **more}
+
     def guided_operations(self, journal, operations):
         """Orient review operations with a contract and no publish call that was, or may have been, sent to publish before tracking (D-G2-8),
         unless their worker is known to have ended without success: nothing of it is publishable (D-G3-1).
 
         One already tracked (``worker_completed``) is still published if its worker is known to have ended well
         (D-120-1, #117); otherwise it takes another attempt. It may be closed in both cases. Of a worker that ended well,
-        ``publication`` says whether its report may still be of the PR as it is now (A-05)."""
+        ``publication`` says whether its report may still be of the PR as it is now (A-05).
+
+        Which commands are told is for the machine ``dev.follow`` to say (SEP-0004): here only the facts are read. What is
+        not known is told to it as such, and then it admits nothing that depends on it."""
         told = []
         for op in operations:
             record = journal.get(op["operation_id"])
             expected = json.loads(record["expectation"] or "{}") if record else {}
-            if record and expected.get("writes") is False and expected.get("contract") and all(
-                    c["unsent"] is not None for c in journal.calls(op["operation_id"])):
-                if op["state"] == "submitted":
-                    worker = self._worker_told(record, expected)
-                    if worker in ("failed", "cancelled"):
-                        op = {**op, "worker": worker}
-                    else:
-                        told_of = self._publication(expected) if worker == "succeeded" else None
-                        over = told_of is not None and told_of["possible"] is False  # nothing to wait for: track it
-                        op = {**op, "commands": [c for c in op["commands"] if over and c == "operation track"],
-                              "awaits": "another_attempt" if over else "publication", "worker": worker,
-                              **({"publication": told_of} if told_of is not None else {})}
-                elif op["state"] == "worker_completed":
-                    worker = self._worker_told(record, expected)
-                    told_of = self._publication(expected) if worker == "succeeded" else None
-                    waits = told_of is not None and told_of["possible"] is not False
-                    op = {**op, "worker": worker, "commands": ["operation close"],
-                          "awaits": "publication" if waits else "another_attempt",
-                          **({"publication": told_of} if told_of is not None else {})}
-            told.append(op)
+            owes = bool(record and expected.get("writes") is False and expected.get("contract") and all(
+                c["unsent"] is not None for c in journal.calls(op["operation_id"])))
+            facts, awaited = {"owes_publication": owes}, {}
+            if owes and op["state"] in ("submitted", "worker_completed"):
+                worker = self._worker_told(record, expected)
+                told_of = self._publication(expected) if worker == "succeeded" else None
+                facts.update(worker=None if worker == "unknown" else worker,
+                             still_applies=None if told_of is None else told_of["possible"])
+                awaited = self._awaited(op["state"], worker, told_of)
+            # ``operation close`` is told where it is admitted, whatever the composition offers, as it always was (D-G2-8).
+            # A command that is no event of the machine is not for it to decide, and stays.
+            commands = [c for c in dict.fromkeys((*op["commands"], "operation close"))
+                        if c not in _EVENTS or FOLLOW.decide(op["state"], _EVENTS[c], facts).kind == ADMITTED]
+            told.append({**op, "commands": commands, **awaited})
         return told
 
     def guided_parameters(self, step, answer, profile, target, **execution):

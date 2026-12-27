@@ -141,7 +141,7 @@ As setas apontam no sentido dos imports. Não há import inverso, e `examples/do
 **Árvore `rules/` (#35).**
 - Cada `.clp` está na pasta `rules/` ao lado do módulo que o nomeia, com os mesmos bytes, `defmodule`, nomes de manifesto, versões e ordem de carga. Os digests das regras e os resultados não mudaram.
 - O módulo nomeia cada arquivo por um caminho fixo, `Path(__file__).parent / "rules" / "<nome>.clp"`.
-- `pyproject.toml` empacota `rules/*.clp` de cada pacote. `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
+- `pyproject.toml` empacota `rules/*.clp` de cada pacote (e, desde a SEP-0004, `machines/*.jsonc`). `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
 - `examples/documents/rules/documents.clp` é a regra do exemplo documental, carregada pelo `documents_demo.py` ao lado.
 
 **Decisões deste recorte.**
@@ -675,6 +675,33 @@ Verifica a matriz de leitura, migração e rollback entre a `v0.9.0` e a `1.0.0`
 - A elegibilidade lógica (fatos → transição) é separada da autoridade (política → autorização → execução): uma recomendação não é autorização, e a política pode restringir mas não promover um fato desconhecido.
 - Efeitos são verificados por evidência de domínio; nenhum fato de domínio é inferido por LLM e um recibo nunca é tomado por efeito.
 
+<a id="transicoes-declaradas"></a>
+## Transições declaradas (SEP-0004, lote E2)
+
+`sawe.machine` responde a uma pergunta: neste estado, com estes fatos, este evento é admissível? Uma máquina é um documento JSONC estrito, com estados, fatos de valores finitos, eventos e transições. A guarda de uma transição é uma conjunção: cada fato citado tem um dos valores listados. O interpretador não tem dependência nova, não executa nada do documento, não autoriza, não grava e não guarda o estado, que continua a ser do journal.
+
+| Resposta | Quando | O que traz |
+| --- | --- | --- |
+| `admitted` | uma transição do evento, a partir do estado, tem a guarda satisfeita | a transição, o destino e os efeitos que ela declara |
+| `refused` | não há transição, ou todas estão excluídas por um fato conhecido | os fatos que não servem (`unmet`) |
+| `unknown` | alguma transição ainda depende de um fato que ninguém sabe, ou o estado é desconhecido | os fatos que faltam (`missing`) |
+
+- **Desconhecido:** um fato ausente ou `None` não satisfaz nem viola uma guarda. `false` é um valor, e não é `0`.
+- **Determinismo:** duas transições do mesmo evento e da mesma origem têm de se excluir por algum fato. O documento que não garante isso é recusado inteiro na leitura. Não há precedência, e a ordem do arquivo não muda a resposta.
+- **Erro não é resposta:** documento inválido ou acima dos limites, e estado, evento, fato ou valor não declarado, são `MachineError`.
+- **Arquivos:** cada máquina está na pasta `machines/` ao lado do módulo do dono, que a nomeia por um caminho fixo. Nenhum perfil aponta para uma. O formato é interno e está fora da [superfície pública](public-surface.md).
+
+**Quem decide com ela.** A decisão é só de leitura: que comandos oferecer para uma operação aberta, na lista `operations` de `step`.
+
+| Domínio | Máquina | Quem lê os fatos e pergunta | O que ela decide |
+| --- | --- | --- | --- |
+| Software | `src/sawe_orca/machines/follow.jsonc` (`dev.follow@1`) | `GuidedRuntime.guided_operations` | `operation track`, `reconcile`, `operation recover` e `operation close`, pela tabela de D-G2-8, D-G3-1, D-120-1 e A-05 |
+| Exemplo documental | `examples/documents/machines/follow.jsonc` (`documents.follow@1`) | `DocumentsHost.guided_operations` | `operation track`, só pelo estado: o `track` desse domínio pode ser pedido para qualquer operação não encerrada |
+
+Os campos `awaits`, `worker` e `publication` continuam a ser escritos por `GuidedRuntime`. A saída de `step` não mudou. Um comando ser admissível não o autoriza: a lista é o que se mostra a uma pessoa. As transições do journal não vêm de uma máquina.
+
+O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma forma, para o editor e para a CI, e um teste confere que ele e o leitor concordam.
+
 <a id="qualificacao"></a>
 ## Qualificação de tabelas, sequências e concorrência (SEP-0003, experimental)
 
@@ -692,7 +719,7 @@ Como acrescentar um caso ou uma cena, mudar o modelo e repetir um contraexemplo 
 
 O modelo da operação do núcleo (geração, tentativa, revisão, recurso, chamada e recibo) está escrito só em TLA+ (`tests/formal/Kernel.tla`), e o TLC o verifica no job `formal` da CI: os invariantes IQ-01 a IQ-05, IQ-07 e IQ-08, os repousos declarados, uma propriedade de progresso sob justiça fraca e o que tem de ser possível. Uma propriedade só é aceita se, na mesma execução, uma mutação a viola. O grafo que o TLC imprime é inteiro: as transições impressas são as que ele diz ter gerado, e os números de estados e de transições são fixos no teste. Quem os muda explica por quê, porque não há outro texto do modelo com que comparar. Cada passo distinto dele, gravado em `tests/fixtures/qualification/kernel_steps.json`, é feito no `Journal` real pela suíte base, sem Java, e o contraexemplo de cada guarda que existe no journal é repetido nele, com a guarda e sem ela. O que não é resposta conhecida do TLC é `inconclusive`. Cada pergunta deixa um manifesto, publicado como artefato do job. Instalar e usar o SAWE, e rodar a suíte base, não exige Java nem TLC. Sem `SAWE_REQUIRE_TLC=1`, as perguntas ao TLC são puladas, o que não é aprovação.
 
-As tabelas S e H são escritas em JSONC, num piloto só do suporte de testes: [`source.jsonc`](../../tests/fixtures/reconciliation/source.jsonc) e [`host.jsonc`](../../tests/fixtures/reconciliation/host.jsonc). `tests/declared_tables.py` as lê com limites, confere cada uma por dois JSON Schemas, sem rede, e as entrega como a `Table` de sempre. O que não vale é recusado, com o documento, o lugar e o motivo. O esquema só diz que a forma vale: que nada falta é de `Table.check`, e que a decisão está certa, da identidade fixada no teste e da paridade com o CLIPS. O formato não é público, `jsonschema` só vem no extra `dev`, e nada em execução lê JSONC.
+As tabelas S e H são escritas em JSONC, num piloto só do suporte de testes: [`source.jsonc`](../../tests/fixtures/reconciliation/source.jsonc) e [`host.jsonc`](../../tests/fixtures/reconciliation/host.jsonc). `tests/declared_tables.py` as lê com limites, confere cada uma por dois JSON Schemas, sem rede, e as entrega como a `Table` de sempre. O que não vale é recusado, com o documento, o lugar e o motivo. O esquema só diz que a forma vale: que nada falta é de `Table.check`, e que a decisão está certa, da identidade fixada no teste e da paridade com o CLIPS. O formato não é público, `jsonschema` só vem no extra `dev`, e nada em execução lê essas tabelas: o único JSONC lido em execução é o das [máquinas](#transicoes-declaradas).
 
 Para mudar uma linha, edite o `.jsonc` e rode:
 
@@ -716,7 +743,8 @@ O esquema é ligado ao editor na configuração dele, e não por uma chave no do
 ```json
 {"json.schemas": [
   {"fileMatch": ["tests/fixtures/reconciliation/*.jsonc"], "url": "./tests/fixtures/qualification/table.schema.json"},
-  {"fileMatch": ["tests/fixtures/reconciliation/*.jsonc"], "url": "./tests/fixtures/reconciliation/tables.schema.json"}
+  {"fileMatch": ["tests/fixtures/reconciliation/*.jsonc"], "url": "./tests/fixtures/reconciliation/tables.schema.json"},
+  {"fileMatch": ["**/machines/*.jsonc"], "url": "./tests/fixtures/machines/machine.schema.json"}
 ]}
 ```
 
@@ -734,6 +762,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Modelo do núcleo verificado pelo TLC (SEP-0003, Q2B-01 a Q2B-17, Q2C-01 a Q2C-09) | `tests/formal/`, `tests/test_tlc.py`, `tests/test_kernel_formal.py`, `tests/test_kernel_steps.py`, `tests/fixtures/qualification/`; job `formal` do workflow `CI` |
 | Fronteiras com o Orca e com o GitHub, e recorte do F03 (SEP-0003, Q3A-01 a Q3A-12) | `tests/boundary_points.py`, `tests/test_boundaries.py`, `tests/test_boundaries_tables.py` |
 | Tabelas do exemplo documental (SEP-0003, Q3B-01 a Q3B-03) | `tests/test_documents_table.py` |
+| Transições declaradas (SEP-0004, E2-01 a E2-12) | `tests/test_machine.py`, `tests/test_follow.py`, `tests/fixtures/machines/machine.schema.json`, `tests/test_packaging.py`, `tests/wheel_surface.py` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |

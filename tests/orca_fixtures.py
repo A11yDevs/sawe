@@ -1,6 +1,15 @@
 """What Orca answers, as observed in Orca 1.4.310."""
 
 import json
+import os
+import shutil
+
+import pytest
+
+# Here, and not in ``test_documents``: whoever imports that loads the example too, and the compatibility suite runs some of
+# the tests of software on a wheel that is older than what the example needs.
+needs_opa = pytest.mark.skipif(shutil.which('opa') is None and not os.environ.get('SAWE_REQUIRE_OPA'),
+                               reason='opa is not installed')
 
 
 def worktree(name='abc', *, host='local', path=None, identity=True, id=None):

@@ -23,7 +23,7 @@ from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.orca import OrcaError, OrcaMismatch
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import Hall, calm, hall_profile, shift
-from test_documents import needs_opa
+from orca_fixtures import needs_opa
 from test_managed import ISSUE, OPERATIONS, TARGET
 
 LEAF = 'report_published@0'

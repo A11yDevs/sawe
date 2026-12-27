@@ -185,7 +185,9 @@ A D-120-10 (grupo `coordinate`) é substituída pelas D-SEP4-7 e D-SEP4-8. A D-1
 | CO-07 | Revisão na gravação e um novo julgamento. Política e máquina são lidas a cada pedido, sem guardar decisão | E3 |
 | CO-08 | Transição, identidade da máquina, fatos que não servem e que faltam. Sem texto externo | E2 e E3 |
 | CO-09 | C-11 | E3 |
-| CO-10 | Exemplo documental e um host de teste que não expressa uma restrição | E3 |
+| CO-10 | Exemplo documental, com fatos próprios (critério de saída abaixo), e um host de teste que não expressa uma restrição | E3 |
+
+**Critério de saída do E3 (decisão do mantenedor, 27/12/2026, na [#144](https://github.com/A11yDevs/sawe/pull/144)).** No E2, a máquina do exemplo documental decide só pelo estado, sem fatos, porque usar fatos mudaria a saída de `step`. Isso atende a E2-09 e prova o encaixe em um segundo domínio, mas não basta para o item 1 do [§7 da SEP](../../architecture/sep/sep-0004-transicoes-declarativas.md#7-conclusão), que pede dois consumidores reais. No E3, a mediação do `track` documental usa uma máquina com fatos reais do domínio, como no protótipo do §5, com guardas e casos `refused` e `unknown` próprios.
 
 ### 6.5 O que é mediado, e o que não é
 

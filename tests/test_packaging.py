@@ -106,11 +106,11 @@ def test_every_file_of_rules_is_named_in_the_source_next_to_it():
             assert re.match(r'"[\w.]+", \d+, Path\(__file__\)\.parent / "rules" / "\w+\.clp"\)', call), (file, call)
 
 
-def test_the_rules_go_in_the_package():
-    """``rules/*.clp`` is package data of every package that has them, and nothing else is."""
+def test_the_rules_and_the_machines_go_in_the_package():
+    """``rules/*.clp`` and ``machines/*.jsonc`` are package data of every package that has them, and nothing else is."""
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
-    assert data == {"*": ["rules/*.clp"]}
-    for file in SRC.rglob("*.clp"):
+    assert data == {"*": ["rules/*.clp", "machines/*.jsonc"]}
+    for file in [*SRC.rglob("*.clp"), *SRC.rglob("*.jsonc")]:
         assert (file.parent.parent / "__init__.py").is_file(), file
 
 
@@ -176,14 +176,39 @@ def test_q1_11_nothing_that_runs_imports_the_qualification():
     assert files and not [f for f in files if _uses_qualification(f)]
 
 
+# How the owner of a machine names its file: a fixed one, in the folder ``machines`` next to the module (SEP-0004, E2-10).
+MACHINE = re.compile(r'Machine\.load\(Path\(__file__\)\.parent / "machines" / "(\w+\.jsonc)"\)')
+
+
 def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_one():
+    """Only a machine is read from JSONC, and only by ``sawe.machine``, which needs nothing that is installed for it."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     asked = {name: [d for d in needed if "jsonschema" in d] for name, needed in
              {"": project["dependencies"], **project["optional-dependencies"]}.items()}
     assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
-    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"]
-    assert files and not [f for f in files if f.suffix == ".jsonc" or b".jsonc" in f.read_bytes()]
+    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"
+             and not any(part.endswith(".egg-info") for part in f.parts)]  # what a build says of the files is none of them
+    assert files and not [f for f in files if f.suffix == ".jsonc" and f.parent.name != "machines"]
+    assert not [f for f in files if b".jsonc" in (MACHINE.sub("", f.read_text(encoding="utf-8")).encode()
+                                                  if f.suffix == ".py" else f.read_bytes())]
     assert not [f for f in files if f.suffix == ".py" and {n.split(".")[0] for n in _named(f)} & {"jsonschema", "declared_tables"}]
+
+
+def test_e2_10_every_machine_is_named_in_the_source_next_to_it():
+    machines = {f for d in (SRC, ROOT / "examples") for f in d.rglob("*.jsonc")}
+    named = {file.parent / "machines" / name for d in (SRC, ROOT / "examples") for file in d.rglob("*.py")
+             for name in MACHINE.findall(file.read_text(encoding="utf-8"))}
+    assert machines and named == machines
+    for file in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")]:  # none is read from anywhere else
+        text = file.read_text(encoding="utf-8")
+        assert len(MACHINE.findall(text)) == len(re.findall(r"\bMachine(?:\.load)?\(", text)), file
+
+
+def test_e2_11_a_machine_is_no_part_of_the_public_surface():
+    """That the installed wheel reads its machine is asked of the wheel, in ``wheel_surface.py`` (CI, job ``package``)."""
+    assert "FOLLOW" in (ROOT / "tests/wheel_surface.py").read_text()
+    for file in ("tests/fixtures/public_surface/surface-1.json", "docs/architecture/public-surface.md"):
+        assert "machine" not in (ROOT / file).read_text(encoding="utf-8"), file
 
 
 def test_q1_11_every_way_to_import_it_is_seen(tmp_path, monkeypatch):

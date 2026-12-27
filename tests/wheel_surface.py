@@ -22,12 +22,16 @@ import sawe  # noqa: E402
 import sawe.qualification  # noqa: E402  (in the wheel, and not in the surface: SEP-0003, Q1-11)
 import sawe_dev  # noqa: E402
 import sawe_orca  # noqa: E402
+from sawe_orca import dispatch_pilot  # noqa: E402
 
 for _pkg in (sawe, sawe.qualification, sawe_dev, sawe_orca):
     assert "site-packages" in _pkg.__file__, _pkg.__file__
 
 TABLE = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert "qualification" not in json.dumps(TABLE)
+# The machine is in the wheel, and is read from it (SEP-0004, E2-10).
+assert (pathlib.Path(sawe_orca.__file__).parent / "machines" / "follow.jsonc").is_file()
+assert dispatch_pilot.FOLLOW.decide("uncertain", "recover", {}).kind == "admitted"
 work = pathlib.Path(tempfile.mkdtemp())
 shutil.copytree(sys.argv[2], work / "documents", ignore=shutil.ignore_patterns("__pycache__"))
 profile = work / "documents/profiles/documents.json"

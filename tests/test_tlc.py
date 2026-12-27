@@ -311,7 +311,7 @@ def test_q2b_16_the_wheel_has_no_model_and_nothing_that_runs_knows_the_tools():
     """Only what is in ``src`` goes in the wheel. The job ``package`` asks it of the wheel that it built."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["tool"]["setuptools"]["packages"] == {"find": {"where": ["src"]}}
-    assert project["tool"]["setuptools"]["package-data"] == {"*": ["rules/*.clp"]}
+    assert project["tool"]["setuptools"]["package-data"] == {"*": ["rules/*.clp", "machines/*.jsonc"]}
     files = [f for f in (ROOT / "src").rglob("*") if f.is_file() and "__pycache__" not in f.parts]
     assert files and not [f for f in files if f.suffix in (".tla", ".cfg", ".jar")]
     assert not [f for f in files if f.suffix == ".py" and re.search(r"\b(tlc|tla2tools|z3|java)\b", f.read_text(encoding="utf-8"), re.I)]

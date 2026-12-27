@@ -1,0 +1,36 @@
+{
+  // Which commands an open operation is told to take next, in the answer of a guided step (D-G2-8, D-G3-1, D-120-1, A-05).
+  // That a command is admitted here authorizes nobody: the list is what a person is shown.
+  "schema": "sawe.machine@1",
+  "id": "dev.follow",
+  "version": 1,
+  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
+  "terminal": ["committed", "failed", "not_committed", "abandoned"],
+  "facts": {
+    // It is a review with a contract, and no call to publish it was sent, or may have been.
+    "owes_publication": [true, false],
+    // What Orca says now of the worker of this very execution. Only a review that owes its publication is asked about.
+    "worker": ["running", "succeeded", "failed", "cancelled"],
+    // The PR is still open, at the HEAD and base that were reviewed. Asked only of a worker that ended well.
+    "still_applies": [true, false]
+  },
+  "events": ["track", "reconcile", "recover", "close"],
+  "transitions": [
+    {"id": "T1", "event": "track", "from": ["intended", "uncertain"], "when": {}},
+    {"id": "T2", "event": "track", "from": ["submitted", "worker_completed"], "when": {"owes_publication": [false]}},
+    // Nothing of it can be published: there is nothing to wait for.
+    {"id": "T3", "event": "track", "from": ["submitted"],
+     "when": {"owes_publication": [true], "worker": ["failed", "cancelled"]}},
+    {"id": "T4", "event": "track", "from": ["submitted"],
+     "when": {"owes_publication": [true], "worker": ["succeeded"], "still_applies": [false]}},
+
+    {"id": "R1", "event": "reconcile", "from": ["intended", "uncertain"], "when": {}},
+    {"id": "R2", "event": "reconcile", "from": ["submitted", "worker_completed"], "when": {"owes_publication": [false]}},
+    {"id": "R3", "event": "reconcile", "from": ["submitted"],
+     "when": {"owes_publication": [true], "worker": ["failed", "cancelled"]}},
+
+    {"id": "V1", "event": "recover", "from": ["uncertain"], "when": {}},
+
+    {"id": "C1", "event": "close", "from": ["worker_completed"], "when": {"owes_publication": [true]}}
+  ]
+}

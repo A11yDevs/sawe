@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from orca_fixtures import listing
+from orca_fixtures import listing, needs_opa
 from sawe.cli import main
 from sawe.contracts import digest
 from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
@@ -23,9 +23,6 @@ SOURCE = ROOT / 'examples/documents'
 spec = importlib.util.spec_from_file_location('documents_demo', SOURCE / 'documents_demo.py')
 demo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(demo)
-
-needs_opa = pytest.mark.skipif(shutil.which('opa') is None and not os.environ.get('SAWE_REQUIRE_OPA'),
-                               reason='opa is not installed')
 
 
 class Library:
