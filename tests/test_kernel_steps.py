@@ -1,4 +1,8 @@
-"""Q2-10, Q2-10A and Q2-11 (SEP-0003): each step of ``kernel_model`` is done in the real journal, and ends where the model says.
+"""Q2-10, Q2-10A, Q2-11 and Q2B-12 (SEP-0003): each step that TLC found in ``formal/Kernel.tla`` is done in the real journal,
+and ends where the model says, for the reason that it says.
+
+The steps are in ``fixtures/qualification/kernel_steps.json``, which ``test_kernel_formal`` writes and compares, byte by byte,
+with what TLC says now. Here no TLC is needed: only that the file is of the model as it is.
 
 What the journal answers depends on what its file has and on what it is asked, and not on where each actor of the model is.
 So a step is done once for each (what the file has, what is asked, what its actor knows), from a copy of a file that a
@@ -6,6 +10,7 @@ sequence of such steps made. It rests on the projection having all that decides 
 that are one here and end otherwise, and with two generations each step is done from two files with different histories."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -14,17 +19,19 @@ import uuid
 from collections import Counter
 from contextlib import closing
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, Iterable, NamedTuple
 
 import pytest
 
 import kernel_model as M
 from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
-from sawe.qualification import explore
 from sawe.work_unit import ResourceRef
 
 KEY, PLACE = "k", ResourceRef("n", "place", "x")
+MODEL = Path(__file__).with_name("formal") / "Kernel.tla"
+STEPS = Path(__file__).with_name("fixtures") / "qualification" / "kernel_steps.json"
 
 
 # --- what a file has ----------------------------------------------------------------------------------------------------
@@ -119,8 +126,7 @@ NOT_ASKED = {"refuse": "test_q2_12_who_asked_and_who_closes_and_reopens"}
 
 def asked(event: str) -> str:
     """The same whether it is done or refused."""
-    name = event.removesuffix("_refused").removesuffix("_known")
-    return name if name.startswith("R.") else name[2:]
+    return event.removesuffix("_refused").removesuffix("_known")
 
 
 def does(journal: Journal, found: Found, what: str, actor: M.Actor | None) -> str | None:
@@ -139,36 +145,56 @@ def does(journal: Journal, found: Found, what: str, actor: M.Actor | None) -> st
 
 # --- the steps ------------------------------------------------------------------------------------------------------------
 
-def reason(s: M.State, event: str, a: M.Actor | None) -> str | None:
-    """Why the model refuses it: the first that does not hold. ``release`` does not say which."""
-    name = event[2:]
-    if name in ("call_known", "release_refused"):
-        return {"call_known": "known", "release_refused": "not said"}[name]
-    if not name.endswith("_refused"):
-        return None
-    if name in ("reserve_refused", "reopen_refused"):
-        return "resource"
-    if name != "begin_refused":
-        return "revision"
-    return ("generation" if a.generation != s.generation else "state" if s.operation != "intended"
-            else "attempt" if s.attempts and s.attempts[-1] in M.BEGUN else "resource")
+class Move(NamedTuple):
+    """One step, whoever of the two actors does it. Those of the rival are ``R.``, and have no actor."""
+    before: tuple[Any, ...]  # what the file has, as ``kernel_model.projected``
+    event: str
+    why: str | None  # it is refused
+    actor: M.Actor | None  # what the actor knows
+    after: tuple[Any, ...]
+
+
+def distinct(found: Iterable[Move]) -> dict[Any, dict[Any, Move]]:
+    """{what the file has: {(what is asked, what the actor knows): the step}}."""
+    steps: dict[Any, dict[Any, Move]] = {}
+    for move in found:
+        known = steps.setdefault(move.before, {}).setdefault((asked(move.event), move.actor), move)
+        assert known == move, f"{move.event} of {move.before} is not one step: {known[1:]} and {move[1:]}"
+    return steps
+
+
+def line(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def written(found: dict[int, Iterable[Move]], **digests: str) -> str:
+    """The file of the steps of {generations: moves}. It is the same in whatever order they come: the states and the actors
+    are two lists in the order of their text, and a step names them by their place there. One step in each line."""
+    every = {n: [move for those in distinct(moves).values() for move in those.values()] for n, moves in found.items()}
+    states = sorted({line(s) for moves in every.values() for move in moves for s in (move.before, move.after)})
+    actors = sorted({line(move.actor) for moves in every.values() for move in moves if move.actor})
+    at, of = ({text: n for n, text in enumerate(those)} for those in (states, actors))
+
+    def lines(those: Iterable[str]) -> str:
+        return "[\n" + ",\n".join(those) + "]"
+    steps = {n: sorted([at[line(m.before)], m.event, m.why or "", of[line(m.actor)] if m.actor else -1, at[line(m.after)]]
+                       for m in moves) for n, moves in every.items()}
+    return ("{" + "".join(f"{line(name)}:{line(digest)},\n" for name, digest in sorted(digests.items()))
+            + f'"states":{lines(states)},\n"actors":{lines(actors)},\n"steps":{{'
+            + ",\n".join(f'"{n}":{lines(map(line, steps[n]))}' for n in sorted(steps)) + "}}\n")
+
+
+def frozen(value: Any) -> Any:
+    return tuple(map(frozen, value)) if isinstance(value, list) else value
 
 
 @cache
-def edges(generations: int) -> list[tuple[M.State, str, M.State]]:
-    moves = M.moves(generations=generations)
-    return [(s, event, after) for s in explore(M.State(), moves, M.INVARIANTS)[1] for event, after in moves(s)]
-
-
-def distinct(found, projected=M.projected) -> dict[Any, dict[Any, tuple[str, str | None, Any]]]:
-    """{what the file has: {(what is asked, what the actor knows): (event, why it is refused, what the file has after)}}."""
-    steps: dict[Any, dict[Any, tuple[str, str | None, Any]]] = {}
-    for s, event, after in found:
-        actor = None if event.startswith("R.") else s.actors["AB".index(event[0])]
-        this = event, reason(s, event, actor), projected(after)
-        known = steps.setdefault(projected(s), {}).setdefault((asked(event), actor), this)
-        assert known[1:] == this[1:], f"{event} of {projected(s)} is not one step: {known[1:]} and {this[1:]}"
-    return steps
+def moves(generations: int) -> tuple[Move, ...]:
+    """The steps of the file, with ``generations``."""
+    kept = json.loads(STEPS.read_text(encoding="utf-8"))
+    states, actors = frozen(kept["states"]), [M.Actor(*a) for a in kept["actors"]]
+    return tuple(Move(states[before], event, why or None, None if actor < 0 else actors[actor], states[after])
+                 for before, event, why, actor, after in kept["steps"][str(generations)])
 
 
 class Walk(NamedTuple):
@@ -178,13 +204,14 @@ class Walk(NamedTuple):
     wrong: list[tuple[str, str | None, str | None, tuple[str, ...]]]  # (event, expected, answered, the way to it)
 
     def otherwise(self) -> set[tuple[str, str | None, str | None]]:
-        return {(event[2:], expected, why) for event, expected, why, _ in self.wrong}
+        return {(event, expected, why) for event, expected, why, _ in self.wrong}
 
 
 def walk(tmp_path: Path, *, generations: int, histories: int, change: Callable[[Journal], None] = lambda journal: None) -> Walk:
     """Every distinct step, from ``histories`` files of each state. One that ends otherwise is told, and nothing goes on
-    from it."""
-    steps, now = distinct(edges(generations)), tmp_path / "now.db"
+    from it. The rival comes last, so that the first file where it holds what was closed is one where it reserved it: the
+    index of the file does not keep a reopening off what was adopted, and only ``_hold`` does."""
+    steps, now = distinct(moves(generations)), tmp_path / "now.db"
     journal = Journal(now)  # each file is put in its place: the instance keeps nothing of the one before
     change(journal)
     start = M.projected(M.State())
@@ -193,7 +220,7 @@ def walk(tmp_path: Path, *, generations: int, histories: int, change: Callable[[
     files, queue = {start: {first.history}}, [(tmp_path / "0.db", first, ())]
     done, times, wrong = Counter(), Counter(), []
     for file, found, way in queue:  # which grows meanwhile
-        for (what, actor), (event, expected, after) in steps[found.projected].items():
+        for (what, actor), (_, event, expected, _, after) in sorted(steps[found.projected].items(), key=lambda step: step[0][1] is None):
             times[found.projected, what, actor] += 1
             if what in NOT_ASKED:
                 assert (expected, after) == (None, found.projected)
@@ -220,11 +247,10 @@ def walk(tmp_path: Path, *, generations: int, histories: int, change: Callable[[
     (3, 1, {"written": 974, "refused": 2824, "read": 36, "not asked": 656}),
     (2, 2, {"written": 980, "refused": 2180, "read": 36, "not asked": 472})])
 def test_q2_10_the_real_one_ends_each_step_where_the_model_does(tmp_path, generations, histories, sorts):
-    total = sum(map(len, distinct(edges(generations)).values()))
     found = walk(tmp_path, generations=generations, histories=histories)
     assert not found.wrong, found.wrong[:3]
     assert not found.missing and {len(those) for those in found.files.values()} == {histories}
-    assert found.done == sorts and sum(sorts.values()) == total * histories == {3: 4490, 2: 3668}[generations]
+    assert found.done == sorts and sum(sorts.values()) == len(moves(generations)) * histories == {3: 4490, 2: 3668}[generations]
     if histories > 1:  # what was only observed is a history too, and steps were done from it
         assert any((True, "observed") in history for those in found.files.values() for history in those)
 
@@ -260,7 +286,8 @@ def no_generation(journal):
                    for why in (None, "state", "attempt")}),
     # The index of the file still refuses two reservations, but not a start next to what was adopted. That these two are
     # refused by it, and not by the resource, is seen only if the reason is.
-    (no_resource, {("begin_refused", "resource", None), ("reserve_refused", "resource", "index"), ("reopen_refused", "resource", "index")}),
+    (no_resource, {("begin_refused", "resource", None), ("reserve_refused", "resource", "index"),
+                   ("R.reserve_refused", "resource", "index"), ("reopen_refused", "resource", "index")}),
     (no_generation, {("begin_refused", "generation", why) for why in (None, "state", "attempt", "resource")})])
 def test_q2_10_without_a_guard_the_real_one_does_otherwise(tmp_path, change, otherwise):
     assert walk(tmp_path, generations=2, histories=1, change=change).otherwise() == otherwise
@@ -269,11 +296,17 @@ def test_q2_10_without_a_guard_the_real_one_does_otherwise(tmp_path, change, oth
 @pytest.mark.parametrize("lacking", range(len(M.PROJECTED)), ids=M.PROJECTED)
 def test_q2_10a_a_projection_that_lacks_something_is_found(lacking):
     with pytest.raises(AssertionError, match="is not one step"):
-        distinct(edges(2), lambda s: M.projected(s)[:lacking] + M.projected(s)[lacking + 1:])
+        distinct(move._replace(before=move.before[:lacking] + move.before[lacking + 1:],
+                               after=move.after[:lacking] + move.after[lacking + 1:]) for move in moves(2))
+
+
+def test_q2b_11_the_steps_are_of_the_model_as_it_is():
+    """MQ-18: whoever changes the model has to ask TLC for the steps again. ``test_kernel_formal`` says how."""
+    assert json.loads(STEPS.read_text(encoding="utf-8"))["model_sha256"] == sha256(MODEL.read_bytes()).hexdigest()
 
 
 def test_q2_11_every_event_says_what_it_asks_or_who_does_it():
-    events = {event for generations in (2, 3) for _, event, _ in edges(generations)}
+    events = {move.event for generations in (2, 3) for move in moves(generations)}
     assert {asked(event) for event in events} == ASKS.keys() | READS.keys() | NOT_ASKED.keys()
     orders = Path(__file__).with_name("test_kernel_orders.py").read_text(encoding="utf-8")
     assert all(re.search(rf"^def {name}\(", orders, re.M) for name in NOT_ASKED.values())

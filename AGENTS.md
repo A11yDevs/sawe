@@ -23,6 +23,14 @@ opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/
 git diff --check
 ```
 
+The job `formal` of `CI` also asks TLC about the model of the kernel. To run it, with Java 21 and the [`tla2tools.jar` of 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4):
+
+```sh
+SAWE_REQUIRE_TLC=1 SAWE_TLC_JAR=tla2tools.jar python -m pytest -q tests/test_tlc.py tests/test_kernel_formal.py
+```
+
+Without `SAWE_REQUIRE_TLC=1` those questions are skipped, and that proves nothing. After a change of `tests/formal/Kernel.tla`, write its steps again as `tests/test_kernel_formal.py` says, and review the difference.
+
 The Linux workflows (`CI` and `Compatibility`) must be green. **macOS on GitHub Actions is informative only:** its runners are very slow. Do not wait for that workflow, gate on it or add jobs to it.
 
 ## Roles
