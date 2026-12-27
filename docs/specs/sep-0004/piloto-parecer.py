@@ -8,11 +8,13 @@ Rode com o Python da instalação do SAWE, na worktree do revisor, em um termina
         --purpose technical_review --agent AGENTE --model MODELO --worktree id:... --texto parecer.md
     python piloto-parecer.py seguir --pasta ~/piloto-sawe
     python piloto-parecer.py fora --pasta ~/piloto-sawe       (quando o "seguir" pedir, em um terminal fora do Orca)
+    python piloto-parecer.py limpar --pasta ~/piloto-sawe     (se o piloto parar de vez antes do fim)
     python piloto-parecer.py relatorio --pasta ~/piloto-sawe
 
 preparo    confere a máquina e guarda as opções em --pasta; mostra o texto que a tarefa do Orca precisa ter
 seguir     faz o próximo passo. Quando é preciso esperar, ele diz o que e sai: rode-o de novo depois
 fora       pede um despacho, sem executar, de onde não há Run: o SAWE tem de recusar
+limpar     tira da worktree as permissões que o piloto gravou. No fim, o "seguir" já oferece isso
 relatorio  mostra o que já se sabe
 
 Antes de cada efeito o roteiro mostra qual é e espera a palavra "sim". Qualquer outra resposta para ali, e nada é feito.
@@ -187,6 +189,7 @@ class Piloto:
             print("\n".join(f"  | {linha}" for linha in texto.splitlines()))
         else:
             self.relatar("#118 texto da tarefa", "SEM PROVA", "o perfil não dá permissões a esta finalidade com este agente")
+        self.guardar(preparado=True)
         print('\nO parecer tem de ficar no arquivo de --texto, na worktree, e o revisor não pode publicá-lo.\n'
               'Crie a tarefa no terminal do Run (orca orchestration task-create --help) e rode "seguir" nesse terminal.')
 
@@ -260,15 +263,15 @@ class Piloto:
 
     def regras(self) -> None:
         """As permissões da finalidade, se o perfil as dá: sem elas aplicadas o despacho é recusado."""
-        if not self.dado.get("conjunto") or self.dado.get("dispatch") or self.dado.get("aplicadas"):
+        if not self.dado.get("conjunto") or self.dado.get("dispatch"):
             return
         onde = ["--purpose", self.dado["purpose"], "--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
-        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":
+        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":  # também depois de uma interrupção: só vale o que está lá
             return
         titulo("As permissões do revisor na worktree")
         if not autoriza("gravar na worktree as permissões que o preparo leu", f"worker permissions apply {shlex.join(onde)}"):
             raise Parar("Sem as permissões o despacho seria recusado.")
-        self.guardar(aplicadas=True)  # antes de gravar: se parar no meio, o fim ainda oferece tirá-las
+        self.guardar(aplicadas=True)  # antes de gravar: se parar no meio, "limpar" ainda as tira
         codigo, dito = self.resposta(self.casa.permissoes, ["apply", *onde])
         if codigo or dito.get("status") != "applied":
             self.guardar(aplicadas=False)
@@ -420,19 +423,22 @@ class Piloto:
 
     def limpar(self) -> None:
         if not self.dado.get("aplicadas"):
-            return
+            return print("\nNão há permissões deste piloto na worktree.")
         titulo("Limpeza")
+        if self.dado.get("dispatch") and not self.dado.get("acompanhada"):
+            print("O revisor pode ainda estar trabalhando. Sem as permissões, ele para de poder trabalhar.")
         onde = ["--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
         if not autoriza("tirar da worktree as permissões que este piloto gravou", f"worker permissions remove {shlex.join(onde)}"):
-            return
+            return print('Elas continuam lá. Para tirá-las depois, rode "limpar".')
         codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
         if codigo:
             print(f"NÃO foram tiradas: {self.recusa(dito)}")
         else:
             self.guardar(aplicadas=False)
+            print("As permissões foram tiradas.")
 
     def seguir(self) -> None:
-        if not self.dado.get("relato"):
+        if not self.dado.get("preparado"):
             raise Parar('O preparo não terminou. Rode "preparo" de novo.')
         for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.outra, self.sair, self.limpar):
             passo()
@@ -465,31 +471,33 @@ def comecar(dado: argparse.Namespace, pasta: Path) -> Piloto:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("acao", choices=("preparo", "seguir", "fora", "relatorio"))
+    parser.add_argument("acao", choices=("preparo", "seguir", "fora", "limpar", "relatorio"))
     parser.add_argument("--pasta", type=Path, required=True, help="onde ficam o progresso e as autorizações, fora de qualquer repositório")
     for nome, ajuda in (("repo", "DONO/REPO do perfil"), ("profile", "o perfil do SAWE"), ("alvo", "uma PR aberta: DONO/REPO#NUMERO"),
                         ("purpose", "a finalidade do parecer, como no perfil"), ("agent", "o agente, como o Orca o chama"), ("model", "o modelo, com o nome exato"),
                         ("worktree", "o seletor do Orca da worktree do revisor: id:... ou identity:..."), ("texto", "o arquivo em que o revisor grava o parecer")):
         parser.add_argument(f"--{nome}", help=ajuda)
     dado = parser.parse_args(argv)
-    pasta = dado.pasta.expanduser().resolve()
+    pasta, piloto = dado.pasta.expanduser().resolve(), Piloto(dado.pasta, {})
     try:
         if dado.acao == "preparo":
             comecar(dado, pasta).preparo()
         else:
             piloto = Piloto.lido(pasta)
-            {"seguir": piloto.seguir, "fora": piloto.fora, "relatorio": piloto.relatorio}[dado.acao]()
+            {"seguir": piloto.seguir, "fora": piloto.fora, "limpar": piloto.limpar, "relatorio": piloto.relatorio}[dado.acao]()
     except Esperar as motivo:
         print(f'\nPor enquanto é isto. {motivo}\nPara continuar: rode "seguir" de novo.')
         return 0
     except Parar as motivo:
         print(f"\nParei: {motivo}")
+        if dado.acao == "seguir" and piloto.dado.get("aplicadas"):
+            print('As permissões do revisor continuam na worktree. Se não for continuar, rode "limpar".')
         return 1
     except ImportError:
         print("\nParei: este Python não tem o SAWE com o E4. Rode com o Python da instalação dele.")
         return 1
     except KeyboardInterrupt:
-        print('\nInterrompido. O progresso está guardado: rode "seguir" para continuar.')
+        print('\nInterrompido. O progresso está guardado: rode "seguir" para continuar, ou "limpar" para desistir.')
         return 1
     return 0
 
