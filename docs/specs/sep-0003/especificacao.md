@@ -2,7 +2,7 @@
 
 **Data:** 26/12/2026, revista em 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A, 4B e 5. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; e [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira. São descartáveis: onde diferirem, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, nos §§ 4B e 4C. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -90,14 +90,15 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | **Q0** | Protótipos, SEP e experimentos com TLC e Z3 | MQ-15 e MQ-16, no modelo da geração | Integrado, PR [#126](https://github.com/A11yDevs/sawe/pull/126) |
 | **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 | Integrado, PR [#127](https://github.com/A11yDevs/sawe/pull/127) |
 | **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
-| **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | **Próximo** |
-| **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Depois do Q2-B |
-| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-C |
+| **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
+| **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | **Próximo** |
+| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Depois do Q2-C |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-D |
 | **Q3-B** (§5) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
-**Se um critério do Q2-C não for atendido,** `explore` fica congelado, com o motivo escrito, e o Q3-A começa do mesmo jeito. Se o que falhar for um critério do Q2-B, o Q3 não começa, e o mantenedor decide.
+**Se um critério do Q2-C não for atendido,** `explore` fica congelado, com o motivo escrito, e a sequência segue do mesmo jeito. **Se o que falhar for um critério do Q2-D,** o piloto é retirado, as tabelas ficam como estão, e o mantenedor decide se o Q3-A começa. Se o que falhar for um critério do Q2-B, o Q3 não começa, e o mantenedor decide.
 
 **Fora de todos:** a PR C, M-1 a M-5, a #103, mudar um módulo existente de `src/` fora de `sawe.qualification`, versão, release, tornar TLC ou Z3 necessários para instalar, usar ou rodar a suíte base, e a linguagem declarativa da SEP-0004.
 
@@ -403,24 +404,116 @@ Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a
 
 ## 4B. Lote Q2-C: retirar o que ficou em dobro
 
-**Depende de:** Q2-B integrado. O prompt só é escrito depois disso.
+**Título da PR:** `refactor(qualification): the model of the kernel is only in TLA+`
 
-**Sai:** `explore` e o que só ele usa em `sawe.qualification`; `moves` e `_actor` em `tests/kernel_model.py`; os testes que só tratam deles. **Fica:** `Table`, `compare`, `Report`, `digest`, `Stage`, `interleave`; a projeção, os nomes dos invariantes e a conferência deles sobre o que o journal mostrou, que `test_kernel_orders.py` usa; todas as cenas.
+**Base:** `main@62c77c0` ou posterior, com esta revisão. **Protótipo:** [`prototipo-q2c.patch`](prototipo-q2c.patch), descartável. Onde diferirem, vale o que está aqui.
 
-| Antes de retirar | Prova |
+### O que o protótipo mostrou, sobre `62c77c0`
+
+| Pergunta | Resposta |
 | --- | --- |
-| Os estados que as cenas aceitam vêm dos passos do TLC | O conjunto é igual ao de hoje |
-| Cada teste de `explore` e do modelo tem destino | Uma tabela na PR: requisito, teste antigo, teste novo ou por que deixa de se aplicar |
-| Nenhuma garantia se perde | As mutações do Q2-A que não são do mecanismo retirado continuam detectadas |
-| O gate formal esteve verde em `main` com a comparação dos dois grafos | O commit do Q2-B |
+| Algum consumidor de `explore` fica sem substituto? | Não. As cenas usavam só os 284 estados projetados que o modelo alcança. O conjunto que sai dos passos do TLC é o mesmo |
+| O que se perde com a comparação dos dois grafos? | Era ela que acusava uma restrição `Edge` que cortasse ou calasse uma transição. O TLC conta as que gera: impressas mais uma, a do estado inicial, é o número dele. Vale nas cinco configurações testadas (inteiro com duas e três gerações, duas guardas e um par). Cortar ou calar uma quebra a conta |
+| E um erro no próprio modelo? | Oito erros plantados em `Kernel.tla`, com os passos gravados de novo, foram todos achados. Sete, pelos passos no journal e pelas contagens fixas. Um, o de quem recusa e não passa a fechar, **só pelas contagens**: por isso elas não podem sair |
+| Os invariantes em Python continuam conferidos? | Só com uma conferência nova. O de IQ-07 deixaria de ter um caso que o viola |
+| Quanto muda? | `sawe.qualification` cai de 427 para 348 linhas. O gate cai de 139 para 122 testes, e de 3 min 15 s para 1 min 6 s aqui |
 
-**Junto, por serem do mesmo arquivo,** duas observações da revisão da #129 sobre `interleave`: o motivo de tempo total que aparece a mais depois da espera do fim, e a corrotina devolvida que não é fechada.
+A suíte passou, com 5.076 aprovados antes dos dois testes novos do `interleave`, e o gate também, com 122.
 
-**Parar se** um consumidor de `explore` não tiver substituto. Nesse caso, ele fica congelado, com motivo, recorte e data de revisão.
+### Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| Q2C-01 | **Sai de `sawe.qualification`:** `explore`, `_key`, `_written`, o que só eles usam e as menções na docstring e em `__all__`. **Fica, sem mudança de comportamento:** `Table`, `compare`, `Report`, `digest`, `Stage` e `interleave`, salvo a Q2C-06 |
+| Q2C-02 | **Sai dos testes:** `moves`, `_actor` e `GUARDS` de `tests/kernel_model.py`, `tests/test_kernel_model.py`, `native`, `exact` e `compared` de `tests/test_kernel_formal.py`, e os testes que só tratam de `explore`. Nenhuma função de transição em Python fica. **Fica em `kernel_model.py`:** `State`, `Actor`, a projeção, `BEGUN`, `HOLDS`, os nomes dos invariantes e a conferência deles |
+| Q2C-03 | **Estados aceitos pelas cenas.** `reached()` sai dos passos de `kernel_steps.json` com três gerações (o antes e o depois de cada um). A PR mostra, no commit anterior à retirada, que o conjunto é igual ao de `explore`: 284 estados |
+| Q2C-04 | **O grafo é inteiro, sem o segundo modelo.** Toda vez que o grafo é lido, as transições impressas mais uma são as que o TLC diz ter gerado, e os estados de origem são os distintos que ele conta. Com duas e três gerações, sem mutação, ficam fixos: 1.574 e 4.144 estados, 8.767 e 22.966 transições diferentes |
+| Q2C-05 | **Os invariantes em Python.** São eles que julgam o que o journal mostrou nas cenas. Cada um é falso no último estado do contraexemplo do TLC para a sua guarda ou o seu par, também `receipt` e os dois pares, e verdadeiro em todos os estados do grafo inteiro, também no inicial. Os nomes das guardas passam a ser lidos de `Kernel.tla`, para que uma guarda nova sem teste continue sendo acusada |
+| Q2C-06 | **Duas correções em `interleave`,** da revisão da #129. O motivo de tempo total é o de antes da espera por quem não saiu: essa espera não o acrescenta. Uma corrotina devolvida por quem confere ou por um ator é fechada. O veredito não muda em nenhum dos dois casos. Cada uma com um teste que falha no código de hoje |
+| Q2C-07 | **Destino de cada teste retirado,** numa tabela na PR: requisito, teste antigo, teste que o substitui ou por que deixa de se aplicar. Os do Q2-08, Q2-09 e Q2-14 têm substituto em `test_kernel_formal.py`; a tabela diz qual |
+| Q2C-08 | **Documentos.** `current.md` deixa de descrever `explore` e a comparação dos dois grafos. O nome e a docstring de `test_exploration.py` passam a dizer o que ele testa, que é só a intercalação |
+| Q2C-09 | **Não mudam:** `Kernel.tla`, `Domain.tla`, `tlc.py`, `kernel_steps.json` (byte a byte), os passos no journal, as cenas, o job da CI, `sawe.journal` e a superfície pública |
+
+**Rastreio:** D-SEP3-13; QS-05, 10, 12, 13, 17 e 19; Q2-01, Q2-02 e Q2-07A deixam de se aplicar, e Q2-04 a Q2-07 ficam só para `interleave`.
+
+### Mutações do Q2-C
+
+Uma por vez, em cópia descartável. As de modelo gravam os passos de novo antes de rodar, como faria quem se enganasse.
+
+| # | Mutação | Tem de falhar |
+| --- | --- | --- |
+| 1 | `Edge` calar uma transição; `Edge` cortar uma | Q2C-04 |
+| 2 | No modelo: quem recusa volta a estar livre em vez de fechar | As contagens fixas |
+| 3 | No modelo: a escrita não envelhece o que outro leu; `observe` também não; `take` com outra geração; sem a recusa do concorrente; sem `observe` | O journal e as contagens |
+| 4 | Trocar por `True` cada conferência de `INVARIANTS` | Q2C-05 |
+| 5 | Tirar estados de `reached()` | As cenas |
+| 6 | Acrescentar uma guarda a `Kernel.tla` sem teste | O teste das guardas |
+| 7 | Desfazer cada correção do `interleave` | Q2C-06 |
+| 8 | De `journal.py`: geração, revisão e recurso, e as mutações das cenas (13 e as da Q2-12, no §4) | Os passos e as cenas, como hoje |
+
+### Quando parar
+
+- Um consumidor de `explore` não tem substituto: ele fica congelado, com motivo, recorte e data de revisão.
+- Uma mutação do Q2-A que não é do mecanismo retirado deixa de ser detectada.
+- `Kernel.tla`, `tlc.py`, os passos ou um módulo fora de `sawe.qualification` precisam mudar.
+
+### Limites a declarar na PR
+
+Não há mais um segundo texto do modelo. A igualdade dos dois grafos foi provada em `62c77c0` e vale para aquele `Kernel.tla`. Uma mudança futura nele é conferida pelos invariantes, testemunhas, contagens e journal, e quem muda as contagens fixas tem de explicar por quê.
+
+## 4C. Lote Q2-D: piloto de tabelas em JSONC
+
+**Depende de:** Q2-C integrado. O prompt só é escrito depois disso, sobre aquela base. **Decisões:** D-SEP3-16 a D-SEP3-20.
+
+**Entrega:** as tabelas S e H da reconciliação escritas em JSONC, um leitor pequeno nos testes e dois esquemas. Nada em `src/`, no journal, nas regras ou na superfície pública.
+
+### O que foi conferido, sobre `62c77c0`
+
+Os documentos e os esquemas da proposta do mantenedor, lidos por um leitor de cerca de 50 linhas escrito pelo Arquiteto. O código da proposta foi só lido, não executado.
+
+| Pergunta | Resposta |
+| --- | --- |
+| S e H cabem sem mudar nada? | Sim: 72 e 8 casos, contagens por linha e identidades iguais |
+| Alimentam os testes de verdade? | Sim. Com S e H vindas só do JSONC, os testes de reconciliação, das oito tabelas e de empacotamento passam. Falha um: o que fixa o digest de `tables.json` |
+| Quanto custa? | 0,04 s para ler, validar e comparar as duas. `jsonschema` traz mais quatro pacotes (cinco antes do Python 3.13), um deles com código nativo (`rpds-py`), só no ambiente de desenvolvimento |
+
+**O que a proposta precisa corrigir:**
+
+| Achado | Correção |
+| --- | --- |
+| Os padrões dos esquemas terminam em `$`. Em Python, ele aceita uma quebra de linha no fim: um `id` `"S\n"` passa | Terminar com `(?![\s\S])`, que vale igual em Python e em JavaScript |
+| Um documento muito aninhado não tem limite de profundidade: o leitor de JSON do Python levanta `RecursionError`, que não é um erro de documento | Limite de profundidade conferido antes da leitura |
+| Meio par substituto (`"\ud800"`) passa na leitura e só falha depois, na `Table` | Recusar na leitura |
+| O leitor não sabe que tabela pediu: um documento válido de H no lugar do de S só é notado mais adiante | Quem lê diz o `id` que espera |
+| Trocar o código de uma linha passa no esquema e na cobertura | É esperado. Quem acusa são a identidade fixada e a paridade com o CLIPS, e os dois são obrigatórios |
+| Ordenar as dimensões por nome muda a ordem dos casos sem necessidade | Manter a ordem do documento. A identidade já não depende dela |
+
+### Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| Q2D-01 | **Leitor,** no suporte de testes, até 120 linhas. UTF-8 sem BOM, JSON com `//` e `/* */`. Os comentários são reconhecidos fora das strings e trocados por espaços, com as quebras de linha preservadas, para que o erro diga a linha certa. Recusa: chave repetida, também escrita com escape; vírgula final; comentário aberto; texto depois do fim; `NaN`, infinito, número com fração ou expoente, `-0` e inteiro fora de ±(2^53−1); meio par substituto |
+| Q2D-02 | **Limites:** 256 KiB, 32 níveis, 16 dimensões, 256 valores por dimensão e 10.000 linhas. Passar de um é o mesmo erro dos outros |
+| Q2D-03 | **Um tipo de erro só,** com o documento, o lugar e o motivo. Nenhum outro erro escapa do leitor, e ninguém o transforma em aprovação nem volta ao JSON antigo |
+| Q2D-04 | **Esquemas** no draft 2020-12, conferidos pela meta-schema, sem rede: um genérico, da forma, e um do dono, com as dimensões e o vocabulário de S e de H. As dimensões aparecem nos dois lugares de propósito: um valor que faltasse no documento inteiro não seria notado pela cobertura |
+| Q2D-05 | **Compilação** para a `Table` que já existe, sem outra representação nem linguagem de expressões. `id` e `when` não podem estar em `says`. A ordem das linhas é a do documento |
+| Q2D-06 | **Paridade.** As identidades de hoje ficam fixadas no teste, por inteiro: S `399a6b2ce738529a7044a3ef74012c3e9694f2dbfd304368681909d728735212` e H `71bbc5341fb1c24758c75779f4432036d1084c586a89a58e98a0e7ad87c2512c`. Os 80 casos são comparados com o JSON antigo num commit anterior à migração, e a paridade com o CLIPS continua verde |
+| Q2D-07 | **Uma fonte só.** `source` e `host` saem de `tables.json`. `operation` e `coverage` ficam: as contagens continuam escritas fora do documento que julgam. O digest de `tables.json` fixado em `test_planning_ir.py` muda uma vez, por esta decisão, e a PR diz isso |
+| Q2D-08 | **Tipos.** `false`, `0`, nulo, `"false"` e `"unknown"` ficam diferentes da leitura até a decisão |
+| Q2D-09 | **Identidade.** Comentário e ordem das chaves mudam só o hash do arquivo. Trocar uma decisão muda o da tabela |
+| Q2D-10 | **Dependência.** `jsonschema>=4.18,<5` só no extra `dev`. A wheel instalada funciona sem ele, e um teste confere que nada em `src/` ou `examples/` o importa nem lê JSONC |
+| Q2D-11 | **Uso.** Um trecho curto: editar uma linha, conferir o documento e reproduzir uma lacuna. O esquema é ligado ao editor pela configuração dele, não por uma chave no documento |
+| Q2D-12 | **Medidas,** em três execuções de cada: leitura e validação, abaixo de 1 s; testes novos, abaixo de 2 s; suíte, com até 5% a mais na mediana, ou a explicação |
+
+**Mutações:** MQ-19 a MQ-22, e uma para cada correção da tabela acima.
+
+**Parar se** S ou H não couber sem mudar uma decisão, se a migração deixar duas cópias editáveis, ou se for preciso mudar `src/`.
+
+**Fora:** as outras seis tabelas, `first`, G sem dimensões declaradas (candidata seguinte), perguntas ao TLC, políticas Rego, PDDL, regras CLIPS e qualquer execução a partir de JSONC.
 
 ## 5. Lotes Q3-A e Q3-B: o que já se sabe
 
-**Dependem do** Q2-B com a condição de saída atendida, e do Q2-C integrado ou dispensado por escrito. Os requisitos e o prompt de cada um são escritos sobre a base integrada do anterior.
+**Dependem do** Q2-C e do Q2-D, integrados ou dispensados por escrito pelo mantenedor. Os requisitos e o prompt de cada um são escritos sobre a base integrada do anterior.
 
 **Q3-A: integração.** CQ-08 a 16, 18 e 20; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
 
@@ -446,6 +539,7 @@ Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a
 | QS-18 | Q0, refeito nesta revisão: [verificacao/](verificacao/README.md) |
 | QS-07 (integração), QS-08 (F03 e o resto da paridade) | Q3-A |
 | QS-09, QS-14, QS-16 (saída) | Q3-B |
+| QS-21 a QS-24 | Q2-D |
 | QS-10, QS-11, QS-12, QS-13, QS-15 (gate base), QS-19 | Em todos |
 
 | Invariantes, cenários e mutações | Antes desta revisão | Depois |
@@ -459,6 +553,7 @@ Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a
 | MQ-15 | Q0 | Q0. Sem Z3 no gate, quem a detecta é a enumeração (Q1) |
 | MQ-16 | Revisão do Arquiteto | Q2-B, no gate |
 | MQ-17 e 18, no resultado externo | Q3, se houvesse | Q2-B, no gate |
+| MQ-19 a 22 | Não havia | Q2-D |
 
 ## 7. Baseline
 
@@ -474,6 +569,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q2-B**, em `0f6be62`, que tem os mesmos arquivos de `main@1e42d5b`: 5.093 passaram e 52 puladas, em 93 s com quatro processos; Rego 58/58; CI e Compatibility verdes.
 
+**Para o Q2-C**, em `dcdb9a4`, que tem os mesmos arquivos de `main@62c77c0`: 5.152 passaram e 133 puladas; gate formal com 139, em 3 min 15 s num processo só; Rego 58/58; CI e Compatibility verdes.
+
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
 ## 8. Gates de cada PR
@@ -488,7 +585,9 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, da emenda, são ratificadas no merge da PR que a traz.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, são ratificadas no merge da PR que a traz.
+
+**Aplicar o protótipo do Q2-C:** em `62c77c0`, `git apply docs/specs/sep-0003/prototipo-q2c.patch`, a suíte e o gate formal.
 
 **Aplicar o protótipo do Q2:** em `f4df25f`, `git apply docs/specs/sep-0003/prototipo-q2.patch` e `python -m pytest -q tests/test_q2_prototype.py`.
 
