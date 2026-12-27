@@ -370,10 +370,10 @@ def main(argv: Iterable[str], *, runtimes: Iterable[Runtime], config_dir: Path, 
         profile, _, chosen = composition.resolve(layout.profile(name), layout.domains_dir)
         roles, domain = declared(profile.config, actions), chosen.domain
         told["role"] = role if role in roles else None  # what nobody declared is not told again
+        if domain not in read:  # an option of another domain: it is no invocation, whoever asks
+            raise _Usage
         if role not in roles or action not in roles[role]["actions"]:
             return _told(refused("NOT_OF_ROLE"), told, 2)
-        if domain not in read:
-            raise _Usage
         args = read[domain]
         args.config_dir, args.state_dir, args.authorization, args.config = Path(config_dir), Path(state_dir), None, None
         ctx = (_Query if asked.kind == QUERY else cli.Context)(args, composition)

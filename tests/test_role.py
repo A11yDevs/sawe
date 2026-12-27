@@ -570,12 +570,15 @@ def test_e3a_02_with_more_than_one_domain_the_profile_says_which(room):
 
     room.allowed(EVERY)
 
-    def ask(*words):
-        code = role.main(["--role", "coordinator", "--profile", "documents", *words], config_dir=room.path,
+    def ask(*words, name="coordinator"):
+        code = role.main(["--role", name, "--profile", "documents", *words], config_dir=room.path,
                          state_dir=room.path / "state", runtimes=both)
         return code, json.loads(room.capsys.readouterr().out)
     assert ask("operation", "track", operation)[1]["result"]["state"] == "committed"
-    assert ask("context", "report", "--dispatch", "d")[1]["type"] == "UsageError"  # an option of the other one
+    for allows in (EVERY, ("status",)):  # an option of the other one, which is told before what the role may
+        room.allowed(allows)
+        for name in ("coordinator", "somebody"):
+            assert ask("context", "report", "--dispatch", "d", name=name)[1]["type"] == "UsageError"
 
 
 @needs_opa

@@ -389,7 +389,8 @@ def test_e3b_10_what_a_role_may_run(shell):
         assert shell(f"{ENTRY} {command}") == "allow", command
     for command in (*(f"orca orchestration {c}{more}" for c in READS for more in ("", " --json", " --dispatch d")), "orca orchestration check --peek",
                     "orca orchestration check --peek --json", "gh pr view 3", "gh pr list", "git log -3", "git remote -v", "python3 tool.py", "cat a.md",
-                    "ls src/sawe", "grep -rn x src/sawe", "cat src/sawe_orca/cli.py", "ls src/sawe_orca", "cat x/orca y", "ls bin/gh z"):
+                    "ls src/sawe", "grep -rn x src/sawe", "cat src/sawe_orca/cli.py", "ls src/sawe_orca", "cat x/orca y", "ls bin/gh z",
+                    "grep -rn python -e 'from sawe' src", "grep -n python -m 3 src/sawe/cli.py"):
         assert shell(command) == "allow", command
 
 
@@ -403,7 +404,9 @@ def test_e3b_10_what_a_role_does_not_run(shell):
             assert shell(at + command) == "deny", at + command
     for command in (f"{ENTRY} status", "orca orchestration task-list", "gh pr view 3", "git log"):  # by a path, nor what it may run
         assert shell(f"/usr/bin/{command}") == "deny", command
-    for command in ("python -m sawe_orca.cli status", ".venv/bin/python3 -m sawe_orca.grants settle x", "/x/python -I -m sawe_orca.cli status", "uv run python -m sawe"):
+    for command in ("python -m sawe_orca.cli status", ".venv/bin/python3 -m sawe_orca.grants settle x", "/x/python -I -m sawe_orca.cli status", "uv run python -m sawe",
+                    "python3 -msawe_orca.cli status", "/x/python3 -msawe_orca.grants settle op_1", "python3 -Im sawe_orca.cli status",
+                    "python3 -Imsawe_orca.cli status", "python3 -m  sawe_orca.cli", "python3 -m 'sawe_orca.cli'", "python3 -msawe_orca.cli status 2>&1"):
         assert shell(command) == "deny", command
     for command in ("orca orchestration worker-start --task t", "sawe dispatch t --live", "gh pr merge 3", "gh pr edit 3", "git push origin x"):
         for cut in (*CUTS, " > a > b", " 2>/dev/null", " 2>&1 >x"):
@@ -421,7 +424,7 @@ def test_e3b_10_what_a_role_does_not_run(shell):
 
 def test_e3b_10_what_run_names_does_not_open_them_either(tmp_path):
     """``problem_of_role`` refuses such a set. The rules do not count on it."""
-    named = (["sawe", "dispatch", "t"], ["sawe-role", "status"], ["orca", "orchestration", "worker-start"], ["python3", "-m", "sawe_orca.cli"], ["git", "push"])
+    named = (["sawe", "dispatch", "t"], ["sawe-role", "status"], ["orca", "orchestration", "worker-start"], ["python3", "-m", "sawe_orca.cli"], ["python3", "-msawe_orca.cli"], ["git", "push"])
     found = rules.of_role({**SET, "run": [*map(list, named), ["make", "x"]]}, tmp_path, "coordinator", "p")
     assert {rules.effect(found, "shell", " ".join(run)) for run in named} == {"deny"} and rules.effect(found, "shell", "make x") == "allow"
 
@@ -472,7 +475,7 @@ def built(given=SET, name="coordinator", of="p", agent=permissions.OPENCODE, ask
     *({"groups": ["inspect", g]} for g in permissions.GROUPS if g != "inspect"), {"groups": ["deliver"]}, {"write": ["docs"]}, {"read": ["a*"]},
     *({"run": [run]} for run in (["sawe", "status"], ["sawe-role"], ["orca", "x"], ["orca-ide"], ["git", "log"], ["gh", "pr"], ["/usr/bin/orca", "x"],
                                  ["./sawe"], ["env", "sawe"], ["timeout", "9", "/x/git", "push"], ["python3", "-m", "sawe_orca.cli"], ["python3", "-m", "sawe.cli"],
-                                 ["python3", "-m", "sawe"], ["a", "b*"]))])
+                                 ["python3", "-m", "sawe"], ["python3", "-msawe_orca.cli"], ["python3", "-Imsawe"], ["a", "b*"]))])
 def test_e3b_12_a_set_that_is_not_for_a_role_generates_nothing(change):
     with pytest.raises(ValueError, match="^invalid permission set coordination: "):
         built({**SET, **change})

@@ -287,10 +287,10 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
 _ORCA_READS = tuple(f"orca orchestration {c}" for c in ("run-current", "task-list", "worker-list", "worker-show", "worker-read", "dispatch-show"))
 _ORCA_ONLY = ("orca orchestration check --peek", "orca orchestration check --peek --json")
 _PROGRAMS = ("sawe", "sawe-role", "orca", "orca-ide")
-_MODULES = "*python* -m sawe*"
+_MODULES = ("*python* -m sawe*", "*python* -msawe*")
 # By name, and by a path only before the groups: after them, a path would also close ``ls src/sawe``.
-_AFTER = ("sawe*", "orca*", _MODULES)  # git push is never open, whatever the set says
-_BEFORE = (*_AFTER, "gh*", *(f"*/{p}{end}" for p in (*_PROGRAMS, "gh", "git") for end in (" *", "\t*", ">*", "<*")))
+_AFTER = ("sawe*", "orca*", *_MODULES)  # git push is never open, whatever the set says
+_BEFORE = (*_AFTER, "*python* -*m*sawe*", "gh*", *(f"*/{p}{end}" for p in (*_PROGRAMS, "gh", "git") for end in (" *", "\t*", ">*", "<*")))
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # neither a wildcard, nor what a shell would need quotes for
 
 
@@ -305,7 +305,7 @@ def problem_of_role(given: Mapping[str, Any], role: str, profile: str) -> str | 
         return "a role that coordinates writes nothing"
     for run in given.get("run", ()):
         for word in run:
-            if os.path.basename(word.rstrip("/")) in (*_PROGRAMS, "git", "gh") or re.match(r"sawe(_\w+)?(\.|$)", word):
+            if os.path.basename(word.rstrip("/")) in (*_PROGRAMS, "git", "gh") or re.match(r"(-\w*m)?sawe(_\w+)?(\.|$)", word):
                 return f"a role that coordinates runs it by its entry or not at all: {shlex.join(run)}"
     return None
 
