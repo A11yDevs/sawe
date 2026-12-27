@@ -129,7 +129,8 @@ def _identity(value: Any, where: str) -> str:
 
 
 def _facts(value: Any) -> dict[str, tuple[Any, ...]]:
-    if not isinstance(value, dict) or len(value) > LIMITS["facts"] or not all(_NAME.fullmatch(name) for name in value):
+    if not isinstance(value, dict) or len(value) > LIMITS["facts"] or not all(
+            isinstance(name, str) and _NAME.fullmatch(name) for name in value):
         raise MachineError(f"facts: an object with up to {LIMITS['facts']} names")
     found: dict[str, tuple[Any, ...]] = {}
     for name, values in value.items():

@@ -118,6 +118,13 @@ def test_what_is_of_the_form_and_does_not_hold_together_is_refused_whole(change,
     assert str(why.value).startswith(where)
 
 
+@pytest.mark.parametrize("change", [{"facts": {1: [True, False]}}, {"facts": {None: ["m", "n"]}}, {1: 1}, only(when={1: [True]})])
+def test_a_document_that_was_not_read_from_a_file_is_refused_alike(change):
+    """In Python a key may be of any type, and in JSON it is a text."""
+    with pytest.raises(MachineError):
+        Machine({**base(), **change})
+
+
 def test_two_transitions_of_other_states_or_of_other_events_never_meet():
     same = {"when": {}, "event": "go"}
     Machine(base(states=["a", "b", "c"], transitions=[{"id": "A", "from": ["a"], **same}, {"id": "C", "from": ["c"], **same}]))

@@ -259,8 +259,9 @@ class GuidedRuntime(OrcaRuntime):
                              still_applies=None if told_of is None else told_of["possible"])
                 awaited = self._awaited(op["state"], worker, told_of)
             # ``operation close`` is told where it is admitted, whatever the composition offers, as it always was (D-G2-8).
-            commands = [c for c in (*op["commands"], "operation close")
-                        if FOLLOW.decide(op["state"], _EVENTS[c], facts).kind == ADMITTED]
+            # A command that is no event of the machine is not for it to decide, and stays.
+            commands = [c for c in dict.fromkeys((*op["commands"], "operation close"))
+                        if c not in _EVENTS or FOLLOW.decide(op["state"], _EVENTS[c], facts).kind == ADMITTED]
             told.append({**op, "commands": commands, **awaited})
         return told
 

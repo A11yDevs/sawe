@@ -130,6 +130,14 @@ def test_e2_05_who_decides_is_the_machine(monkeypatch):
         assert op["commands"] == ([RECOVER] if case["state"] == "uncertain" else [])
 
 
+def test_e2_05_a_command_that_the_machine_does_not_have_stays_and_none_is_told_twice():
+    runtime = pilot_runtime(REPO, orca=object(), github=object())
+    runtime._worker_told = lambda *_: "failed"
+    journal = SimpleNamespace(get=lambda _: {"expectation": json.dumps(REVIEW)}, calls=lambda _: [])
+    op, = runtime.guided_operations(journal, [{"operation_id": "o", "state": "worker_completed", "commands": ["operation show", TRACK, CLOSE]}])
+    assert op["commands"] == ["operation show", CLOSE]
+
+
 def test_e2_06_what_is_not_known_is_told_to_the_machine_as_not_known(monkeypatch):
     """The commands would be the same if a worker that nobody could read was told as one that runs, and the reason would not."""
     heard, follow = [], dispatch_pilot.FOLLOW
