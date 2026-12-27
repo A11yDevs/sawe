@@ -26,6 +26,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-D**: as ta
 - As duas pontas dos inteiros: `9007199254740991` e o seu negativo passam, e o próximo de cada lado é recusado.
 - Um limite não protege se a conferência cara roda antes dele ou junto com ele. Meça com um documento de quase 256 KiB.
 - O esquema genérico e o do dono precisam de provas separadas: tire um de cada vez e veja um teste falhar.
+- Um esquema que falta ou está errado não é erro do documento: carregue os dois antes do `try` que cria a recusa.
 - Um código trocado passa no esquema e na cobertura. Quem acusa são a identidade fixada e a paridade com o CLIPS. Não ponha as decisões no esquema para "corrigir" isso: seria uma segunda cópia da tabela.
 - As identidades fixadas são as de hoje. Se uma mudar, a tabela mudou: não atualize o teste.
 - O CLIPS e os `.clp` não mudam, nem as contagens de `coverage`.

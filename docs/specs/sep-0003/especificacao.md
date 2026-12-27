@@ -469,12 +469,12 @@ Não há mais um segundo texto do modelo. A igualdade dos dois grafos foi provad
 
 ### O que foi conferido, sobre `4372572`
 
-Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 86 linhas, os testes e a migração são do Arquiteto e estão em [`prototipo-q2d.patch`](prototipo-q2d.patch). O código da proposta foi só lido, não executado.
+Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 87 linhas, os testes e a migração são do Arquiteto e estão em [`prototipo-q2d.patch`](prototipo-q2d.patch). O código da proposta foi só lido, não executado.
 
 | Pergunta | Resposta |
 | --- | --- |
 | S e H cabem sem mudar nada? | Sim: 72 e 8 casos comparados um a um com o JSON antigo, na mesma ordem, com contagens por linha e identidades iguais |
-| Alimentam os testes de verdade? | Sim. S e H saíram de `tables.json`, e a suíte inteira passa: 5.169 passaram e 124 puladas. Só mudou o digest fixado desse arquivo |
+| Alimentam os testes de verdade? | Sim. S e H saíram de `tables.json`, e a suíte inteira passa: 5.170 passaram e 124 puladas. Só mudou o digest fixado desse arquivo |
 | Quanto custa? | 0,04 s para ler e validar as duas, mais 0,08 s para importar `jsonschema`; testes novos, 1,2 s; suíte, mediana de três, 98,0 s sem o piloto e 99,7 s com ele (+1,8%). `jsonschema` traz mais quatro pacotes (cinco antes do Python 3.13), um deles com código nativo (`rpds-py`), só no ambiente de desenvolvimento |
 
 **O que a proposta precisa corrigir:**
@@ -497,6 +497,7 @@ Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 86 l
 | `uniqueItems` compara todos os valores entre si quando os tipos se misturam, mesmo acima do limite de 256: 6 mil valores levam 3,5 s | Pedir `uniqueItems` só com até 256 valores (`if`/`then`). Acima disso, o limite já recusa |
 | O limite de 10.000 linhas nunca é atingido: a menor linha possível tem 36 bytes, e 256 KiB acabam antes | Tirar o limite de linhas. O de bytes já o contém |
 | O teste da forma, feito só com o esquema genérico, passa mesmo se quem lê esquecer esse esquema | Um caso que só o genérico recusa, lido pelo caminho de S e H |
+| Um arquivo de esquema que falta virava erro do documento, porque era aberto dentro do mesmo `try` (achado na revisão da [#134](https://github.com/A11yDevs/sawe/pull/134)) | Carregar os esquemas antes. O `OSError` só é do documento quando é ele que não abre |
 
 ### Requisitos
 
@@ -505,7 +506,7 @@ Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 86 l
 | Q2D-01 | **Leitor,** no suporte de testes, até 120 linhas. UTF-8 sem BOM, JSON com `//` e `/* */`. Os comentários são reconhecidos fora das strings e trocados por espaços, com as quebras de linha preservadas, para que o erro diga a linha certa. Recusa: chave repetida, também escrita com escape; vírgula final; comentário aberto; texto depois do fim; `NaN`, infinito, número com fração ou expoente, `-0` e inteiro fora de ±(2^53−1); meio par substituto |
 | Q2D-02 | **Limites:** 256 KiB, 32 níveis, 16 dimensões e 256 valores por dimensão; os dois primeiros no leitor, os outros no esquema. Passar de um é o mesmo erro dos outros. Dentro de 256 KiB, a leitura termina num tempo proporcional ao tamanho |
 | Q2D-03 | **Um tipo de erro só,** com o documento, o lugar e o motivo. Arquivo que não abre é o mesmo erro. Nenhum outro escapa ao ler um documento, e ninguém o transforma em aprovação nem volta ao JSON antigo |
-| Q2D-04 | **Esquemas** no draft 2020-12, conferidos pela meta-schema, sem rede: um genérico, da forma, e um do dono, com as dimensões e o vocabulário de S e de H. Um documento passa pelos dois. Um esquema errado é defeito do repositório: o erro dele aparece como é. As dimensões aparecem nos dois lugares de propósito: um valor que faltasse no documento inteiro não seria notado pela cobertura |
+| Q2D-04 | **Esquemas** no draft 2020-12, conferidos pela meta-schema, sem rede: um genérico, da forma, e um do dono, com as dimensões e o vocabulário de S e de H. Um documento passa pelos dois. Um esquema errado é defeito do repositório: o erro dele aparece como é, também se o arquivo dele faltar. As dimensões aparecem nos dois lugares de propósito: um valor que faltasse no documento inteiro não seria notado pela cobertura |
 | Q2D-05 | **Compilação** para a `Table` que já existe, sem outra representação nem linguagem de expressões. `id` e `when` não podem estar em `says`. A ordem das linhas é a do documento |
 | Q2D-06 | **Paridade.** As identidades de hoje ficam fixadas no teste, por inteiro: S `399a6b2ce738529a7044a3ef74012c3e9694f2dbfd304368681909d728735212` e H `71bbc5341fb1c24758c75779f4432036d1084c586a89a58e98a0e7ad87c2512c`. Os 80 casos são comparados com o JSON antigo num commit anterior à migração, e a paridade com o CLIPS continua verde |
 | Q2D-07 | **Uma fonte só.** `source` e `host` saem de `tables.json`. `operation` e `coverage` ficam: as contagens continuam escritas fora do documento que julgam. O digest de `tables.json` fixado em `test_planning_ir.py` muda uma vez, por esta decisão, e a PR diz isso |

@@ -13,10 +13,10 @@ index 35fb5f2..f11d00e 100644
  sawe = "sawe_orca.cli:main"
 diff --git a/tests/declared_tables.py b/tests/declared_tables.py
 new file mode 100644
-index 0000000..b4c68b7
+index 0000000..a8659d7
 --- /dev/null
 +++ b/tests/declared_tables.py
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +"""A decision table that is written in JSONC, read into the ``Table`` that there is (SEP-0003, Q2-D). Experimental, and only
 +for the tests: nothing that runs reads JSONC.
 +
@@ -91,10 +91,11 @@ index 0000000..b4c68b7
 +
 +def table(path: Path, name: str, owner: Path) -> Table:
 +    """The table ``name`` of the document. ``owner``: the schema of whoever it belongs to, next to that of every table."""
++    forms = [schema(of) for of in (FORM, owner)]  # what is wrong in one is no fault of the document
 +    try:
 +        document = parse(path.read_bytes())
-+        for of in (FORM, owner):
-+            wrong: Iterable[Any] = sorted(schema(of).iter_errors(document), key=lambda e: e.json_path)
++        for form in forms:
++            wrong: Iterable[Any] = sorted(form.iter_errors(document), key=lambda e: e.json_path)
 +            if wrong:
 +                raise Refused("; ".join(f"{e.json_path}: {ascii(e.message)[1:-1][:200]}" for e in wrong[:3]))
 +        if document["id"] != name:
@@ -713,10 +714,10 @@ index 063f49f..c9bbfb7 100644
  
 diff --git a/tests/test_declared_tables.py b/tests/test_declared_tables.py
 new file mode 100644
-index 0000000..8990ad9
+index 0000000..bfc6b83
 --- /dev/null
 +++ b/tests/test_declared_tables.py
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,183 @@
 +"""Q2D-01 to Q2D-10 (SEP-0003): the tables S and H are read from JSONC as they were, and what is no document is refused."""
 +from __future__ import annotations
 +
@@ -876,6 +877,11 @@ index 0000000..8990ad9
 +def test_q2d_03_no_file_is_refused_too(tmp_path):
 +    with pytest.raises(D.Refused, match="none.jsonc"):
 +        D.table(tmp_path / "none.jsonc", "S", OWNER)
++
++
++def test_q2d_04_a_schema_that_is_not_there_is_no_fault_of_the_document(tmp_path):
++    with pytest.raises(FileNotFoundError, match="none.schema.json"):
++        D.table(HERE / "source.jsonc", "S", tmp_path / "none.schema.json")
 +
 +
 +def test_q2d_09_a_comment_and_the_order_of_the_keys_are_of_the_file_and_not_of_the_table(tmp_path):
