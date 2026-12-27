@@ -19,9 +19,9 @@ import pytest
 import kernel_model as M
 from sawe import coordination
 from sawe.journal import Journal, JournalError, StaleError
-from sawe.qualification import APPROVED, VIOLATED, Report, explore, interleave
+from sawe.qualification import APPROVED, VIOLATED, Report, interleave
 from test_documents import Library, demo, needs_opa
-from test_kernel_steps import KEY, PLACE, read
+from test_kernel_steps import KEY, PLACE, moves, read
 
 
 class Gated(Journal):
@@ -53,8 +53,13 @@ def quietly(act: Callable[[], Any]) -> Callable[[], None]:
 
 @cache
 def reached() -> frozenset[Any]:
-    """What the file may have, in the model."""
-    return frozenset(map(M.projected, explore(M.State(), M.moves(), M.INVARIANTS)[1]))
+    """What the file may have, in the model: before and after each step that TLC found."""
+    return frozenset(state for move in moves(3) for state in (move.before, move.after))
+
+
+def test_q2c_03_the_scenes_know_every_state_that_the_model_gets_to():
+    """As many as the model in Python got to, and the same ones, before it was taken out."""
+    assert len(reached()) == 284 and M.projected(M.State()) in reached()
 
 
 def holding(path) -> set[str]:
