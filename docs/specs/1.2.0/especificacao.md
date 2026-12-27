@@ -273,6 +273,8 @@ Orca 1.4.322 e agy 1.6.2, lidos em 25/12/2026; o terminal ligado a um Run, em 26
 
 ## 7. PR C: OpenCode e Coordinator (#119 e #120)
 
+> **Não implementar como está (27/12/2026, D-SEP3-24).** A release foi adiada, e esta PR foi dividida. C-01 a C-05 (#119) seguem como estão escritos, em PR própria. C-06 a C-12 (#120) foram redesenhados na [SEP-0004](../sep-0004/especificacao.md#6-a-120-redesenhada), que diz o destino de cada um e do que era a D-120-10. O texto abaixo fica como registro.
+
 ### 7.1 Decisões propostas
 
 | ID | Decisão | Por quê |

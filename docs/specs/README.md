@@ -19,9 +19,21 @@ Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrên
 | [prototipo-q3b.patch](sep-0003/prototipo-q3b.patch) | Protótipo das tabelas do exemplo documental, sobre `4b99a60`; descartável |
 | [verificacao/](sep-0003/verificacao/README.md) | Experimentos com TLC e Z3, e o protótipo do Q2-B: modelos, scripts e resultados |
 
-## Suspensa: 1.2.0
+## Proposta: SEP-0004
 
-As PRs A e B estão em `main`. A PR C e a release esperam o pedido de retomada do mantenedor ([#125](https://github.com/A11yDevs/sawe/issues/125)).
+Transições declaradas como dado e coordenação por papel ([SEP-0004](../architecture/sep/sep-0004-transicoes-declarativas.md)). Vem antes da próxima release, que ainda não tem número.
+
+| Arquivo | O que é |
+| --- | --- |
+| [parecer.md](sep-0004/parecer.md) | O resultado em uma página: o que mudou, riscos, recomendação e o que depende do mantenedor |
+| [especificacao.md](sep-0004/especificacao.md) | Destino dos itens da #125, inventário, alternativas, protótipo, a #120 redesenhada, qualificação e lotes |
+| [prompt-developer.md](sep-0004/prompt-developer.md) | O que entregar ao Developer do primeiro lote de código da SEP (E2) |
+| [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que entregar ao Developer das correções que não esperam a SEP (C0) |
+| [prototipo.patch](sep-0004/prototipo.patch) | Protótipo da máquina e da mediação sobre `main@82d5a77`; descartável |
+
+## Adiada: 1.2.0
+
+As PRs A e B estão em `main`. A release foi adiada pela D-SEP3-24, e a PR C foi dividida: a #119 segue em PR própria, e a #120, na SEP-0004. O acompanhamento é a [#125](https://github.com/A11yDevs/sawe/issues/125).
 
 O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script quando algo falhava.
 
@@ -35,7 +47,7 @@ O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script 
 | --- | --- | --- |
 | A | Publicar depois do `track`, conectar antes de reservar, encerrar o que não iniciou | [#114](https://github.com/A11yDevs/sawe/issues/114), [#115](https://github.com/A11yDevs/sawe/issues/115), [#117](https://github.com/A11yDevs/sawe/issues/117) |
 | B | Conferir modelo, terminal, perfil e skills antes do despacho, e dar o trecho da tarefa | [#116](https://github.com/A11yDevs/sawe/issues/116), [#118](https://github.com/A11yDevs/sawe/issues/118) |
-| C | Agente e recusas do OpenCode; permissões do Coordinator | [#119](https://github.com/A11yDevs/sawe/issues/119), [#120](https://github.com/A11yDevs/sawe/issues/120) |
+| C (não será feita assim) | Agente e recusas do OpenCode; permissões do Coordinator | [#119](https://github.com/A11yDevs/sawe/issues/119), [#120](https://github.com/A11yDevs/sawe/issues/120) |
 
 ## Publicada: 1.1.0
 
