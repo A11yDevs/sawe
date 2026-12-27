@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 import random
+import tempfile
 import textwrap
 from functools import cache, lru_cache
 from pathlib import Path
@@ -63,13 +64,17 @@ def ask(question: Question) -> Answer:
     return (graph_asked if question.action_constraint else asked)(question)
 
 
+KEPT: dict[Question, Path] = {}  # where the manifest of each question is
+temporary = cache(tempfile.TemporaryDirectory)
+
+
 def anew(question: Question) -> Answer:
     """One execution, with its manifest kept."""
     answer = tlc.ask(question, Path(os.environ.get("SAWE_TLC_JAR") or "no-jar-was-given"))
     assert not tlc.differs(answer.manifest, question) or answer.verdict == INCONCLUSIVE
-    if folder := os.environ.get("SAWE_TLC_MANIFESTS"):
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        tlc.keep(answer, Path(folder))
+    folder = Path(os.environ.get("SAWE_TLC_MANIFESTS") or temporary().name)
+    folder.mkdir(parents=True, exist_ok=True)
+    KEPT[question] = tlc.keep(answer, folder)
     return answer
 
 
@@ -105,6 +110,7 @@ def witness(name: str) -> Question:
 
 ANSWERED = kernel("progress", properties=("IsAnswered",), spec="Fair", view=False, hypotheses=(FAIR,))
 UNFAIR = kernel("progress without fairness", properties=("IsAnswered",), view=False)
+NOBODY = Question("nobody", (KERNEL,), (("Actors", "{}"), *ANSWERED.constants[1:]), ("TypeOK",))
 RETRY = kernel("a domain repeats an uncertain attempt", modules=(DOMAIN, KERNEL), spec="DomainSpec", invariants=("IQ02_NoSecondEffect",))
 
 
@@ -154,9 +160,7 @@ def test_q2b_01_a_name_that_is_nothing_is_refused_and_takes_nothing_out(more):
 
 
 def test_q2b_01_nobody_is_refused():
-    question = kernel("nobody", invariants=("TypeOK",))
-    nobody = Question(question.name, question.modules, (("Actors", "{}"), *question.constants[1:]), question.invariants)
-    assert ask(nobody).verdict == INCONCLUSIVE and ask(nobody).why.startswith("Assumption ")
+    assert ask(NOBODY).verdict == INCONCLUSIVE and ask(NOBODY).why.startswith("Assumption ")
 
 
 @pytest.mark.parametrize("rest", RESTS)
@@ -378,6 +382,16 @@ def test_q2b_15_tlc_still_says_what_was_recorded(name):
     question, code, verdict, broken, _ = SAMPLES[name]
     answer = ask(question)
     assert (answer.manifest["exit"], answer.verdict, answer.broken) == (code, verdict, broken), answer.why
+
+
+def test_q2b_09_every_question_that_was_asked_has_its_own_manifest():
+    """It is the last to look, at the files that the job publishes. These two have the names of two samples."""
+    for question in (ANSWERED, NOBODY, SAMPLES["progress"][0], SAMPLES["nobody"][0]):
+        ask(question)
+    assert len({*KEPT.values()}) == len(KEPT)
+    for question, path in KEPT.items():
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        assert tlc.differs(manifest, question) == [] and manifest["model"] == question.modules[0].name, path.name
 
 
 def test_q2b_15_with_the_jar_and_no_java_the_gate_fails(tmp_path):

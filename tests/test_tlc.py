@@ -212,7 +212,7 @@ def test_q2b_09_the_manifest_says_of_what_the_answer_is(java, tmp_path):
     question = replace(SAMPLES["broken"][0], hypotheses=("it goes on",))
     answer = tlc.ask(question, **java("broken"))
     manifest = json.loads(tlc.keep(answer, tmp_path).read_text())
-    assert (tmp_path / "broken.json").is_file()
+    assert (tmp_path / "Small-broken.json").is_file()
     assert {k: manifest[k] for k in ("verdict", "broken", "why", "exit", "java", "hypotheses", "properties")} == {
         "verdict": VIOLATED, "broken": "Below", "why": None, "exit": 12, "java": "21.0.1", "hypotheses": ["it goes on"],
         "properties": ["Small", "Below"]}
@@ -223,6 +223,21 @@ def test_q2b_09_the_manifest_says_of_what_the_answer_is(java, tmp_path):
     assert tlc.differs(manifest, question) == []
     whole = tlc.ask(SAMPLES["whole"][0], **java()).manifest
     assert whole["counts"]["collision"] == {"optimistic": "4.9E-19"}
+
+
+def test_q2b_09_a_manifest_is_not_written_over_by_that_of_another_question(java, tmp_path):
+    """Two models may have a question of the same name: each one keeps its manifest."""
+    question, folder, model = SAMPLES["whole"][0], tmp_path / "manifests", tmp_path / "Other.tla"
+    folder.mkdir()
+    model.write_bytes(question.modules[0].read_bytes())
+    first, again, other = (tlc.ask(q, **java()) for q in (question, question, replace(question, modules=(model,))))
+    assert tlc.keep(first, folder) == tlc.keep(again, folder) != tlc.keep(other, folder)
+    assert sorted(f.name for f in folder.iterdir()) == ["Other-whole.json", "Small-whole.json"]
+    kept = (folder / "Small-whole.json").read_bytes()
+    for same in ({"invariants": ("Below",)}, {"name": "whole?"}):  # one file for two questions
+        with pytest.raises(ValueError, match="Small-whole.json is of another question"):
+            tlc.keep(tlc.ask(replace(question, **same), **java()), folder)
+    assert (folder / "Small-whole.json").read_bytes() == kept
 
 
 def test_q2b_15_a_manifest_of_another_model_or_configuration_is_told(java, tmp_path):

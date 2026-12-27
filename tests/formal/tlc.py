@@ -65,8 +65,6 @@ class Answer:
     manifest: Mapping[str, Any] = field(default_factory=dict)
 
 
-# --- what TLC writes ------------------------------------------------------------------------------------------------------
-
 TOKEN = re.compile(r'\s*(<<|>>|\|->|[\[\]{},]|"(?:[^"\\]|\\.)*"|-?\d+|TRUE\b|FALSE\b|[A-Za-z_]\w*)|\s*(\S)')
 
 
@@ -126,8 +124,6 @@ def trace(out: str) -> tuple[Step, ...]:
     return tuple(steps)
 
 
-# --- the verdict ----------------------------------------------------------------------------------------------------------
-
 DONE = "Model checking completed. No error has been found."
 TEMPORAL = "Temporal properties were violated."
 DECIDES = re.compile(  # and the rest has what is of the machine
@@ -182,8 +178,6 @@ def unproven(answer: Answer, question: Question, controls: Iterable[Answer]) -> 
     broken = {c.broken for c in controls if c.verdict == VIOLATED}
     return [name for name in (*question.invariants, *question.properties) if answer.verdict != APPROVED or name not in broken]
 
-
-# --- one execution --------------------------------------------------------------------------------------------------------
 
 def digest(content: bytes) -> str:
     return sha256(content).hexdigest()
@@ -245,6 +239,10 @@ def ask(question: Question, jar: Path, *, java: str = "java") -> Answer:
 
 
 def keep(answer: Answer, folder: Path) -> Path:
-    path = folder / (re.sub(r"\W+", "-", answer.manifest["question"]).strip("-") + ".json")
-    path.write_text(json.dumps(answer.manifest, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    """One file for each question of each model. That of another question is never written over."""
+    new = answer.manifest
+    path = folder / (re.sub(r"\W+", "-", f"{Path(new['model']).stem} {new['question']}").strip("-") + ".json")
+    if path.exists() and any(json.loads(path.read_text(encoding="utf-8"))[k] != new[k] for k in ("question", "model", "config")):
+        raise ValueError(f"{path.name} is of another question")
+    path.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return path
