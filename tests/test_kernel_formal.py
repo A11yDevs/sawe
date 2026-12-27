@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 import random
+import re
 import tempfile
 import textwrap
 from functools import cache, lru_cache
@@ -39,6 +40,7 @@ IDS = {  # property -> (its ID in the SEP or in the specification, its name in t
     "IQ03_Outcome": ("IQ-03", M.OUTCOME, "IQ03o"), "IQ04_Taken": ("IQ-04", M.TAKEN, "IQ04r"),
     "IQ04_Closed": ("IQ-04", M.CLOSED, None), "IQ05_Fresh": ("IQ-05", M.STALE, "IQ05"),
     "IQ07_Receipt": ("IQ-07", M.UNPROVEN, None), "IQ08_OneCall": ("IQ-08", M.CALLS, None)}
+GUARDS = {*re.findall(r'"(\w+)"', re.search(r"^Guards == \{([^}]*)\}", KERNEL.read_text(encoding="utf-8"), re.M)[1])}
 ALL = ("TypeOK", *IDS, "OnlyKnownRests")
 RESTS = ("completed", "abandoned", "taken", "exhausted")
 WITNESSES = ("Never_LastBegins", "Never_LastReceipt", "Never_AnotherCall", "Never_Recovers", "Never_Known")
@@ -138,8 +140,10 @@ def test_q2b_03_the_model_keeps_its_properties_and_each_one_is_broken_by_some_mu
 
 @pytest.mark.parametrize("out", [*((guard,) for guard in TARGET), *PAIRS], ids=" ".join)
 def test_q2b_03_without_a_guard_its_property_is_broken(out):
-    answer = ask(without(*out))
-    assert (answer.verdict, answer.broken) == (VIOLATED, (TARGET | PAIRS)[out if len(out) > 1 else out[0]]), answer.why
+    answer, target = ask(without(*out)), (TARGET | PAIRS)[out if len(out) > 1 else out[0]]
+    assert (answer.verdict, answer.broken) == (VIOLATED, target), answer.why
+    *before, end = map(M.INVARIANTS[IDS[target][1]], states(answer))  # what judges the real one sees it too, and only at the end
+    assert all(before) and end is False
 
 
 @pytest.mark.parametrize("guard", ALONE)
@@ -149,8 +153,14 @@ def test_q2b_03_the_other_guards_break_nothing_alone(guard):
 
 
 def test_q2b_01_every_guard_is_asked_about():
-    assert {*TARGET, *ALONE} == M.GUARDS and {guard for pair in PAIRS for guard in pair} <= M.GUARDS
+    """The guards are those of ``Kernel.tla``, both the ones it declares and the ones it asks about."""
+    assert {*TARGET, *ALONE} == GUARDS == {*re.findall(r'\bOn\("(\w+)"\)', KERNEL.read_text(encoding="utf-8"))}
+    assert {guard for pair in PAIRS for guard in pair} <= GUARDS
     assert {name for name, _, _ in IDS.values()} == {f"IQ-0{n}" for n in (1, 2, 3, 4, 5, 7, 8)}
+
+
+def test_q2c_05_every_invariant_in_python_is_broken_by_some_counterexample():
+    assert {IDS[target][1] for target in (TARGET | PAIRS).values()} == M.INVARIANTS.keys()
 
 
 @pytest.mark.parametrize("more", [{"out": ("begin_generatoin",)}, {"undeclared": ("complete",)}])
@@ -228,9 +238,42 @@ class Edge(NamedTuple):
 def graph(generations: int = 3, out: tuple[str, ...] = ()) -> tuple[Edge, ...]:
     answer = ask(whole(generations, out))
     assert answer.verdict == APPROVED, answer.why
+    return edges(answer)
+
+
+def edges(answer: Answer) -> tuple[Edge, ...]:
+    """What was printed, if it is all that TLC went through: ``Edge`` keeps nothing out, and is silent about nothing."""
     found = tuple(Edge(read(before), *tlc.value(did), read(after)) for before, did, after in tlc.printed(answer.out, "EDGE"))
-    assert len({edge.before for edge in found}) == answer.counts["distinct"]  # every state has a next one: each was printed
+    assert len(found) + 1 == answer.counts["generated"], "not every transition was printed"  # the one more is the initial state
+    assert len({edge.before for edge in found}) == answer.counts["distinct"], "not every state has its next ones"
     return found
+
+
+@pytest.mark.parametrize("generations, distinct, transitions", [(2, 1574, 8767), (3, 4144, 22966)])
+def test_q2c_04_the_graph_is_whole(generations, distinct, transitions):
+    """No other model says what this one does. These numbers are fixed by hand: whoever changes them says why."""
+    found = graph(generations)
+    assert (len({edge.before for edge in found}), len({*found})) == (distinct, transitions)
+
+
+@pytest.mark.parametrize("name, constraint", [
+    ("silent", 'IF did\'[2] = "observe" /\\ op = "uncertain" THEN TRUE ELSE Edge'),
+    ("cut", '~(did\'[2] = "observe" /\\ op = "uncertain") /\\ Edge')],
+    ids=["silent", "cut"])
+def test_q2c_04_a_graph_that_lacks_a_transition_is_refused(tmp_path_factory, name, constraint):
+    module = tmp_path_factory.mktemp(name) / "Lacks.tla"
+    module.write_text(f"---- MODULE Lacks ----\nEXTENDS Kernel\nLacks == {constraint}\n====\n")
+    answer = anew(kernel(f"graph 2 {name}", modules=(module, KERNEL), generations=2, invariants=ALL, action_constraint="Lacks"))
+    assert answer.verdict == APPROVED, answer.why  # TLC finds nothing wrong
+    with pytest.raises(AssertionError, match="not every transition was printed"):
+        edges(answer)
+
+
+@pytest.mark.parametrize("generations", [2, 3])
+def test_q2c_05_every_invariant_in_python_holds_in_the_whole_graph(generations):
+    every = {state for edge in graph(generations) for state in (edge.before, edge.after)}
+    assert M.State() in every
+    assert {name for name, holds in M.INVARIANTS.items() if not all(holds(state) is True for state in every)} == set()
 
 
 def exact(s: M.State) -> str:
