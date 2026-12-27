@@ -2,7 +2,7 @@
 
 **Estado:** aceita. O mantenedor ratificou as decisões do §9 em 26/12/2026, no merge da PR que trouxe esta SEP ([#126](https://github.com/A11yDevs/sawe/pull/126)). A conclusão segue o §7.
 **Emenda de 27/12/2026:** o TLC passa a verificador oficial dos modelos de transição, com um marco formal antes do lote Q3. O que mudou está no §10; as decisões D-SEP3-12 a D-SEP3-15 foram ratificadas no merge da [#130](https://github.com/A11yDevs/sawe/pull/130).
-**Segunda emenda de 27/12/2026:** um piloto de tabelas escritas em JSONC, conferidas por JSON Schema, entra antes do lote Q3. O que mudou está no §11; as decisões D-SEP3-16 a D-SEP3-20 são ratificadas no merge da PR que a traz.
+**Segunda emenda de 27/12/2026:** um piloto de tabelas escritas em JSONC, conferidas por JSON Schema, entra antes do lote Q3. O que mudou está no §11; as decisões D-SEP3-16 a D-SEP3-20 foram ratificadas no merge da [#132](https://github.com/A11yDevs/sawe/pull/132).
 **Horizonte:** depois da PR B da 1.2.0 e antes da PR C, conforme o [checkpoint #125](https://github.com/A11yDevs/sawe/issues/125). Não reserva versão, não pressupõe 1.3.0 nem 2.0.0.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [current.md](../current.md) (estado implementado) · [especificação dos lotes](../../specs/sep-0003/especificacao.md)
 
@@ -35,7 +35,7 @@ Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras,
 | --- | --- |
 | CLIPS (`sawe.rules`) | Conclui a partir de fatos. Pode ser o julgado ou o oráculo, nunca os dois na mesma comparação |
 | Tabela normativa | Diz o que se espera. Não é gerada pelo código que julga |
-| Explorador em Python (`explore`) | Referência transitória do Q2, congelada. Sai quando o critério da D-SEP3-13 for atendido |
+| Explorador em Python (`explore`) | Retirado no Q2-C ([#133](https://github.com/A11yDevs/sawe/pull/133)), com o critério da D-SEP3-13 atendido. Foi a referência transitória do Q2 |
 | TLC, sobre modelos em TLA+ | Verificador oficial dos modelos de transição: invariantes, progresso sob hipótese declarada, repousos e o grafo de passos. Não diz nada do código que o modelo descreve |
 | Intercalação (`interleave`) | Roda o código real em todas as ordens dos passos marcados. Não cobre quedas nem o que acontece dentro de uma transação |
 | Z3 | Não adotado; reabre pelo critério da D-SEP3-15. Responde a uma pergunta lógica sobre um universo declarado. Não conta casos nem mostra que um estado é alcançável |
@@ -53,7 +53,7 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 | --- | --- | --- |
 | **Matriz** | dimensões finitas; linhas com condições, exclusivas ou por precedência declarada | a linha de cada combinação; contagem por linha; lacunas, sobreposições, valores fora da dimensão, IDs repetidos e linhas que nada alcança |
 | **Comparação** | os casos obrigatórios, com o esperado; todas as respostas observadas, com o caso de cada uma | divergências: resposta diferente, ausente, repetida ou de um caso que não foi pedido. `false`, `0` e nulo são diferentes |
-| **Exploração** | modelo com estado inicial e transições, propriedades com nome, limites | estados e transições vistos; se terminou dentro dos limites; violações, com a sequência que leva a elas. É feita pelo TLC; o `explore` em Python é a referência transitória |
+| **Exploração** | modelo com estado inicial e transições, propriedades com nome, limites | estados e transições vistos; se terminou dentro dos limites; violações, com a sequência que leva a elas. É feita pelo TLC |
 | **Intercalação** | atores que chamam o código real e param em pontos marcados; o que conferir depois de cada passo; limite de ordens | quantas ordens executou; se foram todas; a primeira ordem que viola |
 
 **Modelo de transições.** Declara o estado inicial, as variáveis e os seus valores, os eventos com o ator, as guardas, o que cada evento muda, os invariantes com nome e as hipóteses sobre o ambiente. É um modelo para qualificar, não um motor de execução. Uma propriedade de progresso declara de que hipótese depende e nunca exige que uma operação incerta se resolva sem prova ou autorização.
@@ -220,11 +220,11 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-13 | Não se mantém um segundo verificador de modelos. `explore` e a função de transição em Python ficam congelados e saem quando: o grafo do TLC for igual ao deles nas configurações e mutações do Q2; todos os passos e históricos forem feitos no journal a partir do TLC; e cada mutação que eles detectam tiver outro teste que a detecte. `interleave`, `Table`, `compare`, `Report` e `digest` ficam | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
 | D-SEP3-14 | O gate formal é obrigatório e isolado: um job do workflow `CI`, em Linux, em todo push e PR, sem filtro de caminhos e sem reaproveitar resultado. A versão e o digest da ferramenta são fixos | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
 | D-SEP3-15 | Z3 não é adotado: nas oito tabelas e nas mutações, não achou nada que a enumeração não ache, e não dá as contagens. Reabre com uma tabela acima do limite da matriz, uma restrição sobre números ou uma pergunta lógica que a enumeração não termine | Ratificada pelo mantenedor, 27/12/2026, no merge da [#130](https://github.com/A11yDevs/sawe/pull/130) |
-| D-SEP3-16 | Para as operações próprias do SAWE, preferem-se funções nativas pequenas, restritas e qualificadas. Ferramentas de qualificação não são dependência de execução, e verificadores gerais não são reimplementados | Proposta; o merge da segunda emenda ratifica |
-| D-SEP3-17 | O piloto escreve tabelas em JSONC estrito, conferidas por JSON Schema, e as transforma na `Table` que já existe, com a identidade que já existe. `jsonschema` é dependência só de desenvolvimento. Nada disso é formato público | Proposta; o merge da segunda emenda ratifica |
-| D-SEP3-18 | O piloto é o lote Q2-D, depois do Q2-C e antes do Q3-A, só no suporte de testes. Se não atender aos critérios, é retirado, e o mantenedor decide se o Q3-A começa sem ele | Proposta; o merge da segunda emenda ratifica |
-| D-SEP3-19 | Forma válida, decisão qualificada, implementação e autorização são quatro coisas. Uma configuração não relaxa invariante nem autoriza efeito, e a evidência independente continua obrigatória | Proposta; o merge da segunda emenda ratifica |
-| D-SEP3-20 | Levar JSONC ou as funções nativas à execução é direção para a SEP-0004, que decidirá fragmento, compatibilidade e custo. O journal não muda | Proposta; o merge da segunda emenda ratifica |
+| D-SEP3-16 | Para as operações próprias do SAWE, preferem-se funções nativas pequenas, restritas e qualificadas. Ferramentas de qualificação não são dependência de execução, e verificadores gerais não são reimplementados | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
+| D-SEP3-17 | O piloto escreve tabelas em JSONC estrito, conferidas por JSON Schema, e as transforma na `Table` que já existe, com a identidade que já existe. `jsonschema` é dependência só de desenvolvimento. Nada disso é formato público | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
+| D-SEP3-18 | O piloto é o lote Q2-D, depois do Q2-C e antes do Q3-A, só no suporte de testes. Se não atender aos critérios, é retirado, e o mantenedor decide se o Q3-A começa sem ele | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
+| D-SEP3-19 | Forma válida, decisão qualificada, implementação e autorização são quatro coisas. Uma configuração não relaxa invariante nem autoriza efeito, e a evidência independente continua obrigatória | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
+| D-SEP3-20 | Levar JSONC ou as funções nativas à execução é direção para a SEP-0004, que decidirá fragmento, compatibilidade e custo. O journal não muda | Ratificada pelo mantenedor, 27/12/2026, no merge da [#132](https://github.com/A11yDevs/sawe/pull/132) |
 
 ## 10. Emenda de 27/12/2026
 

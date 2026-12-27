@@ -1,0 +1,931 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 35fb5f2..f11d00e 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -13,7 +13,7 @@ readme = "README.md"
+ dependencies = ["clipspy>=1.0.6,<1.1"]
+ 
+ [project.optional-dependencies]
+-dev = ["pytest>=8,<10", "build>=1.2,<2"]
++dev = ["pytest>=8,<10", "build>=1.2,<2", "jsonschema>=4.18,<5"]
+ 
+ [project.scripts]
+ sawe = "sawe_orca.cli:main"
+diff --git a/tests/declared_tables.py b/tests/declared_tables.py
+new file mode 100644
+index 0000000..b4c68b7
+--- /dev/null
++++ b/tests/declared_tables.py
+@@ -0,0 +1,86 @@
++"""A decision table that is written in JSONC, read into the ``Table`` that there is (SEP-0003, Q2-D). Experimental, and only
++for the tests: nothing that runs reads JSONC.
++
++The schemas say whether the document has the form of one. Whether it has every case is for ``Table.check``, and whether it
++is right for the comparison with what is real. What is not a document is ``Refused``, which nobody turns into an approval."""
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++from typing import Any, Iterable
++
++from jsonschema import Draft202012Validator
++
++from sawe.qualification import Table
++
++FORM = Path(__file__).parent / "fixtures" / "qualification" / "table.schema.json"
++BYTES, LEVELS, WHOLE = 256 * 1024, 32, 2 ** 53 - 1
++# A text, a comment, one that does not end, or what opens or closes a level. A text comes first: what is in it is nothing else.
++# One that does not end goes to the end of the document, or it would be looked for again from each quote in it.
++TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\r\n]*|/\*.*?\*/|/\*|[\[{\]}]', re.S)
++
++
++class Refused(ValueError):
++    """It is no document, or not the one that was asked for."""
++
++
++def parse(raw: bytes) -> Any:
++    """Strict JSON with ``//`` and ``/* */``, in UTF-8. Each comment gives its place to spaces: an error says the right line."""
++    if len(raw) > BYTES:
++        raise Refused(f"more than {BYTES} bytes")
++    level = 0
++
++    def blank(found: re.Match[str]) -> str:
++        nonlocal level
++        token = found[0]
++        if token == "/*":
++            raise Refused(f"line {found.string.count(chr(10), 0, found.start()) + 1}: a comment that does not end")
++        if token[0] == "/":
++            return re.sub(r"[^\r\n]", " ", token)
++        level += {"[": 1, "{": 1, "]": -1, "}": -1}.get(token, 0)
++        if level > LEVELS:
++            raise Refused(f"line {found.string.count(chr(10), 0, found.start()) + 1}: more than {LEVELS} levels")
++        return token
++
++    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++        made: dict[str, Any] = {}
++        for name, value in pairs:
++            if name in made:
++                raise Refused(f"a key twice in one object: {ascii(name)}")
++            made[name] = value
++        return made
++
++    def whole(text: str) -> int:
++        if not re.fullmatch(r"-?[0-9]{1,16}", text) or abs(int(text)) > WHOLE or text == "-0":
++            raise Refused(f"{text[:20]} is no whole number between -(2^53-1) and 2^53-1")
++        return int(text)
++    try:
++        value = json.loads(TOKEN.sub(blank, raw.decode("utf-8")), object_pairs_hook=once, parse_int=whole, parse_float=whole,
++                           parse_constant=whole)
++        json.dumps(value, ensure_ascii=False).encode("utf-8")  # half of a surrogate pair is no text
++    except (json.JSONDecodeError, UnicodeError) as exc:
++        raise Refused(str(exc)) from None
++    return value
++
++
++def schema(path: Path) -> Draft202012Validator:
++    value = json.loads(path.read_text(encoding="utf-8"))
++    Draft202012Validator.check_schema(value)
++    return Draft202012Validator(value)
++
++
++def table(path: Path, name: str, owner: Path) -> Table:
++    """The table ``name`` of the document. ``owner``: the schema of whoever it belongs to, next to that of every table."""
++    try:
++        document = parse(path.read_bytes())
++        for of in (FORM, owner):
++            wrong: Iterable[Any] = sorted(schema(of).iter_errors(document), key=lambda e: e.json_path)
++            if wrong:
++                raise Refused("; ".join(f"{e.json_path}: {ascii(e.message)[1:-1][:200]}" for e in wrong[:3]))
++        if document["id"] != name:
++            raise Refused(f"it is the table {document['id']}, and {name} was asked for")
++    except (Refused, OSError) as exc:
++        raise Refused(f"{path.name}: {exc}") from None
++    return Table(document["dimensions"], [{"id": row["id"], "when": row["when"], **row["says"]} for row in document["rows"]],
++                 first=document["first"])
+diff --git a/tests/fixtures/qualification/table.schema.json b/tests/fixtures/qualification/table.schema.json
+new file mode 100644
+index 0000000..469f155
+--- /dev/null
++++ b/tests/fixtures/qualification/table.schema.json
+@@ -0,0 +1,117 @@
++{
++ "$schema": "https://json-schema.org/draft/2020-12/schema",
++ "title": "A decision table of the tests, version 1 (experimental, SEP-0003)",
++ "type": "object",
++ "required": [
++  "kind",
++  "version",
++  "id",
++  "first",
++  "dimensions",
++  "rows"
++ ],
++ "additionalProperties": false,
++ "properties": {
++  "kind": {
++   "const": "qualification-table"
++  },
++  "version": {
++   "type": "integer",
++   "const": 1
++  },
++  "id": {
++   "type": "string",
++   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])"
++  },
++  "first": {
++   "type": "boolean"
++  },
++  "dimensions": {
++   "type": "object",
++   "minProperties": 1,
++   "maxProperties": 16,
++   "propertyNames": {
++    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}(?![\\s\\S])"
++   },
++   "additionalProperties": {
++    "$ref": "#/$defs/values"
++   }
++  },
++  "rows": {
++   "type": "array",
++   "minItems": 1,
++   "items": {
++    "$ref": "#/$defs/row"
++   }
++  }
++ },
++ "$defs": {
++  "scalar": {
++   "type": [
++    "string",
++    "boolean",
++    "integer",
++    "null"
++   ],
++   "minimum": -9007199254740991,
++   "maximum": 9007199254740991,
++   "maxLength": 4096
++  },
++  "values": {
++   "type": "array",
++   "minItems": 1,
++   "maxItems": 256,
++   "items": {
++    "$ref": "#/$defs/scalar"
++   },
++   "if": {
++    "maxItems": 256
++   },
++   "then": {
++    "uniqueItems": true
++   }
++  },
++  "row": {
++   "type": "object",
++   "required": [
++    "id",
++    "when",
++    "says"
++   ],
++   "additionalProperties": false,
++   "properties": {
++    "id": {
++     "type": "string",
++     "minLength": 1,
++     "maxLength": 64
++    },
++    "when": {
++     "type": "object",
++     "maxProperties": 16,
++     "propertyNames": {
++      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}(?![\\s\\S])"
++     },
++     "additionalProperties": {
++      "$ref": "#/$defs/values"
++     }
++    },
++    "says": {
++     "type": "object",
++     "minProperties": 1,
++     "maxProperties": 16,
++     "propertyNames": {
++      "not": {
++       "enum": [
++        "id",
++        "when"
++       ]
++      }
++     },
++     "additionalProperties": {
++      "$ref": "#/$defs/scalar"
++     }
++    }
++   }
++  }
++ }
++}
+diff --git a/tests/fixtures/reconciliation/host.jsonc b/tests/fixtures/reconciliation/host.jsonc
+new file mode 100644
+index 0000000..41eeceb
+--- /dev/null
++++ b/tests/fixtures/reconciliation/host.jsonc
+@@ -0,0 +1,19 @@
++// Table H of the S-1b2: whether what the host claims of a worker takes the place of what was read.
++{
++  "kind": "qualification-table",
++  "version": 1,
++  "id": "H",
++  "first": false,  // each combination is of exactly one row
++  "dimensions": {
++    "followed": ["true", "false"],
++    "claim": ["succeeded", "failed", "cancelled", "other"]
++  },
++  "rows": [
++    {"id": "H01", "when": {"followed": ["true"]},
++     "says": {"override": "none"}},
++    {"id": "H02", "when": {"followed": ["false"], "claim": ["succeeded", "other"]},
++     "says": {"override": "none"}},
++    {"id": "H03", "when": {"followed": ["false"], "claim": ["failed", "cancelled"]},
++     "says": {"override": "failed"}}
++  ]
++}
+diff --git a/tests/fixtures/reconciliation/source.jsonc b/tests/fixtures/reconciliation/source.jsonc
+new file mode 100644
+index 0000000..b467392
+--- /dev/null
++++ b/tests/fixtures/reconciliation/source.jsonc
+@@ -0,0 +1,30 @@
++// Table S of the S-1b2: what one reading of a source says of its worker. "true" and "false" are texts, next to "unknown".
++// In the row that is impossible, the code is why.
++{
++  "kind": "qualification-table",
++  "version": 1,
++  "id": "S",
++  "first": false,  // each combination is of exactly one row
++  "dimensions": {
++    "identity": ["match", "conflict", "unknown"],
++    "complete": ["true", "false"],
++    "current": ["true", "false", "unknown"],
++    "worker": ["queued", "running", "ended", "unknown"]
++  },
++  "rows": [
++    {"id": "S01", "when": {"identity": ["conflict"]},
++     "says": {"verdict": "reason", "code": "execution_identity_conflict"}},
++    {"id": "S02", "when": {"identity": ["unknown"]},
++     "says": {"verdict": "reason", "code": "execution_identity_unknown"}},
++    {"id": "S03", "when": {"identity": ["match"], "complete": ["false"], "current": ["unknown"]},
++     "says": {"verdict": "reason", "code": "execution_incomplete"}},
++    {"id": "S04", "when": {"identity": ["match"], "complete": ["false"], "current": ["true", "false"]},
++     "says": {"verdict": "impossible", "code": "current is computed only of a complete reading"}},
++    {"id": "S05", "when": {"identity": ["match"], "complete": ["true"], "current": ["unknown"]},
++     "says": {"verdict": "reason", "code": "freshness_unknown"}},
++    {"id": "S06", "when": {"identity": ["match"], "complete": ["true"], "current": ["false"]},
++     "says": {"verdict": "reason", "code": "source_stale"}},
++    {"id": "S07", "when": {"identity": ["match"], "complete": ["true"], "current": ["true"]},
++     "says": {"verdict": "attributed", "code": null}}
++  ]
++}
+diff --git a/tests/fixtures/reconciliation/tables.json b/tests/fixtures/reconciliation/tables.json
+index 305a3a2..ea75d54 100644
+--- a/tests/fixtures/reconciliation/tables.json
++++ b/tests/fixtures/reconciliation/tables.json
+@@ -1,132 +1,5 @@
+ {
+  "version": 1,
+- "source": {
+-  "dimensions": {
+-   "identity": [
+-    "match",
+-    "conflict",
+-    "unknown"
+-   ],
+-   "complete": [
+-    "true",
+-    "false"
+-   ],
+-   "current": [
+-    "true",
+-    "false",
+-    "unknown"
+-   ],
+-   "worker": [
+-    "queued",
+-    "running",
+-    "ended",
+-    "unknown"
+-   ]
+-  },
+-  "rows": [
+-   {
+-    "id": "S01",
+-    "when": {
+-     "identity": [
+-      "conflict"
+-     ]
+-    },
+-    "verdict": "reason",
+-    "code": "execution_identity_conflict"
+-   },
+-   {
+-    "id": "S02",
+-    "when": {
+-     "identity": [
+-      "unknown"
+-     ]
+-    },
+-    "verdict": "reason",
+-    "code": "execution_identity_unknown"
+-   },
+-   {
+-    "id": "S03",
+-    "when": {
+-     "identity": [
+-      "match"
+-     ],
+-     "complete": [
+-      "false"
+-     ],
+-     "current": [
+-      "unknown"
+-     ]
+-    },
+-    "verdict": "reason",
+-    "code": "execution_incomplete"
+-   },
+-   {
+-    "id": "S04",
+-    "when": {
+-     "identity": [
+-      "match"
+-     ],
+-     "complete": [
+-      "false"
+-     ],
+-     "current": [
+-      "true",
+-      "false"
+-     ]
+-    },
+-    "verdict": "impossible",
+-    "code": "current is computed only of a complete reading"
+-   },
+-   {
+-    "id": "S05",
+-    "when": {
+-     "identity": [
+-      "match"
+-     ],
+-     "complete": [
+-      "true"
+-     ],
+-     "current": [
+-      "unknown"
+-     ]
+-    },
+-    "verdict": "reason",
+-    "code": "freshness_unknown"
+-   },
+-   {
+-    "id": "S06",
+-    "when": {
+-     "identity": [
+-      "match"
+-     ],
+-     "complete": [
+-      "true"
+-     ],
+-     "current": [
+-      "false"
+-     ]
+-    },
+-    "verdict": "reason",
+-    "code": "source_stale"
+-   },
+-   {
+-    "id": "S07",
+-    "when": {
+-     "identity": [
+-      "match"
+-     ],
+-     "complete": [
+-      "true"
+-     ],
+-     "current": [
+-      "true"
+-     ]
+-    },
+-    "verdict": "attributed",
+-    "code": null
+-   }
+-  ]
+- },
+  "operation": {
+   "dimensions": {
+    "state": [
+@@ -481,58 +354,6 @@
+    }
+   ]
+  },
+- "host": {
+-  "module": "sawe_orca",
+-  "dimensions": {
+-   "followed": [
+-    "true",
+-    "false"
+-   ],
+-   "claim": [
+-    "succeeded",
+-    "failed",
+-    "cancelled",
+-    "other"
+-   ]
+-  },
+-  "rows": [
+-   {
+-    "id": "H01",
+-    "when": {
+-     "followed": [
+-      "true"
+-     ]
+-    },
+-    "override": "none"
+-   },
+-   {
+-    "id": "H02",
+-    "when": {
+-     "followed": [
+-      "false"
+-     ],
+-     "claim": [
+-      "succeeded",
+-      "other"
+-     ]
+-    },
+-    "override": "none"
+-   },
+-   {
+-    "id": "H03",
+-    "when": {
+-     "followed": [
+-      "false"
+-     ],
+-     "claim": [
+-      "failed",
+-      "cancelled"
+-     ]
+-    },
+-    "override": "failed"
+-   }
+-  ]
+- },
+  "coverage": {
+   "host": {
+    "combinations": 8,
+@@ -574,4 +395,4 @@
+    }
+   }
+  }
+-}
+\ No newline at end of file
++}
+diff --git a/tests/fixtures/reconciliation/tables.schema.json b/tests/fixtures/reconciliation/tables.schema.json
+new file mode 100644
+index 0000000..0407684
+--- /dev/null
++++ b/tests/fixtures/reconciliation/tables.schema.json
+@@ -0,0 +1,188 @@
++{
++ "$schema": "https://json-schema.org/draft/2020-12/schema",
++ "title": "The tables S and H of the reconciliation (SEP-0003)",
++ "type": "object",
++ "required": [
++  "id",
++  "first",
++  "dimensions",
++  "rows"
++ ],
++ "properties": {
++  "id": {
++   "enum": [
++    "S",
++    "H"
++   ]
++  },
++  "first": {
++   "const": false
++  }
++ },
++ "allOf": [
++  {
++   "if": {
++    "properties": {
++     "id": {
++      "const": "S"
++     }
++    }
++   },
++   "then": {
++    "properties": {
++     "dimensions": {
++      "required": [
++       "identity",
++       "complete",
++       "current",
++       "worker"
++      ],
++      "additionalProperties": false,
++      "properties": {
++       "identity": {
++        "const": [
++         "match",
++         "conflict",
++         "unknown"
++        ]
++       },
++       "complete": {
++        "const": [
++         "true",
++         "false"
++        ]
++       },
++       "current": {
++        "const": [
++         "true",
++         "false",
++         "unknown"
++        ]
++       },
++       "worker": {
++        "const": [
++         "queued",
++         "running",
++         "ended",
++         "unknown"
++        ]
++       }
++      }
++     },
++     "rows": {
++      "items": {
++       "properties": {
++        "says": {
++         "type": "object",
++         "required": [
++          "verdict",
++          "code"
++         ],
++         "additionalProperties": false,
++         "properties": {
++          "verdict": {
++           "enum": [
++            "reason",
++            "impossible",
++            "attributed"
++           ]
++          },
++          "code": {
++           "type": [
++            "string",
++            "null"
++           ]
++          }
++         },
++         "allOf": [
++          {
++           "if": {
++            "properties": {
++             "verdict": {
++              "const": "attributed"
++             }
++            }
++           },
++           "then": {
++            "properties": {
++             "code": {
++              "type": "null"
++             }
++            }
++           },
++           "else": {
++            "properties": {
++             "code": {
++              "type": "string",
++              "minLength": 1
++             }
++            }
++           }
++          }
++         ]
++        }
++       }
++      }
++     }
++    }
++   }
++  },
++  {
++   "if": {
++    "properties": {
++     "id": {
++      "const": "H"
++     }
++    }
++   },
++   "then": {
++    "properties": {
++     "dimensions": {
++      "required": [
++       "followed",
++       "claim"
++      ],
++      "additionalProperties": false,
++      "properties": {
++       "followed": {
++        "const": [
++         "true",
++         "false"
++        ]
++       },
++       "claim": {
++        "const": [
++         "succeeded",
++         "failed",
++         "cancelled",
++         "other"
++        ]
++       }
++      }
++     },
++     "rows": {
++      "items": {
++       "properties": {
++        "says": {
++         "type": "object",
++         "required": [
++          "override"
++         ],
++         "additionalProperties": false,
++         "properties": {
++          "override": {
++           "enum": [
++            "none",
++            "failed"
++           ]
++          }
++         }
++        }
++       }
++      }
++     }
++    }
++   }
++  }
++ ]
++}
+diff --git a/tests/reconciliation_tables.py b/tests/reconciliation_tables.py
+index 063f49f..c9bbfb7 100644
+--- a/tests/reconciliation_tables.py
++++ b/tests/reconciliation_tables.py
+@@ -1,4 +1,5 @@
+-"""The S-1b2 decision tables, read from ``fixtures/reconciliation/tables.json``: the oracle of the reconciliation.
++"""The S-1b2 decision tables, the oracle of the reconciliation. S and H are in ``fixtures/reconciliation``, one JSONC file each
++(SEP-0003, Q2-D). O is in ``tables.json`` there, with how many combinations each row of the three has.
+ 
+ ``sawe.qualification`` has the rows and says which one a combination is of. Here is what is of this subject: how the
+ readings of one operation are put together, and what the tables answer of it.
+@@ -9,10 +10,13 @@ import json
+ from functools import cache
+ from pathlib import Path
+ 
++from declared_tables import table
+ from sawe.qualification import Table
+ 
+-TABLES = json.loads((Path(__file__).parent / "fixtures/reconciliation/tables.json").read_text())
+-S, O, H = (Table(TABLES[t]["dimensions"], TABLES[t]["rows"]) for t in ("source", "operation", "host"))
++HERE = Path(__file__).parent / "fixtures" / "reconciliation"
++TABLES = json.loads((HERE / "tables.json").read_text())
++S, H = (table(HERE / file, name, HERE / "tables.schema.json") for file, name in (("source.jsonc", "S"), ("host.jsonc", "H")))
++O = Table(TABLES["operation"]["dimensions"], TABLES["operation"]["rows"])
+ ACTIVE = ["submitted", "uncertain"]
+ IDENT = ["attempt_receipt", "registered"]
+ 
+diff --git a/tests/test_declared_tables.py b/tests/test_declared_tables.py
+new file mode 100644
+index 0000000..8990ad9
+--- /dev/null
++++ b/tests/test_declared_tables.py
+@@ -0,0 +1,178 @@
++"""Q2D-01 to Q2D-10 (SEP-0003): the tables S and H are read from JSONC as they were, and what is no document is refused."""
++from __future__ import annotations
++
++import copy
++import json
++import time
++from pathlib import Path
++
++import pytest
++
++import declared_tables as D
++import reconciliation_tables as T
++from sawe.qualification import APPROVED, VIOLATED, compare, digest
++
++HERE = T.HERE
++OWNER = HERE / "tables.schema.json"
++WAS = {  # Table.identity in main@4372572, where both were in tables.json
++    "S": "399a6b2ce738529a7044a3ef74012c3e9694f2dbfd304368681909d728735212",
++    "H": "71bbc5341fb1c24758c75779f4432036d1084c586a89a58e98a0e7ad87c2512c"}
++S = D.parse((HERE / "source.jsonc").read_bytes())
++
++
++def test_q2d_06_the_tables_are_the_ones_that_there_were():
++    assert {name: getattr(T, name).identity for name in WAS} == WAS
++    assert list(T.S.dims) == list(S["dimensions"]) and list(S["dimensions"]) != sorted(S["dimensions"])  # the cases in the order of the document
++
++
++@pytest.mark.parametrize("raw, value", [
++    (b'// a\n{"a": 1} // b', {"a": 1}), (b'/* a\n * b */ [1, /**/ 2]', [1, 2]), (b"[1] /***/", [1]),
++    (b'{"u": "http://x/*y*/", "q": "\\"// \\\\"}', {"u": "http://x/*y*/", "q": '"// \\'}),
++    (b"[false, 0, null, \"false\", \"0\"]", [False, 0, None, "false", "0"]),
++    (b"[9007199254740991, -9007199254740991]", [2 ** 53 - 1, 1 - 2 ** 53]), (b"[" * 32 + b"]" * 32, None),
++    ('"é\\ud83d\\ude00"'.encode(), "é\U0001f600")])
++def test_q2d_01_what_is_a_document(raw, value):
++    read = D.parse(raw)
++    assert value is None or digest(read) == digest(value)
++
++
++@pytest.mark.parametrize("raw, why", [
++    (b'{"a": 1, "a": 1}', "a key twice"), (b'[{"b": {"a": 1, "\\u0061": 2}}]', "a key twice"), (b'{"a": 1,}', "line 1"), (b"[1,]", "line 1"),
++    (b"\n/* a", "line 2: a comment that does not end"), (b"/* /* */ */ 1", "line 1"), (b"/*/ 1", "does not end"), (b"{} x", "Extra data"),
++    (b"1/**/2", "Extra data"), (b"/", "line 1"), (b"", "line 1"), (b"// a", "line 1"), (b"{'a': 1}", "line 1"), (b'"a\nb"', "control character"),
++    (b'"a // b', "Unterminated"), (b"\xef\xbb\xbf{}", "BOM"), (b'"\xff"', "utf-8"), (b'"\\ud800"', "surrogates"), (b'{"\\udc00": 1}', "surrogates"),
++    (b"NaN", "whole number"), (b"-Infinity", "whole number"), (b"1.0", "whole number"), (b"1e3", "whole number"), (b"-0", "whole number"),
++    (b"9007199254740992", "whole number"), (b"-9007199254740992", "whole number"), (b"9" * 5000, "whole number"),
++    (b"[" * 33 + b"]" * 33, "more than 32 levels"), (b"[" * 100_000, "more than 32 levels"), (b'{"a":' * 50_000, "more than 32 levels"),
++    (b" " * (256 * 1024 + 1), "bytes")], ids=lambda v: repr(v)[:24])
++def test_q2d_01_what_is_no_document_is_refused(raw, why):
++    with pytest.raises(D.Refused, match=why):
++        D.parse(raw)
++
++
++def test_q2d_01_an_error_after_a_long_comment_says_its_line():
++    with pytest.raises(D.Refused, match="line 4 column 2"):
++        D.parse(b"/* 1\n 2\r\n 3 */ {\n x}")
++
++
++def of(tmp_path: Path, change, name="S", form=False):
++    document = copy.deepcopy(S)
++    change(document)
++    path = tmp_path / "changed.jsonc"
++    path.write_text(json.dumps(document), encoding="utf-8")
++    return D.table(path, name, D.FORM if form else OWNER)
++
++
++SHAPE = {
++    "no version": lambda d: d.pop("version"), "version 2": lambda d: d.update(version=2), "version true": lambda d: d.update(version=True),
++    "another kind": lambda d: d.update(kind="x"), "one more key": lambda d: d.update({"$schema": "http://x.invalid/s"}),
++    "first 0": lambda d: d.update(first=0), "no dimension": lambda d: d.update(dimensions={}), "no row": lambda d: d.update(rows=[]),
++    "a line end in the id": lambda d: d.update(id="S\n"), "a line end in a dimension": lambda d: d["dimensions"].update({"x\n": ["a"]}),
++    "a value twice": lambda d: d["dimensions"].update(x=["a", "a"]), "a value that is a list": lambda d: d["dimensions"].update(x=[["a"]]),
++    "257 values": lambda d: d["dimensions"].update(x=list(range(257))), "17 dimensions": lambda d: d["dimensions"].update({f"d{n}": [1] for n in range(17)}),
++    "an empty condition": lambda d: d["rows"][0]["when"].update(identity=[]), "a text as a condition": lambda d: d["rows"][0]["when"].update(identity="conflict"),
++    "an id that it says": lambda d: d["rows"][0]["says"].update(id="x"), "a when that it says": lambda d: d["rows"][0]["says"].update(when="x"),
++    "nothing said": lambda d: d["rows"][0].update(says={}), "an id that is a number": lambda d: d["rows"][0].update(id=1)}
++
++
++@pytest.mark.parametrize("change", SHAPE.values(), ids=SHAPE)
++def test_q2d_04_what_has_not_the_form_is_refused_by_the_schema_of_every_table(tmp_path, change):
++    with pytest.raises(D.Refused, match=r"^changed\.jsonc: \$"):
++        of(tmp_path, change, form=True)
++
++
++OWN = {
++    "a verdict that there is not": lambda d: d["rows"][0]["says"].update(verdict="maybe"),
++    "a reason with no code": lambda d: d["rows"][0]["says"].update(code=None), "an attribution with a code": lambda d: d["rows"][-1]["says"].update(code="x"),
++    "one more thing said": lambda d: d["rows"][0]["says"].update(x="y"), "the first one": lambda d: d.update(first=True),
++    "a value less in the whole table": lambda d: (d["dimensions"]["worker"].remove("ended")), "one more dimension": lambda d: d["dimensions"].update(x=["a"]),
++    "a dimension less": lambda d: d["dimensions"].pop("worker"), "another table": lambda d: d.update(id="O")}
++
++
++@pytest.mark.parametrize("change", OWN.values(), ids=OWN)
++def test_q2d_04_what_is_not_of_the_owner_is_refused_by_its_schema(tmp_path, change):
++    of(tmp_path, change, name="O" if change is OWN["another table"] else "S", form=True)  # it has the form
++    with pytest.raises(D.Refused, match=r"^changed\.jsonc: \$"):
++        of(tmp_path, change)
++
++
++WRONG = {  # with the form, and with the words of the owner
++    "gap": lambda d: d["rows"].pop(), "repeated_id": lambda d: d["rows"].append(d["rows"][0]), "overlap": lambda d: d["rows"].append({**d["rows"][0], "id": "X"}),
++    "unknown": lambda d: d["rows"][0]["when"].update(identity=["maybe"])}
++
++
++@pytest.mark.parametrize("kind", WRONG)
++def test_mq_19_what_is_wrong_in_the_rows_is_for_the_table_to_say(tmp_path, kind):
++    found = of(tmp_path, WRONG[kind]).check()
++    assert found.status == VIOLATED and kind in {v["kind"] for v in found.violations}
++
++
++def test_mq_19_a_row_in_the_shade_of_another_is_unreachable(tmp_path):
++    found = of(tmp_path, lambda d: (d.update(first=True), d["rows"].append({**d["rows"][0], "id": "X"})), form=True).check()
++    assert [dict(v) for v in found.violations] == [{"kind": "unreachable", "row": "X"}]
++
++
++def test_mq_20_the_sorts_are_kept_from_the_document_to_the_answer(tmp_path):
++    values = [False, 0, None, "false", "0", "unknown", "", True, 1]
++    made = of(tmp_path, lambda d: d.update(dimensions={"x": values}, rows=[
++        {"id": str(n), "when": {"x": [v]}, "says": {"it": v}} for n, v in enumerate(values)]), form=True)
++    assert made.check().status == APPROVED
++    assert compare([(v, v) for v in values], [(v, made.row({"x": v})["it"]) for v in values]).status == APPROVED
++
++
++def test_mq_21_another_answer_is_another_table_and_the_form_does_not_see_it(tmp_path):
++    changed = of(tmp_path, lambda d: d["rows"][0]["says"].update(code="another"))
++    assert changed.check().status == APPROVED and changed.identity != WAS["S"]
++    found = compare([(c, T.S.row(c)) for c in T.S.combinations()], [(c, changed.row(c)) for c in changed.combinations()])
++    assert found.status == VIOLATED and len(found.violations) == 24
++
++
++def test_mq_21_the_document_of_another_table_is_refused():
++    with pytest.raises(D.Refused, match="it is the table H, and S was asked for"):
++        D.table(HERE / "host.jsonc", "S", OWNER)
++
++
++@pytest.mark.parametrize("raw", [
++    b"{" + b",".join(b'"%x": 1' % n for n in range(20_000)) + b', "4e1f": 1}', b'"' + b'\\"' * 100_000, b"/*" + b"*/ /*" * 50_000],
++    ids=["keys", "a text with no end", "comments"])
++def test_q2d_02_a_document_within_the_limit_is_refused_in_a_time_that_grows_with_it(raw):
++    before = time.process_time()
++    with pytest.raises(D.Refused):
++        D.parse(raw)
++    assert time.process_time() - before < 2  # it took 5 s or more when each key, or each quote, looked at all the others
++
++
++def test_q2d_02_too_many_values_are_not_compared_with_each_other(tmp_path):
++    before = time.process_time()
++    with pytest.raises(D.Refused):
++        of(tmp_path, lambda d: d["dimensions"].update(x=[*range(5000), *map(str, range(5000))]))
++    assert time.process_time() - before < 2
++
++
++def test_q2d_04_both_schemas_are_asked(tmp_path):
++    with pytest.raises(D.Refused, match=r"\$\.version"):  # that of the owner says nothing of the version
++        of(tmp_path, lambda d: d.update(version=2))
++
++
++def test_q2d_03_no_file_is_refused_too(tmp_path):
++    with pytest.raises(D.Refused, match="none.jsonc"):
++        D.table(tmp_path / "none.jsonc", "S", OWNER)
++
++
++def test_q2d_09_a_comment_and_the_order_of_the_keys_are_of_the_file_and_not_of_the_table(tmp_path):
++    def turned(value):
++        return {k: turned(v) for k, v in reversed(value.items())} if isinstance(value, dict) else value
++    path = tmp_path / "turned.jsonc"
++    path.write_text("/* one\n more */" + json.dumps({**turned(S), "rows": [turned(row) for row in S["rows"]]}), encoding="utf-8")
++    assert D.table(path, "S", OWNER).identity == WAS["S"] and list(turned(S)) != list(S)
++    assert of(tmp_path, lambda d: d["rows"].reverse()).identity != WAS["S"]  # the order of the rows is of the table
++
++
++def test_q2d_10_a_schema_is_checked_and_nothing_is_fetched(tmp_path, monkeypatch):
++    import socket
++    monkeypatch.setattr(socket, "socket", lambda *a, **k: pytest.fail("the net"))
++    assert D.table(HERE / "source.jsonc", "S", OWNER).identity == WAS["S"]
++    wrong = tmp_path / "wrong.schema.json"
++    wrong.write_text('{"type": "objekt"}')
++    with pytest.raises(Exception, match="objekt"):
++        D.schema(wrong)
+diff --git a/tests/test_packaging.py b/tests/test_packaging.py
+index 6e80d72..1857242 100644
+--- a/tests/test_packaging.py
++++ b/tests/test_packaging.py
+@@ -176,6 +176,16 @@ def test_q1_11_nothing_that_runs_imports_the_qualification():
+     assert files and not [f for f in files if _uses_qualification(f)]
+ 
+ 
++def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_one():
++    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
++    asked = {name: [d for d in needed if "jsonschema" in d] for name, needed in
++             {"": project["dependencies"], **project["optional-dependencies"]}.items()}
++    assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
++    files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"]
++    assert files and not [f for f in files if f.suffix == ".jsonc" or b".jsonc" in f.read_bytes()]
++    assert not [f for f in files if f.suffix == ".py" and {n.split(".")[0] for n in _named(f)} & {"jsonschema", "declared_tables"}]
++
++
+ def test_q1_11_every_way_to_import_it_is_seen(tmp_path, monkeypatch):
+     monkeypatch.setitem(globals(), "SRC", tmp_path)
+     file = tmp_path / "sawe" / "sub" / "module.py"
+diff --git a/tests/test_planning_ir.py b/tests/test_planning_ir.py
+index 92ba3d9..b88b89b 100644
+--- a/tests/test_planning_ir.py
++++ b/tests/test_planning_ir.py
+@@ -282,7 +282,7 @@ PINNED = {
+     "src/sawe_orca/rules/reconciliation.clp": "3151138da026a132",
+     "src/sawe/planning_binding/rules/binding.clp": "b58549dc2b611145",
+     "src/sawe/recovery/rules/recovery.clp": "d2f2f6b7ed9a7953",
+-    "tests/fixtures/reconciliation/tables.json": "8c6a3c612a9331cb",
++    "tests/fixtures/reconciliation/tables.json": "f5e32804515c48aa",
+     "tests/fixtures/binding/tables.json": "7b1d8b30cd8aa33f",
+     "tests/fixtures/recovery/tables.json": "00dc2abe0e375942"}
+ 

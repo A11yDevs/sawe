@@ -1,34 +1,38 @@
-# Prompt para o agente Developer: SEP-0003, lote Q2-C
+# Prompt para o agente Developer: SEP-0003, lote Q2-D
 
-Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-C**: retirar o explorador e o modelo de transição em Python, que o TLC substituiu no Q2-B, sem perder nenhuma garantia.
+Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-D**: as tabelas S e H da reconciliação passam a ser escritas em JSONC, conferidas por JSON Schema, e viram a mesma `Table` de hoje. É um piloto, só no suporte de testes.
 
-**Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), os §§ 2, 4, 4A, 4B, 7 e 8 (vale mais que este prompt); a [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md), §§ 3, 4 e a D-SEP3-13; `src/sawe/qualification/__init__.py`; `tests/kernel_model.py`, `test_kernel_model.py`, `test_exploration.py`, `test_kernel_formal.py`, `test_kernel_steps.py` e `test_kernel_orders.py`.
+**Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), os §§ 2, 4C, 7 e 8 (vale mais que este prompt); a [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md), §§ 3 e 11 e as D-SEP3-16 a 20; `src/sawe/qualification/__init__.py`; `tests/reconciliation_tables.py`, `test_reconciliation_tables.py`, `test_reconciliation_parity.py`, `decision_tables.py`, `test_planning_ir.py` (`PINNED`) e `test_packaging.py`.
 
-**Pare e reporte** se esta especificação não estiver em `main`, se houver outra PR aberta nos mesmos arquivos ou em qualquer caso de "Quando parar" (§4B).
+**Pare e reporte** se esta especificação não estiver em `main`, se houver outra PR aberta nos mesmos arquivos, ou se for preciso mudar `src/`, mudar uma decisão de S ou H, ou manter duas cópias editáveis de uma tabela.
 
-**Título da PR:** `refactor(qualification): the model of the kernel is only in TLA+`
+**Título da PR:** `test(qualification): the tables S and H are written in JSONC`
 
-**Do protótipo:** [`prototipo-q2c.patch`](prototipo-q2c.patch) aplica em `62c77c0` e passa na suíte e no gate. Ele não traz a tabela de destino dos testes, o novo nome de `test_exploration.py` nem `current.md`. Confira cada linha: ele é descartável, e a PR é sua.
+**Do protótipo:** [`prototipo-q2d.patch`](prototipo-q2d.patch) aplica em `4372572` e passa na suíte. Ele não traz o commit de comparação com o JSON antigo, o trecho de uso (Q2D-11) nem os documentos. Confira cada linha: ele é descartável, e a PR é sua.
 
 **Ordem que ajuda:**
 
-1. Num commit antes de retirar, as provas que dependem do código antigo: o conjunto de `reached()` igual ao de `explore` (Q2C-03).
-2. As conferências novas do grafo e dos invariantes, com as mutações 1, 4 e 6 já detectadas (Q2C-04 e 05).
-3. As duas correções do `interleave`, com o teste falhando antes (Q2C-06).
-4. A retirada (Q2C-01 e 02), a tabela de destinos (Q2C-07) e os documentos (Q2C-08).
+1. O leitor, os esquemas e os testes deles, com as tabelas antigas ainda no lugar (Q2D-01 a 05, 08 a 10).
+2. Num commit próprio, os dois documentos e a comparação dos 80 casos, das contagens e das identidades com o JSON antigo (Q2D-06). A PR cita esse commit: depois dele, a comparação não pode mais ser feita na árvore.
+3. A migração: `source` e `host` saem de `tables.json`, o digest fixado muda, e o teste que lia as duas cópias sai (Q2D-07).
+4. O uso e os documentos (Q2D-11): um parágrafo em `current.md`, e a nota das tabelas S/O/H em `f06-planning-shadow.md`, que hoje aponta para o JSON.
+5. As medidas (Q2D-12).
 
 **Pontos em que é fácil errar:**
 
-- Sem o segundo modelo, só as contagens fixas acusam alguns erros de `Kernel.tla`. Não as troque por uma desigualdade nem as leia de um arquivo gerado.
-- `test_exploration.py` mistura testes de `explore` e de `interleave` na mesma função. Tire só a parte de `explore`: os limites, os tipos recusados e "ninguém fica esperando" continuam para `interleave`.
-- `INVARIANTS` continua sendo usado pelas cenas. Sem um caso que viole cada um, uma conferência sempre verdadeira passaria. O de IQ-07 só tem esse caso no contraexemplo de `receipt`, que não é feito no journal.
-- `kernel_steps.json` não pode mudar um byte. Se mudar, algo no modelo ou na projeção mudou.
-- A espera no fim de uma ordem pode passar do tempo total. O motivo "more than … seconds" só vale se o tempo já tinha acabado antes dela.
-- Um teste retirado sem linha na tabela de destinos conta como garantia perdida.
-- Uma mutação cujo texto não foi achado não foi detectada. Nas de modelo, grave os passos de novo antes de rodar.
+- Um padrão que termina em `$` aceita uma quebra de linha no fim. Vale para todos os padrões dos dois esquemas.
+- O limite de níveis é conferido antes do `json.loads`, que levanta `RecursionError`. Colchetes dentro de strings e de comentários não contam.
+- `//` e `/*` dentro de uma string são texto. Uma string que não fecha é um pedaço só, até o fim do documento.
+- As duas pontas dos inteiros: `9007199254740991` e o seu negativo passam, e o próximo de cada lado é recusado.
+- Um limite não protege se a conferência cara roda antes dele ou junto com ele. Meça com um documento de quase 256 KiB.
+- O esquema genérico e o do dono precisam de provas separadas: tire um de cada vez e veja um teste falhar.
+- Um código trocado passa no esquema e na cobertura. Quem acusa são a identidade fixada e a paridade com o CLIPS. Não ponha as decisões no esquema para "corrigir" isso: seria uma segunda cópia da tabela.
+- As identidades fixadas são as de hoje. Se uma mudar, a tabela mudou: não atualize o teste.
+- O CLIPS e os `.clp` não mudam, nem as contagens de `coverage`.
+- Uma mutação cujo texto não foi achado não foi detectada.
 
-**Gates e mutações:** §8 e as oito do §4B, uma por vez, com os arquivos do último commit. Os jobs `formal`, `package` e Compatibility têm de estar verdes nele.
+**Gates e mutações:** §8; MQ-19 a MQ-22 e uma para cada correção das duas tabelas do §4C, uma por vez, com os arquivos do último commit. Os jobs `formal`, `package` e Compatibility têm de estar verdes nele.
 
-**Proibições:** merge, tag, release, force-push, review ou comentário em issue; worker real, endpoint vivo, credencial em log; acesso a `~/.local/state/sawe/`, `~/.config/sawe/`, journals ou hosts de piloto. Nada do piloto JSONC (Q2-D) entra nesta PR.
+**Proibições:** merge, tag, release, force-push, review ou comentário em issue; worker real, endpoint vivo, credencial em log; acesso a `~/.local/state/sawe/`, `~/.config/sawe/`, journals ou hosts de piloto. Nada das outras seis tabelas, da SEP-0004 ou do Q3 entra nesta PR.
 
-**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q2C-01 a Q2C-09 com o que o prova; a tabela de destinos; as oito mutações e o que falhou em cada uma; o tempo do job `formal` e da suíte, antes e depois; linhas de `sawe.qualification`; os limites; as diferenças em relação à especificação; o que ficou sem verificar. A descrição da PR tem de bater com o último commit.
+**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q2D-01 a Q2D-12 com o que o prova; o commit da comparação com o JSON antigo; as mutações e o que falhou em cada uma; as medidas, antes e depois; os pacotes que o extra `dev` passou a trazer; os limites; as diferenças em relação à especificação; o que ficou sem verificar. Diga também se o JSONC ficou melhor de ler e de editar que o JSON: é a pergunta do piloto. A descrição da PR tem de bater com o último commit.

@@ -2,7 +2,7 @@
 
 **Data:** 26/12/2026, revista em 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, nos §§ 4B e 4C. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta. São descartáveis: onde diferirem, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A e 5; `main@62c77c0`, com o Q2-B, no § 4B; `main@4372572`, com o Q2-C, no § 4C. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira, e [`prototipo-q2c.patch`](prototipo-q2c.patch), sobre a quarta; [`prototipo-q2d.patch`](prototipo-q2d.patch), sobre a quinta. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -91,8 +91,8 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 | Integrado, PR [#127](https://github.com/A11yDevs/sawe/pull/127) |
 | **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
 | **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | Integrado, PR [#131](https://github.com/A11yDevs/sawe/pull/131), em `62c77c0` |
-| **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | **Próximo** |
-| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Depois do Q2-C |
+| **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
+| **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | **Próximo** |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-D |
 | **Q3-B** (§5) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
 
@@ -463,19 +463,19 @@ Não há mais um segundo texto do modelo. A igualdade dos dois grafos foi provad
 
 ## 4C. Lote Q2-D: piloto de tabelas em JSONC
 
-**Depende de:** Q2-C integrado. O prompt só é escrito depois disso, sobre aquela base. **Decisões:** D-SEP3-16 a D-SEP3-20.
+**Depende de:** Q2-C integrado (`4372572`). **Decisões:** D-SEP3-16 a D-SEP3-20.
 
 **Entrega:** as tabelas S e H da reconciliação escritas em JSONC, um leitor pequeno nos testes e dois esquemas. Nada em `src/`, no journal, nas regras ou na superfície pública.
 
-### O que foi conferido, sobre `62c77c0`
+### O que foi conferido, sobre `4372572`
 
-Os documentos e os esquemas da proposta do mantenedor, lidos por um leitor de cerca de 50 linhas escrito pelo Arquiteto. O código da proposta foi só lido, não executado.
+Os documentos e os esquemas saíram da proposta do mantenedor. O leitor, de 86 linhas, os testes e a migração são do Arquiteto e estão em [`prototipo-q2d.patch`](prototipo-q2d.patch). O código da proposta foi só lido, não executado.
 
 | Pergunta | Resposta |
 | --- | --- |
-| S e H cabem sem mudar nada? | Sim: 72 e 8 casos, contagens por linha e identidades iguais |
-| Alimentam os testes de verdade? | Sim. Com S e H vindas só do JSONC, os testes de reconciliação, das oito tabelas e de empacotamento passam. Falha um: o que fixa o digest de `tables.json` |
-| Quanto custa? | 0,04 s para ler, validar e comparar as duas. `jsonschema` traz mais quatro pacotes (cinco antes do Python 3.13), um deles com código nativo (`rpds-py`), só no ambiente de desenvolvimento |
+| S e H cabem sem mudar nada? | Sim: 72 e 8 casos comparados um a um com o JSON antigo, na mesma ordem, com contagens por linha e identidades iguais |
+| Alimentam os testes de verdade? | Sim. S e H saíram de `tables.json`, e a suíte inteira passa: 5.169 passaram e 124 puladas. Só mudou o digest fixado desse arquivo |
+| Quanto custa? | 0,04 s para ler e validar as duas, mais 0,08 s para importar `jsonschema`; testes novos, 1,2 s; suíte, mediana de três, 98,0 s sem o piloto e 99,7 s com ele (+1,8%). `jsonschema` traz mais quatro pacotes (cinco antes do Python 3.13), um deles com código nativo (`rpds-py`), só no ambiente de desenvolvimento |
 
 **O que a proposta precisa corrigir:**
 
@@ -488,24 +488,34 @@ Os documentos e os esquemas da proposta do mantenedor, lidos por um leitor de ce
 | Trocar o código de uma linha passa no esquema e na cobertura | É esperado. Quem acusa são a identidade fixada e a paridade com o CLIPS, e os dois são obrigatórios |
 | Ordenar as dimensões por nome muda a ordem dos casos sem necessidade | Manter a ordem do documento. A identidade já não depende dela |
 
+**O que o protótipo achou depois,** com documentos dentro de 256 KiB:
+
+| Achado | Correção |
+| --- | --- |
+| Conferir cada chave contra todas as outras: 24 mil chaves num objeto levam 6 s | Procurar a repetida no objeto que se monta |
+| Uma string que não fecha, cheia de aspas com escape, é procurada de novo a partir de cada aspa: 60 KiB levam 12 s | Reconhecer a string aberta como um pedaço só, até o fim |
+| `uniqueItems` compara todos os valores entre si quando os tipos se misturam, mesmo acima do limite de 256: 6 mil valores levam 3,5 s | Pedir `uniqueItems` só com até 256 valores (`if`/`then`). Acima disso, o limite já recusa |
+| O limite de 10.000 linhas nunca é atingido: a menor linha possível tem 36 bytes, e 256 KiB acabam antes | Tirar o limite de linhas. O de bytes já o contém |
+| O teste da forma, feito só com o esquema genérico, passa mesmo se quem lê esquecer esse esquema | Um caso que só o genérico recusa, lido pelo caminho de S e H |
+
 ### Requisitos
 
 | ID | Exigido |
 | --- | --- |
 | Q2D-01 | **Leitor,** no suporte de testes, até 120 linhas. UTF-8 sem BOM, JSON com `//` e `/* */`. Os comentários são reconhecidos fora das strings e trocados por espaços, com as quebras de linha preservadas, para que o erro diga a linha certa. Recusa: chave repetida, também escrita com escape; vírgula final; comentário aberto; texto depois do fim; `NaN`, infinito, número com fração ou expoente, `-0` e inteiro fora de ±(2^53−1); meio par substituto |
-| Q2D-02 | **Limites:** 256 KiB, 32 níveis, 16 dimensões, 256 valores por dimensão e 10.000 linhas. Passar de um é o mesmo erro dos outros |
-| Q2D-03 | **Um tipo de erro só,** com o documento, o lugar e o motivo. Nenhum outro erro escapa do leitor, e ninguém o transforma em aprovação nem volta ao JSON antigo |
-| Q2D-04 | **Esquemas** no draft 2020-12, conferidos pela meta-schema, sem rede: um genérico, da forma, e um do dono, com as dimensões e o vocabulário de S e de H. As dimensões aparecem nos dois lugares de propósito: um valor que faltasse no documento inteiro não seria notado pela cobertura |
+| Q2D-02 | **Limites:** 256 KiB, 32 níveis, 16 dimensões e 256 valores por dimensão; os dois primeiros no leitor, os outros no esquema. Passar de um é o mesmo erro dos outros. Dentro de 256 KiB, a leitura termina num tempo proporcional ao tamanho |
+| Q2D-03 | **Um tipo de erro só,** com o documento, o lugar e o motivo. Arquivo que não abre é o mesmo erro. Nenhum outro escapa ao ler um documento, e ninguém o transforma em aprovação nem volta ao JSON antigo |
+| Q2D-04 | **Esquemas** no draft 2020-12, conferidos pela meta-schema, sem rede: um genérico, da forma, e um do dono, com as dimensões e o vocabulário de S e de H. Um documento passa pelos dois. Um esquema errado é defeito do repositório: o erro dele aparece como é. As dimensões aparecem nos dois lugares de propósito: um valor que faltasse no documento inteiro não seria notado pela cobertura |
 | Q2D-05 | **Compilação** para a `Table` que já existe, sem outra representação nem linguagem de expressões. `id` e `when` não podem estar em `says`. A ordem das linhas é a do documento |
 | Q2D-06 | **Paridade.** As identidades de hoje ficam fixadas no teste, por inteiro: S `399a6b2ce738529a7044a3ef74012c3e9694f2dbfd304368681909d728735212` e H `71bbc5341fb1c24758c75779f4432036d1084c586a89a58e98a0e7ad87c2512c`. Os 80 casos são comparados com o JSON antigo num commit anterior à migração, e a paridade com o CLIPS continua verde |
 | Q2D-07 | **Uma fonte só.** `source` e `host` saem de `tables.json`. `operation` e `coverage` ficam: as contagens continuam escritas fora do documento que julgam. O digest de `tables.json` fixado em `test_planning_ir.py` muda uma vez, por esta decisão, e a PR diz isso |
 | Q2D-08 | **Tipos.** `false`, `0`, nulo, `"false"` e `"unknown"` ficam diferentes da leitura até a decisão |
-| Q2D-09 | **Identidade.** Comentário e ordem das chaves mudam só o hash do arquivo. Trocar uma decisão muda o da tabela |
+| Q2D-09 | **Identidade.** Comentário e ordem das chaves mudam só o hash do arquivo. Trocar uma decisão ou a ordem das linhas muda a da tabela |
 | Q2D-10 | **Dependência.** `jsonschema>=4.18,<5` só no extra `dev`. A wheel instalada funciona sem ele, e um teste confere que nada em `src/` ou `examples/` o importa nem lê JSONC |
 | Q2D-11 | **Uso.** Um trecho curto: editar uma linha, conferir o documento e reproduzir uma lacuna. O esquema é ligado ao editor pela configuração dele, não por uma chave no documento |
 | Q2D-12 | **Medidas,** em três execuções de cada: leitura e validação, abaixo de 1 s; testes novos, abaixo de 2 s; suíte, com até 5% a mais na mediana, ou a explicação |
 
-**Mutações:** MQ-19 a MQ-22, e uma para cada correção da tabela acima.
+**Mutações:** MQ-19 a MQ-22, e uma para cada correção das duas tabelas acima, menos a do limite de linhas.
 
 **Parar se** S ou H não couber sem mudar uma decisão, se a migração deixar duas cópias editáveis, ou se for preciso mudar `src/`.
 
@@ -571,6 +581,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q2-C**, em `dcdb9a4`, que tem os mesmos arquivos de `main@62c77c0`: 5.152 passaram e 133 puladas; gate formal com 139, em 3 min 15 s num processo só; Rego 58/58; CI e Compatibility verdes.
 
+**Para o Q2-D**, em `4372572`: 5.082 passaram e 124 puladas, em 98 s (mediana de três) com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
+
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
 ## 8. Gates de cada PR
@@ -585,7 +597,9 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 
 ## 9. Decisões
 
-As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, são ratificadas no merge da PR que a traz.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, no da [#130](https://github.com/A11yDevs/sawe/pull/130). D-SEP3-16 a D-SEP3-20, da segunda emenda, no da [#132](https://github.com/A11yDevs/sawe/pull/132).
+
+**Aplicar o protótipo do Q2-D:** em `4372572`, `git apply docs/specs/sep-0003/prototipo-q2d.patch`, `python -m pip install '.[dev]'` e a suíte.
 
 **Aplicar o protótipo do Q2-C:** em `62c77c0`, `git apply docs/specs/sep-0003/prototipo-q2c.patch`, a suíte e o gate formal.
 
