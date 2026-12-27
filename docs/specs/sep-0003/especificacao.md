@@ -1,8 +1,8 @@
 # SEP-0003: especificação dos lotes
 
-**Data:** 26/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
+**Data:** 26/12/2026, revista em 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões, merge) e agente Developer (implementação).
 
-**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda. São descartáveis: onde diferirem, vale esta especificação.
+**Base:** `main@92912f3` nos §§ 1, 1A e 3; `main@f4df25f`, com o Q1 integrado, no § 4; `main@1e42d5b`, com o Q2-A, nos §§ 4A, 4B e 5. **Protótipos:** [`prototipo.patch`](prototipo.patch), sobre a primeira, e [`prototipo-q2.patch`](prototipo-q2.patch), sobre a segunda; e [`verificacao/kernel.py`](verificacao/kernel.py), sobre a terceira. São descartáveis: onde diferirem, vale esta especificação.
 
 **Arquitetura, invariantes (IQ), cenários (CQ), requisitos (QS) e mutações (MQ):** na [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md). Aqui está só o que cada lote entrega.
 
@@ -76,24 +76,30 @@ Os modelos, os scripts e os resultados estão em [verificacao/](verificacao/READ
 | O que acrescenta | Progresso com hipótese declarada, e acusar um impasse não previsto. O explorador não faz nenhum dos dois. O progresso provado é só que quem foi conferido recebe resposta, inclusive uma recusa; não que o trabalho termina | Uma segunda leitura, independente, que confirmou o defeito acima. Um exemplo de caso para cada achado |
 | Custo | Menos de 1 s por propriedade; Java e um segundo modelo a manter | Tempo irrelevante nos dois: O, 0,03 s contra 0,10 s da enumeração; C, 1,2 s contra 0,02 s. Não dá as contagens por linha, e é mais uma codificação a manter |
 
-**Recomendação (QS-20, a rever no Q3):**
+**Decisão (QS-20), revista em 27/12/2026.** A recomendação do Q0 era usar o TLC só na revisão do Arquiteto e decidir no Q3. Foi substituída pela [emenda da SEP](../../architecture/sep/sep-0003-qualificacao-simbolica.md#10-emenda-de-27122026):
 
-- **TLC: usar no Q2, sem ser gate.** O Arquiteto o roda na revisão, sobre o modelo versionado. O gate da CI continua sendo o explorador em Python.
-- **Z3: não adotar agora.** A maior tabela tem 2.160 combinações, e a enumeração responde em cerca de 0,1 s, dá as contagens e não pede outra ferramenta. Reabrir se aparecer uma tabela que passe do limite da Q1-14 ou uma restrição sobre números.
+- **TLC: verificador oficial** dos modelos de transição, com gate próprio, depois do Q2-B (D-SEP3-12 e D-SEP3-14).
+- **Z3: não adotado** (D-SEP3-15). Refeito sobre `1e42d5b`: os mesmos achados da enumeração, agora também em V/Q, K e G, em até 1,2 s contra 0,6 s dela.
 
 ## 2. Lotes
 
 Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do anterior. O Q1 está em `main`, pela PR [#127](https://github.com/A11yDevs/sawe/pull/127).
 
-| Lote | Entrega | Cenários e mutações |
-| --- | --- | --- |
-| **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 |
-| **Q2** | Exploração e intercalação; modelo do núcleo com reserva, geração, tentativa, revisão, recurso e chamada; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 |
-| **Q3** | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G; exemplo documental por último; página de uso; reconciliação de saída da #125 | CQ-08 a 16, 18 e 20; MQ-04, 05, 08 e 17 e, no resultado externo, 18 |
+| Lote | Entrega | Cenários e mutações | Estado |
+| --- | --- | --- | --- |
+| **Q0** | Protótipos, SEP e experimentos com TLC e Z3 | MQ-15 e MQ-16, no modelo da geração | Integrado, PR [#126](https://github.com/A11yDevs/sawe/pull/126) |
+| **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 | Integrado, PR [#127](https://github.com/A11yDevs/sawe/pull/127) |
+| **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
+| **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 13, 16, 17 e 18 | **Próximo** |
+| **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Depois do Q2-B |
+| **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-C |
+| **Q3-B** (§5) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
 
-**MQ-15 e MQ-16** foram feitas no Q0 (§1A). O Arquiteto repete a MQ-16 no modelo do Q2, na revisão, fora da CI. A **MQ-17** é a leitura de um resultado externo, com `unknown`, tempo esgotado, ferramenta ausente e saída ilegível. No Q0, foi testada só à mão. Os testes automáticos dela são do Q3, se um resultado externo for usado como aceite (§5); se nenhum for, o Q3 registra que não se aplica.
+**Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
-**Fora dos três:** a PR C, M-1 a M-5, a #103, mudar um módulo existente de `src/`, versão, release, e tornar TLC ou Z3 obrigatórios.
+**Se um critério do Q2-C não for atendido,** `explore` fica congelado, com o motivo escrito, e o Q3-A começa do mesmo jeito. Se o que falhar for um critério do Q2-B, o Q3 não começa, e o mantenedor decide.
+
+**Fora de todos:** a PR C, M-1 a M-5, a #103, mudar um módulo existente de `src/` fora de `sawe.qualification`, versão, release, tornar TLC ou Z3 necessários para instalar, usar ou rodar a suíte base, e a linguagem declarativa da SEP-0004.
 
 ## 3. Lote Q1: requisitos
 
@@ -157,7 +163,9 @@ Uma por vez, desfazendo cada uma.
 - Um módulo existente de `src/` precisa mudar (D-SEP3-7).
 - Tabela e regra divergem de verdade: é um defeito, e é relatado, não ajustado.
 
-## 4. Lote Q2: requisitos
+## 4. Lote Q2-A: requisitos
+
+Integrado. Os IDs Q2-01 a Q2-15 ficam como estão. Q2-01 a Q2-07A, no que tratam de `explore`, são requisitos do mecanismo transitório, e saem com ele no Q2-C.
 
 **Título da PR:** `feat(qualification): every order of what may happen to an operation`
 
@@ -281,14 +289,136 @@ Até 60 s somados de testes novos, medidos um a um, sem contar o paralelismo. O 
 - Um passo que um ator dá em outra thread não é visto pela intercalação.
 - A escrita do ator que começou é um passo do modelo. O efeito entre o início e o registro é simulado.
 
-## 5. Lote Q3: o que já se sabe
+## 4A. Lote Q2-B: o TLC como verificador do núcleo
 
-- **Cada fronteira tem a sua matriz.** Autorização no instante do efeito, terminal e Run, lista de modelos, resposta do `worker-start` e chamada de publicação não entram numa tabela só.
+**Título da PR:** `test(qualification): the kernel model checked by TLC, and done by the journal`
+
+**Base:** `main` com esta revisão integrada. **Depende de:** Q2-A. **Protótipo:** [`Kernel.tla`](verificacao/Kernel.tla) e [`kernel.py`](verificacao/kernel.py), descartáveis, com as medidas em [verificacao/](verificacao/README.md). Onde diferirem, vale o que está aqui.
+
+### O que o protótipo mostrou, sobre `1e42d5b`
+
+| Pergunta | Resposta |
+| --- | --- |
+| O modelo em TLA+ é o mesmo do Q2-A? | Sim, transição por transição, com o nome do evento e o estado inteiro: 22.966 com três gerações e 8.767 com duas. Também sem cada uma das treze guardas e sem os dois pares |
+| O TLC entrega o grafo, e não só um contraexemplo? | Sim, com uma restrição de ação que imprime cada transição e não descarta nenhuma: 1,9 s |
+| Esse grafo basta para o journal real? | Sim. Os 4.490 passos e os 3.668, com dois históricos, foram feitos sem divergência, sem o modelo em Python dizer o que vem depois. As mutações de código e a retirada de cada campo da projeção continuaram detectadas |
+| Que versão se pode fixar? | A 1.7.4. A v1.8.0, usada no Q0, é reconstruída sob o mesmo nome: o arquivo daquele dia já não está lá |
+| O código de saída basta? | Não. O TLC sai com 0 e diz "No error has been found" sem nenhum invariante, com universo vazio, com o nome de uma guarda errado e com uma testemunha escondida por `VIEW` |
+| Quanto custa? | De 0,4 a 3,5 s por pergunta e até 587 MB por processo |
+
+**Não foi feito no protótipo:** repetir no journal as sequências que o TLC devolve, o manifesto, e o job da CI.
+
+### Arquivos
+
+| Arquivo | O quê |
+| --- | --- |
+| `tests/formal/Kernel.tla` | O modelo |
+| `tests/formal/tlc.py` | O runner: configuração, execução, leitura e manifesto. Até 250 linhas |
+| `tests/fixtures/qualification/kernel_steps.json` | Os passos distintos, gerados pelo TLC |
+| `tests/test_tlc.py` | A leitura do resultado, sem Java |
+| `tests/test_kernel_formal.py` | O que precisa do TLC |
+| `tests/test_kernel_steps.py` | Passa a ler os passos do arquivo |
+| `.github/workflows/ci.yml` | O job `formal` |
+| `docs/architecture/current.md`, `AGENTS.md` | O parágrafo, a linha de verificação e o gate |
+
+Nada muda em `src/`.
+
+### Requisitos
+
+| ID | Exigido |
+| --- | --- |
+| Q2B-01 | **Modelo.** Uma operação, dois atores e um concorrente: geração, tentativa, revisão, recurso, chamada e recibo, escrito a partir das IQ. Separa o que o journal guarda, o que cada ator sabe e o concorrente. Uma ação é uma transação ou uma leitura. As treze guardas são nomes num conjunto constante `Out`, e um `ASSUME` recusa um nome que não é guarda e um conjunto de atores vazio. O cabeçalho diz o que ficou de fora |
+| Q2B-02 | **Rótulo.** Uma variável diz o evento, o ator e, numa recusa, o motivo. Nenhuma guarda nem propriedade a lê. Ela sai da identidade do estado por `VIEW`. Toda pergunta que a lê, e a de progresso, roda sem `VIEW`: com ele, o TLC deixa de ver estados que só diferem no rótulo |
+| Q2B-03 | **Propriedades,** cada uma com nome e ID: IQ-01 a 05, 07 e 08, como no Q2-A. **Repouso:** `observe` é sempre possível, então o impasse do TLC nunca dispara. Um invariante diz que, se nenhum ator pode fazer mais que observar, o estado é um dos repousos declarados. **Progresso:** quem foi conferido recebe resposta, sob justiça fraca, e a mesma pergunta sem a hipótese é violada. Nada promete que uma operação incerta termine |
+| Q2B-04 | **Testemunhas.** Perguntas que têm de ser violadas: começar na última geração, ter recibo nela, outra chamada depois de uma não enviada, e recuperar um recibo |
+| Q2B-05 | **Domínio (IQ-10, MQ-13).** Um segundo módulo estende o modelo com um evento que repete uma tentativa incerta. A IQ-02 é violada, com a sequência, sem mudar `Kernel.tla` |
+| Q2B-06 | **Runner.** Recebe o caminho do `.jar`, confere o digest antes de executar e não baixa nada. Escreve a configuração a partir da pergunta. Um trabalhador, 60 s e 1 GB por pergunta. Uma propriedade temporal por execução: a 1.7.4 não diz qual foi violada. É genérico: não conhece o núcleo |
+| Q2B-07 | **Veredito.** `approved` só se: a pergunta tem ao menos uma propriedade; o TLC diz que terminou; a fila está vazia; há ao menos um estado; e o código de saída é 0. `violated` só se ele nomeia a propriedade pedida e dá a sequência; se violou outra, diz qual, e não conta para a mutação. O resto é `inconclusive`, com o motivo |
+| Q2B-08 | **Controle positivo.** Uma propriedade só é aceita se, na mesma execução do gate, uma mutação a viola. É a prova de que ela foi mesmo conferida |
+| Q2B-09 | **Manifesto,** um por pergunta: commit, ferramenta com versão e digest, versão do Java, digest do modelo e de cada módulo, configuração, propriedade, hipóteses, limites, comando, duração, estados e transições, o que o TLC disse e o veredito. Os digests são da cópia que foi executada. Sem caminho da máquina nem segredo. O job o publica como artefato |
+| Q2B-10 | **Correspondência com o Q2-A.** Os dois grafos são iguais, como conjuntos de (estado inteiro, evento, estado inteiro), com duas e três gerações, sem cada guarda e sem os dois pares. Contagem igual não basta. Um teste tira uma transição, troca outra e apaga um campo do estado, e cada um é acusado. Repetição da mesma transição não é diferença |
+| Q2B-11 | **Passos.** `kernel_steps.json` tem cada passo distinto (o que o arquivo tem, o que se pede, o que o ator sabe; e o evento, o motivo da recusa e o que o arquivo tem depois), em ordem canônica, com duas e três gerações, e os digests do modelo e da ferramenta. Dois passos que colidem na projeção e diferem são erro na geração (Q2-10A). Até 500 KB. O gate formal o gera de novo e exige igualdade byte a byte. A suíte base confere o digest do modelo: mudar o `.tla` sem gerar de novo falha, mesmo sem Java |
+| Q2B-12 | **Journal.** `test_kernel_steps.py` faz esses passos, com os mesmos números, motivos e históricos da Q2-10: 4.490 e 3.668. Roda na suíte base, em todas as versões do Python. As mutações de código e a dos campos da projeção continuam |
+| Q2B-13 | **Contraexemplos.** A sequência que o TLC devolve para cada guarda é feita no journal real. Com a guarda, o último passo é recusado, pelo motivo exato, e nada é gravado. Sem ela, o passo é feito e a propriedade se quebra na observação. Vale para geração no início e no fechamento, tentativa no início e no fechamento, recurso nos três pontos, revisão e chamada única. `receipt` não corresponde a uma guarda do journal: diz-se por quê. Na reserva e na reabertura sem a conferência do recurso, o índice ainda recusa, e o teste exige esse motivo |
+| Q2B-14 | **Gate.** Job `formal` no workflow `CI`: Linux, um Python, Java 21, o `.jar` da 1.7.4 baixado da release oficial e conferido por SHA-256. Roda em todo push e PR, sem filtro de caminhos. Só o `.jar` pode vir de cache, conferido de novo. Limite de 10 min. Usa `SAWE_REQUIRE_TLC=1`, como o OPA: sem a variável, os testes são pulados, e o motivo diz que nada foi provado; com ela, ferramenta ausente falha. O job `package` passa a depender dele |
+| Q2B-15 | **Falhas do gate,** cada uma com teste, a maior parte sem Java e com saídas gravadas: Java ausente, `.jar` ausente ou com outro digest, tempo esgotado, saída cortada ou desconhecida, propriedade que não existe, pergunta sem propriedade, universo vazio, fila não vazia, outra propriedade violada, guarda com nome errado, manifesto de outro modelo ou de outra configuração, e arquivo de passos antigo (MQ-17 e MQ-18) |
+| Q2B-16 | **Compatibilidade.** Nada em `src/`, na wheel ou na suíte base usa Java, TLC ou Z3. Um teste confere que a wheel não traz `.tla`, e outro, que a suíte base passa sem Java |
+| Q2B-17 | **Medidas na PR:** tempo do job a frio e com o `.jar` em cache, tempo e memória por pergunta, estados, transições, e o tempo da repetição no journal separado do TLC. Com isso, o mantenedor fixa o orçamento |
+
+**Rastreio:** IQ-01 a 05, 07, 08 e 10; CQ-01 a 07, 17, 19, 21 e 22; QS-05, 06, 07, 10, 11, 13, 15, 17, 19 e 20; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18.
+
+**Não objetivos:** mudar ou retirar `explore`, `kernel_model.py` ou as cenas de `test_kernel_orders.py`; Z3; autorização, Orca ou publicação; redução de simetria; traduzir código para TLA+.
+
+### Mutações do Q2-B
+
+Uma por vez, em cópia descartável. As do modelo são configurações do próprio gate.
+
+| # | Mutação | Tem de falhar |
+| --- | --- | --- |
+| 1 | Tirar cada guarda do modelo (MQ-01, 02, 06, 07 e 16) | Dez violam a propriedade-alvo; `last_attempt` e `reopen_attempt`, só em par. As três que não violam sozinhas têm a justificativa da Q2-08 |
+| 2 | Tirar `another_if_unsent` | A testemunha da outra chamada |
+| 3 | Tirar do código a geração, a revisão, o recurso, a tentativa no fechamento e a chamada única | Q2B-12 ou Q2B-13 |
+| 4 | Um evento de domínio repetir uma tentativa incerta | Q2B-05 |
+| 5 | Tirar um repouso da lista declarada | O invariante de repouso |
+| 6 | O runner aceitar só o código de saída | Universo vazio e pergunta sem propriedade |
+| 7 | Tratar tempo esgotado, ferramenta ausente ou saída cortada como `approved`, e como `violated` | Q2B-15 |
+| 8 | Contar outra propriedade violada como a pedida | Q2B-07 |
+| 9 | Rodar uma testemunha com `VIEW` | O teste de uma testemunha que só o rótulo distingue |
+| 10 | Mudar o `.tla` sem gerar os passos | A suíte base |
+| 11 | Tirar, trocar e repetir um passo do arquivo | A igualdade no gate; tirado ou trocado, também Q2B-12 |
+| 12 | Comparar os grafos só pela contagem | Q2B-10 |
+| 13 | Tirar o `ASSUME` | O teste da guarda com nome errado |
+| 14 | O job aceitar um `.jar` com outro digest | Q2B-15 |
+| 15 | O manifesto não mudar com o modelo ou a configuração | Q2B-15 |
+
+### Quando parar
+
+- O journal diverge de um passo do TLC, sem mutação: relate a sequência. Não ajuste o modelo. Um defeito do produto vai em PR própria.
+- Os dois grafos diferem e a diferença não se explica pelo contrato.
+- O job passa de 10 min ou de 2 GB, ou a release da 1.7.4 deixa de ter o digest esperado.
+- O runner passa de 250 linhas, ou um módulo de `src/` precisa mudar.
+
+### Condição de saída
+
+Os dezessete requisitos com evidência no commit integrado, as mutações detectadas pelo Arquiteto por conta própria e o gate verde. No merge, a D-SEP3-12 passa a valer por inteiro.
+
+### Limites a declarar na PR
+
+Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a mesma abstração: a igualdade confere a escrita. O TLC identifica estados por uma impressão digital de 64 bits; a chance de colisão que ele informa vai no manifesto.
+
+## 4B. Lote Q2-C: retirar o que ficou em dobro
+
+**Depende de:** Q2-B integrado. O prompt só é escrito depois disso.
+
+**Sai:** `explore` e o que só ele usa em `sawe.qualification`; `moves` e `_actor` em `tests/kernel_model.py`; os testes que só tratam deles. **Fica:** `Table`, `compare`, `Report`, `digest`, `Stage`, `interleave`; a projeção, os nomes dos invariantes e a conferência deles sobre o que o journal mostrou, que `test_kernel_orders.py` usa; todas as cenas.
+
+| Antes de retirar | Prova |
+| --- | --- |
+| Os estados que as cenas aceitam vêm dos passos do TLC | O conjunto é igual ao de hoje |
+| Cada teste de `explore` e do modelo tem destino | Uma tabela na PR: requisito, teste antigo, teste novo ou por que deixa de se aplicar |
+| Nenhuma garantia se perde | As mutações do Q2-A que não são do mecanismo retirado continuam detectadas |
+| O gate formal esteve verde em `main` com a comparação dos dois grafos | O commit do Q2-B |
+
+**Junto, por serem do mesmo arquivo,** duas observações da revisão da #129 sobre `interleave`: o motivo de tempo total que aparece a mais depois da espera do fim, e a corrotina devolvida que não é fechada.
+
+**Parar se** um consumidor de `explore` não tiver substituto. Nesse caso, ele fica congelado, com motivo, recorte e data de revisão.
+
+## 5. Lotes Q3-A e Q3-B: o que já se sabe
+
+**Dependem do** Q2-B com a condição de saída atendida, e do Q2-C integrado ou dispensado por escrito. Os requisitos e o prompt de cada um são escritos sobre a base integrada do anterior.
+
+**Q3-A: integração.** CQ-08 a 16, 18 e 20; IQ-06 e 09; MQ-03, 04, 05 e 08; QS-07 e 08.
+
+- **Cada fronteira tem a sua matriz.** Autorização no instante do efeito, terminal e Run, lista de modelos, resposta do `worker-start` e chamada de publicação não entram numa tabela só. A paridade de V/Q, M e G e o recorte do F03 usam `Table` e `compare`.
+- **O que é sequência é modelado em TLA+.** Candidatos: a autorização que vence entre a conferência e o efeito (CQ-08, 14 e 15) e a resposta que se perde (CQ-16). O modelo é da integração, tem módulo próprio e não relaxa os invariantes do núcleo. O que a matriz já confere não ganha modelo.
 - **Relógio, credencial, transporte e executor** são simulados. Nenhum worker, GitHub ou credencial real.
 - **CQ-18** respeita o contrato de cada canal. O texto em observações continua sendo a M-1, da PR C.
-- **O documental entra por último**, com uma tabela própria e a intercalação. O diff não pode tocar `sawe.qualification` (QS-09).
-- **Resultado externo usado como aceite, no Q2 ou no Q3 (R126-05).** Leva um manifesto: propriedade ou pergunta, ferramenta com versão e digest, modelo ou tabela, configuração, base do código, comando, recorte, hipóteses, limites, o que a ferramenta disse e o veredito. Quem o reaproveita confere essa identidade. Há testes com ferramenta ausente, saída ilegível, tempo esgotado e resultado de outro modelo (MQ-17 e MQ-18). A comparação com a enumeração exige que ela tenha terminado. A falta de uma ferramenta opcional não reprova a CI, e o que ela provaria fica como não provado.
-- **TLC ou Z3 numa fronteira** só onde houver uma propriedade que a matriz e a intercalação não confiram. O lote registra a decisão final sobre as duas (QS-20).
+
+**Q3-B: outro domínio e saída.** CQ-22; QS-09, 14 e 16.
+
+- **O documental entra por último**, com uma tabela própria e a intercalação. O diff não pode tocar `sawe.qualification`, `Kernel.tla` nem o runner (QS-09).
+- **Uma página curta:** acrescentar um caso, um modelo ou uma cena, e repetir um contraexemplo.
+- **Saída:** cada QS e cada MQ com a evidência no commit integrado, wheel qualificada e os itens da #125 classificados, sem fechar nada de forma implícita.
 
 ## 6. Rastreio
 
@@ -296,10 +426,24 @@ Até 60 s somados de testes novos, medidos um a um, sem contar o paralelismo. O 
 | --- | --- |
 | QS-01, QS-16 (entrada) | Q0: §7 e [comentário na #125](https://github.com/A11yDevs/sawe/issues/125#issuecomment-8097713129) |
 | QS-02, QS-03, QS-04, QS-06 (matriz e comparação), QS-08 (cobertura) | Q1 |
-| QS-05, QS-06 (sequências), QS-07 (núcleo) | Q2 |
-| QS-17, QS-18 | Q0: §1A |
-| QS-07 (integração), QS-08 (F03 e o resto da paridade), QS-09, QS-14, QS-16 (saída), QS-20 (decisão final) | Q3 |
-| QS-10, QS-11, QS-12, QS-13, QS-15, QS-19 | Em todos |
+| QS-05, QS-06 (sequências), QS-07 (núcleo) | Q2-A, com o explorador em Python. No Q2-B, com o TLC |
+| QS-15 (gate formal), QS-17, QS-20 | Q2-B. A viabilidade é do Q0 (§1A) |
+| QS-18 | Q0, refeito nesta revisão: [verificacao/](verificacao/README.md) |
+| QS-07 (integração), QS-08 (F03 e o resto da paridade) | Q3-A |
+| QS-09, QS-14, QS-16 (saída) | Q3-B |
+| QS-10, QS-11, QS-12, QS-13, QS-15 (gate base), QS-19 | Em todos |
+
+| Invariantes, cenários e mutações | Antes desta revisão | Depois |
+| --- | --- | --- |
+| IQ-01 a 05, 07, 08 e 10 | Modelo em Python e journal | Modelo em TLA+ e journal (Q2-B) |
+| IQ-06 e 09 | Q3 | Q3-A |
+| CQ-01 a 07, 17, 19, 21 e 22 | Q2 | Q2-A, e de novo a partir do TLC no Q2-B |
+| CQ-08 a 16, 18 e 20 | Q3 | Q3-A |
+| MQ-01, 02, 06, 07, 11 e 13 | Q2 | Q2-A. As de modelo e de código, de novo no Q2-B; a MQ-11 vale também para o TLC |
+| MQ-04, 05 e 08 | Q3 | Q3-A |
+| MQ-15 | Q0 | Q0. Sem Z3 no gate, quem a detecta é a enumeração (Q1) |
+| MQ-16 | Revisão do Arquiteto | Q2-B, no gate |
+| MQ-17 e 18, no resultado externo | Q3, se houvesse | Q2-B, no gate |
 
 ## 7. Baseline
 
@@ -313,6 +457,8 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q2**, em `b3f7aef`, que tem os mesmos arquivos de `main@f4df25f`: 4.906 passaram e 52 puladas, de 109 a 124 s; Rego 58/58.
 
+**Para o Q2-B**, em `0f6be62`, que tem os mesmos arquivos de `main@1e42d5b`: 5.093 passaram e 52 puladas, em 93 s com quatro processos; Rego 58/58; CI e Compatibility verdes.
+
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
 ## 8. Gates de cada PR
@@ -322,11 +468,12 @@ Os do `AGENTS.md`: a suíte com `SAWE_REQUIRE_OPA=1`, `opa check --strict`, `opa
 - `git diff --stat main -- src` só mostra `src/sawe/qualification/` (D-SEP3-7);
 - as mutações do lote, com o teste que detectou cada uma;
 - o tempo da suíte, comparado ao do §7 para o lote;
-- no Q3, a wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel).
+- a partir do Q2-B, o gate formal verde no commit exato (§4A);
+- no Q3-B, a wheel do commit integrado, pelos [scripts de release](../README.md#qualificação-da-wheel).
 
 ## 9. Decisões
 
-As da SEP (D-SEP3-1 a D-SEP3-11) são ratificadas pelo mantenedor no merge da PR que traz esta especificação. A D-SEP3-10 e a D-SEP3-11 ratificam a possibilidade, não a ferramenta: a recomendação do §1A é acompanhada no Q2 e decidida no Q3.
+As da SEP. D-SEP3-1 a D-SEP3-11 foram ratificadas no merge da [#126](https://github.com/A11yDevs/sawe/pull/126). D-SEP3-12 a D-SEP3-15, da emenda, são ratificadas no merge da PR que a traz.
 
 **Aplicar o protótipo do Q2:** em `f4df25f`, `git apply docs/specs/sep-0003/prototipo-q2.patch` e `python -m pytest -q tests/test_q2_prototype.py`.
 

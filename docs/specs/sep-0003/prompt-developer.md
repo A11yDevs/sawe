@@ -1,44 +1,44 @@
-# Prompt para o agente Developer: SEP-0003, lote Q2
+# Prompt para o agente Developer: SEP-0003, lote Q2-B
 
-Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2**: as duas peças que faltam, exploração e intercalação, e o uso delas numa operação do núcleo, no modelo e no journal real.
+Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-B**: o modelo do núcleo em TLA+, verificado pelo TLC num gate próprio da CI, e os passos dele feitos no journal real.
 
-**Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), os §§ 1, 2, 4, 7 e 8 (vale mais que este prompt); a [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md), §§ 3 a 6 e 8; [`prototipo-q2.patch`](prototipo-q2.patch) e, em [`prototipo.patch`](prototipo.patch), `explore`, `Stage`, `interleave` e `tests/qualification_kernel.py`; `src/sawe/journal.py` e `src/sawe/coordination.py`.
+**Leia antes, nesta ordem:** `AGENTS.md`; [`especificacao.md`](especificacao.md), os §§ 2, 4, 4A, 7 e 8 (vale mais que este prompt); a [SEP-0003](../../architecture/sep/sep-0003-qualificacao-simbolica.md), §§ 3 a 5, 8, 9 e 10; [`verificacao/`](verificacao/README.md), com `Kernel.tla` e `kernel.py`; `tests/kernel_model.py`, `tests/test_kernel_model.py`, `tests/test_kernel_steps.py` e `tests/test_kernel_orders.py`; `src/sawe/journal.py`.
 
-**Pare e reporte** se esta especificação não estiver em `main`, se houver outra PR aberta nos mesmos arquivos ou em qualquer caso de "Quando parar" (§4).
+**Pare e reporte** se esta especificação não estiver em `main`, se houver outra PR aberta nos mesmos arquivos ou em qualquer caso de "Quando parar" (§4A).
 
-**Título da PR:** `feat(qualification): every order of what may happen to an operation`
+**Título da PR:** `test(qualification): the kernel model checked by TLC, and done by the journal`
 
-**Onde mexer:**
+**Onde mexer:** a tabela "Arquivos" do §4A. Nada em `src/`. `explore`, `tests/kernel_model.py` e as cenas ficam como estão: eles são a comparação, e só saem no Q2-C.
 
-| Arquivo | O quê |
-| --- | --- |
-| `src/sawe/qualification/` | `explore`, `interleave` e o que usam. `Table`, `compare`, `Report` e `digest` ficam como estão: o estado é escrito em JSON antes de chegar a eles (Q2-07A) |
-| `tests/test_qualification.py`, ou um teste novo do mecanismo | Q2-01 a Q2-07A |
-| Um módulo novo em `tests/` com o modelo | Q2-08, Q2-09 e Q2-14 |
-| Um teste novo com o journal real | Q2-10 a Q2-13 |
-| `docs/architecture/current.md` | O parágrafo da qualificação (Q2-15) e a linha de verificação |
+**Do protótipo:** `Kernel.tla` e `kernel.py` já rodaram sobre `1e42d5b` e servem de ponto de partida. Faltam neles o motivo da recusa no rótulo, o manifesto, a leitura completa do veredito, o arquivo de passos, a repetição dos contraexemplos e o job.
 
-**Dos protótipos:** o modelo e a conferência passo a passo do Q2 já foram medidos, e servem de ponto de partida. O `explore` e o `interleave` do primeiro atendem só em parte a Q2-04 a Q2-07: faltam limites de transições e de tempo total, a recusa de entrada malformada e o digest. O patch do Q2 traz a sua própria busca, `explored`, só para não depender do mecanismo: use `explore` no lugar dela. Não traga `test_qualification_prototype.py` nem nada do TLC ou do Z3.
+**Ordem que ajuda:**
+
+1. O runner e a leitura do resultado, com as saídas gravadas e sem Java (Q2B-06 a 09 e 15).
+2. O modelo e as propriedades (Q2B-01 a 05).
+3. A igualdade dos grafos (Q2B-10).
+4. O arquivo de passos e a troca em `test_kernel_steps.py` (Q2B-11 e 12).
+5. Os contraexemplos no journal (Q2B-13).
+6. O job, os documentos e as medidas (Q2B-14, 16 e 17).
 
 **Pontos em que é fácil errar:**
 
-- As revisões do Q1 acharam, uma a uma, entradas malformadas que o mecanismo aprovava. Antes de abrir a PR, tente cada parâmetro público com `NaN`, booleano, nulo, texto, objeto e sequência vazia. Nenhum pode dar `approved`.
-- No `interleave`, só `AssertionError` é da propriedade, da conferência ou de um ator (Q2-05). `JournalError` é a recusa esperada, e quem a trata é a cena, não o mecanismo.
-- Uma cena que aprova pode não estar conferindo nada. Tire a guarda do código e veja-a falhar, antes de confiar nela.
-- "Só um dos dois gravou" não prova a guarda de revisão: o estado já recusa o segundo. A propriedade é que nada foi gravado entre a leitura e a decisão.
-- O modelo sai das IQ. Se o journal divergir, não mude o modelo até concordar: relate a sequência.
-- A chamada, a tentativa e a geração de cada ator são as dele, não as últimas do arquivo.
-- Depois de uma divergência, não continue a partir daquele arquivo.
-- Um `setdefault` ou um conjunto esconde o segundo passo que cai na mesma chave. Compare os dois antes de descartar um (Q2-10A).
-- Na mutação do recurso, confira os motivos exatos: `("reserve_refused", "resource", "index")` e `("reopen_refused", "resource", "index")`. É o que prova que o motivo é lido.
-- A ordem de um `frozenset` muda de um processo para outro. Ordene pelo texto canônico antes do digest.
-- Uma mutação que muda o texto do código tem de falhar se o texto não for achado. Uma mutação que não se aplicou não foi detectada.
-- Solte os atores no fim também quando a ordem falha, e fora de uma transação.
-- `sleep` e sorteio não entram. O limite de tempo é só para não travar a CI.
-- O núcleo não conhece domínio nem fornecedor. As cenas do exemplo documental ficam em `tests/`.
+- O TLC sai com 0 e diz "No error has been found" sem nenhum invariante, com universo vazio e com uma guarda de nome errado. Só a Q2B-07 decide.
+- `VIEW` esconde o rótulo. Uma testemunha que o lê, rodada com `VIEW`, aprova em silêncio. Progresso também roda sem `VIEW`.
+- `observe` é sempre possível. "Sem impasse" não quer dizer nada neste modelo; o invariante de repouso quer.
+- A 1.7.4 não nomeia a propriedade temporal violada: uma por execução.
+- A release v1.8.0 é reconstruída sob o mesmo nome. Use a 1.7.4, com o SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`, e pare se ele não bater.
+- Uma ação com duas alternativas verdadeiras aparece duas vezes no grafo. Compare conjuntos, e o conteúdo, não as contagens.
+- O modelo sai das IQ. Se o journal divergir, relate a sequência; não mude o modelo até concordar.
+- Um contraexemplo repetido só prova a guarda se o último passo for recusado pelo motivo exato, e se ele for feito quando a guarda sai do código.
+- Sem `SAWE_REQUIRE_TLC`, um teste pulado não é aprovação. O motivo do pulo diz isso.
+- O manifesto e as saídas gravadas não podem trazer caminho nem nome da máquina. O TLC os imprime.
+- O job não usa filtro de caminhos nem resultado guardado.
+- `false`, `0` e nulo são diferentes também na leitura dos valores do TLA+.
+- Uma mutação cujo texto não foi achado não foi detectada.
 
-**Gates e mutações:** §8 e as dezoito do §4, uma por vez, desfazendo cada uma. Rode-as com os arquivos do último commit.
+**Gates e mutações:** §8 e as quinze do §4A, uma por vez, com os arquivos do último commit. O job `formal` tem de estar verde nele.
 
 **Proibições:** merge, tag, release, force-push, review ou comentário em issue; worker real, endpoint vivo, credencial em log; acesso a `~/.local/state/sawe/`, `~/.config/sawe/`, journals ou hosts de piloto. Use só journals temporários.
 
-**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q2-01 a Q2-15, com Q2-07A e Q2-10A, com o teste que o prova; estados, transições, passos distintos e ordens de cada cena; as dezoito mutações e o que falhou em cada uma; linhas do mecanismo e tempo dos testes novos; os limites do §4; as diferenças em relação à especificação; o que ficou sem verificar. A descrição da PR tem de bater com o último commit.
+**Relatório final:** link da PR, HEAD, gates e contagens; cada requisito Q2B-01 a Q2B-17 com o teste que o prova; a tabela de propriedades, com veredito, estados, tempo e memória; as quinze mutações e o que falhou em cada uma; quais contraexemplos foram feitos no journal e por que algum não foi; o tempo do job a frio e com cache; linhas do runner e tamanho do arquivo de passos; os limites; as diferenças em relação à especificação; o que ficou sem verificar. A descrição da PR tem de bater com o último commit.

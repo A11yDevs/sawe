@@ -1,6 +1,7 @@
 # SEP-0003 — Infraestrutura genérica de modelagem e qualificação simbólica de workflows
 
 **Estado:** aceita. O mantenedor ratificou as decisões do §9 em 26/12/2026, no merge da PR que trouxe esta SEP ([#126](https://github.com/A11yDevs/sawe/pull/126)). A conclusão segue o §7.
+**Emenda de 27/12/2026:** o TLC passa a verificador oficial dos modelos de transição, com um marco formal antes do lote Q3. O que mudou está no §10; as decisões D-SEP3-12 a D-SEP3-15 são ratificadas no merge da PR que traz a emenda.
 **Horizonte:** depois da PR B da 1.2.0 e antes da PR C, conforme o [checkpoint #125](https://github.com/A11yDevs/sawe/issues/125). Não reserva versão, não pressupõe 1.3.0 nem 2.0.0.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [current.md](../current.md) (estado implementado) · [especificação dos lotes](../../specs/sep-0003/especificacao.md)
 
@@ -13,11 +14,11 @@ Esta SEP cria um mecanismo comum, pequeno, para:
 - comparar o esperado com o observado, com contraexemplo;
 - explorar sequências limitadas de eventos e conferir invariantes em cada estado;
 - executar o código real de dois atores em todas as ordens entre as suas transações, com journal temporário;
-- conferir o mesmo modelo ou a mesma tabela com uma ferramenta externa, quando isso trouxer uma evidência que a busca simples não dá.
+- verificar com o TLC os modelos de transição, escritos em TLA+, e fazer no código real cada passo que eles preveem.
 
-Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras, eventos e harness.
+Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras, modelo, propriedades e a ligação dos eventos ao seu código.
 
-**Não objetivos:** outro executor de regras; um verificador de modelos próprio; exigir TLC, Z3 ou Java de quem instala ou usa o SAWE; traduzir automaticamente regras CLIPS, políticas Rego ou código; mudar `sawe.rules`; levar a lógica transacional ou as políticas Rego para tabelas; DSL, ontologia, plugins ou formato público; metodologia ou presets da SEP-0002; provar ausência de defeitos por exploração finita; usar qualquer resultado de qualificação para autorizar ou iniciar um efeito.
+**Não objetivos:** outro executor de regras; um verificador de modelos próprio; exigir TLC, Z3 ou Java de quem instala ou usa o SAWE, ou de quem roda a suíte base; traduzir automaticamente regras CLIPS, políticas Rego ou código; mudar `sawe.rules`; levar a lógica transacional ou as políticas Rego para tabelas; DSL, ontologia, plugins ou formato público; metodologia ou presets da SEP-0002; provar ausência de defeitos por exploração finita; usar qualquer resultado de qualificação para autorizar ou iniciar um efeito; escolher a linguagem declarativa de execução, que é assunto da futura SEP-0004.
 
 ## 2. Fronteiras
 
@@ -32,9 +33,10 @@ Um domínio novo deve acrescentar só o que é dele: dimensões, tabela, regras,
 | --- | --- |
 | CLIPS (`sawe.rules`) | Conclui a partir de fatos. Pode ser o julgado ou o oráculo, nunca os dois na mesma comparação |
 | Tabela normativa | Diz o que se espera. Não é gerada pelo código que julga |
-| Explorador | Gera sequências e procura violações. Não é o planejador: não busca um objetivo |
-| Verificador de modelos externo (candidato: TLC, do TLA+) | Confere propriedades de um modelo de transições, inclusive de progresso. Não diz nada do código que o modelo descreve |
-| Solver de restrições externo (candidato: Z3) | Responde a uma pergunta lógica sobre um universo declarado. Não conta casos nem mostra que um estado é alcançável |
+| Explorador em Python (`explore`) | Referência transitória do Q2, congelada. Sai quando o critério da D-SEP3-13 for atendido |
+| TLC, sobre modelos em TLA+ | Verificador oficial dos modelos de transição: invariantes, progresso sob hipótese declarada, repousos e o grafo de passos. Não diz nada do código que o modelo descreve |
+| Intercalação (`interleave`) | Roda o código real em todas as ordens dos passos marcados. Não cobre quedas nem o que acontece dentro de uma transação |
+| Z3 | Não adotado; reabre pelo critério da D-SEP3-15. Responde a uma pergunta lógica sobre um universo declarado. Não conta casos nem mostra que um estado é alcançável |
 | SQLite | Decide, numa transação, o que depende do estado atual |
 | Rego, PDDL | Admissibilidade; planejamento |
 
@@ -48,14 +50,18 @@ Quatro peças pequenas, tiradas do protótipo. Cada uma só fica se tiver dois c
 | --- | --- | --- |
 | **Matriz** | dimensões finitas; linhas com condições, exclusivas ou por precedência declarada | a linha de cada combinação; contagem por linha; lacunas, sobreposições, valores fora da dimensão, IDs repetidos e linhas que nada alcança |
 | **Comparação** | os casos obrigatórios, com o esperado; todas as respostas observadas, com o caso de cada uma | divergências: resposta diferente, ausente, repetida ou de um caso que não foi pedido. `false`, `0` e nulo são diferentes |
-| **Exploração** | estado inicial, função de transição, invariantes, limites | estados e transições vistos; se terminou dentro dos limites; violações, com a sequência que leva a elas |
+| **Exploração** | modelo com estado inicial e transições, propriedades com nome, limites | estados e transições vistos; se terminou dentro dos limites; violações, com a sequência que leva a elas. É feita pelo TLC; o `explore` em Python é a referência transitória |
 | **Intercalação** | atores que chamam o código real e param em pontos marcados; o que conferir depois de cada passo; limite de ordens | quantas ordens executou; se foram todas; a primeira ordem que viola |
 
 **Modelo de transições.** Declara o estado inicial, as variáveis e os seus valores, os eventos com o ator, as guardas, o que cada evento muda, os invariantes com nome e as hipóteses sobre o ambiente. É um modelo para qualificar, não um motor de execução. Uma propriedade de progresso declara de que hipótese depende e nunca exige que uma operação incerta se resolva sem prova ou autorização.
 
-**Estratégia.** A exploração pode ser a busca simples ou um verificador externo; a matriz pode ser conferida por enumeração ou, além dela, por um solver. A escolha é por propriedade e por evidência. Não há registro de ferramentas, formato comum nem conversor: o que se compartilha é o significado dos eventos e do resultado.
+**Estratégia.** Um comportamento de transição é modelado em TLA+ e verificado pelo TLC. A matriz é conferida por enumeração. Não há registro de ferramentas, formato comum nem conversor: o que se compartilha é o significado dos eventos e do resultado.
+
+**Python na qualificação.** Fica com o que é infraestrutura ou toca o código real: comparação, projeção, ligação de eventos a pedidos, repetição dos passos, intercalação e leitura do que a ferramenta disse. Uma função de transição escrita em Python que repita a semântica de um modelo é exceção, com motivo, recorte e destino escritos.
 
 **Resultado.** Só há três: `approved`, `violated` e `inconclusive`. Um limite atingido, um ator que não responde ou nenhum caso comparado é `inconclusive`. O gate só aceita `approved`. Um harness em que algum ator não fez nada também é `inconclusive`. Uma falha do motor de regras ou do harness reprova, e nunca é relatada como violação de um invariante. Uma violação comprovada continua violação, mesmo que outro limite seja atingido.
+
+**Gate formal.** Exige o TLC, numa lane própria da CI. Nela, ferramenta ausente, tempo esgotado, saída que não se entende, propriedade não executada, universo vazio, identidade diferente ou busca incompleta reprovam. A suíte base, a instalação e a wheel não dependem dele.
 
 **Resultado de uma ferramenta externa.** Guarda o que ela disse, a pergunta feita e o que a resposta significa para a propriedade. O código de saída sozinho não basta. `sat` é bom quando se pergunta se uma linha é alcançada, e ruim quando se pergunta se há lacuna. `unknown`, tempo esgotado, ferramenta ausente ou saída que não se entende é `inconclusive`. Antes de uma propriedade universal, confere-se que o universo não é vazio.
 
@@ -78,7 +84,7 @@ A decisão e a identidade saem da mesma cópia, que ninguém altera depois. Dois
 3. Uma tabela convertida mecanicamente em regras não prova as regras que gerou.
 4. Projeção, regras, transição e escrita são testadas separadamente.
 5. Uma transição atômica no modelo é uma hipótese. A intercalação a confere no código, com duas instâncias do journal no mesmo arquivo, sem espera por relógio, e só aceita estados que o modelo também alcança. Isso não basta: também se confere, transição por transição, que o código termina onde o modelo diz, porque dois passos errados podem terminar em estados permitidos. Cada evento do modelo diz a ação real que lhe corresponde, ou que não há nenhuma, e a recusa é conferida pelo motivo. Um passo que diverge é relatado, e nada parte dele.
-6. Um modelo certo não prova o código. O contraexemplo de uma ferramenta externa é repetido no código real, com a guarda e sem ela. Se não puder ser repetido, diz-se por quê.
+6. Um modelo certo não prova o código, e um contraexemplo não substitui o grafo: cada passo distinto do modelo verificado é feito no código real. O contraexemplo de uma ferramenta externa é repetido no código real, com a guarda e sem ela. Se não puder ser repetido, diz-se por quê.
 7. Dois artefatos gerados da mesma fonte não se confirmam um ao outro.
 
 ## 5. Invariantes
@@ -135,7 +141,7 @@ Cada fronteira tem a sua matriz pequena. Não há matriz única: as interações
 | QS-02 | Mecanismo no núcleo, sem dependência reversa nem palavra de domínio, e sem ser importado em execução |
 | QS-03 | Matriz com cobertura, exclusividade ou precedência, valores inválidos e linhas inalcançáveis, cada falha com teste |
 | QS-04 | CLIPS só por `sawe.rules`, com os mesmos limites, versões e digests |
-| QS-05 | Exploração limitada, sem repetir estados nem confundir dois diferentes, que acha uma violação que nenhuma linha isolada mostra. O modelo pode ser confrontado com uma ferramenta externa, sem tradução automática |
+| QS-05 | Exploração limitada, sem repetir estados nem confundir dois diferentes, que acha uma violação que nenhuma linha isolada mostra. É feita pelo TLC sobre um modelo em TLA+, com propriedades, hipóteses e recorte declarados. Sem tradução automática. *(emendado)* |
 | QS-06 | Cada caso obrigatório respondido uma vez, e nenhum outro. Contraexemplo com caso, regra ou invariante, esperado e observado; `inconclusive` reprova; o que a ferramenta disse é distinto do veredito |
 | QS-07 | IQ-01 a IQ-10 e CQ-01 a CQ-22 rastreados a testes; os de concorrência, no journal real com duas conexões |
 | QS-08 | Todas as tabelas normativas versionadas conferidas pelo mecanismo, com os IDs e resultados atuais; um recorte do F03 de software com dimensões declaradas |
@@ -145,14 +151,14 @@ Cada fronteira tem a sua matriz pequena. Não há matriz única: as interações
 | QS-12 | Superfície pública, formato do journal, digests das regras e golden PDDL sem mudança |
 | QS-13 | Tempo e contagens medidos; cada verificação com o seu orçamento; o de CI, fixado depois da baseline |
 | QS-14 | Uma página curta: como acrescentar um caso e como repetir um contraexemplo |
-| QS-15 | O gate é a suíte que já existe na CI. Nenhum workflow nem serviço novo, e nenhuma ferramenta externa obrigatória por omissão |
+| QS-15 | O gate base é a suíte que já existe na CI, sem ferramenta formal. **Exceção:** o gate formal exige o TLC num job a mais do workflow `CI`, uma vez, em Linux. Nenhum workflow nem serviço novo *(emendado)* |
 | QS-16 | Os itens do checkpoint #125 classificados na entrada e na saída, sem fechamento implícito |
-| QS-17 | Prova de conceito de verificação de modelos no protocolo de geração: propriedades, hipóteses, mutação e contraexemplo repetido no código real |
-| QS-18 | Prova de conceito de solver numa tabela normativa: lacuna, exclusividade, precedência, universo vazio e `unknown`, confrontados com a enumeração |
-| QS-19 | A instalação e a wheel funcionam sem as ferramentas externas; nada em execução as importa, e o QS-12 continua valendo |
-| QS-20 | A decisão de adotar ou não cada ferramenta registrada, com cobertura por propriedade, custo e limite. Uma prova que não foi feita não conta como aprovada |
+| QS-17 | Verificação de modelos qualificada no modelo ampliado do núcleo: propriedades, hipóteses, testemunhas, mutações, cada passo e cada contraexemplo repetidos no código real. A prova de conceito do Q0 fica como histórico *(emendado)* |
+| QS-18 | Prova de conceito de solver numa tabela normativa: lacuna, exclusividade, precedência, universo vazio e `unknown`, confrontados com a enumeração. Refeita sobre `1e42d5b`, nas oito tabelas *(emendado)* |
+| QS-19 | A instalação, a wheel e a suíte base funcionam sem as ferramentas externas; nada em execução as importa, e o QS-12 continua valendo *(emendado)* |
+| QS-20 | A decisão de adotar ou não cada ferramenta registrada, com cobertura por propriedade, custo e limite. Uma prova que não foi feita não conta como aprovada. A decisão é tomada antes do Q3 *(emendado)* |
 
-**Concluída** quando os vinte tiverem evidência no commit integrado, com CI, Compatibility e wheel qualificada, e o mantenedor aceitar. A PR C, o teste real e a publicação da 1.2.0 não são condição: dependem desta conclusão.
+**Concluída** quando os vinte tiverem evidência no commit integrado, com CI, gate formal, Compatibility e wheel qualificada, e o mantenedor aceitar. A PR C, o teste real e a publicação da 1.2.0 não são condição: dependem desta conclusão.
 
 **Um defeito real achado pelo mecanismo** é relatado e corrigido em PR própria, pelo ciclo normal. Não entra escondido num lote desta SEP.
 
@@ -188,7 +194,7 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | ID | Decisão | Estado |
 | --- | --- | --- |
 | D-SEP3-1 | A infraestrutura de qualificação é pré-requisito da expansão da SEP-0002 a novos domínios. Correções de defeito e segurança não esperam por ela | Ratificada pelo mantenedor, 26/12/2026 |
-| D-SEP3-2 | O mecanismo tem quatro peças (matriz, comparação, exploração e intercalação) e reusa `sawe.rules`. Uma ferramenta externa pode complementar a matriz e a exploração, por evidência. Sem interface de oráculo, DSL nem registro de ferramentas | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-2 | O mecanismo tem quatro peças (matriz, comparação, exploração e intercalação) e reusa `sawe.rules`. Uma ferramenta externa pode complementar a matriz e a exploração, por evidência. Sem interface de oráculo, DSL nem registro de ferramentas | Ratificada pelo mantenedor, 26/12/2026. Emendada pela D-SEP3-12 e pela D-SEP3-13 |
 | D-SEP3-3 | Modelo, oráculo, projeção e execução são separados. Nenhum resultado de qualificação autoriza ou inicia efeito | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-4 | Toda verificação declara universo, propriedades, hipóteses e limites. O que faltou é `inconclusive`, que reprova, salvo violação comprovada. Uma redução preserva a propriedade examinada ou é declarada como recorte menor | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-5 | `sawe.qualification` é experimental e não é importado em execução | Ratificada pelo mantenedor, 26/12/2026 |
@@ -196,5 +202,28 @@ Uma mutação equivalente é justificada, não contada como detectada. A mesma m
 | D-SEP3-7 | Os lotes desta SEP não mudam módulos existentes de `src/`. Se um consumidor provar que isso é necessário, o lote para e a mudança é decidida à parte | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-8 | Ordem: PR B, esta SEP, PR C, release 1.2.0 com as três PRs | Ratificada pelo mantenedor, 26/12/2026 |
 | D-SEP3-9 | A #125 continua aberta e registra a classificação de entrada e de saída | Ratificada pelo mantenedor, 26/12/2026 |
-| D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026 |
-| D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026 |
+| D-SEP3-10 | A qualificação admite verificadores de modelos externos, fora da instalação e da execução. O modelo e o que ele prova ficam com o dono. TLC é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. A última frase é substituída pela D-SEP3-12 |
+| D-SEP3-11 | A qualificação admite solvers de restrições externos, nas mesmas condições. Cada resposta é ligada à pergunta, ao universo e ao requisito, e `sat` não prova que um estado é alcançável. Z3 é candidato, não requisito | Ratificada pelo mantenedor, 26/12/2026. Decidida pela D-SEP3-15 |
+| D-SEP3-12 | TLA+ é a linguagem dos modelos de transição da qualificação, e o TLC, o verificador oficial. A adoção vale quando o lote Q2-B for integrado com os critérios dele atendidos. O Q3 não começa antes. Se o Q2-B não puder atendê-los, o avanço para, e o mantenedor decide | Proposta; o merge da emenda ratifica |
+| D-SEP3-13 | Não se mantém um segundo verificador de modelos. `explore` e a função de transição em Python ficam congelados e saem quando: o grafo do TLC for igual ao deles nas configurações e mutações do Q2; todos os passos e históricos forem feitos no journal a partir do TLC; e cada mutação que eles detectam tiver outro teste que a detecte. `interleave`, `Table`, `compare`, `Report` e `digest` ficam | Proposta; o merge da emenda ratifica |
+| D-SEP3-14 | O gate formal é obrigatório e isolado: um job do workflow `CI`, em Linux, em todo push e PR, sem filtro de caminhos e sem reaproveitar resultado. A versão e o digest da ferramenta são fixos | Proposta; o merge da emenda ratifica |
+| D-SEP3-15 | Z3 não é adotado: nas oito tabelas e nas mutações, não achou nada que a enumeração não ache, e não dá as contagens. Reabre com uma tabela acima do limite da matriz, uma restrição sobre números ou uma pergunta lógica que a enumeração não termine | Proposta; o merge da emenda ratifica |
+
+## 10. Emenda de 27/12/2026
+
+**Motivo.** Até o Q2, o explorador em Python era o gate das sequências, e o TLC, uma conferência manual do Arquiteto. Cada domínio novo pediria outro modelo escrito em Python, ao lado do formal. O mantenedor decidiu antecipar o verificador maduro e não manter um próprio.
+
+**O que mudou de fato desde o Q0.** O protótipo da emenda mostra que o TLC entrega o grafo inteiro do modelo do Q2, com o nome de cada evento, e que esse grafo basta para fazer todos os passos no journal real ([medidas](../../specs/sep-0003/verificacao/README.md)). Sem isso, o explorador teria de ficar.
+
+| Antes | Depois |
+| --- | --- |
+| D-SEP3-2: a ferramenta externa complementa a exploração | O TLC faz a exploração (D-SEP3-12). As outras três peças não mudam |
+| D-SEP3-10: TLC é candidato | Verificador oficial, depois do Q2-B (D-SEP3-12) |
+| D-SEP3-11: Z3 é candidato | Não adotado, com critério para reabrir (D-SEP3-15) |
+| QS-05: explorador próprio, confronto externo opcional | Exploração pelo TLC |
+| QS-15: nenhuma ferramenta externa obrigatória | O mesmo na suíte base; exceção para o gate formal |
+| QS-17, QS-18: provas de conceito | Qualificação no modelo do Q2; Z3 refeito nas oito tabelas |
+| QS-19 | Inclui a suíte base |
+| QS-20: decisão no Q3 | Decisão antes do Q3 |
+
+**Não mudam:** as IQ, os CQ, as MQ, os outros QS e as decisões D-SEP3-1 e D-SEP3-3 a D-SEP3-9. Na D-SEP3-5, `sawe.qualification` continua experimental e fora da execução. A concordância de dois modelos do mesmo autor confere a escrita, não a intenção: quem julga o código é a repetição no journal real.
