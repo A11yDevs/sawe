@@ -1,0 +1,509 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index 4affe16..ae95bf0 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -34,6 +34,7 @@ from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleErr
+ from sawe import planning, planning_basis, planning_binding, stateful_observation
+ from sawe.machine import ADMITTED, Machine
+ from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
++from sawe.role import Prepared
+ from sawe.rules import Module, Rules
+ from sawe.snapshot import matches
+ from sawe.transitions import evaluate, propose
+@@ -609,13 +610,25 @@ class DocumentsHost:
+ 
+     # What came out of it.
+ 
+-    def track(self, journal: Journal, profile, record: Mapping[str, Any]) -> dict[str, Any]:
++    role_machine = Machine.load(Path(__file__).parent / "machines" / "track.jsonc")
++
++    def role_facts(self, journal, profile, record) -> dict[str, Any]:
++        folder = self._folder(profile, record["target"])
++        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": ""}])[-1]["attempt_id"]
++        found, log, _ = _artifact(folder / "executions", last)
++        now, then = _revisions(folder)["source"], json.loads(record["expectation"])["snapshot"]["source"]
++        return {"log": None if not found else "finished" if log.get("outcome") else "open",
++                "source_same": None if now is None else now == then}
++
++    def track(self, journal: Journal, profile, record: Mapping[str, Any], *, revision: int | None = None) -> dict[str, Any]:
+         """Observe the last attempt: whether it ended, what it made and whether that is the effect.
+ 
+         What was settled is not looked at again: ``next`` and ``context`` tell what there is now. It is judged on what is
+         recorded of it now, and recorded only if that is still it: if it changed meanwhile, it is observed once more,
+         and then left to whoever asks again (``StaleError``).
+         """
++        if revision is not None:
++            return self._track(journal, profile, record["operation_id"], judged=revision)
+         try:
+             return self._track(journal, profile, record["operation_id"])
+         except StaleError:
+@@ -625,9 +638,12 @@ class DocumentsHost:
+     def _shown(record: Mapping[str, Any]) -> dict[str, Any]:
+         return {"operation_id": record["operation_id"], "state": record["state"], "observation": json.loads(record["observation"] or "null")}
+ 
+-    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None) -> dict[str, Any]:
++    def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None,
++               judged: int | None = None) -> dict[str, Any]:
+         """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
+         record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
++        if judged is not None and at != judged:
++            raise StaleError(f"{operation_id} changed since it was judged")
+         if record["state"] not in ACTIVE:
+             return self._shown(record)
+         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
+@@ -642,6 +658,8 @@ class DocumentsHost:
+             # It was cut off before the receipt: that of this attempt, if nothing changed since; then judged on it.
+             journal.record_receipt(record["operation_id"], last["attempt_id"], log, dispatch_id=log["execution"],
+                                    revision=at)
++            if judged is not None:
++                raise Prepared
+             return self._track(journal, profile, operation_id, prepared=last["attempt_id"])
+         artifact, effect = PRODUCES[record["capability"]]
+         seen = _seen(folder)
+diff --git a/examples/documents/domains/documents-demo/policies/role.rego b/examples/documents/domains/documents-demo/policies/role.rego
+new file mode 100644
+index 0000000..6fc2f23
+--- /dev/null
++++ b/examples/documents/domains/documents-demo/policies/role.rego
+@@ -0,0 +1,15 @@
++package sawe.role
++import rego.v1
++
++# What the role that coordinates may ask of this domain. It says nothing of an effect: those are of guard.rego and a person.
++queries := {"role.status", "role.context", "role.check", "role.operation.show"}
++local := {"role.next", "role.operation.track"}
++
++reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in (queries | local) }
++reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator" }
++reasons contains "ANOTHER_AGENT" if { input.action.name in local; input.facts.agent == "another" }
++reasons contains "NOT_ADMITTED" if { input.facts.operation == true; not input.facts.admitted == true }
++
++default allow := false
++allow if { count(reasons) == 0 }
++decision := {"allow": allow, "reasons": sort([r | some r in reasons])}
+diff --git a/examples/documents/machines/track.jsonc b/examples/documents/machines/track.jsonc
+new file mode 100644
+index 0000000..b0b36e4
+--- /dev/null
++++ b/examples/documents/machines/track.jsonc
+@@ -0,0 +1,19 @@
++{
++  // Whether a role that coordinates may record what an execution did. A person may always ask for it with ``operation track``.
++  "schema": "sawe.machine@1",
++  "id": "documents.track",
++  "version": 1,
++  "states": ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"],
++  "terminal": ["committed", "failed", "not_committed", "abandoned"],
++  "facts": {
++    // The log of the last attempt: it tells an outcome, or not yet.
++    "log": ["finished", "open"],
++    // The source is still the one the operation was made for.
++    "source_same": [true, false]
++  },
++  "events": ["track"],
++  "transitions": [
++    {"id": "D1", "event": "track", "from": ["intended", "submitted", "worker_completed", "uncertain"],
++     "when": {"log": ["finished"], "source_same": [true]}}
++  ]
++}
+diff --git a/src/sawe/role.py b/src/sawe/role.py
+new file mode 100644
+index 0000000..c2aaa2a
+--- /dev/null
++++ b/src/sawe/role.py
+@@ -0,0 +1,157 @@
++"""PROTOTYPE (SEP-0004, E3a). The entry of a role that coordinates: a request is judged by its class, the role, the machine and
++the policy, and a record is made only on the revision that was judged. It mediates what goes through it, and is no sandbox."""
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from contextlib import closing
++from dataclasses import dataclass
++from functools import cached_property
++from pathlib import Path
++from typing import Any, Callable, Iterable, Mapping, Protocol
++
++from . import cli
++from .composition import Composition, Runtime
++from .engine import Action, DecisionEngine
++from .journal import JournalReading, StaleError
++from .machine import ADMITTED, UNKNOWN, Machine
++from .opa import OPA
++
++QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"
++CLASSES = {"status": QUERY, "next": LOCAL, "context": QUERY, "operation show": QUERY, "check": QUERY, "operation track": LOCAL,
++           "dispatch": SENSITIVE, "operation close": SENSITIVE, "operation recover": SENSITIVE}
++POLICY, DECISION = "policies/role.rego", "data.sawe.role.decision"
++
++
++class Prepared(Exception):
++    """A judged record was made that what was asked needs first: it is all judged again, on what there is now."""
++
++
++class Mediated(Protocol):
++    """What a runtime says of itself so that a role may record of its operations. Without it, it is refused."""
++    role_machine: Machine
++
++    def role_facts(self, journal: Any, profile: Any, record: Mapping[str, Any]) -> Mapping[str, Any]: ...
++
++
++@dataclass(frozen=True)
++class Seen:
++    state: str | None
++    revision: int | None
++    facts: Mapping[str, Any]
++    agent: str | None = None  # expected, another, or None: not known
++
++
++def _no(*reasons: str, **more: Any) -> dict[str, Any]:
++    return {"status": "refused", "reasons": list(reasons), **{k: v for k, v in more.items() if v}}
++
++
++def ask(action: str, target: str, *, role: str, allows: Iterable[str], policy: DecisionEngine, act: Callable[[Seen | None], Any],
++        observe: Callable[[], Seen] | None = None, machine: Machine | None = None, agent: str | None = None) -> dict[str, Any]:
++    kind = CLASSES.get(action)
++    if kind is None:
++        return _no("UNKNOWN_ACTION")
++    if kind == SENSITIVE:
++        return _no("HUMAN_ONLY", command=f"sawe {action}")
++    if action not in allows:
++        return _no("NOT_OF_ROLE")
++    changed = prepared = 0
++    while True:
++        seen, said = observe() if observe else None, None
++        facts: dict[str, Any] = {"role": role, "kind": kind, "agent": seen.agent if seen else agent, "operation": seen is not None}
++        if seen is not None and machine is not None:
++            said = machine.decide(seen.state, action.rpartition(" ")[2], seen.facts)
++            if said.kind != ADMITTED:
++                return _no("STATE_UNKNOWN" if said.kind == UNKNOWN else "NOT_ADMITTED", state=seen.state, prepared=bool(prepared),
++                           unmet=list(said.unmet), missing=list(said.missing), machine=said.machine, digest=said.digest)
++            facts.update(admitted=True, state=seen.state, revision=seen.revision, machine=said.machine, digest=said.digest)
++        try:
++            found = policy.evaluate(Action(f"role.{action.replace(' ', '.')}", target), facts)
++            if type(found.allowed) is not bool or (found.allowed and found.reasons):
++                raise ValueError("inconsistent decision")
++        except Exception:
++            return _no("POLICY_UNAVAILABLE", prepared=bool(prepared))
++        if not found.allowed:
++            return _no(*found.reasons, prepared=bool(prepared))
++        try:
++            done = act(seen)
++        except StaleError:
++            changed += 1
++        except Prepared:
++            prepared += 1
++        else:
++            return {"status": "done", "agent": facts["agent"] or "unknown", "result": done, **({"transition": said.transition,
++                    "machine": said.machine, "digest": said.digest, "revision": seen.revision} if said else {})}
++        if changed > 1 or prepared > 1:
++            return _no("CHANGED_MEANWHILE", prepared=bool(prepared))
++
++
++class _Reading(cli.Context):
++    """A query: whatever its handler asks of the journal, it is of a copy."""
++
++    @cached_property
++    def journal(self):  # type: ignore[override]
++        return JournalReading(self.journal_path)
++
++
++class _Refused(Exception):
++    pass
++
++
++class _Asked(argparse.ArgumentParser):
++    def error(self, message: str) -> None:  # type: ignore[override]
++        raise _Refused("not an invocation of this entry")
++
++
++def main(argv: Iterable[str], *, runtime: Runtime, roles: Mapping[str, Iterable[str]], config_dir: Path, state_dir: Path) -> int:
++    parser = _Asked(prog="sawe-role", add_help=False, allow_abbrev=False)
++    parser.add_argument("--role", required=True)
++    parser.add_argument("--profile", required=True)
++    parser.add_argument("command", nargs="+")
++    try:
++        given = list(argv)
++        if "--" in given:
++            raise _Refused("not an invocation of this entry")
++        asked = parser.parse_args(given)
++        words = asked.command
++        name = " ".join(words[:2]) if words[0] == "operation" else words[0]
++        given = words[2:] if words[0] == "operation" else words[1:]
++        if len(given) != (0 if name == "status" else 1):
++            raise _Refused("not an invocation of this entry")
++    except _Refused as exc:
++        print(json.dumps({"status": "error", "type": "UsageError", "message": str(exc), "note": "Nothing was evaluated."}))
++        return 1
++    composition = Composition([runtime], (), cli.COMMANDS)
++    full = ["--config-dir", str(config_dir), "--state-dir", str(state_dir), *words,
++            *([] if name in ("status", "operation show") else ["--profile", asked.profile])]
++    try:
++        if CLASSES.get(name) in (None, SENSITIVE):
++            answer = ask(name, "", role=asked.role, allows=(), policy=None, act=None)  # type: ignore[arg-type]
++        else:
++            args = cli._parser(composition, runtime).parse_args(full)
++            setattr(args, "profile", asked.profile)
++            ctx = (_Reading if CLASSES[name] == QUERY else cli.Context)(args, composition)
++            profile, domain, _ = ctx._resolved
++            policy = OPA(domain.directory / POLICY, DECISION)
++            common = {"role": asked.role, "allows": roles.get(asked.role, ()), "policy": policy}
++            if name == "operation track":
++                machine = getattr(runtime, "role_machine", None)
++                with closing(JournalReading(ctx.journal_path)) as copy:
++                    record = copy.get(given[0]) or copy.by_dispatch(given[0])
++                if machine is None or record is None or (record["domain"], record["profile"]) != (runtime.domain, profile.name):
++                    answer = _no("NOT_MEDIATED" if machine is None else "UNKNOWN_OPERATION")
++                else:
++                    def look() -> Seen:
++                        now, revision = ctx.journal.current(record["operation_id"])
++                        return Seen(now["state"], revision, runtime.role_facts(ctx.journal, profile, now))
++                    answer = ask(name, record["target"], observe=look, machine=machine, **common,
++                                 act=lambda seen: runtime.track(ctx.journal, profile, record, revision=seen.revision))
++            else:
++                answer = ask(name, given[0] if given else "", act=lambda _: args.handler(ctx), **common)
++                if CLASSES[name] == QUERY:
++                    answer["journal"] = {"exists": ctx.journal.exists, "available": ctx.journal.available}
++    except Exception as exc:
++        return cli._failed(exc)
++    print(cli._json({"action": name, "role": asked.role, **answer}))
++    return 0 if answer["status"] == "done" else 2
+diff --git a/tests/formal/Mediation.tla b/tests/formal/Mediation.tla
+new file mode 100644
+index 0000000..c04bf1f
+--- /dev/null
++++ b/tests/formal/Mediation.tla
+@@ -0,0 +1,70 @@
++----------------------------- MODULE Mediation -----------------------------
++(* PROTOTYPE (SEP-0004, E3a). One request of a role: it observes, judges and records, while others record, the policy changes and
++   the world does too. `Out` has the guards that are taken out. What is asked may need another record first (`Prepare`): it is made
++   on what was judged, and all is judged again. The policy and the world are not under the revision: the Gap properties say so. *)
++EXTENDS Naturals, FiniteSets, TLC
++CONSTANTS MaxRevision, Out
++Guards == {"machine", "policy", "revision", "unknown", "sensitive", "bound", "rejudge", "prepared"}
++ASSUME Out \subseteq Guards
++VARIABLES op, rev, readable, policy, world, pc, action, seen, changed, prep, bad
++vars == <<op, rev, readable, policy, world, pc, action, seen, changed, prep, bad>>
++On(g) == g \notin Out
++States == {"submitted", "uncertain", "committed"}
++None == [op |-> "none", rev |-> 0, world |-> 0, policy |-> FALSE]
++Admits(s) == s \in {"submitted", "uncertain"}
++Init == /\ op = "submitted" /\ rev = 0 /\ readable \in BOOLEAN /\ policy \in BOOLEAN /\ world = 0 /\ pc = "idle"
++        /\ action = "none" /\ seen = None /\ changed = 0 /\ prep = 0 /\ bad = {}
++If(c, x) == IF c THEN {x} ELSE {}
++(* The others. *)
++Other == /\ rev < MaxRevision /\ rev' = rev + 1 /\ op' \in {s \in States : op # "committed" /\ s # op}
++         /\ UNCHANGED <<readable, policy, world, pc, action, seen, changed, prep, bad>>
++Policy == policy' = ~policy /\ UNCHANGED <<op, rev, readable, world, pc, action, seen, changed, prep, bad>>
++Reach == readable' = ~readable /\ UNCHANGED <<op, rev, policy, world, pc, action, seen, changed, prep, bad>>
++World == world = 0 /\ world' = 1 /\ UNCHANGED <<op, rev, readable, policy, pc, action, seen, changed, prep, bad>>
++(* The mediation. *)
++Ask(a) == /\ pc = "idle" /\ pc' = "observe" /\ action' = a /\ changed' = 0 /\ prep' = 0 /\ seen' = None
++          /\ UNCHANGED <<op, rev, readable, policy, world, bad>>
++Refuse == pc' = "idle" /\ seen' = None /\ action' = "none" /\ UNCHANGED <<op, rev, readable, policy, world, changed, prep, bad>>
++Human == pc = "observe" /\ action = "sensitive" /\ On("sensitive") /\ Refuse
++Observe == /\ pc = "observe" /\ (action = "local" \/ ~On("sensitive"))
++           /\ seen' = [op |-> IF readable THEN op ELSE "unknown", rev |-> rev, world |-> world, policy |-> FALSE]
++           /\ pc' = "judge" /\ UNCHANGED <<op, rev, readable, policy, world, action, changed, prep, bad>>
++Admitted == ~On("machine") \/ Admits(seen.op) \/ (seen.op = "unknown" /\ ~On("unknown"))
++Judge == /\ pc = "judge" /\ Admitted /\ (policy \/ ~On("policy")) /\ pc' = "act" /\ seen' = [seen EXCEPT !.policy = policy]
++         /\ UNCHANGED <<op, rev, readable, policy, world, action, changed, prep, bad>>
++No == pc = "judge" /\ (~Admitted \/ (~policy /\ On("policy"))) /\ Refuse
++Wrong == If(seen.op = "unknown", "unknown") \cup If(seen.rev # rev, "stale") \cup If(~Admits(op), "closed")
++         \cup If(~seen.policy, "policy") \cup If(action = "sensitive", "outside")
++         \cup If(~policy, "GapPolicy") \cup If(world # seen.world, "GapWorld")
++Writes == pc = "act" /\ rev < MaxRevision /\ (seen.rev = rev \/ ~On("revision")) /\ rev' = rev + 1 /\ bad' = bad \cup Wrong
++Record == /\ Writes /\ op' \in {op, "committed"} /\ pc' = "done"
++          /\ UNCHANGED <<readable, policy, world, action, seen, changed, prep>>
++Prepare == /\ Writes /\ (prep = 0 \/ ~On("prepared")) /\ prep < 2 /\ prep' = prep + 1 /\ op' = op
++           /\ pc' = (IF On("rejudge") THEN "observe" ELSE "reread")
++           /\ UNCHANGED <<readable, policy, world, action, seen, changed>>
++(* What `track` does today after its own record: it reads the revision again, and goes on with what was judged before. *)
++Reread == /\ pc = "reread" /\ seen' = [seen EXCEPT !.rev = rev] /\ pc' = "act"
++          /\ UNCHANGED <<op, rev, readable, policy, world, action, changed, prep, bad>>
++Stale == pc = "act" /\ seen.rev # rev /\ On("revision")
++Again == /\ Stale /\ changed < 2 /\ (changed = 0 \/ ~On("bound")) /\ changed' = changed + 1 /\ pc' = "observe"
++         /\ UNCHANGED <<op, rev, readable, policy, world, action, seen, prep, bad>>
++Meanwhile == Stale /\ changed >= 1 /\ On("bound") /\ Refuse
++Next == \/ Other \/ Policy \/ Reach \/ World \/ (\E a \in {"local", "sensitive"} : Ask(a)) \/ Human \/ Observe \/ Judge \/ No
++        \/ Record \/ Prepare \/ Reread \/ Again \/ Meanwhile
++Spec == Init /\ [][Next]_vars
++TypeOK == op \in States /\ rev \in 0..MaxRevision /\ pc \in {"idle", "observe", "judge", "act", "reread", "done"}
++NoUnknown == "unknown" \notin bad
++NoStale == "stale" \notin bad
++NoClosed == "closed" \notin bad
++NoPolicy == "policy" \notin bad
++NoOutside == "outside" \notin bad
++Bounded == changed <= 1
++PreparedOnce == prep <= 1
++(* Asked to be violated: that something is done; also after a change; after a record of its own; and what is left open. *)
++NeverDone == pc # "done"
++NeverAgain == ~(pc = "done" /\ changed = 1)
++NeverPrepared == ~(pc = "done" /\ prep = 1 /\ changed = 1)
++NeverHuman == action # "sensitive"
++GapPolicy == "GapPolicy" \notin bad
++GapWorld == "GapWorld" \notin bad
++=============================================================================
+diff --git a/tests/test_role_prototype.py b/tests/test_role_prototype.py
+new file mode 100644
+index 0000000..b2c0c11
+--- /dev/null
++++ b/tests/test_role_prototype.py
+@@ -0,0 +1,156 @@
++"""PROTOTYPE (SEP-0004, E3a): what the specification of the entry of a role rests on."""
++import hashlib, json, os, sqlite3, sys
++from pathlib import Path
++import pytest
++from orca_fixtures import needs_opa
++from sawe import role
++from sawe.engine import Action
++from sawe.journal import Journal, JournalReading
++from sawe.opa import OPA
++from test_documents import Library, demo
++
++ALL = ("status", "context", "check", "operation show", "next", "operation track", "dispatch")
++AT = Path(__file__).parent
++
++@pytest.fixture
++def library(tmp_path, capsys):
++    return Library(tmp_path, capsys)
++
++def asked(library, *words, allows=ALL, host=None, name="coordinator"):
++    code = role.main(["--role", name, "--profile", "documents", *words], runtime=host or library.host, roles={"coordinator": allows},
++                     config_dir=library.path, state_dir=library.path / "state")
++    return code, json.loads(library.capsys.readouterr().out)
++
++def content(library):
++    with sqlite3.connect(library.path / "state/journal.db") as db:
++        return hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
++
++QUERIES = (("status",), ("context", "report"), ("check", "report"))
++
++@needs_opa
++@pytest.mark.parametrize("words", QUERIES)
++def test_a_query_neither_creates_nor_changes_the_journal(library, words):
++    options = ("--capability", "extract_structure") if words[0] == "check" else ()
++    if options:  # the domain has several: the prototype takes no option, and is an error of the command, told as such
++        assert asked(library, *words)[0] == 1
++    else:
++        code, out = asked(library, *words)
++        assert (code, out["status"], out["journal"]) == (0, "done", {"exists": False, "available": True}), out
++    assert not (library.path / "state").exists()
++
++@needs_opa
++def test_today_status_and_show_create_the_file(library):
++    library.run("status")
++    assert (library.path / "state/journal.db").exists()
++
++@needs_opa
++def test_status_and_show_are_the_same_on_a_copy(library):
++    op = library.do("extract_structure")["operation_id"]
++    before = content(library)
++    for words in (("status",), ("operation", "show", op)):
++        assert asked(library, *words)[1]["result"] == library.run(*words)
++    assert content(library) == before
++
++@needs_opa
++def test_a_journal_that_cannot_be_read_is_not_an_empty_one(library):
++    (library.path / "state").mkdir()
++    (library.path / "state/journal.db").write_text("no database" * 100)
++    code, out = asked(library, "status")
++    assert out["result"]["pending"] == [] and out["journal"] == {"exists": True, "available": False}
++
++@needs_opa
++def test_track_refused_unknown_and_done(library):
++    execution = library.do("extract_structure", track=False)["receipt"]["execution"]
++    log, = (library.document / "executions").glob("*.json")
++    whole, source, before = log.read_text(), (library.document / "source.txt").read_text(), content(library)
++    log.write_text("{")
++    assert asked(library, "operation", "track", execution)[1]["missing"] == ["log"]
++    log.write_text(json.dumps({**json.loads(whole), "outcome": None}))
++    code, out = asked(library, "operation", "track", execution)
++    assert (code, out["reasons"], out["unmet"]) == (2, ["NOT_ADMITTED"], ["log"])
++    log.write_text(whole)
++    (library.document / "source.txt").write_text(source + "more")
++    code, out = asked(library, "operation", "track", execution)
++    assert (code, out["reasons"], out["unmet"]) == (2, ["NOT_ADMITTED"], ["source_same"])
++    (library.document / "source.txt").write_text(source)
++    assert content(library) == before
++    code, out = asked(library, "operation", "track", execution)
++    assert (code, out["agent"], out["transition"], out["result"]["state"]) == (0, "unknown", "D1", "committed")
++
++@needs_opa
++def test_what_track_records_first_is_judged_again(library):
++    execution = library.do("extract_structure", track=False)["receipt"]["execution"]
++    op = library.journal.by_dispatch(execution)["operation_id"]
++    def cut():
++        with sqlite3.connect(library.path / "state/journal.db") as db:
++            db.execute("update operations set state='intended', receipt=null, dispatch_id=null where operation_id=?", (op,))
++            db.execute("update attempts set state='started' where operation_id=?", (op,))
++    cut()
++    looks = []
++    class Host(demo.DocumentsHost):
++        def role_facts(self, journal, profile, record):
++            looks.append(record["state"])
++            if len(looks) == 2:  # somebody else, after the receipt and before it is judged again
++                return {**super().role_facts(journal, profile, record), "source_same": False}
++            return super().role_facts(journal, profile, record)
++    code, out = asked(library, "operation", "track", op, host=Host())
++    assert looks == ["intended", "submitted"] and (code, out["reasons"], out["prepared"]) == (2, ["NOT_ADMITTED"], True)
++    assert library.journal.get(op)["state"] == "submitted"
++
++@needs_opa
++def test_what_changes_once_is_judged_again_and_twice_refused(library):
++    for capability, times in (("extract_structure", 1), ("validate_structure", 2)):
++        execution = library.do(capability, track=False)["receipt"]["execution"]
++        op, left = library.journal.by_dispatch(execution)["operation_id"], [times]
++        class Host(demo.DocumentsHost):
++            def track(self, journal, *given, **more):
++                if left[0]:
++                    left[0] -= 1
++                    journal.record_observation(op, {"other": left[0]})
++                return super().track(journal, *given, **more)
++        code, out = asked(library, "operation", "track", op, host=Host())
++        assert (code, out.get("reasons")) == ((0, None) if times == 1 else (2, ["CHANGED_MEANWHILE"]))
++
++@needs_opa
++def test_classes_options_role_and_policy(library):
++    op = library.do("extract_structure", track=False)["receipt"]["execution"]
++    before = content(library)
++    assert asked(library, "dispatch", "report")[1]["reasons"] == ["HUMAN_ONLY"]
++    assert asked(library, "operation", "close", op)[1]["reasons"] == ["HUMAN_ONLY"]
++    for more in ("--live", "--authorization", "--config-dir", "--state-dir", "--", "--authorization=x"):
++        assert asked(library, "next", "report", more)[1]["type"] == "UsageError", more
++    assert asked(library, "next", "report", allows=())[1]["reasons"] == ["NOT_OF_ROLE"]
++    assert asked(library, "operation", "track", op, name="other")[1]["reasons"] == ["NOT_OF_ROLE"]
++    (library.path / "domains/documents-demo/policies/role.rego").unlink()
++    assert asked(library, "operation", "track", op)[1]["reasons"] == ["POLICY_UNAVAILABLE"]
++    assert content(library) == before
++
++@needs_opa
++def test_the_policies_of_today_refuse_the_names_of_a_role():
++    root = AT.parent
++    for file, query in ((root / "examples/documents/domains/documents-demo/policies/guard.rego", "data.sawe.documents.decision"),
++                        *(((AT / "fixtures/domains/orca-pilot/policies/guard.rego"), q) for q in ("data.sawe.pilot.decision",))):
++        try:
++            found = OPA(file, query).evaluate(Action("role.operation.track", "t"), {"role": "coordinator", "admitted": True})
++        except ZeroDivisionError:
++            raise
++        assert not found.allowed and "UNSUPPORTED_ACTION" in found.reasons
++
++JAR = os.environ.get("SAWE_TLC_JAR")
++SAFE = ("TypeOK", "NoUnknown", "NoStale", "NoClosed", "NoPolicy", "NoOutside", "Bounded", "PreparedOnce")
++
++def modelled(out="", *properties):
++    from test_tlc import tlc
++    return tlc.ask(tlc.Question(f"mediation-{out or 'whole'}", (AT / "formal/Mediation.tla",), (
++        ("MaxRevision", "5"), ("Out", f'{{"{out}"}}' if out else "{}")), properties), Path(JAR))
++
++@pytest.mark.skipif(not JAR, reason="TLC was not given")
++def test_the_model():
++    whole = modelled("", *SAFE)
++    assert whole.verdict == "approved", whole
++    for guard, broken in {"machine": "NoClosed", "policy": "NoPolicy", "revision": "NoStale", "unknown": "NoUnknown", "sensitive": "NoOutside",
++                          "bound": "Bounded", "rejudge": "NoClosed", "prepared": "PreparedOnce"}.items():
++        found = modelled(guard, broken)
++        assert (found.verdict, found.broken) == ("violated", broken), guard
++    for witness in ("NeverDone", "NeverAgain", "NeverPrepared", "NeverHuman", "GapPolicy", "GapWorld"):
++        assert modelled("", witness).verdict == "violated", witness
