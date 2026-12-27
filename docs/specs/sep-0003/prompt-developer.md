@@ -10,7 +10,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-B**: o mod
 
 **Onde mexer:** a tabela "Arquivos" do §4A. Nada em `src/`. `explore`, `tests/kernel_model.py` e as cenas ficam como estão: eles são a comparação, e só saem no Q2-C.
 
-**Do protótipo:** `Kernel.tla` e `kernel.py` já rodaram sobre `1e42d5b` e servem de ponto de partida. Faltam neles o motivo da recusa no rótulo, o manifesto, a leitura completa do veredito, o arquivo de passos, a repetição dos contraexemplos e o job.
+**Do protótipo:** `Kernel.tla` e `kernel.py` já rodaram sobre `1e42d5b` e servem de ponto de partida. `kernel.py` já repete os contraexemplos no journal, com a guarda e sem ela (`without` e `CODE`). Faltam o motivo da recusa no rótulo, o manifesto, a leitura completa do veredito, o arquivo de passos e o job.
 
 **Ordem que ajuda:**
 
@@ -23,15 +23,18 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote Q2-B**: o mod
 
 **Pontos em que é fácil errar:**
 
+- Duas execuções do TLC ao mesmo tempo com o mesmo `java.io.tmpdir` falham de vez em quando, com erro de leitura do modelo. Dê uma pasta a cada uma.
 - O TLC sai com 0 e diz "No error has been found" sem nenhum invariante, com universo vazio e com uma guarda de nome errado. Só a Q2B-07 decide.
 - `VIEW` esconde o rótulo. Uma testemunha que o lê, rodada com `VIEW`, aprova em silêncio. Progresso também roda sem `VIEW`.
 - `observe` é sempre possível. "Sem impasse" não quer dizer nada neste modelo; o invariante de repouso quer.
-- A 1.7.4 não nomeia a propriedade temporal violada: uma por execução.
+- A 1.7.4 não nomeia a propriedade temporal violada: uma por execução, sem invariantes, e a violação é dela (Q2B-07). `IsAnswered` sem a hipótese tem de dar `violated`, não `inconclusive`.
 - A release v1.8.0 é reconstruída sob o mesmo nome. Use a 1.7.4, com o SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`, e pare se ele não bater.
 - Uma ação com duas alternativas verdadeiras aparece duas vezes no grafo. Compare conjuntos, e o conteúdo, não as contagens.
 - O modelo sai das IQ. Se o journal divergir, relate a sequência; não mude o modelo até concordar.
-- Um contraexemplo repetido só prova a guarda se o último passo for recusado pelo motivo exato, e se ele for feito quando a guarda sai do código.
-- Sem `SAWE_REQUIRE_TLC`, um teste pulado não é aprovação. O motivo do pulo diz isso.
+- Um contraexemplo repetido só prova a guarda pelos dois lados da tabela da Q2B-13. `release` não diz o motivo. Na reserva e na reabertura, sem a guarda, quem recusa é o índice: a propriedade não se quebra, e o teste exige `index`.
+- A guarda sai recompilando o método numa subclasse, com o texto achado exatamente uma vez. `begin_attempt` tem a conferência da tentativa em linha, e `begin_call` chama `_calls` duas vezes: trocar um auxiliar não serve.
+- O arquivo de passos não pode depender da ordem de saída do TLC nem de qual ator veio primeiro.
+- Sem `SAWE_REQUIRE_TLC`, os testes do TLC são sempre pulados, e isso não é aprovação. O motivo do pulo diz isso.
 - O manifesto e as saídas gravadas não podem trazer caminho nem nome da máquina. O TLC os imprime.
 - O job não usa filtro de caminhos nem resultado guardado.
 - `false`, `0` e nulo são diferentes também na leitura dos valores do TLA+.

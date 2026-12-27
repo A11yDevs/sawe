@@ -90,7 +90,7 @@ Uma PR por vez, na ordem. O prompt do seguinte só é escrito depois do merge do
 | **Q0** | Protótipos, SEP e experimentos com TLC e Z3 | MQ-15 e MQ-16, no modelo da geração | Integrado, PR [#126](https://github.com/A11yDevs/sawe/pull/126) |
 | **Q1** | Matriz e comparação; cobertura de todas as tabelas; paridade de S, O, H, C e K | MQ-03, 09, 10, 12 e 14 | Integrado, PR [#127](https://github.com/A11yDevs/sawe/pull/127) |
 | **Q2-A** (§4) | Exploração em Python e intercalação; modelo do núcleo; journal real com duas conexões | CQ-01 a 07, 17, 19, 21 e 22; MQ-01, 02, 06, 07, 11, 13 e, no digest da exploração, 18 | Integrado, PR [#129](https://github.com/A11yDevs/sawe/pull/129), em `1e42d5b` |
-| **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 13, 16, 17 e 18 | **Próximo** |
+| **Q2-B** (§4A) | Modelo do núcleo em TLA+; TLC com runner, manifesto e gate; passos e contraexemplos do TLC no journal real | Os mesmos CQ, a partir do modelo formal; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18 | **Próximo** |
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Depois do Q2-B |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 16, 18 e 20; MQ-04, 05 e 08 | Depois do Q2-C |
 | **Q3-B** (§5) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | CQ-22, com tabela própria | Depois do Q3-A |
@@ -302,11 +302,12 @@ Até 60 s somados de testes novos, medidos um a um, sem contar o paralelismo. O 
 | O modelo em TLA+ é o mesmo do Q2-A? | Sim, transição por transição, com o nome do evento e o estado inteiro: 22.966 com três gerações e 8.767 com duas. Também sem cada uma das treze guardas e sem os dois pares |
 | O TLC entrega o grafo, e não só um contraexemplo? | Sim, com uma restrição de ação que imprime cada transição e não descarta nenhuma: 1,9 s |
 | Esse grafo basta para o journal real? | Sim. Os 4.490 passos e os 3.668, com dois históricos, foram feitos sem divergência, sem o modelo em Python dizer o que vem depois. As mutações de código e a retirada de cada campo da projeção continuaram detectadas |
+| O journal repete os contraexemplos? | Sim, os das nove guardas que existem nele. Com a guarda, o último passo é recusado pelo motivo esperado, e nada é gravado. Sem ela, sete são feitos e quebram a propriedade. Nos outros dois, a reserva e a reabertura sem a conferência do recurso, o índice único ainda recusa |
 | Que versão se pode fixar? | A 1.7.4. A v1.8.0, usada no Q0, é reconstruída sob o mesmo nome: o arquivo daquele dia já não está lá |
 | O código de saída basta? | Não. O TLC sai com 0 e diz "No error has been found" sem nenhum invariante, com universo vazio, com o nome de uma guarda errado e com uma testemunha escondida por `VIEW` |
-| Quanto custa? | De 0,4 a 3,5 s por pergunta e até 587 MB por processo |
+| Quanto custa? | De 0,4 a 3,5 s por pergunta e até 683 MB por processo |
 
-**Não foi feito no protótipo:** repetir no journal as sequências que o TLC devolve, o manifesto, e o job da CI.
+**Não foi feito no protótipo:** o manifesto, a leitura completa do veredito, o arquivo de passos e o job da CI.
 
 ### Arquivos
 
@@ -328,22 +329,36 @@ Nada muda em `src/`.
 | ID | Exigido |
 | --- | --- |
 | Q2B-01 | **Modelo.** Uma operação, dois atores e um concorrente: geração, tentativa, revisão, recurso, chamada e recibo, escrito a partir das IQ. Separa o que o journal guarda, o que cada ator sabe e o concorrente. Uma ação é uma transação ou uma leitura. As treze guardas são nomes num conjunto constante `Out`, e um `ASSUME` recusa um nome que não é guarda e um conjunto de atores vazio. O cabeçalho diz o que ficou de fora |
-| Q2B-02 | **Rótulo.** Uma variável diz o evento, o ator e, numa recusa, o motivo. Nenhuma guarda nem propriedade a lê. Ela sai da identidade do estado por `VIEW`. Toda pergunta que a lê, e a de progresso, roda sem `VIEW`: com ele, o TLC deixa de ver estados que só diferem no rótulo |
+| Q2B-02 | **Rótulo.** Uma variável diz o evento, o ator e, numa recusa, o motivo. Nenhuma guarda, invariante de segurança, repouso ou propriedade de progresso a lê; só uma testemunha pode ler (a de recuperar um recibo lê). Ela sai da identidade do estado por `VIEW`. Essa testemunha e a pergunta de progresso rodam sem `VIEW`: com ele, o TLC deixa de ver estados que só diferem no rótulo |
 | Q2B-03 | **Propriedades,** cada uma com nome e ID: IQ-01 a 05, 07 e 08, como no Q2-A. **Repouso:** `observe` é sempre possível, então o impasse do TLC nunca dispara. Um invariante diz que, se nenhum ator pode fazer mais que observar, o estado é um dos repousos declarados. **Progresso:** quem foi conferido recebe resposta, sob justiça fraca, e a mesma pergunta sem a hipótese é violada. Nada promete que uma operação incerta termine |
 | Q2B-04 | **Testemunhas.** Perguntas que têm de ser violadas: começar na última geração, ter recibo nela, outra chamada depois de uma não enviada, e recuperar um recibo |
 | Q2B-05 | **Domínio (IQ-10, MQ-13).** Um segundo módulo estende o modelo com um evento que repete uma tentativa incerta. A IQ-02 é violada, com a sequência, sem mudar `Kernel.tla` |
-| Q2B-06 | **Runner.** Recebe o caminho do `.jar`, confere o digest antes de executar e não baixa nada. Escreve a configuração a partir da pergunta. Um trabalhador, 60 s e 1 GB por pergunta. Uma propriedade temporal por execução: a 1.7.4 não diz qual foi violada. É genérico: não conhece o núcleo |
-| Q2B-07 | **Veredito.** `approved` só se: a pergunta tem ao menos uma propriedade; o TLC diz que terminou; a fila está vazia; há ao menos um estado; e o código de saída é 0. `violated` só se ele nomeia a propriedade pedida e dá a sequência; se violou outra, diz qual, e não conta para a mutação. O resto é `inconclusive`, com o motivo |
+| Q2B-06 | **Runner.** Recebe o caminho do `.jar`, confere o digest antes de executar e não baixa nada. Escreve a configuração a partir da pergunta. Cada execução tem a sua pasta, também como `java.io.tmpdir`: o TLC extrai os módulos padrão com nome fixo, e duas ao mesmo tempo em `/tmp` se estragam. Um trabalhador, 60 s e 1 GB por pergunta. Uma pergunta de progresso pede exatamente uma propriedade temporal e nenhum invariante: a 1.7.4 diz só "Temporal properties were violated", sem o nome. É genérico: não conhece o núcleo |
+| Q2B-07 | **Veredito.** `approved` só se: a pergunta tem ao menos uma propriedade; o TLC diz que terminou; a fila está vazia; há ao menos um estado; e o código de saída é 0. `violated`, para um invariante, só se ele nomeia o que foi pedido e dá a sequência; se violou outro, diz qual, e não conta para a mutação. Para uma propriedade temporal, `violated` se foi a única coisa pedida (Q2B-06), ele diz que propriedades temporais foram violadas e dá a sequência: a violação é dela. A mesma frase numa pergunta com mais de uma propriedade é `inconclusive`. O resto é `inconclusive`, com o motivo |
 | Q2B-08 | **Controle positivo.** Uma propriedade só é aceita se, na mesma execução do gate, uma mutação a viola. É a prova de que ela foi mesmo conferida |
-| Q2B-09 | **Manifesto,** um por pergunta: commit, ferramenta com versão e digest, versão do Java, digest do modelo e de cada módulo, configuração, propriedade, hipóteses, limites, comando, duração, estados e transições, o que o TLC disse e o veredito. Os digests são da cópia que foi executada. Sem caminho da máquina nem segredo. O job o publica como artefato |
+| Q2B-09 | **Manifesto,** um por pergunta: commit, ferramenta com versão e digest, versão do Java, digest do modelo e de cada módulo, configuração, propriedade, hipóteses, limites, comando, duração, estados e transições, a chance de colisão que o TLC informa, o que o TLC disse e o veredito. Os digests são da cópia que foi executada. Sem caminho da máquina nem segredo. O job o publica como artefato |
 | Q2B-10 | **Correspondência com o Q2-A.** Os dois grafos são iguais, como conjuntos de (estado inteiro, evento, estado inteiro), com duas e três gerações, sem cada guarda e sem os dois pares. Contagem igual não basta. Um teste tira uma transição, troca outra e apaga um campo do estado, e cada um é acusado. Repetição da mesma transição não é diferença |
-| Q2B-11 | **Passos.** `kernel_steps.json` tem cada passo distinto (o que o arquivo tem, o que se pede, o que o ator sabe; e o evento, o motivo da recusa e o que o arquivo tem depois), em ordem canônica, com duas e três gerações, e os digests do modelo e da ferramenta. Dois passos que colidem na projeção e diferem são erro na geração (Q2-10A). Até 500 KB. O gate formal o gera de novo e exige igualdade byte a byte. A suíte base confere o digest do modelo: mudar o `.tla` sem gerar de novo falha, mesmo sem Java |
+| Q2B-11 | **Passos.** `kernel_steps.json` tem cada passo distinto (o que o arquivo tem, o que se pede, o que o ator sabe; e o evento, o motivo da recusa e o que o arquivo tem depois), com duas e três gerações, e os digests do modelo e da ferramenta. **Forma canônica:** o texto não depende da ordem em que o TLC imprime. O evento é escrito sem o nome do ator, porque `A.reserve` e `B.reserve` são o mesmo passo; os do concorrente mantêm o `R.`. Os estados projetados e os atores ficam em duas listas ordenadas, sem repetição, e cada passo os cita pelo índice. Os passos são ordenados, um por linha, em JSON compacto. Medido assim: 302 KB para os 6.324. Dois testes: as transições embaralhadas, e A trocado com B, dão o mesmo texto. Dois passos que colidem na projeção e diferem são erro na geração (Q2-10A). Até 500 KB. O gate formal o gera de novo e exige igualdade byte a byte. A suíte base confere o digest do modelo: mudar o `.tla` sem gerar de novo falha, mesmo sem Java |
 | Q2B-12 | **Journal.** `test_kernel_steps.py` faz esses passos, com os mesmos números, motivos e históricos da Q2-10: 4.490 e 3.668. Roda na suíte base, em todas as versões do Python. As mutações de código e a dos campos da projeção continuam |
-| Q2B-13 | **Contraexemplos.** A sequência que o TLC devolve para cada guarda é feita no journal real. Com a guarda, o último passo é recusado, pelo motivo exato, e nada é gravado. Sem ela, o passo é feito e a propriedade se quebra na observação. Vale para geração no início e no fechamento, tentativa no início e no fechamento, recurso nos três pontos, revisão e chamada única. `receipt` não corresponde a uma guarda do journal: diz-se por quê. Na reserva e na reabertura sem a conferência do recurso, o índice ainda recusa, e o teste exige esse motivo |
-| Q2B-14 | **Gate.** Job `formal` no workflow `CI`: Linux, um Python, Java 21, o `.jar` da 1.7.4 baixado da release oficial e conferido por SHA-256. Roda em todo push e PR, sem filtro de caminhos. Só o `.jar` pode vir de cache, conferido de novo. Limite de 10 min. Usa `SAWE_REQUIRE_TLC=1`, como o OPA: sem a variável, os testes são pulados, e o motivo diz que nada foi provado; com ela, ferramenta ausente falha. O job `package` passa a depender dele |
+| Q2B-13 | **Contraexemplos.** A sequência que o TLC devolve para cada guarda é feita no journal real. São nove, na tabela abaixo. Com a guarda, o último passo é recusado, pelo motivo da tabela, e nenhuma linha do arquivo muda. Sem ela, vale a última coluna. "Quebra": o passo é feito, o arquivo termina na projeção que o modelo sem a guarda prevê, e esse estado viola a propriedade-alvo. **Como tirar a guarda sem mudar `src/`:** o teste lê o texto do método, troca a guarda, que tem de aparecer exatamente uma vez, compila só esse método e o põe numa subclasse do `Journal`. Se o texto mudar, o teste falha em vez de deixar de testar. Não se troca `_calls`, `_begun` nem a conexão. `receipt` não tem guarda no journal: ele grava a dúvida como dúvida, e o contraexemplo é só do modelo. Os dois pares da Q2-08 também ficam só no modelo |
+| Q2B-14 | **Gate.** Job `formal` no workflow `CI`: Linux, um Python, Java 21, o `.jar` da 1.7.4 baixado da release oficial e conferido por SHA-256. Roda em todo push e PR, sem filtro de caminhos. Só o `.jar` pode vir de cache, conferido de novo. Limite de 10 min. `SAWE_REQUIRE_TLC=1` liga os testes de `test_kernel_formal.py`, e `SAWE_TLC_JAR` diz onde está o `.jar`. Sem a primeira, eles são sempre pulados, mesmo com Java e `.jar` na máquina, e o motivo diz que nada foi provado: é diferente do OPA, que roda quando está instalado. Com ela, `.jar` ou Java ausente falha. O job `package` passa a depender dele |
 | Q2B-15 | **Falhas do gate,** cada uma com teste, a maior parte sem Java e com saídas gravadas: Java ausente, `.jar` ausente ou com outro digest, tempo esgotado, saída cortada ou desconhecida, propriedade que não existe, pergunta sem propriedade, universo vazio, fila não vazia, outra propriedade violada, guarda com nome errado, manifesto de outro modelo ou de outra configuração, e arquivo de passos antigo (MQ-17 e MQ-18) |
 | Q2B-16 | **Compatibilidade.** Nada em `src/`, na wheel ou na suíte base usa Java, TLC ou Z3. Um teste confere que a wheel não traz `.tla`, e outro, que a suíte base passa sem Java |
 | Q2B-17 | **Medidas na PR:** tempo do job a frio e com o `.jar` em cache, tempo e memória por pergunta, estados, transições, e o tempo da repetição no journal separado do TLC. Com isso, o mantenedor fixa o orçamento |
+
+**Contraexemplos da Q2B-13:**
+
+| Guarda | Método | Motivo com a guarda | Sem a guarda |
+| --- | --- | --- | --- |
+| Geração no início | `begin_attempt` | geração | Quebra IQ-03 |
+| Tentativa no início | `begin_attempt` | tentativa | Quebra IQ-02 |
+| Recurso no início | `begin_attempt` | recurso | Quebra IQ-04 |
+| Geração no fechamento | `release` | Só diz que não fechou (Q2-11) | Quebra IQ-03 |
+| Tentativa no fechamento | `release` | Só diz que não fechou (Q2-11) | Quebra IQ-04 |
+| Recurso na reserva | `reserve` | recurso | O índice único recusa; nada é gravado |
+| Recurso na reabertura | `reopen` | recurso | O índice único recusa; nada é gravado |
+| Revisão | `settle` | revisão | Quebra IQ-05 |
+| Chamada única | `begin_call` | já conhecida | Quebra IQ-08 |
 
 **Rastreio:** IQ-01 a 05, 07, 08 e 10; CQ-01 a 07, 17, 19, 21 e 22; QS-05, 06, 07, 10, 11, 13, 15, 17, 19 e 20; MQ-01, 02, 06, 07, 11, 13, 16, 17 e 18.
 
@@ -357,15 +372,15 @@ Uma por vez, em cópia descartável. As do modelo são configurações do própr
 | --- | --- | --- |
 | 1 | Tirar cada guarda do modelo (MQ-01, 02, 06, 07 e 16) | Dez violam a propriedade-alvo; `last_attempt` e `reopen_attempt`, só em par. As três que não violam sozinhas têm a justificativa da Q2-08 |
 | 2 | Tirar `another_if_unsent` | A testemunha da outra chamada |
-| 3 | Tirar do código a geração, a revisão, o recurso, a tentativa no fechamento e a chamada única | Q2B-12 ou Q2B-13 |
+| 3 | Tirar de `journal.py`, na cópia, cada uma das nove guardas da tabela de contraexemplos | Q2B-12 e Q2B-13 |
 | 4 | Um evento de domínio repetir uma tentativa incerta | Q2B-05 |
 | 5 | Tirar um repouso da lista declarada | O invariante de repouso |
 | 6 | O runner aceitar só o código de saída | Universo vazio e pergunta sem propriedade |
 | 7 | Tratar tempo esgotado, ferramenta ausente ou saída cortada como `approved`, e como `violated` | Q2B-15 |
-| 8 | Contar outra propriedade violada como a pedida | Q2B-07 |
+| 8 | Contar outra propriedade violada como a pedida; aceitar uma violação temporal numa pergunta com mais de uma propriedade; dar `inconclusive` à violação da única pedida | Q2B-07 |
 | 9 | Rodar uma testemunha com `VIEW` | O teste de uma testemunha que só o rótulo distingue |
 | 10 | Mudar o `.tla` sem gerar os passos | A suíte base |
-| 11 | Tirar, trocar e repetir um passo do arquivo | A igualdade no gate; tirado ou trocado, também Q2B-12 |
+| 11 | Tirar, trocar e repetir um passo do arquivo; gravar o evento com o nome do ator | A igualdade no gate; tirado ou trocado, também Q2B-12. O nome do ator, o teste que troca A com B |
 | 12 | Comparar os grafos só pela contagem | Q2B-10 |
 | 13 | Tirar o `ASSUME` | O teste da guarda com nome errado |
 | 14 | O job aceitar um `.jar` com outro digest | Q2B-15 |
@@ -384,7 +399,7 @@ Os dezessete requisitos com evidência no commit integrado, as mutações detect
 
 ### Limites a declarar na PR
 
-Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a mesma abstração: a igualdade confere a escrita. O TLC identifica estados por uma impressão digital de 64 bits; a chance de colisão que ele informa vai no manifesto.
+Os do §4 continuam. O modelo em TLA+ e o de Python são do mesmo autor e têm a mesma abstração: a igualdade confere a escrita. O TLC identifica estados por uma impressão digital de 64 bits; a chance de colisão que ele informa vai no manifesto (Q2B-09).
 
 ## 4B. Lote Q2-C: retirar o que ficou em dobro
 

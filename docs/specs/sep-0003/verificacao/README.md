@@ -93,7 +93,7 @@ Feito em 27/12/2026 sobre `main@1e42d5b`, com Java 21 e Python 3.13. Não está 
 PYTHONPATH=src:tests python docs/specs/sep-0003/verificacao/kernel.py tla2tools.jar
 ```
 
-Leva cerca de 3 min em quatro núcleos, porque pergunta cada invariante de cada mutação em separado. Sai com 0 só se tudo for como esperado.
+Leva cerca de 4 min em quatro núcleos, porque pergunta cada invariante de cada mutação em separado. Sai com 0 só se tudo for como esperado.
 
 | Pergunta | Resposta |
 | --- | --- |
@@ -103,14 +103,19 @@ Leva cerca de 3 min em quatro núcleos, porque pergunta cada invariante de cada 
 | Quem foi conferido recebe resposta? | Sim, se o processo continua; sem essa hipótese, não |
 | O que é admissível acontece? | Sim: começar e ter recibo na última geração, outra chamada depois de uma não enviada, e recuperar um recibo |
 | Cada guarda retirada é achada? | Dez, pela propriedade esperada e com a sequência mais curta que o Q2-A já exigia. As outras três não quebram invariante, como no Q2-A |
+| O journal repete a sequência de cada guarda? | Sim, nas nove que existem nele. Com a guarda, o último passo é recusado pelo motivo esperado, e nada é gravado. Sem ela, sete são feitos e quebram a propriedade; na reserva e na reabertura, o índice único ainda recusa |
+
+Para tirar uma guarda, `kernel.py` recompila só o método, numa subclasse, com o texto da guarda achado exatamente uma vez. `src/` não muda.
 
 À parte, os testes de `test_kernel_steps.py` passaram com o grafo do TLC no lugar do modelo em Python: os 12, com as mutações de código e a retirada de cada campo da projeção.
 
-**Custo.** De 0,4 a 3,5 s por pergunta; 1,9 s para o grafo inteiro; até 587 MB por processo. O `.jar` tem 2,3 MB.
+**Custo.** De 0,4 a 3,5 s por pergunta; 1,9 s para o grafo inteiro; até 683 MB por processo. O `.jar` tem 2,3 MB.
+
+**Execuções simultâneas.** O TLC extrai os módulos padrão para `java.io.tmpdir` com nome fixo. Com quatro ao mesmo tempo em `/tmp`, algumas falharam com erro de leitura do modelo. O script dá uma pasta a cada uma e para se o TLC não der resposta.
 
 **O TLC sai com 0 e diz que não há erro** em quatro casos em que nada foi provado: sem nenhum invariante, com o universo vazio, com o nome de uma guarda errado, e com uma pergunta que lê o rótulo sob `VIEW`. O `ASSUME` do modelo fecha o terceiro; os outros são do runner do Q2-B.
 
-**Limites.** As sequências que o TLC devolve não foram feitas no journal uma a uma: isso é da Q2B-13. Os dois modelos são do mesmo autor, com a mesma abstração. Nada é dito de três atores, autorização, queda no meio de uma transação ou defeito do SQLite.
+**Limites.** `receipt` não tem guarda no journal, e os dois pares não foram repetidos nele. Os dois modelos são do mesmo autor, com a mesma abstração. Nada é dito de três atores, autorização, queda no meio de uma transação ou defeito do SQLite.
 
 ## Z3, de novo
 
