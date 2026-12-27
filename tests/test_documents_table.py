@@ -39,37 +39,42 @@ OF = Table({"source": SAID, "structure": SAID}, [
     {"id": "V2", "when": {"structure": ["other"]}, "is": False},
     {"id": "V3", "when": {"source": ["same"], "structure": ["same"]}, "is": True},
     {"id": "V4", "when": {}, "is": None}], first=True)
-# Next to the structure that there is now. It is asked apart: what was shown of the revision asked for is not taken back.
-STILL = Table({"text": TEXT}, [
-    {"id": "N1", "when": {"text": ["equal", "another"]}, "is": "current"},
-    {"id": "N2", "when": {"text": ["another structure"]}, "is": "historical"},
-    {"id": "N3", "when": {"text": ["no structure"]}, "is": "unknown"}])
+# Next to the revisions that there are now, both of them. It is asked apart: what was shown of the ones asked for is not taken back.
+NOW = ("same", "other", "not known now")
+STILL = Table({"source": NOW, "structure": NOW}, [
+    {"id": "N1", "when": {"source": ["other"]}, "is": "historical"},
+    {"id": "N2", "when": {"structure": ["other"]}, "is": "historical"},
+    {"id": "N3", "when": {"source": ["same"], "structure": ["same"]}, "is": "current"},
+    {"id": "N4", "when": {}, "is": "unknown"}], first=True)
+# The structure that there is now is also the one that the text is compared to: a case of DONE already says which it is.
+STRUCTURE = {"equal": "same", "another": "same", "no structure": "not known now", "another structure": "other"}
 # (whether all was looked at, why there is nothing, how many were found). What cannot be read is not said to be missing.
 LOOKED = Table({"there": ("yes", "no", "unreadable")}, [
     {"id": "L1", "when": {"there": ["yes"]}, "is": (True, None, 1)},
     {"id": "L2", "when": {"there": ["no"]}, "is": (True, "export_missing", 0)},
     {"id": "L3", "when": {"there": ["unreadable"]}, "is": (False, "export_unreadable", 0)}])
-TABLES = {"MADE": (MADE, 30), "DONE": (DONE, 16), "OF": (OF, 9), "STILL": (STILL, 4), "LOOKED": (LOOKED, 3)}
+TABLES = {"MADE": (MADE, 30), "DONE": (DONE, 16), "OF": (OF, 9), "STILL": (STILL, 9), "LOOKED": (LOOKED, 3)}
 
 PRODUCER = {"mine": {"producer": ME}, "other": {"producer": "att_other"}, "unsaid": {}}
 RECEIPT = {"of it": ("export", ME, "r1"), "of other bytes": ("export", ME, "r2"), "of another hand": ("export", "att_other", "r1"),
            "of another artifact": ("structure", ME, "r1")}
 
 
-def look(folder, made, done, of, *, there="yes", unsaid=()):
+def look(folder, made, done, of, *, there="yes", unsaid=(), source="same"):
     """What the real ``look`` answers of the facts that a case says. The export is of source s1 and of structure t1, with the
-    bytes r1. ``unsaid``: which of the two it does not say."""
+    bytes r1. ``unsaid``: which of the two it does not say. ``source``: the one that there is now, next to s1."""
     made_from = {"source": "s1", "structure": "t1"}
     export = {**PRODUCER[made["producer"]], "of": {k: v for k, v in made_from.items() if k not in unsaid},
               "text": "hello", "sha256": demo._digest("hello") if done["whole"] else "0"}
     structure = {"blocks": [{"type": "text", "text": "bye" if done["text"] == "another" else "hello"}]}
-    revision = {"no structure": None, "another structure": "t9"}.get(done["text"], "t1")
+    revision = {"same": "t1", "other": "t9", "not known now": None}[STRUCTURE[done["text"]]]
+    now = {"source": {"same": "s1", "other": "s9", "not known now": None}[source], "structure": revision}
     log = {"execution": ME} if made["execution"] == "logged" else {}
     if made["receipt"] != "none":
         log["wrote"] = demo._receipt(*RECEIPT[made["receipt"]])
     asked = {k: {"same": v, "other": "z", "not known when asked": None}[of[k]] for k, v in made_from.items()}
     leaf = {"id": "l", "effect": done["effect"], "with": {"artifact": "export"}}
-    return demo.look(folder, {"snapshot": asked, "target": "d"}, leaf, log, seen=({"source": "s1", "structure": revision}, {
+    return demo.look(folder, {"snapshot": asked, "target": "d"}, leaf, log, seen=(now, {
         "export": {"yes": (True, export, "r1"), "no": (False, {}, None), "unreadable": (None, {}, None)}[there],
         "structure": (True, structure, revision) if revision else (False, {}, None)}))
 
@@ -78,9 +83,10 @@ FIRST = next(MADE.combinations()), next(DONE.combinations()), next(OF.combinatio
 
 
 def judged(folder, cases):
-    """The four tables next to what the example concludes of each case."""
+    """The tables next to what the example concludes of each case, with the source that there is now being the one of the export."""
     def expected(made, done, of):
-        return MADE.row(made)["is"], DONE.row(done)["is"], OF.row(of)["is"], STILL.row({"text": done["text"]})["is"]
+        still = STILL.row({"source": "same", "structure": STRUCTURE[done["text"]]})
+        return MADE.row(made)["is"], DONE.row(done)["is"], OF.row(of)["is"], still["is"]
 
     def observed(*case):
         return [tuple(w[k] for k in ("attribution", "realization", "reference", "applicability")) for w in look(folder, *case)[0]]
@@ -98,6 +104,20 @@ def test_q3b_01_every_combination_is_of_one_row(name):
 def test_q3b_02_the_example_concludes_what_its_tables_say(tmp_path):
     found = judged(tmp_path, itertools.product(MADE.combinations(), DONE.combinations(), OF.combinations()))
     assert (found.status, found.counts["cases"]) == (APPROVED, 4320), found.violations[:3]
+
+
+def test_q3b_02_what_changed_since_is_told_apart_from_what_was_asked(tmp_path):
+    """Each of the two revisions that there are now, next to each of the two that were asked for."""
+    made, done, _ = FIRST
+    text = {now: next(t for t in TEXT if STRUCTURE[t] == now) for now in NOW}
+
+    def observed(of, now):
+        found, *_ = look(tmp_path, made, {**done, "text": text[now["structure"]]}, of, source=now["source"])
+        return [(w["reference"], w["applicability"]) for w in found]
+    cases = list(itertools.product(OF.combinations(), STILL.combinations()))
+    found = compare([((of, now), (OF.row(of)["is"], STILL.row(now)["is"])) for of, now in cases],
+                    [((of, now), answer) for of, now in cases for answer in observed(of, now)])
+    assert (found.status, found.counts["cases"]) == (APPROVED, 81), found.violations[:3]
 
 
 def looked(folder, there):
