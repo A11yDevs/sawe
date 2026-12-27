@@ -2,7 +2,7 @@
 
 **Data:** 27/12/2026. **Autor:** agente Arquiteto. **Destinatários:** mantenedor (decisões e merge) e agente Developer (um lote por vez).
 
-**Base:** `main@82d5a77`. **Decisões e requisitos:** [SEP-0004](../../architecture/sep/sep-0004-transicoes-declarativas.md), proposta. **Protótipo:** [`prototipo.patch`](prototipo.patch), sobre essa base; descartável, e não é código para produção. **Resumo:** [parecer](parecer.md).
+**Base:** `main@82d5a77`. **Decisões e requisitos:** [SEP-0004](../../architecture/sep/sep-0004-transicoes-declarativas.md), aceita. **Protótipo:** [`prototipo.patch`](prototipo.patch), sobre essa base; descartável, e não é código para produção. **Resumo:** [parecer](parecer.md).
 
 ## 1. Baseline
 

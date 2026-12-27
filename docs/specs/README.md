@@ -19,7 +19,7 @@ Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrên
 | [prototipo-q3b.patch](sep-0003/prototipo-q3b.patch) | Protótipo das tabelas do exemplo documental, sobre `4b99a60`; descartável |
 | [verificacao/](sep-0003/verificacao/README.md) | Experimentos com TLC e Z3, e o protótipo do Q2-B: modelos, scripts e resultados |
 
-## Proposta: SEP-0004
+## Aceita: SEP-0004
 
 Transições declaradas como dado e coordenação por papel ([SEP-0004](../architecture/sep/sep-0004-transicoes-declarativas.md)). Vem antes da próxima release, que ainda não tem número.
 
