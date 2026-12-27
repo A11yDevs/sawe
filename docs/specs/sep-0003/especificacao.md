@@ -189,7 +189,7 @@ O modelo do §1 ganhou revisão, recurso, chamada e recuperação de recibo, num
 | Q2-02 | Dois estados são o mesmo só com todos os valores iguais, com o tipo. Entram só texto que cabe em UTF-8, inteiro, booleano, nulo, tupla (também `NamedTuple`) e `frozenset`; outro tipo é erro. Duas classes de tupla com os mesmos valores são estados diferentes. Testes com `False`, `0` e nulo, também dentro de tupla e de `frozenset`, e com a sequência reconstruída de cada um |
 | Q2-03 | `interleave(cena, limites)` executa cada ordem dos passos uma vez, desde o começo, sem `sleep`. Um teste próprio prova: atores de 3 e 4 passos dão 35 ordens distintas |
 | Q2-04 | Limites por omissão. De `explore`: 100.000 estados, 1.000.000 de transições, 50 eventos numa sequência e 120 s no total. De `interleave`: 5.000 ordens, 30 s por passo e 120 s no total. Atingir um deles é `inconclusive`, com o motivo. Uma violação achada antes é mantida: o resultado é `violated`, e o motivo do corte também é dito |
-| Q2-05 | Sem invariantes, sem atores, sem conferência depois do passo, com um ator que não deu passo, com um prefixo que não se repete ou com um ator que não terminou, o resultado é `inconclusive`. No `interleave`, a exceção da propriedade é `AssertionError`, venha da conferência depois do passo ou de dentro de um ator: é violação, com a ordem. Qualquer outra exceção é erro do harness: `inconclusive`, nunca violação. No `explore`, os invariantes respondem `True` ou `False`, e qualquer exceção da transição ou do invariante, também `AssertionError`, sobe como erro |
+| Q2-05 | Sem invariantes, sem atores, sem conferência depois do passo, com um ator que não deu passo, com um prefixo que não se repete ou com um ator que não terminou, o resultado é `inconclusive`. No `interleave`, a exceção da propriedade é `AssertionError`, venha da conferência depois do passo ou de dentro de um ator: é violação, com a ordem. Qualquer outra exceção é erro do harness: `inconclusive`, nunca violação. O que a conferência e o ator devolvem tem de ser nulo: outra resposta, também `True`, uma corrotina ou um gerador, é erro do harness, e o motivo diz quem respondeu e o tipo. No `explore`, os invariantes respondem `True` ou `False`, e qualquer exceção da transição ou do invariante, também `AssertionError`, sobe como erro |
 | Q2-06 | Entrada malformada é erro, como no Q1: limite de contagem que não é inteiro positivo; tempo que não é número finito e positivo; transição que não é um par de texto e estado; invariante que não responde `True` ou `False`; objeto ou texto no lugar da sequência de transições; nome de ator ou de invariante que não é texto |
 | Q2-07 | No fim de cada ordem, inclusive da que falhou, quem ainda espera é solto antes de abrir uma conexão, e confere-se que ninguém ficou. O resultado diz quantas ordens e passos fez e os limites. O `explore` dá também, em `identity`, um digest do grafo: estado inicial, transições na ordem fixa, nomes dos invariantes e os limites de estados, transições e eventos. O limite de tempo não entra. O digest só existe quando a busca terminou; se foi cortada, `identity` é nulo. Ele identifica o grafo, não o código dos invariantes |
 | Q2-07A | **Representação do estado.** `Report` e `digest` só aceitam JSON estrito (Q1-06), e isso não muda. O `explore` escreve o estado em JSON antes de entregá-lo a eles: tupla vira `{"tuple": [...]}`; `NamedTuple`, `{"tuple": [...], "class": "State"}`; `frozenset`, `{"set": [...]}`, com os itens na ordem do seu texto canônico; os outros valores ficam como são. O mesmo texto serve ao digest e ao `state` de cada violação. Os estados devolvidos à parte são os originais. Testes: uma violação num estado com `frozenset` e `NamedTuple`; o mesmo digest em dois processos com `PYTHONHASHSEED` diferente; digests diferentes para `False` e `0` e para tupla e `frozenset` |
@@ -259,6 +259,8 @@ Uma por vez, desfazendo cada uma. As de código são feitas numa cópia.
 | 16 | As mutações da tabela de cenas | Q2-13 |
 | 17 | Um domínio repetir uma tentativa incerta (MQ-13) | Q2-14 |
 | 18 | Entregar o estado a `Report` ou a `digest` sem a representação, ou trocar `frozenset` por tupla nela | Q2-07A |
+| 19 | Ignorar o que a conferência depois do passo devolve | Q2-05 |
+| 20 | Ignorar o que o ator devolve | Q2-05 |
 
 ### Tempo
 
@@ -276,6 +278,7 @@ Até 60 s somados de testes novos, medidos um a um, sem contar o paralelismo. O 
 - Dois atores, um concorrente e os limites acima. Nada é dito de três atores, de queda no meio de uma transação nem de defeito do SQLite.
 - Dois históricos por estado não provam que todos se comportam igual.
 - O modelo tem um só efeito e uma só execução por operação. Não tem capacidade, `executor`, autorização, `failed` nem `abandoned` a partir de um worker que terminou, e não confere se um despacho já pertence a outra operação. Os testes que existem continuam a cobrir isso.
+- Um passo que um ator dá em outra thread não é visto pela intercalação.
 - A escrita do ator que começou é um passo do modelo. O efeito entre o início e o registro é simulado.
 
 ## 5. Lote Q3: o que já se sabe
