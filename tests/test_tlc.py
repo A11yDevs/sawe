@@ -292,7 +292,7 @@ def test_q2b_16_the_wheel_has_no_model_and_nothing_that_runs_knows_the_tools():
 def test_q2b_16_the_base_suite_needs_no_java(tmp_path):
     """No other test runs it, and those of this batch pass where there is none: the ones that need it say that they did not run."""
     runs = {f.name for f in (ROOT / "tests").rglob("*.py") if re.search(r"\bjava\b", f.read_text(encoding="utf-8"))}
-    assert runs == {"tlc.py", "test_tlc.py"}
+    assert runs == {"tlc.py", "test_tlc.py", "test_kernel_formal.py"}
     for name in ("sh", "cat", "env", "git", "grep", "sleep"):
         (tmp_path / name).symlink_to(shutil.which(name))
     assert shutil.which("java", path=str(tmp_path)) is None

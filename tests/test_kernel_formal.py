@@ -24,7 +24,7 @@ import kernel_model as M
 import test_kernel_steps as S
 from sawe import journal as J
 from sawe.qualification import explore
-from test_tlc import SAMPLES, tlc
+from test_tlc import FORMAL, SAMPLES, session, tlc
 
 APPROVED, INCONCLUSIVE, VIOLATED, Answer, Question = tlc.APPROVED, tlc.INCONCLUSIVE, tlc.VIOLATED, tlc.Answer, tlc.Question
 
@@ -378,6 +378,12 @@ def test_q2b_15_tlc_still_says_what_was_recorded(name):
     question, code, verdict, broken, _ = SAMPLES[name]
     answer = ask(question)
     assert (answer.manifest["exit"], answer.verdict, answer.broken) == (code, verdict, broken), answer.why
+
+
+def test_q2b_15_with_the_jar_and_no_java_the_gate_fails(tmp_path):
+    one = f"{FORMAL}::test_q2b_05_a_domain_that_repeats_an_uncertain_attempt_is_found"
+    failed = session(one, path=str(tmp_path), SAWE_REQUIRE_TLC="1", SAWE_TLC_JAR=os.path.abspath(os.environ["SAWE_TLC_JAR"]))
+    assert failed.returncode == 1 and "java is not there, or cannot be used" in failed.stdout, failed.stdout[-500:]
 
 
 if __name__ == "__main__":
