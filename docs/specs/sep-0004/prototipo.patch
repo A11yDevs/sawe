@@ -13,10 +13,10 @@ index f11d00e..b6463db 100644
  testpaths = ["tests"]
 diff --git a/src/sawe/machine.py b/src/sawe/machine.py
 new file mode 100644
-index 0000000..b693ff9
+index 0000000..7f00202
 --- /dev/null
 +++ b/src/sawe/machine.py
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,176 @@
 +"""PROTOTYPE (SEP-0004). A small extended state machine: what may be done from a state, given facts that may be unknown.
 +
 +A machine is data, in strict JSONC: states, facts with their values, events and transitions. It says whether a transition
@@ -37,9 +37,10 @@ index 0000000..b693ff9
 +SCHEMA = "sawe.machine@0"
 +ADMITTED, REFUSED, UNKNOWN = "admitted", "refused", "unknown"
 +BYTES, LEVELS = 64 * 1024, 16
-+LIMITS = {"states": 32, "facts": 32, "events": 32, "transitions": 128, "values": 16}
++LIMITS = {"states": 32, "facts": 32, "events": 32, "transitions": 128, "values": 16, "effects": 8}
 +_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\r\n]*|/\*.*?\*/|/\*|-?[0-9][0-9.eE+-]*|-?Infinity|NaN|[\[{\]}]', re.S)
 +_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
++_ID = re.compile(r"[A-Za-z][A-Za-z0-9._-]{0,63}")
 +
 +
 +class MachineError(ValueError):
@@ -108,6 +109,10 @@ index 0000000..b693ff9
 +    return tuple(value)
 +
 +
++def _is_id(value: Any) -> bool:
++    return isinstance(value, str) and _ID.fullmatch(value) is not None
++
++
 +def _same(a: Any, b: Any) -> bool:
 +    return type(a) is type(b) and a == b  # false is not 0
 +
@@ -115,7 +120,7 @@ index 0000000..b693ff9
 +class Machine:
 +    def __init__(self, told: Any):
 +        d = _keys(told, {"schema", "id", "version", "states", "terminal", "facts", "events", "transitions"}, set(), "a machine")
-+        if d["schema"] != SCHEMA or not isinstance(d["id"], str) or type(d["version"]) is not int or d["version"] < 1:
++        if d["schema"] != SCHEMA or not _is_id(d["id"]) or type(d["version"]) is not int or d["version"] < 1:
 +            raise MachineError(f"a machine is of {SCHEMA}, with an id and a version")
 +        self.name = f"{d['id']}@{d['version']}"
 +        self.states = _names(d["states"], "states", LIMITS["states"])
@@ -135,7 +140,7 @@ index 0000000..b693ff9
 +        self.transitions, ids = [], set()
 +        for n, t in enumerate(d["transitions"]):
 +            t = _keys(t, {"id", "event", "from", "when"}, {"to", "effects"}, f"transition {n}")
-+            if not isinstance(t["id"], str) or t["id"] in ids:
++            if not _is_id(t["id"]) or t["id"] in ids:
 +                raise MachineError(f"transition {n} needs an id of its own")
 +            ids.add(t["id"])
 +            if t["event"] not in self.events or ("to" in t and t["to"] not in self.states):
@@ -149,8 +154,10 @@ index 0000000..b693ff9
 +                if name not in self.facts or not isinstance(values, list) or not values or not all(
 +                        any(_same(v, k) for k in self.facts[name]) for v in values):
 +                    raise MachineError(f"{t['id']}: {name} is no fact of the machine, or has no such value")
++                if len(set(values)) != len(values):  # by now they are all booleans or all names
++                    raise MachineError(f"{t['id']}: {name} has a value twice")
 +            self.transitions.append({"id": t["id"], "event": t["event"], "from": origin, "when": {k: tuple(v) for k, v in t["when"].items()},
-+                                     "to": t.get("to"), "effects": _names(t["effects"], "effects", 8) if t.get("effects") else ()})
++                                     "to": t.get("to"), "effects": _names(t["effects"], f"{t['id']}.effects", LIMITS["effects"]) if "effects" in t else ()})
 +        for a, b in itertools.combinations(self.transitions, 2):
 +            if a["event"] == b["event"] and set(a["from"]) & set(b["from"]) and not any(
 +                    not any(_same(x, y) for x in a["when"][k] for y in b["when"][k]) for k in set(a["when"]) & set(b["when"])):
@@ -353,27 +360,28 @@ index 0000000..4ec03a3
 +}
 diff --git a/tests/fixtures/sep4/machine.schema.json b/tests/fixtures/sep4/machine.schema.json
 new file mode 100644
-index 0000000..0406cc5
+index 0000000..39b26ba
 --- /dev/null
 +++ b/tests/fixtures/sep4/machine.schema.json
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +{
 +  "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "sawe.machine@0", "type": "object",
 +  "required": ["schema", "id", "version", "states", "terminal", "facts", "events", "transitions"], "additionalProperties": false,
 +  "$defs": {
-+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
++    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"},
++    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}(?![\\s\\S])"},
 +    "names": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
 +  },
 +  "properties": {
-+    "schema": {"const": "sawe.machine@0"}, "id": {"type": "string"}, "version": {"type": "integer", "minimum": 1},
++    "schema": {"const": "sawe.machine@0"}, "id": {"$ref": "#/$defs/id"}, "version": {"type": "integer", "minimum": 1},
 +    "states": {"$ref": "#/$defs/names"}, "terminal": {"$ref": "#/$defs/names"}, "events": {"$ref": "#/$defs/names"},
 +    "facts": {"type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {
 +      "oneOf": [{"const": [true, false]}, {"type": "array", "minItems": 2, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}]}},
 +    "transitions": {"type": "array", "minItems": 1, "maxItems": 128, "items": {
 +      "type": "object", "required": ["id", "event", "from", "when"], "additionalProperties": false, "properties": {
-+        "id": {"type": "string"}, "event": {"$ref": "#/$defs/name"}, "from": {"$ref": "#/$defs/names"}, "to": {"$ref": "#/$defs/name"},
-+        "effects": {"$ref": "#/$defs/names"},
-+        "when": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": ["boolean", "string"]}}}}}}
++        "id": {"$ref": "#/$defs/id"}, "event": {"$ref": "#/$defs/name"}, "from": {"$ref": "#/$defs/names"}, "to": {"$ref": "#/$defs/name"},
++        "effects": {"$ref": "#/$defs/names", "maxItems": 8},
++        "when": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": ["boolean", "string"]}}}}}}
 +  }
 +}
 diff --git a/tests/fixtures/sep4/role.rego b/tests/fixtures/sep4/role.rego
@@ -487,10 +495,10 @@ index 1857242..f02171c 100644
  
 diff --git a/tests/test_sep4_prototype.py b/tests/test_sep4_prototype.py
 new file mode 100644
-index 0000000..ef97d8a
+index 0000000..dbac1f7
 --- /dev/null
 +++ b/tests/test_sep4_prototype.py
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,351 @@
 +"""PROTOTYPE (SEP-0004): the machine, the mediation of a role, and a slice of documents. Nothing here is of production."""
 +from __future__ import annotations
 +
@@ -587,8 +595,8 @@ index 0000000..ef97d8a
 +def base(**change):
 +    return {"schema": "sawe.machine@0", "id": "t", "version": 1, "states": ["a", "b"], "terminal": ["b"], "events": ["go"],
 +            "facts": {"x": [True, False], "y": ["m", "n"]}, "transitions": [
-+                {"id": "1", "event": "go", "from": ["a"], "to": "b", "when": {"x": [True]}},
-+                {"id": "2", "event": "go", "from": ["a"], "to": "a", "when": {"x": [False], "y": ["m"]}}], **change}
++                {"id": "T1", "event": "go", "from": ["a"], "to": "b", "when": {"x": [True]}},
++                {"id": "T2", "event": "go", "from": ["a"], "to": "a", "when": {"x": [False], "y": ["m"]}}], **change}
 +
 +
 +def test_what_is_not_known_is_told_apart_and_the_input_order_changes_nothing():
@@ -610,7 +618,7 @@ index 0000000..ef97d8a
 +T = base()["transitions"]
 +@pytest.mark.parametrize("change", [
 +    {"transitions": [T[0], {**T[1], "when": {"y": ["m"]}}]},                  # both may hold
-+    {"transitions": [T[0], {**T[1], "id": "1"}]}, {"transitions": []}, {"transitions": [{**T[0], "run": "os.system"}]},
++    {"transitions": [T[0], {**T[1], "id": "T1"}]}, {"transitions": []}, {"transitions": [{**T[0], "run": "os.system"}]},
 +    {"transitions": [{**T[0], "from": ["b"]}]}, {"transitions": [{**T[0], "to": "c"}]}, {"transitions": [{**T[0], "event": "z"}]},
 +    {"transitions": [{**T[0], "when": {"x": [1]}}]}, {"transitions": [{**T[0], "when": {"z": [True]}}]},
 +    {"transitions": [{**T[0], "when": {"x": []}}]}, {"transitions": [{**T[0], "when": "x and y"}]},
@@ -636,13 +644,39 @@ index 0000000..ef97d8a
 +    assert Machine(parse(raw.encode())).digest == Machine(parse(again.encode())).digest != Machine(other).digest
 +
 +
++def forms():
++    """(whether it is of the form, what changes): one thing at a time, in a document that is good."""
++    def t(**change):
++        return {"transitions": [{**T[0], **change}]}
++    names = ["", "A", "a\n", "a b", "a" * 65, 1, None]
++    for bad in names:
++        yield from ((False, {"states": [bad]}), (False, {"events": [bad]}), (False, {"facts": {"x": ["m", bad]}}), (False, t(effects=[bad])))
++    for bad in ("", "a\n", "a b", "1", "a" * 65, 1, None):
++        yield from ((False, {"id": bad}), (False, t(id=bad)))
++    for bad in ([], None, False, 0, "", "a", ["a", "a"], [f"e{i}" for i in range(9)]):
++        yield False, t(effects=bad)
++    for bad in ([], [True, True], None, "x", True):
++        yield False, t(when={"x": bad})
++    yield from ((False, t(run="x")), (False, {"more": 1}), (False, {"schema": "z"}), (False, {"facts": {"x": [1, 2]}}), (False, {"transitions": []}),
++                (False, {"version": True}), (False, {"version": 0}), (False, {"states": [f"s{i}" for i in range(33)]}), (False, t(to=None)))
++    yield from ((True, {}), (True, {"id": "sawe.a-B_1"}), (True, {"id": "a" * 64}), (True, t(effects=[f"e{i}" for i in range(8)])),
++                (True, t(id="S-1.a")), (True, t(when={"x": [True, False]})), (True, t(when={})))
++
++
 +def test_the_schema_and_the_reader_agree_on_the_form():
 +    from jsonschema import Draft202012Validator
 +    check = Draft202012Validator(json.loads((AT / "machine.schema.json").read_text()))
 +    for path in (ROOT / "src/sawe/machines/settlement.jsonc", AT / "follow.jsonc", AT / "edition.jsonc"):
 +        assert list(check.iter_errors(parse(path.read_bytes()))) == []
-+    for bad in ({"more": 1}, {"transitions": [{**T[0], "run": "x"}]}, {"schema": "z"}, {"facts": {"x": [1, 2]}}, {"transitions": []}):
-+        assert list(check.iter_errors(base(**bad)))
++    for good, change in forms():
++        told = base(**change)
++        assert check.is_valid(told) == good, change
++        if good:
++            Machine(told)
++        else:
++            with pytest.raises(MachineError):
++                Machine(told)
++                pytest.fail(repr(change))
 +
 +
 +# --- the mediation of a role (#120) ---------------------------------------------------------------------------------------

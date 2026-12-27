@@ -84,7 +84,7 @@ Versões e licenças conferidas no PyPI em 27/12/2026. O comportamento foi testa
 | [`sismic`](https://pypi.org/project/sismic/) 1.7.0, LGPL-3.0, três dependências | Erro | Vira recusa | **Executa Python** | No interpretador | não medido | Rejeitada |
 | CLIPS, por `sawe.rules`, que já é dependência | As duas concluem; conferir é de quem usa | Nada concluído, igual a recusa, salvo regra a mais | Não | Não guarda | 1,9 ms | Possível, e pior no que importa: "falta o quê" exigiria outras regras, e o conflito só aparece na execução |
 | Estender `sawe.transitions` | Lista as elegíveis | Junta com falso | Não | Não guarda | não medido | Rejeitada: muda configuração pública |
-| **Interpretador nativo**, 169 linhas no protótipo | **Recusado na leitura** | **Resposta própria, com o que falta** | Não existe | Não guarda | 22 µs | **Recomendada** |
+| **Interpretador nativo**, 176 linhas no protótipo | **Recusado na leitura** | **Resposta própria, com o que falta** | Não existe | Não guarda | 22 µs | **Recomendada** |
 
 As três bibliotecas são maduras e servem ao que se propõem. O problema é de contrato: tratam desconhecido como booleano e guardam o estado, que aqui é do journal. Envolvê-las exigiria escrever o mesmo código e ainda confiar nelas.
 
@@ -109,7 +109,7 @@ Sobre `82d5a77`: 157 casos passam, incluindo o TLC. Nenhum efeito externo, worke
 | Outro domínio | O exemplo documental usa a mesma mediação, com máquina própria e o `track` real dele |
 | Journal | Sem mudança de formato |
 | Modelo da mediação no TLC | 3.284 estados, sem violação. Seis guardas retiradas, cada uma acusada pela propriedade dela. Três testemunhas de que algo é feito |
-| Mutações no código e nas máquinas | 18 de 18 detectadas |
+| Mutações no código e nas máquinas | 23 de 23 detectadas |
 
 **Suíte com o protótipo.** Numa execução completa, 5.401 passaram, 125 foram puladas e 2 falharam, ambas em `test_packaging.py`, por guardas do repositório. Uma era a palavra `document` em um nome do núcleo, trocado. A outra é a Q2D-10, tratada no §4. Depois do ajuste, `test_packaging.py` e o protótipo passam juntos, 174 testes. A suíte inteira não foi repetida depois dele.
 
@@ -149,9 +149,9 @@ Conferida pelo que o código faz, e não pelo nome.
 
 | Classe | Comandos | Regra |
 | --- | --- | --- |
-| **Consulta** | `context`, `plan`, `reconcile --dry-run`, `domain`, `profile`, `doctor`, `model verify`, `status`, `check`, `operation show`, `worker permissions show`, `check` e `log` | Papel e política. Sem confirmação. `status`, `check` e `operation show` hoje abrem o journal para escrita e criam o arquivo se ele falta: na entrada nova, usam a leitura que não cria |
+| **Consulta** | `context`, `plan`, `step` sem `--live`, `reconcile --dry-run`, `domain`, `profile`, `doctor`, `model verify`, `status`, `check`, `operation show`, `worker permissions show`, `worker permissions check`, `worker permissions log` | Papel e política. Sem confirmação. `status`, `sawe check` e `operation show` hoje abrem o journal para escrita e criam o arquivo se ele falta: na entrada nova, usam a leitura que não cria |
 | **Registro local** | `next`, `operation register`, `operation track`, `operation associate`, `reconcile` | Papel, máquina quando há operação, política e revisão. `next` entra aqui porque registra a Work Unit e as referências dela |
-| **Sensível** | `dispatch`, `operation close`, `operation recover`, publicação, `grants`, `worker permissions apply` e `remove`, qualquer `--live` ou `--authorization`, e mudança de perfil, política ou pasta de estado | Nunca de um papel que coordena. A resposta traz o comando para a pessoa |
+| **Sensível** | `dispatch`, `step --live --confirm`, `operation close`, `operation recover`, publicação, `grants`, `worker permissions apply`, `worker permissions remove`, qualquer `--live` ou `--authorization`, e mudança de perfil, política ou pasta de estado | Nunca de um papel que coordena. A resposta traz o comando para a pessoa |
 | **Do Orca, só leitura** | `run-current`, `run-list`, `run-show`, `task-list`, `worker-list`, `worker-show`, `worker-read`, `dispatch-show`, `inbox`, e `check` **só com `--peek`** | Regra estática do adaptador, fora da mediação. Cada um precisa ser conferido na versão em uso antes de entrar |
 
 **Correção à C-06:** `orca orchestration check` não é consulta. Sem `--peek`, ele entrega a mensagem mais antiga e a marca como tratada ([documentação do Orca](https://orca.dev/docs/cli/orchestration)). Liberá-lo como leitura poderia consumir o aviso de um worker.
@@ -241,7 +241,7 @@ O modelo não cobre: a leitura correta das fontes, defeito do SQLite, processo q
 | 4 | `false` igual a `0` | E2 |
 | 5 | Terminal com saída | E2 |
 | 6 | Digest que muda com a ordem das chaves, ou que ignora uma guarda | E2 |
-| 7 | Uma transição do documento trocada | E2 |
+| 7 | Uma transição do documento trocada; `effects` vazio ou falso aceito; `id` qualquer; valor repetido em `when`; esquema com `$` ou sem o limite de efeitos | E2 |
 | 8 | Resposta da máquina ignorada | E2, E3 |
 | 9 | Política ignorada, ou erro dela vira permissão | E3 |
 | 10 | Gravação sem a revisão; sem novo julgamento; sem limite de repetição | E3 |
@@ -277,13 +277,13 @@ C0 e E2 não tocam os mesmos arquivos. #119 e E3b tocam, e não correm juntos.
 | ID | Exigido |
 | --- | --- |
 | E2-01 | `sawe.machine`: leitor de JSONC estrito, conferência nativa e a pergunta, pela semântica do §3 da SEP. Sem nome de domínio, sem estado, sem arquivo escolhido por configuração, sem dependência nova |
-| E2-02 | Limites: 64 KiB, 16 níveis, 32 estados, 32 eventos, 32 fatos, 16 valores por fato, 128 transições. Acima deles, erro |
+| E2-02 | Limites: 64 KiB, 16 níveis, 32 estados, 32 eventos, 32 fatos, 16 valores por fato, 128 transições, 8 efeitos por transição. Acima deles, erro |
 | E2-03 | Todo documento inválido é `MachineError`, nunca uma resposta. O erro diz o lugar e não repete um conteúdo longo |
 | E2-04 | `src/sawe_orca/machines/follow.jsonc`: a decisão de `guided_operations` sobre `track`, `reconcile`, `recover` e `close`. O arquivo é nomeado no código |
 | E2-05 | `guided_operations` pergunta à máquina que comandos oferecer, e as condicionais dessa decisão saem. A leitura do worker e da publicação, e os campos `awaits`, `worker` e `publication`, ficam |
 | E2-06 | Desconhecido não oferece o comando, como hoje. Só entram comandos que a composição oferece; `operation close` continua a aparecer onde aparece hoje |
-| E2-07 | A saída JSON de `next` é igual byte a byte à de antes em todas as combinações da tabela. A comparação com o código antigo roda no lote e fica registrada na PR; no repositório fica a tabela do contrato |
-| E2-08 | JSON Schema em `tests/fixtures/`, com teste de que esquema e leitor concordam na forma, em documentos válidos e inválidos |
+| E2-07 | A lista `operations` da saída JSON de `step`, quando ele está bloqueado ou é recusado, é igual byte a byte à de antes em todas as combinações da tabela. `step` é o único comando que chama `guided_operations`; conferir `next` não provaria nada. Pelo menos um caso de cada classe passa pela CLI, e não só pelo método. A comparação com o código antigo roda no lote e fica registrada na PR; no repositório fica a tabela do contrato |
+| E2-08 | JSON Schema em `tests/fixtures/`, com teste de que esquema e leitor concordam na forma, em documentos válidos e inválidos, mudando uma coisa por vez. Em especial: `effects` presente tem de 1 a 8 nomes, e `[]`, `null`, `false`, `0` e `""` são erro; todo `id` segue `[A-Za-z][A-Za-z0-9._-]{0,63}`; nenhum valor se repete em `when`; o fim de um padrão no esquema é `(?![\s\S])`, porque `$` aceita uma quebra de linha |
 | E2-09 | Um segundo domínio: o exemplo documental decide com uma máquina própria se oferece `operation track`, sem mudar `sawe`. Se isso exigir mudar o contrato do exemplo, parar e dizer |
 | E2-10 | A Q2D-10 passa a permitir só `machines/*.jsonc`; o empacotamento os inclui; a wheel instalada lê a máquina. `jsonschema` continua fora da execução |
 | E2-11 | O journal, os perfis, a superfície pública, o PDDL golden e as políticas não mudam. `sawe.machine` não entra na superfície pública |

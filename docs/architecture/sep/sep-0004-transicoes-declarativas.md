@@ -48,9 +48,9 @@ Um pedido passa, nesta ordem, por:
 
 1. **Classe da ação**, definida em código: consulta, registro local ou sensível. Uma ação sensível nunca é de um papel que coordena, diga o que disser a configuração. A resposta traz o comando que a pessoa pode executar.
 2. **Papel.** O perfil lista as ações do papel. A lista só restringe.
-3. **Máquina**, sobre o estado e os fatos observados agora.
+3. **Máquina**, quando há operação, sobre o estado e os fatos observados agora. Um registro que ainda não tem operação, como o de uma Work Unit ou de uma execução iniciada fora, não tem estado a julgar: valem a classe, o papel, a política e as guardas do journal.
 4. **Política**, sobre os mesmos fatos, com o papel, a identidade observada do agente, a revisão e a identidade da máquina. Ação que a política não conhece é recusada.
-5. **Gravação** com a revisão do que foi julgado. Se algo foi gravado no intervalo, tudo é observado e julgado mais uma vez. Na segunda, o pedido é recusado.
+5. **Gravação** com a revisão do que foi julgado, quando há operação. Se algo foi gravado no intervalo, tudo é observado e julgado mais uma vez. Na segunda, o pedido é recusado.
 
 O papel é declarado por quem pede, e isso não é identidade. A identidade observada entra como `expected`, `another` ou desconhecida.
 
@@ -88,7 +88,7 @@ Os requisitos EF e CO são os do despacho do mantenedor, precisados aqui.
 | EF-09 | Nenhuma mudança em saída, perfil ou journal que não esteja decidida |
 | CO-01 | Papel declarado, perfil pretendido e identidade observada são três coisas. Outra identidade não grava; desconhecida não alcança efeito sensível |
 | CO-02 | O papel é declarado no perfil, sem nome de host, e o adaptador traduz para o host o que ele consegue expressar |
-| CO-03 | Máquina e política julgam o mesmo contexto versionado. As duas têm de permitir |
+| CO-03 | Quando há operação, máquina e política julgam o mesmo contexto versionado, e as duas têm de permitir. Sem operação, a política julga sozinha, e o pedido diz isso a ela |
 | CO-04 | Cada comando tem uma classe, pelo que ele de fato faz |
 | CO-05 | Consulta permitida não pede confirmação. Ação sensível mantém o controle de hoje |
 | CO-06 | O ponto de verificação do §4 e a lista do que fica fora |

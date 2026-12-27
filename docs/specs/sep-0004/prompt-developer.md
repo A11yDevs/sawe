@@ -25,6 +25,8 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E2**: o inter
 - Fato ausente e `None` são a mesma coisa: desconhecido. `false` é um valor.
 - Uma transição já excluída por um fato conhecido não conta os fatos que lhe faltam. Se todas estão excluídas, a resposta é recusa, mesmo com outros fatos desconhecidos.
 - Em Python, `True == 1`. Compare também o tipo.
+- Um campo opcional que está presente e vazio é erro. Pergunte se a chave existe, e não se o valor é verdadeiro.
+- `guided_operations` só aparece na saída de `step`. A paridade é conferida nele, e não em `next`.
 - Ambiguidade é recusada na leitura, para os pares de mesma origem e mesmo evento. Não escolha a primeira.
 - `operation close` ser admissível não o autoriza. A lista é o que se mostra a uma pessoa.
 - `test_the_kernel_has_no_words_of_a_domain` olha nomes e textos de `sawe`: `document` não passa.
