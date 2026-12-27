@@ -17,7 +17,7 @@ Com ele, o código da [#120](https://github.com/A11yDevs/sawe/issues/120) fica c
 
 ## 2. Decisões
 
-Ratificadas em 27/12/2026, no merge da [#148](https://github.com/A11yDevs/sawe/pull/148).
+Ratificadas em 27/12/2026, no merge da [#148](https://github.com/A11yDevs/sawe/pull/148). O merge da [#149](https://github.com/A11yDevs/sawe/pull/149) ratificou as cinco diferenças que a implementação teve em relação a este texto, descritas nela.
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |

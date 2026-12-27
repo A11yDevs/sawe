@@ -1,0 +1,379 @@
+diff --git a/src/sawe_orca/grants.py b/src/sawe_orca/grants.py
+index b46141e..badc7f4 100644
+--- a/src/sawe_orca/grants.py
++++ b/src/sawe_orca/grants.py
+@@ -35,18 +35,23 @@ from pathlib import Path
+ from typing import Any, Callable, Mapping, Sequence, TextIO
+ 
+ from sawe.authorization import parameters_digest
++from sawe.engine import Action
+ from sawe.journal import JournalReading
+ from sawe.layout import ConfigLayout, default_state_root
+ from sawe.profile import ProjectProfile, load_profile, resolve_domain
++from sawe_dev import DOMAIN
+ from sawe_dev import effects as contracted_effects
+ from sawe_dev.operations import purpose as purpose_of
+ 
+ from . import permissions, preflight, recovery, review_transport
+ from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
+ from .github import GitHub, GitHubError
+-from .orca import Orca, shown_text
++from .orca import Orca, OrcaError, shown_text
+ from .publishing import ADAPTER as PUBLISHER
+ from .publishing import CAPABILITY as PUBLISH
++from .publishing import Publishing, ReviewPublisher, material, missing
++from .review_pilot import _body
++from .runtime import OrcaRuntime
+ 
+ WORD = "AUTORIZO"
+ DEFAULT_HOURS, MAX_HOURS = 4, 8
+@@ -83,7 +88,13 @@ def parser() -> argparse.ArgumentParser:
+     settle.add_argument("operation", help="the id of the operation, as SAWE says it")
+     settle.add_argument("--profile", required=True)
+     settle.add_argument("--state-dir", type=Path, default=default_state_root())
+-    for command in (review, settle):
++    publish = commands.add_parser("publish", allow_abbrev=False,
++                                  help="authorize publishing one text, as the review of one operation")
++    publish.add_argument("operation", help="the id of the operation, as SAWE says it")
++    publish.add_argument("--profile", required=True)
++    publish.add_argument("--body-file", type=Path, required=True, help="the review, UTF-8: the file that will be published")
++    publish.add_argument("--state-dir", type=Path, default=default_state_root())
++    for command in (review, settle, publish):
+         command.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
+         command.add_argument("--hours", type=int, default=DEFAULT_HOURS,
+                              help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
+@@ -317,17 +328,89 @@ Its work may then be dispatched again, with --supersedes and an authorization of
+             **({"dispatch": dispatch} if dispatch is not None else {}), "command": command}
+ 
+ 
++def _visible(text: str) -> str:
++    """The text as it is, with whatever a terminal would obey, or would not show, written as its code."""
++    return "\n".join("  | " + "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in line)
++                     for line in text.split("\n"))
++
++
++def _publish(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: TextIO, screen: TextIO,
++             reach: Callable[[], Any], validator: Any) -> dict[str, Any]:
++    """Authorize publishing this text, by this operation, about the revisions it was asked for (M-4)."""
++    _askable(args, terminal, screen)
++    body, output = _body(args.body_file.expanduser()), _output(args)
++    layout = ConfigLayout(args.config_dir.expanduser())
++    profile = load_profile(layout.profile(args.profile), ATTESTATIONS)
++    _shown("profile name", profile.name)
++    domain = resolve_domain(profile, layout.domains_dir).capabilities
++    if domain.get(PUBLISH, {}).get("adapter") != PUBLISHER:
++        raise Refused(f"the domain of the profile does not declare {PUBLISH} with the adapter {PUBLISHER}")
++    with closing(JournalReading(args.state_dir.expanduser() / "journal.db")) as journal:
++        if not journal.exists or not journal.available:
++            raise Refused(f"the journal could not be read: {journal.detail or 'there is none'}")
++        row = journal.get(args.operation)
++        if row is None:
++            raise Refused(f"unknown operation: {args.operation}")
++        if (row["domain"], row["profile"]) != (DOMAIN, profile.name) or (row.get("executor") or "") not in ("", EXECUTOR):
++            raise Refused(f"{args.operation} is not an operation of Orca of profile {profile.name}")
++        runtime = OrcaRuntime(orca=orca, github=github, validator=validator, runtimes={}, allow_dispatch=False)
++        expectation = runtime.followed(profile, row)
++        if contracted_effects.requirement(expectation.get("contract")) is None:
++            raise Refused(f"{args.operation} has no contract to publish a report")
++        asked, expires_at = material(row, expectation, body), _until(args.hours)
++        grant = {"approved": True, "authority_id": f"publish-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
++                 "profile": profile.name, "target": row["target"], "capabilities": [PUBLISH],
++                 "parameters_digest": parameters_digest(asked)}
++        # Judged with the grant itself, by what will judge it again when it is published.
++        facts, intent, notes = Publishing(runtime, ReviewPublisher(None, profile.config.get("repository")), profile, grant, journal).judged(
++            Action(PUBLISH, row["target"], {"operation": args.operation, "body": body}))
++    if facts["already_called"]:
++        raise Refused(f"{args.operation} already made its call, or may have: it is not made again. Use operation track")
++    if lacking := missing(facts):
++        raise Refused(f"it could not be published now: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(shown_text(n) or 'not said' for n in notes)}")
++    _reached(reach)
++    given = "dispatched by SAWE" if row.get("origin") is None else "started outside SAWE and registered"
++    print(f"""The text that would be published:
++
++{_visible(body)}
++
++One authorization to publish the text above, as a comment, and nothing else.
++
++  PR:        {row['target']}
++  HEAD:      {asked['head']}
++  base:      {asked['base']}
++  operation: {args.operation} (profile {profile.name}), {given}
++  report:    {_shown('report', intent['report'])} ({intent['report_type']})
++  text:      {str(args.body_file)!r}, {len(body.encode())} bytes, sha256 {asked['version']}
++  valid:     {args.hours} h, until {grant['expires_at']}
++  file:      {str(output)!r}
++
++If one byte of the text, the HEAD or the base changes, it publishes nothing. It dispatches nothing.
++""", file=screen, flush=True)
++    _typed(terminal, screen)
++    _write_new(output, grant)
++    return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"], "operation": args.operation,
++            "target": grant["target"], "head": asked["head"], "base": asked["base"], "version": asked["version"],
++            "expires_at": grant["expires_at"]}
++
++
+ def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
+          reach: Callable[[], Any] | None = None, orca: Orca | None = None,
+-         model_readers: Mapping[str, Any] | None = None) -> int:
++         model_readers: Mapping[str, Any] | None = None, validator: Any = None) -> int:
+     try:
+         args = parser().parse_args(argv)
+         if args.command == "settle":
+             told = _settle(args, orca or Orca(), sys.stdin, sys.stderr)
++        elif args.command == "publish":
++            told = _publish(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect, validator)
+         else:
+             told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect,
+                            preflight.model_readers() if model_readers is None else model_readers)
+-    except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
++    except (GitHubError, OrcaError) as exc:  # its words are of somebody else (E4-13)
++        print(json.dumps({"status": "error", "type": type(exc).__name__, "message": shown_text(str(exc)) or "not said",
++                          "note": "Nothing was authorized or written."}))
++        return 1
++    except (Refused, ValueError, OSError, KeyboardInterrupt) as exc:
+         print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
+                           "note": "Nothing was authorized or written."}))
+         return 1
+diff --git a/src/sawe_orca/publishing.py b/src/sawe_orca/publishing.py
+index 747274b..bfd75a7 100644
+--- a/src/sawe_orca/publishing.py
++++ b/src/sawe_orca/publishing.py
+@@ -140,6 +140,13 @@ def of_revisions(pull: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool |
+     return pull["state"] == "OPEN" and found == dict(snapshot)
+ 
+ 
++def missing(facts: Mapping[str, Any]) -> list[str]:
++    """What a publication still lacks, of what was observed. That a call was made is said apart: it is not lacking."""
++    return sorted([k for k, v in facts.items() if not v and k not in (
++        "already_called", "execution_running", "authorized", "authorized_scoped")]
++        + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
++
++
+ class Publishing:
+     """The capability, for one request: what has to hold, which the policy decides on, and the call itself."""
+ 
+@@ -150,6 +157,10 @@ class Publishing:
+     def capability(self) -> Capability:
+         return Capability(self._observe, self._execute)
+ 
++    def judged(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
++        """The same judgement as right before the call, for whoever only asks: nothing is recorded or sent."""
++        return self._examined(action)
++
+     def _observe(self, action: Action) -> dict[str, Any]:
+         """The facts, and whether the connection a call would need can be made now. One already made needs none."""
+         facts = self._examined(action)[0]
+@@ -260,9 +271,7 @@ class Publishing:
+             if call is None:
+                 # That it runs is told to the policy; what has to hold is that what it made may be published. It is
+                 # authorized by an exact grant or by a scoped one: either is enough, and neither is lacking alone.
+-                lacking = sorted([k for k, v in facts.items() if not v and k not in (
+-                    "already_called", "execution_running", "authorized", "authorized_scoped")]
+-                    + ([] if facts["authorized"] or facts["authorized_scoped"] else ["authorized"]))
++                lacking = missing(facts)
+                 if lacking:
+                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
+                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
+diff --git a/tests/test_e4_prototype.py b/tests/test_e4_prototype.py
+new file mode 100644
+index 0000000..99884b7
+--- /dev/null
++++ b/tests/test_e4_prototype.py
+@@ -0,0 +1,197 @@
++"""Prototype of E4 (SEP-0004): one exact authorization for a text that is ready. Disposable."""
++import json
++import re
++import sqlite3
++import sys
++
++import pytest
++
++from acp_fixtures import BASE, H1, H3
++from sawe_orca import grants
++from sawe_orca.github import GitHub
++from sawe_orca.orca import Orca
++from sawe_orca.permissions import rules  # noqa: F401
++from test_dispatch_contracts_and_pilot import argv
++from test_documents import needs_opa
++from test_managed import TARGET
++from test_grants import Reached, Typed, one_review
++from test_review_receipt import COMMITTED, told, written
++from test_v080_frente_a import Scoped, submitted
++
++TEXT = written()
++PAST = '2000-01-01T00:00:00Z'
++
++
++@pytest.fixture
++def yard(tmp_path, capsys):
++    return Scoped(tmp_path, capsys)
++
++
++def journal(yard):
++    return (yard.path / 'state/journal.db').read_bytes()
++
++
++def ask(yard, op, body, line='AUTORIZO\n', *extra, name='exact.json', terminal=True, reach=Reached, raw=None):
++    seen, text = Typed(terminal=terminal), yard.path / 'host/body.md'
++    text.write_bytes(body.encode() if raw is None else raw)
++    with pytest.MonkeyPatch.context() as patch:
++        patch.setattr(sys, 'stdin', Typed(line, terminal))
++        patch.setattr(sys, 'stderr', seen)
++        patch.setattr(grants.termios, 'tcflush', lambda *_: None)
++        code = grants.main(['publish', op, '--profile', 'p', '--config-dir', str(yard.path), '--state-dir', str(yard.path / 'state'),
++                            '--body-file', str(text), '--output', str(yard.path / 'host' / name), *extra],
++                           orca=Orca(runner=yard.orca), github=GitHub(runner=yard.gh), reach=reach, validator=yard.validate)
++    return code, json.loads(yard.capsys.readouterr().out), seen.shown
++
++
++def refused(yard, op, body, *args, why, **kw):
++    before = journal(yard)
++    code, out, shown = ask(yard, op, body, *args, **kw)
++    assert code == 1 and why in out['message'], out
++    assert not (yard.path / 'host/exact.json').exists() and journal(yard) == before and yard.posted == []
++    return shown
++
++
++@pytest.fixture
++def ready(yard):
++    """A review that is ready, whose authorization expired."""
++    yard.grants(one_review())
++    dispatch = submitted(yard, *argv())
++    code, out = yard.publish_with(dispatch, TEXT, one_review(expires_at=PAST))
++    assert code == 2 and yard.posted == []
++    return dispatch, yard.operation(dispatch)['operation_id']
++
++
++@needs_opa
++@pytest.mark.parametrize('tracked', [False, True])
++def test_the_text_leaves_through_sawe(yard, ready, tracked):
++    dispatch, op = ready
++    if tracked:
++        assert yard.ends(dispatch)['state'] == 'worker_completed'
++    before = journal(yard)
++    code, out, shown = ask(yard, op, TEXT)
++    assert code == 0 and journal(yard) == before and yard.posted == [], out
++    grant = json.loads((yard.path / 'host/exact.json').read_text())
++    assert set(grant) == {'approved', 'authority_id', 'expires_at', 'profile', 'target', 'capabilities', 'parameters_digest'}
++    assert grant['capabilities'] == ['publish_review'] and re.fullmatch('publish-[0-9a-f]{32}', grant['authority_id'])
++    for seen in (op, H1, BASE, out['version'], '4 h'):
++        assert seen in shown
++    for line in TEXT.splitlines():
++        assert line in shown
++    code, other = yard.publish_with(dispatch, TEXT + ' ', grant)
++    assert code == 2 and yard.posted == [], other
++    code, answer = yard.publish_with(dispatch, TEXT, grant)
++    assert code == 0 and answer['receipt']['outcome'] == 'answered' and len(yard.posted) == 1
++    assert told(yard.ends(dispatch)) == COMMITTED
++    code, again, _ = ask(yard, op, TEXT, name='again.json')
++    assert code == 1 and ('already made' in again['message'] or 'operation_open' in again['message']), again
++
++
++@needs_opa
++def test_it_dispatches_nothing(yard, ready):
++    code, _, _ = ask(yard, ready[1], TEXT)
++    yard.grant.write_text((yard.path / 'host/exact.json').read_text())
++    started = len(yard.started)
++    code, out = yard.dispatch(*argv(**{'--supersedes': ready[1]}))
++    assert code != 0 and len(yard.started) == started
++
++
++@needs_opa
++def test_what_would_not_be_published_is_not_authorized(yard, ready):
++    dispatch, op = ready
++    refused(yard, op, TEXT, 'sim\n', why='not authorized')
++    refused(yard, op, TEXT, terminal=False, why='terminal')
++    refused(yard, 'nada', TEXT, why='unknown operation')
++    refused(yard, op, 'not a report', why='report_admissible')
++    refused(yard, op, written('architectural-review'), why='report_admissible')
++    refused(yard, op, '', why='empty')
++    refused(yard, op, '', raw=b'\xff', why='UTF-8')
++    def down():
++        raise OSError('x')
++    refused(yard, op, TEXT, why='could not be published from here', reach=down)
++    yard.pull.head = H3
++    refused(yard, op, TEXT, why='snapshot_current')
++
++
++@needs_opa
++@pytest.mark.parametrize('state', ['failed', 'cancelled'])
++def test_a_worker_that_did_not_end_well(yard, ready, state):
++    yard.host.finish(ready[0], state, 'exited')
++    refused(yard, ready[1], TEXT, why='execution_publishable')
++
++
++@needs_opa
++def test_a_call_in_doubt_is_not_made_again(yard, ready):
++    dispatch, op = ready
++    code, out, _ = ask(yard, op, TEXT, name='first.json')
++    grant = json.loads((yard.path / 'host/first.json').read_text())
++    def lost():
++        raise TimeoutError
++    yard.after_post = lost
++    yard.publish_with(dispatch, TEXT, grant)
++    assert len(yard.posted) == 1
++    yard.after_post = lambda: None
++    code, out, _ = ask(yard, op, TEXT)
++    assert code == 1 and 'already made' in out['message'], out
++
++
++@needs_opa
++def test_what_a_terminal_would_obey_is_shown_as_its_code(yard, ready):
++    body = TEXT + '\nfim \x1b[2J\x1b[H \u202e oculto \r sobrescreve'
++    code, out, shown = ask(yard, ready[1], body)
++    assert '\x1b' not in shown and '\u202e' not in shown and '\r' not in shown
++    assert '\\x1b[2J' in shown and '\\u202e' in shown, shown
++
++
++@needs_opa
++def test_after_a_call_that_was_not_sent_it_is_authorized_again(yard, ready, monkeypatch):
++    dispatch, op = ready
++    assert ask(yard, op, TEXT, name='first.json')[0] == 0
++    from sawe_orca import publishing
++    grant, real, asked = json.loads((yard.path / 'host/first.json').read_text()), publishing.Publishing._still, []
++    monkeypatch.setattr(publishing.Publishing, '_still', lambda self: not asked.append(1) and len(asked) < 2)
++    code, out = yard.publish_with(dispatch, TEXT, grant)
++    assert yard.posted == [] and 'authorization_expired' in json.dumps(out), out
++    monkeypatch.setattr(publishing.Publishing, '_still', real)
++    code, out, _ = ask(yard, op, TEXT)
++    assert code == 0, out
++    code, out = yard.publish_with(dispatch, TEXT, json.loads((yard.path / 'host/exact.json').read_text()))
++    assert code == 0 and len(yard.posted) == 1
++
++
++@needs_opa
++def test_one_started_outside_is_told_so(yard):
++    yard.grants(one_review())
++    dispatch = yard.host.dispatch(1, 'reviewer')
++    yard.run('operation', 'register', TARGET, '--profile', 'p', '--dispatch', dispatch, '--purpose', 'technical_review')
++    code, out, shown = ask(yard, yard.operation(dispatch)['operation_id'], TEXT)
++    assert code == 0 and 'started outside SAWE' in shown, out
++
++
++@needs_opa
++def test_without_a_validator(yard, ready):
++    yard.validate = None
++    print(refused(yard, ready[1], TEXT, why='report_admissible'))
++
++
++
++
++@needs_opa
++def test_the_same_profile_of_another_domain_is_not_it(yard, ready):
++    with sqlite3.connect(yard.path / 'state/journal.db') as db:
++        db.execute("update operations set domain = 'another'")
++    refused(yard, ready[1], TEXT, why='is not an operation')
++
++
++@needs_opa
++@pytest.mark.parametrize('source', ['orca', 'gh'])
++def test_what_another_program_says_is_filtered(yard, ready, monkeypatch, source):
++    from sawe_orca.github import GitHubError
++    from sawe_orca.orca import OrcaError
++    secret = 'ghp_' + 'a' * 36
++
++    def fails(*_, **__):
++        raise (OrcaError if source == 'orca' else GitHubError)(f'failed with {secret}')
++    monkeypatch.setattr(yard, source, fails)
++    code, out, shown = ask(yard, ready[1], TEXT)
++    assert code == 1 and 'failed with' in out['message'] and secret not in json.dumps(out) + shown, out
