@@ -10,6 +10,8 @@ from urllib.parse import quote, urlsplit
 from sawe.context import Span
 from sawe_dev.published import COMMENT, REVIEW, SCOPES, Page, Publication, Published, gather, publication
 
+from .orca import shown_text
+
 
 class GitHubError(RuntimeError):
     """gh is unavailable or returned invalid data. ``output``: what it printed all the same, if it ended with an error."""
@@ -171,7 +173,7 @@ class GitHub:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise GitHubError(f"gh unavailable: {type(exc).__name__}") from None
         if proc.returncode != 0:
-            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {proc.stderr.strip()[:300]}", proc.stdout)
+            raise GitHubError(f"{' '.join(args[:3])} exited {proc.returncode}: {shown_text(proc.stderr) or ''}", proc.stdout)
         return proc.stdout
 
     def _json(self, args: list[str]) -> Any:

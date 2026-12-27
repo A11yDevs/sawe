@@ -1,3 +1,4 @@
+import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -11,8 +12,9 @@ from sawe.journal import CapacityError, Journal, JournalError
 from orca_fixtures import listing, shown, workers_answer
 from sawe.layout import default_config_root, default_state_root
 from sawe.profile import ProjectProfile
+from sawe_dev.published import COMMENT
 from sawe_orca.adapter import OrcaDomain, operation_key, reconcile_operations
-from sawe_orca.github import GitHub
+from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.orca import Orca, OrcaError
 from sawe_orca.runtime import OrcaRuntime
 
@@ -460,3 +462,53 @@ def test_capabilities_are_registered_by_the_host(tmp_path):
     assert made == ['notify']
     with pytest.raises(ValueError, match='unsupported adapter'):
         runtime.capability('orca', 'notify', {}, **common)
+
+
+def gh_fails(monkeypatch, stderr, stdout='', code=1):
+    monkeypatch.setattr(subprocess, 'run', lambda args, **_: subprocess.CompletedProcess(args, code, stdout, stderr))
+
+
+@pytest.mark.parametrize('told, secret', [
+    ('> Authorization: Bearer SYNTHETICMARKER', 'SYNTHETICMARKER'),
+    ("fatal: unable to access 'https://me:SYNTHETICMARKER@github.com/demo/repo/': 403", 'SYNTHETICMARKER'),
+    ('HTTP 401: gho_SYNTHETICMARKER0000 is not valid', 'gho_SYNTHETICMARKER0000')], ids=['bearer', 'url', 'token'])
+def test_what_gh_says_of_a_failure_is_told_without_credentials(monkeypatch, told, secret):
+    """Every value here is made up."""
+    # Wherever it is: cut at 300 characters first, a part of a credential is in no form that is known.
+    for before in range(301):
+        gh_fails(monkeypatch, 'x' * before + ' ' + told)
+        with pytest.raises(GitHubError) as failed:
+            GitHub('gh').issue('demo/repo', 1)
+        said = str(failed.value)
+        assert said.startswith('gh issue view exited 1: ')
+        assert not [part for part in ('SYNTH', secret[:5]) if part in said], (before, said)
+
+
+def test_the_common_reason_of_gh_is_told_as_it_was(monkeypatch):
+    why = 'GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)'
+    gh_fails(monkeypatch, why + '\n')
+    with pytest.raises(GitHubError) as failed:
+        GitHub('gh').pull_request('demo/repo', 7)
+    assert str(failed.value) == 'gh pr view exited 1: ' + why
+    gh_fails(monkeypatch, '', code=4)
+    with pytest.raises(GitHubError) as failed:
+        GitHub('gh').pull_request('demo/repo', 7)
+    assert str(failed.value) == 'gh pr view exited 4: '
+
+
+def test_what_gh_printed_is_kept_as_it_was_when_it_fails(monkeypatch):
+    """The reading of GraphQL takes from it the part that came: neither filtered, nor cut, nor in one line."""
+    body = 'Authorization: Bearer SYNTHETICMARKER\n' + 'x' * 400
+    answer = {'errors': [{'message': 'part of it failed'}], 'data': {'repository': {'nameWithOwner': 'demo/repo', 'pullRequest': {
+        'number': 7, 'headRefOid': 'h', 'baseRefOid': 'b', 'comments': {
+            'totalCount': 1, 'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': [{
+                'id': 'IC_1', 'fullDatabaseId': '11', 'url': 'https://github.com/demo/repo/pull/7#issuecomment-11', 'body': body,
+                'createdAt': '2026-01-01T00:00:00Z', 'includesCreatedEdit': False, 'author': {'login': 'me'}}]}}}}}
+    printed = json.dumps(answer, indent=1) + '\n'
+    gh_fails(monkeypatch, 'gh: part of it failed, with Bearer SYNTHETICMARKER', printed)
+    with pytest.raises(GitHubError) as failed:
+        GitHub('gh')._run(['gh', 'api', 'graphql'])
+    assert failed.value.output == printed
+    page = next(GitHub('gh')._pages('demo/repo', 7, COMMENT))
+    assert [item.body for item in page.items] == [body]
+    assert 'part of it failed' in page.why and 'SYNTHETICMARKER' not in page.why
