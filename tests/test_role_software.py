@@ -253,6 +253,24 @@ def test_e3a_07_what_was_recorded_after_the_judgement_makes_reconcile_be_judged_
     assert len(looks) == 2 and looks[0] < looks[1] == out["revision"]
 
 
+@needs_opa
+def test_e3a_07_what_ended_after_the_judgement_is_not_told_as_reconciled(desk, monkeypatch):
+    from sawe.journal import Journal
+    dispatch = desk.host.dispatch(1, "reviewer")
+    operation = desk.register(dispatch, "technical_review")["operation_id"]
+    desk.host.finish(dispatch)
+    real, asked = OrcaRuntime.reconcile, []
+
+    def meanwhile(self, journal, **given):
+        asked.append(given)
+        Journal(desk.path / "state/journal.db").record_observation(operation, {"by": "another"}, states=("worker_completed", "committed"))
+        return real(self, journal, **given)
+    monkeypatch.setattr(OrcaRuntime, "reconcile", meanwhile)
+    code, out = desk.ask("reconcile", dispatch)
+    assert (code, out["status"], out.get("reasons"), out["state"]) == (2, "refused", ["NOT_ADMITTED"], "committed"), out
+    assert len(asked) == 1 and "result" not in out
+
+
 def test_e3a_07_a_first_record_that_was_there_already_is_no_first_record(desk):
     """The PR is known by then: ``track`` with a revision goes on, and tells no ``Prepared``."""
     from sawe.journal import Journal

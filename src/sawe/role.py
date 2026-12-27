@@ -163,7 +163,7 @@ class _Parser(cli._Parser):
 
 
 class _Own(JournalReading):
-    """A copy whose pending operations are the ones of one profile. ``elsewhere``: how many others there are."""
+    """For ``status``: a copy whose pending operations are the ones of one profile. ``elsewhere``: how many others there are."""
 
     def __init__(self, path: Path, domain: str, profile: str):
         super().__init__(path)
@@ -178,18 +178,19 @@ class _Own(JournalReading):
 
 
 class _Query(cli.Context):
-    """What a query reads of the journal is a copy. One that is there and cannot be read is an error, and never an empty one."""
+    """What a query reads of the journal is a copy. One that is there and cannot be read is an error, and never an empty one.
+
+    It is all of it, because what others do counts for what is asked. Only ``status`` lists those of the profile."""
 
     @cached_property
-    def journal(self) -> _Own:  # type: ignore[override]
-        copy = _Own(self.journal_path, self.runtime.domain, self.profile.name)
-        if not copy.available:
-            raise ValueError(f"the journal could not be read: {copy.detail}")
-        return copy
+    def journal(self) -> JournalReading:  # type: ignore[override]
+        if self.args.cmd != "status":
+            return _read(self.journal_path)
+        return _read(self.journal_path, _Own, self.runtime.domain, self.profile.name)
 
 
-def _read(path: Path) -> JournalReading:
-    copy = JournalReading(path)
+def _read(path: Path, kind: type[JournalReading] = JournalReading, *of: str) -> JournalReading:
+    copy = kind(path, *of)
     if not copy.available:
         copy.close()
         raise ValueError(f"the journal could not be read: {copy.detail}")
@@ -216,25 +217,37 @@ def _action(words: list[str]) -> tuple[str | None, list[str]]:
     return None, []
 
 
-def _parsed(action: str, given: list[str], profile: str, composition: Composition,
-            runtimes: Collection[Runtime]) -> argparse.Namespace:
-    """The arguments of the command, with nothing but the options that this entry decided to take."""
+def _parsed(action: str, given: list[str], profile: str, composition: Composition, runtime: Runtime) -> argparse.Namespace:
+    """The arguments of the command over ``runtime``, with nothing but the options that this entry decided to take."""
     asked, command = ACTIONS[action], action.partition(" --")[0]
-    options = {*asked.options, *(o for r in runtimes for o in getattr(r, "role_options", {}).get(command, ()))} - {*FORBIDDEN}
+    options = {*asked.options, *getattr(runtime, "role_options", {}).get(command, ())} - {*FORBIDDEN}
     if any(w.startswith("-") and w.partition("=")[0] not in options for w in given):
         raise _Usage
-    selected = next(iter(runtimes)) if len(runtimes) == 1 else None
     operation = None
     if command == "reconcile":  # the command of the kernel names no operation
         if len(given) != 1:
             raise _Usage
         operation, given = given[0], []
-    args = cli._parser(composition, selected, _Parser).parse_args(
+    args = cli._parser(composition, runtime, _Parser).parse_args(
         [*action.split(), *given, *(("--profile", profile) if asked.profile else ())])
     args.profile = profile
     if operation is not None:
         args.operation = operation
     return args
+
+
+def _readings(action: str, given: list[str], profile: str, composition: Composition,
+              runtimes: Iterable[Runtime]) -> dict[str, argparse.Namespace]:
+    """The arguments as each domain reads them. What none of them takes is no invocation, whatever the profile says."""
+    read = {}
+    for runtime in runtimes:
+        try:
+            read[runtime.domain] = _parsed(action, given, profile, composition, runtime)
+        except _Usage:
+            pass
+    if not read:
+        raise _Usage
+    return read
 
 
 def _policy(domain: Domain) -> OPA:
@@ -306,13 +319,16 @@ def main(argv: Iterable[str], *, roles: Mapping[str, Collection[str]], runtimes:
         asked = ACTIONS[action]
         if asked.kind == SENSITIVE:
             return _told(refused("HUMAN_ONLY", command=asked.person), told, 2)
-        args = _parsed(action, given, name, composition, runtimes) if len(runtimes) == 1 else None
+        read = _readings(action, given, name, composition, runtimes)
         if action not in roles.get(role, ()):
             return _told(refused("NOT_OF_ROLE"), told, 2)
-        if args is None:  # which options there are depends on the domain of the profile
+        domain = runtimes[0].domain
+        if len(runtimes) > 1:  # which options there are depends on the domain of the profile
             layout = cli.ConfigLayout(Path(config_dir).expanduser())
-            chosen = composition.resolve(layout.profile(name), layout.domains_dir)[2]
-            args = _parsed(action, given, name, composition, (chosen,))
+            domain = composition.resolve(layout.profile(name), layout.domains_dir)[2].domain
+        if domain not in read:
+            raise _Usage
+        args = read[domain]
         args.config_dir, args.state_dir, args.authorization, args.config = Path(config_dir), Path(state_dir), None, None
         ctx = (_Query if asked.kind == QUERY else cli.Context)(args, composition)
         answer = _answer(ctx, action, role, roles[role], agent)
@@ -322,8 +338,8 @@ def main(argv: Iterable[str], *, roles: Mapping[str, Collection[str]], runtimes:
         if action == "status":
             answer["result"] = result = {**result, "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
         if asked.kind == QUERY:
-            there = Journal.compatible(ctx.journal_path)
-            answer["journal"] = {"exists": there is not None, "available": there is not False}
+            with closing(JournalReading(ctx.journal_path)) as copy:
+                answer["journal"] = {"exists": copy.exists, "available": copy.available}
         return _told(answer, told, cli.code(args, result))
     except _Usage:
         return _told({"status": "error", "type": "UsageError", "message": "not an invocation of this entry",

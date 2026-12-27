@@ -17,7 +17,7 @@ import pytest
 
 from sawe import cli, role
 from sawe.composition import Composition
-from sawe.journal import Journal, StaleError
+from sawe.journal import Journal, JournalReading, StaleError
 from sawe.machine import ADMITTED, REFUSED, UNKNOWN
 from sawe.qualification import APPROVED, VIOLATED, interleave
 from sawe.role import ACTIONS, FORBIDDEN, LOCAL, NOT_OFFERED, QUERY, SENSITIVE, Gate, Prepared, Seen
@@ -563,3 +563,49 @@ def test_e3a_02_with_more_than_one_domain_the_profile_says_which(room):
         return code, json.loads(room.capsys.readouterr().out)
     assert ask("operation", "track", operation)[1]["result"]["state"] == "committed"
     assert ask("context", "report", "--dispatch", "d")[1]["type"] == "UsageError"  # an option of the other one
+
+
+@needs_opa
+def test_e3a_02_with_more_than_one_domain_the_words_are_still_read_first(room, monkeypatch):
+    """What no domain takes is told before the role and before any profile (5, step 1)."""
+    monkeypatch.setattr(cli.ConfigLayout, "profile", lambda *_: pytest.fail("a profile was looked for"))
+    both = [OrcaRuntime(orca=object(), github=object()), room.host]
+    for allows in (EVERY, ()):
+        for words in (["reconcile"], ["reconcile", "a", "b"], ["context", "report", "--unknown"], ["operation", "track"]):
+            code = role.main(["--role", "coordinator", "--profile", "none", *words], roles={"coordinator": allows}, config_dir=room.path,
+                             state_dir=room.path / "state", runtimes=both)
+            assert (code, json.loads(room.capsys.readouterr().out)["type"]) == (1, "UsageError"), words
+
+
+@needs_opa
+def test_e3a_04_what_another_profile_does_counts_for_check_as_in_the_command_line(room):
+    room.journal.reserve(operation_key="k", capability="extract_structure", target="report", parameters={}, profile="other",
+                         unit=("documents-demo", "report"), executor="x", expectation=None)
+    given = ("check", "report", "--capability", "extract_structure")
+    code, out = room.ask(*given)
+    assert (code, out["status"]) == (2, "done") and out["result"]["reasons"]
+    assert stable(out["result"]) == stable(room.run(*given, "--profile", "documents", code=2))
+    assert room.ask("status")[1]["result"]["pending_elsewhere"] == 1
+
+
+@needs_opa
+@pytest.mark.parametrize("what", ["broken link", "folder", "locked"])
+def test_e3a_05_a_journal_that_is_there_in_another_way_is_told_as_not_available(room, monkeypatch, what):
+    file = room.path / "state/journal.db"
+    file.parent.mkdir()
+    if what == "broken link":
+        file.symlink_to(room.path / "nowhere")
+    elif what == "folder":
+        file.mkdir()
+    else:  # as one without permission to be read answers; whoever runs this may be root
+        file.write_bytes(b"")
+
+        def denied(*_):
+            raise sqlite3.OperationalError("unable to open database file")
+        monkeypatch.setattr("sawe.journal._found", denied)
+        monkeypatch.setattr(JournalReading, "_read", denied)
+    code, out = room.ask("context", "report")
+    assert (code, out["journal"]) == (0, {"exists": True, "available": False}), out
+    for words in (["status"], ["check", "report", "--capability", "extract_structure"]):
+        code, out = room.ask(*words)
+        assert code == 1 and "could not be read" in out["message"]

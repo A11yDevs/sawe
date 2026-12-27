@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from sawe import reconciliation
-from sawe.journal import Journal
+from sawe.journal import ACTIVE, Journal, StaleError
 from sawe.rules import Module
 from sawe_dev.operations import is_followed
 
@@ -135,7 +135,13 @@ def reconcile_operations(journal: Journal, orca: Orca, *, dry_run: bool = False,
 
     ``operation``: only that one. ``revision``: the one of it that was judged; on any other nothing is written (``StaleError``).
     """
-    rows = [r for r in journal.pending() if r["executor"] in EXECUTORS and operation in (None, r["operation_id"])]
+    rows = journal.pending()
+    if operation is not None:  # with its revision, read together: one that ended since it was judged is not pending any more
+        record, now = journal.current(operation)
+        if revision not in (None, now):
+            raise StaleError(f"{operation} changed since it was judged ({revision} -> {now})")
+        rows = [record] if record is not None and record["state"] in ACTIVE else []
+    rows = [r for r in rows if r["executor"] in EXECUTORS]
     observer = Observer(orca)
     results = reconciliation.reconcile(journal, rows, observer, unit_of=unit_of, dry_run=dry_run, revision=revision,
                                        host=reconciliation.Host((MODULE,), observer.facts))
