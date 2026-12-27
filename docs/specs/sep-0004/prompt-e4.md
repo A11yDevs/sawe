@@ -10,7 +10,7 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E4**: o coman
 
 **Título da PR:** `feat(grants): authorize again the publication of a review that is ready`
 
-**Do protótipo:** [`prototipo-e4.patch`](prototipo-e4.patch) aplica com `git apply` sobre `6cfcf06` e traz onze testes que passam. Servem de ponto de partida `missing` e `judged` em `publishing.py` e `_publish` em `grants.py`. Ele não tem a mensagem da falta de validador (E4-11), a superfície pública, a documentação, o caso de `publish` nas regras do papel, o teste num terminal real nem um teste para cada linha do §4. Importa `_body`, que é privado de `review_pilot`: dê a ele um lugar comum. É descartável, e a PR é sua.
+**Do protótipo:** [`prototipo-e4.patch`](prototipo-e4.patch) aplica com `git apply` sobre `6cfcf06` e traz catorze testes que passam. Servem de ponto de partida `missing` e `judged` em `publishing.py` e `_publish` em `grants.py`. Ele não tem a mensagem da falta de validador (E4-11), a superfície pública, a documentação, o caso de `publish` nas regras do papel, o teste num terminal real nem um teste para cada linha do §4. Importa `_body`, que é privado de `review_pilot`: dê a ele um lugar comum. É descartável, e a PR é sua.
 
 **Ordem que ajuda:**
 
@@ -26,6 +26,9 @@ Você é o Developer do SAWE (`A11yDevs/sawe`). Faça **só o lote E4**: o coman
 - `str.isprintable` é falso para tabulação e para `\r`. Os dois aparecem como código; só `\n` quebra a linha.
 - O digest é do texto lido, e não do que foi mostrado.
 - Um arquivo com `\r\n` não pode ser normalizado: a publicação o lê byte a byte.
+- `notes` do julgamento traz o texto cru do `gh` e do Orca. Filtre-o no comando, com `shown_text`, e não em `Publishing`, para não mudar `review publish`. Um erro que interrompe o comando também passa por ele.
+- Um nome de perfil pode existir em dois domínios. Confira os dois na operação, como `sawe.role`.
+- `coordinator-sawe.json` não nega `python -m sawe…` por si. Não o edite, e teste nele só que o comando não é liberado.
 - `already_called` não está na lista do que falta. Confira-o à parte, e antes.
 - `execution_running` falso não é impedimento: um worker que terminou bem ainda publica.
 - `Publishing` recebe a autorização. Dê a ele a candidata, com o digest, e não uma vazia: assim ele a confere.

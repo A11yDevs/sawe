@@ -1,8 +1,8 @@
 diff --git a/src/sawe_orca/grants.py b/src/sawe_orca/grants.py
-index b46141e..5ce3abd 100644
+index b46141e..badc7f4 100644
 --- a/src/sawe_orca/grants.py
 +++ b/src/sawe_orca/grants.py
-@@ -35,6 +35,7 @@ from pathlib import Path
+@@ -35,18 +35,23 @@ from pathlib import Path
  from typing import Any, Callable, Mapping, Sequence, TextIO
  
  from sawe.authorization import parameters_digest
@@ -10,7 +10,10 @@ index b46141e..5ce3abd 100644
  from sawe.journal import JournalReading
  from sawe.layout import ConfigLayout, default_state_root
  from sawe.profile import ProjectProfile, load_profile, resolve_domain
-@@ -44,9 +45,12 @@ from sawe_dev.operations import purpose as purpose_of
++from sawe_dev import DOMAIN
+ from sawe_dev import effects as contracted_effects
+ from sawe_dev.operations import purpose as purpose_of
+ 
  from . import permissions, preflight, recovery, review_transport
  from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
  from .github import GitHub, GitHubError
@@ -24,7 +27,7 @@ index b46141e..5ce3abd 100644
  
  WORD = "AUTORIZO"
  DEFAULT_HOURS, MAX_HOURS = 4, 8
-@@ -83,7 +87,13 @@ def parser() -> argparse.ArgumentParser:
+@@ -83,7 +88,13 @@ def parser() -> argparse.ArgumentParser:
      settle.add_argument("operation", help="the id of the operation, as SAWE says it")
      settle.add_argument("--profile", required=True)
      settle.add_argument("--state-dir", type=Path, default=default_state_root())
@@ -39,7 +42,7 @@ index b46141e..5ce3abd 100644
          command.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
          command.add_argument("--hours", type=int, default=DEFAULT_HOURS,
                               help=f"how long it is valid, from 1 to {MAX_HOURS} (default: {DEFAULT_HOURS})")
-@@ -317,17 +327,85 @@ Its work may then be dispatched again, with --supersedes and an authorization of
+@@ -317,17 +328,89 @@ Its work may then be dispatched again, with --supersedes and an authorization of
              **({"dispatch": dispatch} if dispatch is not None else {}), "command": command}
  
  
@@ -66,7 +69,7 @@ index b46141e..5ce3abd 100644
 +        row = journal.get(args.operation)
 +        if row is None:
 +            raise Refused(f"unknown operation: {args.operation}")
-+        if row["profile"] != profile.name or (row.get("executor") or "") not in ("", EXECUTOR):
++        if (row["domain"], row["profile"]) != (DOMAIN, profile.name) or (row.get("executor") or "") not in ("", EXECUTOR):
 +            raise Refused(f"{args.operation} is not an operation of Orca of profile {profile.name}")
 +        runtime = OrcaRuntime(orca=orca, github=github, validator=validator, runtimes={}, allow_dispatch=False)
 +        expectation = runtime.followed(profile, row)
@@ -82,7 +85,7 @@ index b46141e..5ce3abd 100644
 +    if facts["already_called"]:
 +        raise Refused(f"{args.operation} already made its call, or may have: it is not made again. Use operation track")
 +    if lacking := missing(facts):
-+        raise Refused(f"it could not be published now: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
++        raise Refused(f"it could not be published now: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(shown_text(n) or 'not said' for n in notes)}")
 +    _reached(reach)
 +    given = "dispatched by SAWE" if row.get("origin") is None else "started outside SAWE and registered"
 +    print(f"""The text that would be published:
@@ -123,7 +126,11 @@ index b46141e..5ce3abd 100644
              told = _review(args, github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect,
                             preflight.model_readers() if model_readers is None else model_readers)
 -    except (Refused, GitHubError, ValueError, OSError, KeyboardInterrupt) as exc:
-+    except (Refused, GitHubError, OrcaError, ValueError, OSError, KeyboardInterrupt) as exc:
++    except (GitHubError, OrcaError) as exc:  # its words are of somebody else (E4-13)
++        print(json.dumps({"status": "error", "type": type(exc).__name__, "message": shown_text(str(exc)) or "not said",
++                          "note": "Nothing was authorized or written."}))
++        return 1
++    except (Refused, ValueError, OSError, KeyboardInterrupt) as exc:
          print(json.dumps({"status": "error", "type": type(exc).__name__, "message": str(exc),
                            "note": "Nothing was authorized or written."}))
          return 1
@@ -169,13 +176,14 @@ index 747274b..bfd75a7 100644
                  ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
 diff --git a/tests/test_e4_prototype.py b/tests/test_e4_prototype.py
 new file mode 100644
-index 0000000..0933ed6
+index 0000000..99884b7
 --- /dev/null
 +++ b/tests/test_e4_prototype.py
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,197 @@
 +"""Prototype of E4 (SEP-0004): one exact authorization for a text that is ready. Disposable."""
 +import json
 +import re
++import sqlite3
 +import sys
 +
 +import pytest
@@ -348,3 +356,24 @@ index 0000000..0933ed6
 +    print(refused(yard, ready[1], TEXT, why='report_admissible'))
 +
 +
++
++
++@needs_opa
++def test_the_same_profile_of_another_domain_is_not_it(yard, ready):
++    with sqlite3.connect(yard.path / 'state/journal.db') as db:
++        db.execute("update operations set domain = 'another'")
++    refused(yard, ready[1], TEXT, why='is not an operation')
++
++
++@needs_opa
++@pytest.mark.parametrize('source', ['orca', 'gh'])
++def test_what_another_program_says_is_filtered(yard, ready, monkeypatch, source):
++    from sawe_orca.github import GitHubError
++    from sawe_orca.orca import OrcaError
++    secret = 'ghp_' + 'a' * 36
++
++    def fails(*_, **__):
++        raise (OrcaError if source == 'orca' else GitHubError)(f'failed with {secret}')
++    monkeypatch.setattr(yard, source, fails)
++    code, out, shown = ask(yard, ready[1], TEXT)
++    assert code == 1 and 'failed with' in out['message'] and secret not in json.dumps(out) + shown, out

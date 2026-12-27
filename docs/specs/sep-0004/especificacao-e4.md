@@ -42,7 +42,7 @@ O merge da PR que traz este documento as ratifica.
 | Muda algum teste de hoje? | Só o que enumera os comandos experimentais, que tem de ganhar o novo. 5.612 passam, 1 falha e 143 são pulados, que são as perguntas ao TLC | Suíte inteira com o protótipo e OPA obrigatório |
 | Um texto com sequências de controle engana quem lê? | Engana, se for mostrado como está. O protótipo mostra o código de cada caractere não imprimível, inclusive os que invertem a direção do texto | Protótipo |
 | Depois de uma chamada que comprovadamente não foi enviada, dá para autorizar outra? | Sim. Depois de uma em dúvida, não | Protótipo |
-| As regras do coordenador já negam o comando? | A negação é de `python -m sawe…`, com qualquer argumento, e já é testada com `grants settle`. Falta o caso com `publish` | Leitura |
+| As regras geradas para o coordenador já negam o comando? | A negação é de `python -m sawe…`, com qualquer argumento, e já é testada com `grants settle`. Falta o caso com `publish` | Leitura |
 
 **Não provado:** nada rodou em um Orca ou GitHub real. Não se sabe por quanto tempo o Orca ainda responde por um worker que terminou. Sem essa resposta, o parecer não é publicável, com ou sem este comando.
 
@@ -58,7 +58,7 @@ python -m sawe_orca.grants publish OPERAÇÃO --profile P --body-file TEXTO --ou
 **Na ordem:**
 
 1. Sem terminal, com validade fora do limite, com o arquivo de saída já existente ou com um texto que não é um arquivo comum, UTF-8 e com conteúdo: recusa.
-2. Lê o perfil, o domínio e uma cópia do journal. Operação desconhecida, de outro perfil, de outro executor ou sem contrato de publicação: recusa.
+2. Lê o perfil, o domínio e uma cópia do journal. Operação desconhecida, de outro domínio, de outro perfil, de outro executor ou sem contrato de publicação: recusa.
 3. Monta a autorização em memória e pergunta ao julgamento da publicação. Se já houve uma chamada, ou pode ter havido, recusa e indica `operation track`. Se falta algo, recusa e diz o quê.
 4. Confere que a conexão com o GitHub abre, sem enviar nada, como `grants review`.
 5. Mostra o texto inteiro e, **depois dele**, o resumo: PR, HEAD, base, operação e origem, relatório, tamanho e digest do texto, validade e arquivo.
@@ -90,9 +90,9 @@ python -m sawe_orca.grants publish OPERAÇÃO --profile P --body-file TEXTO --ou
 | E4-10 | Nenhum byte do journal muda, um journal que não existe não é criado, e nada é enviado ao GitHub além das leituras e da conexão que se abre e fecha |
 | E4-11 | O validador é o do perfil. Um host que usa o seu, como já faz na publicação, pode passá-lo a `grants.main`. Sem nenhum, ou se ele não roda, a recusa diz isso, e não só `report_admissible` |
 | E4-12 | As garantias de `grants review`: terminal de verdade; o que foi digitado antes da tela não vale; arquivo novo, só do usuário, nunca sobrescrito, e retirado se não pôde ser escrito inteiro |
-| E4-13 | A resposta em JSON traz `status`, `authorization`, `authority_id`, `operation`, `target`, `head`, `base`, `version` e `expires_at`. Não traz o texto. Uma falha do `gh` ou do Orca é erro 1 com o texto filtrado de sempre |
+| E4-13 | A resposta em JSON traz `status`, `authorization`, `authority_id`, `operation`, `target`, `head`, `base`, `version` e `expires_at`. Não traz o texto. O que o `gh` ou o Orca dizem de uma falha passa por `shown_text`, quando interrompe o comando e também quando vem em `notes` do julgamento. O filtro é do comando: `review publish` não muda (E4-07) |
 | E4-14 | A tela diz se a operação foi despachada pelo SAWE ou registrada de fora |
-| E4-15 | `sawe-role` não ganha ação nem comando. As regras geradas para um papel que coordena, e `coordinator-sawe.json`, negam o comando novo |
+| E4-15 | `sawe-role` não ganha ação nem comando. As regras geradas para um papel que coordena negam o comando novo (`deny`), com `other` em `ask` e em `deny`. `coordinator-sawe.json` não muda (D-E3B-9) e não o libera: não tem regra para `python -m sawe…`, e vale o que o host tiver por padrão, que é negar na base de `tests/test_authority.py` |
 | E4-16 | O formato do journal, as políticas, as máquinas, os perfis e o comportamento de `grants review` e `settle` não mudam. A `v1.1.0` aceita a autorização criada, que é a exata que ela já conhece |
 | E4-17 | Documentação: `current.md`, `public-surface.md`, `surface-1.json` e `README.md`, com o caso de uso e os limites do §6. Na [tabela da especificação da SEP](especificacao.md#2-destino-dos-itens-da-125), M-4, M-5 e T4 ganham o destino |
 
@@ -118,6 +118,7 @@ Uma por vez, desfazendo cada uma. As marcadas com ✓ já foram detectadas no pr
 | 7 | O journal é aberto para escrita | 10 |
 | 8 | A palavra não é exigida ✓; a conexão não é conferida ✓ | 05, 12 |
 | 9 | A origem não é dita ✓; a falta de validador não é dita | 11, 14 |
+| 10 | O domínio da operação não é conferido; o texto de uma falha aparece sem filtro, na exceção ou em `notes` | 05, 13 |
 
 ## 8. Gates
 
