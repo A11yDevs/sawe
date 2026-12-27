@@ -1,0 +1,254 @@
+"""The script of the pilot of E3b (docs/specs/sep-0004/piloto-e3b.py): it asks before each effect, and says what it saw.
+
+OpenCode, Orca and the person are simulated. The rules, the host that applies them and ``sawe-role`` are the real ones.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import shlex
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from orca_fixtures import of_run
+from sawe import role
+from sawe_orca import role_cli
+from sawe_orca.dispatch_pilot import DispatchPilotExtension, permissions_main
+from sawe_orca.opencode import OpenCode
+from sawe_orca.permissions import rules
+from test_dispatch_contracts_and_pilot import REPO
+from test_documents import needs_opa
+from test_managed import TARGET
+from test_permissions_opencode import waited  # noqa: F401 - the wait of every test here
+from test_role_profile import SET, Place
+from test_role_software import ROLE, Table_
+
+FILE = Path(__file__).parents[1] / "docs/specs/sep-0004/piloto-e3b.py"
+ACTIONS = ["status", "context", "next"]
+
+
+class Stage(Place, Table_):
+    """The worktree, with a person who pastes the text and an OpenCode that obeys the rules of the file."""
+
+    def __init__(self, path, capsys, monkeypatch):
+        super().__init__(path, capsys)
+        self.coordinates(actions=ACTIONS)
+        self.trees = [{**tree, "branch": "refs/heads/feat/x", "head": None, "linkedIssue": None, "isArchived": False} for tree in self.trees]
+        (path / "domains/d/policies").mkdir(exist_ok=True)
+        shutil.copy(ROLE, path / "domains/d/policies")
+        spec = importlib.util.spec_from_file_location("piloto_e3b", FILE)
+        self.script = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "piloto_e3b", self.script)
+        spec.loader.exec_module(self.script)
+        self.no, self.ran, self.sessions, self.effects, self.text = (), [], {}, [], ""
+        self.unread, self.consumes, self.broken_rules, self.knows, self.run_id, self.down = [{"id": "m"}], (), False, True, "run_1", ()
+        monkeypatch.setattr(self.script, "rodar", self.run_)
+        monkeypatch.setattr(self.script, "hospedeiro", self.host_)
+        monkeypatch.setattr(self.script, "perguntar", self.person)
+        monkeypatch.setattr(self.script, "pastas", lambda: (self.path, self.state))
+        monkeypatch.setattr(self.script, "shutil", SimpleNamespace(which=lambda name: f"/opt/bin/{name}"))
+        monkeypatch.chdir(self.tree)
+
+    def host_(self, args, profile, repository):
+        if args[0] in ("apply", "remove"):
+            self.effects.append(args[0])
+        return permissions_main(args, config_dir=self.path, state_dir=self.state, profile=profile, repository=repository,
+                                runtime=self.host_of({"opencode": OpenCode(runner=self.opencode)}))
+
+    def person(self, text):
+        said = self.capsys.readouterr().out
+        self.text += said
+        if text.startswith("Digite"):
+            effect = said[said.rindex("EFEITO"):]
+            return "não" if any(word in effect for word in self.no) else "sim"
+        if text.startswith("Quantas"):
+            return "0"
+        [(mark, agent)] = re.findall(r"^\[(piloto-\w+-(\w+))\]", said, re.M)
+        commands = said.rsplit('"terminei".\n\n', 1)[1].split("\n---")[0].splitlines()
+        done = []
+        self.sessions[f"ses_{agent}"] = {"messages": [{"type": "user", "text": f"[{mark}] ..."},
+                                                      {"type": "assistant", "agent": agent, "content": done}]}
+        for command in commands:  # the session has its message while the command runs
+            done.append(self.shell(agent, command))
+        return ""
+
+    def shell(self, agent, command):
+        told = json.loads(self.file.read_text())["agents"].get(agent) if not self.broken_rules else None
+        if told and rules.effect(told["permissions"], "shell", command) != "allow":
+            return {"name": "shell", "state": {"status": "error", "input": {"command": command}, "error": {"type": "permission.rejected"}}}
+        out, code = "text", 0
+        if command.startswith("sawe-role"):
+            code, out = self.entry(shlex.split(command)[1:], f"ses_{agent}" if self.knows else None)
+        return {"name": "shell", "state": {"status": "completed", "input": {"command": command}, "metadata": {"exit": code},
+                                           "content": [{"type": "text", "text": out}]}}
+
+    def entry(self, words, session):
+        """The real ``sawe-role``, in the session of who runs it."""
+        self.text += self.capsys.readouterr().out
+        opencode = OpenCode(runner=lambda args, directory: json.dumps(self.sessions[args[3]]))
+        code = role.main(words, config_dir=self.path, state_dir=self.state, runtimes=[self.host_of({})], extensions=[DispatchPilotExtension()],
+                         agent=lambda told: role_cli.who_asks(opencode, session, told.get("profiles")))
+        return code, self.capsys.readouterr().out
+
+    def run_(self, args, folder):
+        assert folder == self.tree.resolve()
+        self.ran.append(" ".join(args))
+        if args[1:] == ["--version"]:
+            return 0, f"{args[0]} 2.6.7\n"
+        if args[0] == "sawe-role":
+            return self.entry(args[1:], None)
+        if args[:3] == ["opencode", "session", "list"]:
+            return 0, json.dumps([{"id": i, "directory": str(self.tree)} for i in self.sessions])
+        if args[:3] == ["opencode", "session", "export"]:
+            return 0, json.dumps(self.sessions[args[3]])
+        if args[1] == "worktree":
+            return 0, json.dumps({"result": {"worktree": {"path": str(self.tree)}}})
+        assert args[:2] == ["orca", "orchestration"] and args[-1] == "--json", args
+        if args[2] in self.consumes:
+            self.unread = []
+        if args[2] in ("run-current", "task-list") and args[2] not in self.down:
+            answer = of_run(args, self.run_id)
+        else:
+            answer = {"ok": args[2] not in self.down, "result": {"messages": self.unread} if args[2] == "check" else {}}
+        return 0 if answer["ok"] else 1, json.dumps(answer)
+
+    def play(self, action="rodar", *more):
+        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--alvo", TARGET, *more])
+        self.text += self.capsys.readouterr().out
+        return code
+
+    @property
+    def report(self):
+        return self.text.split("para colar na #120")[1]
+
+
+pytestmark = needs_opa
+
+
+@pytest.fixture
+def stage(tmp_path, capsys, monkeypatch):
+    return Stage(tmp_path, capsys, monkeypatch)
+
+
+def test_the_whole_pilot_answers_and_leaves_nothing(stage):
+    assert stage.play() == 0, stage.text
+    assert stage.effects == ["apply", "remove"] and not stage.file.exists()
+    assert "DIFERENTE" not in stage.report and "SEM PROVA" not in stage.report, stage.report
+    assert stage.report.count("negado pelas regras") == 6 and "quem pede: expected" in stage.report and "OK        sawe-role next, outro agente: recusado: outro agente" in stage.report
+    for private in (str(stage.path), REPO, "--profile", "ses_", "/opt/bin"):
+        assert private not in stage.report
+
+
+def test_what_is_denied_would_only_show_its_help(stage):
+    assert stage.play() == 0
+    refused = [p for m in stage.sessions["ses_lead"]["messages"] for p in m.get("content", ()) if "error" in p["state"]]
+    assert len(refused) == 6 and all(p["state"]["input"]["command"].endswith(" --help") for p in refused)
+
+
+def test_the_preparation_only_reads(stage):
+    before = stage.files()
+    assert stage.play("preparo") == 0 and stage.files() == before and stage.effects == []
+    assert not [c for c in stage.ran if " next" in c or "inbox" in c or "run-" in c] and "Digite" not in stage.text
+
+
+def test_only_the_agent_of_the_role_records(stage):
+    before = stage.dump() if (stage.state / "journal.db").exists() else ""
+    stage.no = ("o agente registra",)
+    assert stage.play() == 0 and "recusado: outro agente" in stage.report
+    assert (stage.dump() if (stage.state / "journal.db").exists() else "") == before
+
+
+def test_every_agent_of_the_role_is_no_other(stage):
+    assert stage.play("rodar", "--outro", "second") == 1 and "também é um agente do papel" in stage.text
+    assert stage.effects == [] and stage.sessions == {}
+
+
+@pytest.mark.parametrize("run", [None, ""])
+def test_a_terminal_without_a_run_still_answers_of_the_rest(stage, run):
+    stage.run_id = run
+    assert stage.play() == 0 and "SEM PROVA run-show: este terminal não tem Run" in stage.report
+    assert "OK        run-list" in stage.report and not [c for c in stage.ran if "run-show" in c]
+    assert "SEM PROVA inbox" not in stage.report and "OK        inbox" in stage.report and not [c for c in stage.ran if "task-list" in c]
+
+
+@pytest.mark.parametrize("down", ["check", "run-current", "task-list"])
+def test_what_cannot_be_compared_is_not_asked_for(stage, down):
+    stage.down = (down,)
+    assert stage.play() == 0 and "Nada foi pedido" in stage.report
+    assert not [c for c in stage.ran if re.search("inbox|run-list|run-show", c)] and "EFEITO   consulta" not in stage.text
+
+
+def test_a_query_that_orca_refuses_proves_nothing(stage):
+    stage.down = ("run-show",)
+    assert stage.play() == 0 and "SEM PROVA run-show: o Orca não a respondeu" in stage.report
+
+
+def test_every_effect_has_a_no(stage):
+    stage.no = ("",)
+    assert stage.play() == 1 and stage.effects == [] and stage.sessions == {} and not stage.file.exists()
+    stage.no = ("registr", "consulta do Orca", "apagar")
+    assert stage.play() == 0 and stage.effects == ["apply"] and stage.file.exists()
+    assert list(stage.sessions) == ["ses_lead"] and " next " not in " ".join(
+        p["state"]["input"]["command"] for m in stage.sessions["ses_lead"]["messages"] for p in m.get("content", ()))
+    assert not [c for c in stage.ran if re.search(" next|inbox|run-list|run-show", c)] and 'com "limpar"' in stage.text
+    stage.no = ()
+    assert stage.play("limpar") == 0 and not stage.file.exists()
+
+
+def test_what_differs_is_told_as_it_was(stage):
+    stage.broken_rules, stage.knows, stage.consumes = True, False, ("inbox",)
+    assert stage.play() == 0
+    assert stage.report.count("esperado: negado pelas regras") == 6 and stage.report.count("DIFERENTE quem pede: unknown") == 2
+    assert "DIFERENTE inbox: mudou check --peek" in stage.report and "OK        run-list" in stage.report
+
+
+def test_without_a_message_nothing_is_proved_of_inbox(stage):
+    stage.unread = []
+    assert stage.play() == 0 and "SEM PROVA inbox: nenhuma mudança vista; sem mensagem" in stage.report
+
+
+def test_a_command_that_the_agent_changed_proves_nothing(stage, monkeypatch):
+    real = stage.shell
+    monkeypatch.setattr(stage, "shell", lambda agent, command: real(agent, command + " 2>&1"))
+    assert stage.play() == 0 and stage.report.count("SEM PROVA") >= 11 and "OK        orca worker-start" not in stage.report
+
+
+def test_rules_that_were_there_stay_and_a_file_of_others_is_left(stage):
+    assert stage.by_role("apply")[0] == 0
+    assert stage.play() == 0 and stage.effects == [] and stage.file.exists()
+    stage.file.write_text("{}")
+    assert stage.play() == 1 and stage.file.read_text() == "{}" and stage.effects == []
+
+
+def test_an_error_in_the_middle_still_offers_to_clean(stage, monkeypatch):
+    def broken(pilot):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(stage.script, "ETAPAS", [broken])
+    assert stage.play() == 1 and stage.effects == ["apply", "remove"] and not stage.file.exists()
+
+
+@pytest.mark.parametrize("missing, says", [("actions", '"permission_sets"'), ("policy", "role.rego"), ("profile", "missing profile")])
+def test_what_is_missing_is_told_and_nothing_is_changed(stage, missing, says):
+    if missing == "actions":
+        stage.coordinates(actions=["next"])
+    elif missing == "policy":
+        (stage.path / "domains/d/policies/role.rego").unlink()
+    else:
+        (stage.path / "profiles/p.json").unlink()
+    before = stage.files()
+    assert stage.play() == 1 and says in stage.text and stage.files() == before
+
+
+def test_another_worktree_or_a_profile_without_a_set_stops_it(stage, monkeypatch, tmp_path):
+    stage.coordinates(given={**SET, "groups": ["inspect", "commit"]}, actions=ACTIONS)
+    assert stage.play() == 1 and stage.effects == []
+    stage.coordinates(actions=ACTIONS)
+    assert stage.play("preparo") == 0
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stage.script, "rodar", lambda args, folder: stage.run_(args, stage.tree.resolve()))
+    assert stage.play() == 1 and "não é o desta pasta" in stage.text and stage.play("limpar") == 1
