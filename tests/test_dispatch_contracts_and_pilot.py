@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acp_fixtures import BASE, H1, H2, H3, PR, REPO, finding
-from orca_fixtures import Knows, not_materialized, of_run, retained, shown, transferred, worker, workers_answer
+from orca_fixtures import Knows, needs_opa, not_materialized, of_run, retained, shown, transferred, worker, workers_answer
 from sawe import coordination
 from sawe.authorization import parameters_digest
 from sawe.effect_verification import RULES as KERNEL
@@ -31,7 +31,6 @@ from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.orca import Inventory, Orca, OrcaUnreachable
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import hall_profile
-from test_documents import needs_opa
 from test_managed import ISSUE, MODEL, OPERATIONS, TARGET, TREE
 from test_review_pilot import TOKEN, Wire
 from test_review_receipt import COMMITTED, Press, told, written

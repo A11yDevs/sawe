@@ -26,7 +26,7 @@ from sawe.rules import RuleError
 from sawe_orca import cli, publishing, review_transport
 from sawe_orca.review_transport import TransportFailed, TransportRefused, ReviewTransport
 from sawe_orca.runtime import OrcaRuntime
-from test_documents import needs_opa
+from orca_fixtures import needs_opa
 from test_review_receipt import COMMITTED, Press, Says, leaf, told, written
 
 POLICY = Path(__file__).parent / 'fixtures/domains/orca-pilot/policies/guard.rego'
