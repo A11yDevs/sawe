@@ -43,12 +43,21 @@ class Coordinated:
         return kind(**self.transports(), validator=lambda report: True,
                     runtimes={"opencode": OpenCode(runner=self.host.opencode), "pi": Pi(self.host.pi)})
 
-    def ask(self, *words, runtime=None, allows=tuple(ACTIONS), **given):
+    def allowed(self, allows, **more):
+        """The profile gives these actions to the role that coordinates."""
+        file = self.path / "profiles/p.json"
+        told = json.loads(file.read_text())
+        told["config"].setdefault("operations", {}).setdefault("roles", {})["coordinator"] = {
+            "profiles": ["coordinator"], "actions": list(allows), **more}
+        file.write_text(json.dumps(told))
+
+    def ask(self, *words, runtime=None, allows=tuple(a for a in ACTIONS if ACTIONS[a].kind != "sensitive"), **given):
+        self.allowed(allows)
         folder = self.path / "domains/d/policies"
         if not folder.exists():
             folder.mkdir()
             shutil.copy(ROLE, folder)
-        code = role.main(["--role", "coordinator", "--profile", "p", *words], roles={"coordinator": allows}, config_dir=self.path,
+        code = role.main(["--role", "coordinator", "--profile", "p", *words], config_dir=self.path,
                          state_dir=self.path / "state", runtimes=[runtime or self.composed()], **given)
         return code, json.loads(self.capsys.readouterr().out)
 

@@ -26,15 +26,23 @@ from sawe_orca.runtime import OrcaRuntime
 from test_documents import Library, demo, needs_opa
 from test_kernel_orders import Gated
 
-EVERY = tuple(ACTIONS)
+EVERY = tuple(a for a in ACTIONS if ACTIONS[a].kind != SENSITIVE)
 TRACK = "operation track"
 
 
 class Room(Library):
     """The library, as a role that coordinates asks of it."""
 
+    def allowed(self, allows, **more):
+        """The profile gives these actions to the role that coordinates."""
+        file = self.path / "profiles/documents.json"
+        told = json.loads(file.read_text(encoding="utf-8"))
+        told["config"]["operations"] = {"roles": {"coordinator": {"actions": list(allows), **more}}}
+        file.write_text(json.dumps(told), encoding="utf-8")
+
     def ask(self, *words, allows=EVERY, host=None, name="coordinator", profile="documents", **given):
-        code = role.main(["--role", name, "--profile", profile, *words], roles={"coordinator": allows}, config_dir=self.path,
+        self.allowed(allows)
+        code = role.main(["--role", name, "--profile", profile, *words], config_dir=self.path,
                          state_dir=self.path / "state", runtimes=[host or self.host], **given)
         return code, json.loads(self.capsys.readouterr().out)
 
@@ -132,7 +140,7 @@ def test_e3a_02_what_the_entry_does_not_take_is_refused_before_anything_is_read(
     for option in FORBIDDEN:
         for words in (["next", "report", option], ["next", "report", option, "MARK"], ["next", "report", f"{option}=MARK"],
                       [option, "MARK", "next", "report"], ["status", option], ["dispatch", "report", option]):
-            assert room.ask(*words) == (1, {**before, "role": "coordinator"}), words
+            assert room.ask(*words) == (1, before), words  # the profile was not read, so nobody knows of the role
     for words in (["next", "--", "report"], ["--", "next", "report"], ["next", "report", "--compac"], ["next", "MARK", "MARK"], ["next"],
                   ["status", "--profile", "MARK"], ["next", "report", "--profile=MARK"], ["context", "report", "--help"], ["next", "-h"],
                   ["reconcile"], ["reconcile", "--dry-run"], ["reconcile", "a", "b"], ["plan", "report", "--max-depth", "MARK"],
@@ -142,7 +150,7 @@ def test_e3a_02_what_the_entry_does_not_take_is_refused_before_anything_is_read(
     for argv in ([], ["next", "report"], ["--role", "coordinator", "next", "report"], ["--role", "coordinator", "--profile", "documents"],
                  ["--role", "coordinator", "--role", "coordinator", "next", "report"], ["--role", "--profile", "--profile", "p", "status"],
                  ["--role=coordinator", "--profile", "p", "x", "status"], ["next", "report", "--role", "coordinator"]):
-        assert role.main(argv, roles={"coordinator": EVERY}, config_dir=room.path, state_dir=room.path / "state", runtimes=[room.host]) == 1
+        assert role.main(argv, config_dir=room.path, state_dir=room.path / "state", runtimes=[room.host]) == 1
         assert json.loads(room.capsys.readouterr().out) == before, argv
     assert room.recorded is None
 
@@ -152,8 +160,8 @@ def test_e3a_03_what_is_for_a_person_is_never_of_a_role(room, monkeypatch):
     for words, command in ((("dispatch", "MARK"), "sawe dispatch TARGET --profile NAME --live"),
                            (("operation", "close", "MARK", "--reason", "MARK"), "sawe operation close OPERATION --profile NAME --reason TEXT"),
                            (("operation", "recover", "MARK"), "sawe operation recover OPERATION --profile NAME")):
-        code, out = room.ask(*words, allows=EVERY)
-        assert (code, out) == (2, {"action": " ".join(words[:-1] if words[0] == "dispatch" else words[:2]), "role": "coordinator",
+        code, out = room.ask(*words)
+        assert (code, out) == (2, {"action": " ".join(words[:-1] if words[0] == "dispatch" else words[:2]), "role": None,
                                    "status": "refused", "reasons": ["HUMAN_ONLY"], "command": command})
     policy = Says()
     for action in ("dispatch", "operation close", "operation recover"):  # neither by who calls the mediation itself
@@ -162,9 +170,11 @@ def test_e3a_03_what_is_for_a_person_is_never_of_a_role(room, monkeypatch):
 
 
 def test_e3a_03_what_has_no_class_and_what_is_not_of_the_role(room, monkeypatch):
+    found = cli.ConfigLayout.profile
     monkeypatch.setattr(cli.ConfigLayout, "profile", lambda *_: pytest.fail("a profile was looked for"))
     for words in (["demo", "MARK"], ["worker", "permissions", "log"], ["document", "export", "MARK"], ["operation", "MARK"], ["MARK"]):
-        assert room.ask(*words) == (2, {"action": None, "role": "coordinator", "status": "refused", "reasons": ["UNKNOWN_ACTION"]})
+        assert room.ask(*words) == (2, {"action": None, "role": None, "status": "refused", "reasons": ["UNKNOWN_ACTION"]})
+    monkeypatch.setattr(cli.ConfigLayout, "profile", found)
     assert room.ask("status", allows=("next",))[1]["reasons"] == ["NOT_OF_ROLE"]
     assert room.ask("status", name="MARK") == (2, {"action": "status", "role": None, "status": "refused", "reasons": ["NOT_OF_ROLE"]})
     assert gate().ask("other", "t", lambda _: 1)["reasons"] == ["UNKNOWN_ACTION"]
@@ -312,7 +322,7 @@ def test_e3a_05_1_the_order_of_what_is_asked_and_the_journal_is_opened_to_write_
     opened, real = [], cli.Journal
     monkeypatch.setattr(cli, "Journal", lambda path: opened.append(path) or real(path))
     ask = lambda *given, **more: room.ask("operation", "track", *given, **more)[1]["reasons"]  # noqa: E731
-    assert ask("none", allows=(), host=Bare()) == ["NOT_OF_ROLE"]
+    assert ask("none", allows=("status",), host=Bare()) == ["NOT_OF_ROLE"]
     assert ask("none", host=Bare()) == ["UNKNOWN_OPERATION"]
     assert ask(operation, host=Bare()) == ["NOT_MEDIATED"]
     source.write_bytes(b"other")
@@ -431,15 +441,17 @@ def test_e3a_15_who_acts_is_observed_by_the_host(room):
     before = room.recorded
 
     def agent(value):
-        return lambda profile, record: asked.append((profile.name, record and record["operation_id"])) or value
+        return lambda told: asked.append(told) or value
     for words in (["operation", "track", operation], ["next", "report"]):
         assert room.ask(*words, agent=agent("another"))[1]["reasons"] == ["ANOTHER_AGENT"]
     policy = Says()  # nor does a policy that allows everything open it
     assert gate(policy, agent=lambda: "another").ask("next", "t", lambda _: 1)["reasons"] == ["ANOTHER_AGENT"] and policy.asked == []
-    assert room.ask("status", agent=agent("another"))[1]["agent"] == "another"
-    code, out = room.ask("status", agent=agent("somebody"))
+    told = {"actions": list(EVERY)}
+    assert asked == [told, told]  # what the profile says of the role
+    assert room.ask("status", agent=agent("another"))[1]["agent"] == "unknown" and len(asked) == 2  # nobody looks for a query
+    code, out = room.ask("next", "report", agent=agent("somebody"))
     assert (code, out["type"]) == (1, "ValueError")
-    assert room.recorded == before and asked[:2] == [("documents", operation), ("documents", None)]
+    assert room.recorded == before
     assert room.ask("operation", "track", operation, agent=agent("expected"))[1]["agent"] == "expected"
 
 
@@ -549,7 +561,6 @@ def test_e3a_01_the_entry_knows_no_host_and_is_no_part_of_the_public_surface():
     assert not [w for w in ("sawe_dev", "sawe_orca", "opencode", "orca") if w in text.lower()]
     for file in ("tests/fixtures/public_surface/surface-1.json", "docs/architecture/public-surface.md"):
         assert "sawe.role" not in (root / file).read_text(encoding="utf-8")
-    assert "sawe-role" not in (root / "pyproject.toml").read_text(encoding="utf-8")  # the command comes with the field of the profile
 
 
 @needs_opa
@@ -557,12 +568,17 @@ def test_e3a_02_with_more_than_one_domain_the_profile_says_which(room):
     operation = room.submitted()
     both = [OrcaRuntime(orca=object(), github=object()), room.host]
 
-    def ask(*words):
-        code = role.main(["--role", "coordinator", "--profile", "documents", *words], roles={"coordinator": EVERY}, config_dir=room.path,
+    room.allowed(EVERY)
+
+    def ask(*words, name="coordinator"):
+        code = role.main(["--role", name, "--profile", "documents", *words], config_dir=room.path,
                          state_dir=room.path / "state", runtimes=both)
         return code, json.loads(room.capsys.readouterr().out)
     assert ask("operation", "track", operation)[1]["result"]["state"] == "committed"
-    assert ask("context", "report", "--dispatch", "d")[1]["type"] == "UsageError"  # an option of the other one
+    for allows in (EVERY, ("status",)):  # an option of the other one, which is told before what the role may
+        room.allowed(allows)
+        for name in ("coordinator", "somebody"):
+            assert ask("context", "report", "--dispatch", "d", name=name)[1]["type"] == "UsageError"
 
 
 @needs_opa
@@ -570,11 +586,10 @@ def test_e3a_02_with_more_than_one_domain_the_words_are_still_read_first(room, m
     """What no domain takes is told before the role and before any profile (5, step 1)."""
     monkeypatch.setattr(cli.ConfigLayout, "profile", lambda *_: pytest.fail("a profile was looked for"))
     both = [OrcaRuntime(orca=object(), github=object()), room.host]
-    for allows in (EVERY, ()):
-        for words in (["reconcile"], ["reconcile", "a", "b"], ["context", "report", "--unknown"], ["operation", "track"]):
-            code = role.main(["--role", "coordinator", "--profile", "none", *words], roles={"coordinator": allows}, config_dir=room.path,
-                             state_dir=room.path / "state", runtimes=both)
-            assert (code, json.loads(room.capsys.readouterr().out)["type"]) == (1, "UsageError"), words
+    for words in (["reconcile"], ["reconcile", "a", "b"], ["context", "report", "--unknown"], ["operation", "track"]):
+        code = role.main(["--role", "coordinator", "--profile", "none", *words], config_dir=room.path,
+                         state_dir=room.path / "state", runtimes=both)
+        assert (code, json.loads(room.capsys.readouterr().out)["type"]) == (1, "UsageError"), words
 
 
 @needs_opa

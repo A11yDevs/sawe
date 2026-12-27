@@ -21,11 +21,15 @@ test_another_agent_only_reads if {
   role.allow with input as asks("role.status", {"agent": "another"})
 }
 test_unknown_action if {
-  every a in {"role.dispatch", "role.operation.close", "role.operation.recover", "dispatch_developer", "role.other"} {
+  every a in {"role.dispatch", "role.operation.close", "role.operation.recover", "dispatch_developer", "role.other",
+    "role.worker.dispatch", "role.worker.permissions.apply", "role.worker.permissions.remove"} {
     role.decision.reasons == ["UNSUPPORTED_ACTION"] with input as asks(a, {})
   }
 }
 test_unknown_role if {
   role.decision.reasons == ["ROLE_UNKNOWN"] with input as asks("role.status", {"role": "other"})
   not role.allow with input as {"action": {"name": "role.status"}, "facts": {}}
+}
+test_what_is_of_the_extension_only_reads if {
+  every a in {"role.worker.permissions.show", "role.worker.permissions.check", "role.worker.permissions.log"} { a in role.queries; not a in role.records }
 }

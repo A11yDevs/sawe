@@ -48,6 +48,9 @@ def demo(path: Path):
 class Context:
     """One invocation, as its handler sees it. Nothing is read or opened before it is asked for."""
 
+    # (domain, profile) of the only operations that may be shown, when a role asks; None for a person, who sees them all.
+    owner: tuple[str, str] | None = None
+
     def __init__(self, args: argparse.Namespace, composition: Composition):
         self.args, self.composition = args, composition
         self.layout = ConfigLayout(Path(args.config_dir).expanduser())

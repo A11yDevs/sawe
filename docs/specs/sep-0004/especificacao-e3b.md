@@ -15,9 +15,9 @@ O E3a fez a entrada mediada, que só um host chama em código. Este lote a põe 
 
 Com ele, o código da [#120](https://github.com/A11yDevs/sawe/issues/120) fica completo. A issue só fecha depois do piloto do §9.
 
-## 2. Decisões propostas
+## 2. Decisões
 
-O merge da PR que traz este documento as ratifica.
+Ratificadas em 27/12/2026, no merge da [#148](https://github.com/A11yDevs/sawe/pull/148).
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |

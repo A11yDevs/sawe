@@ -5,6 +5,7 @@ import rego.v1
 queries := {
   "role.status", "role.doctor", "role.check", "role.context", "role.plan", "role.step", "role.domain.list", "role.domain.show",
   "role.profile.list", "role.profile.show", "role.model.verify", "role.operation.show", "role.reconcile.dry-run",
+  "role.worker.permissions.show", "role.worker.permissions.check", "role.worker.permissions.log",
 }
 of_an_operation := {"role.operation.track", "role.operation.associate", "role.reconcile"}
 records := {"role.next", "role.operation.register"} | of_an_operation

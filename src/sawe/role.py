@@ -22,7 +22,7 @@ from .engine import Action, DecisionEngine
 from .journal import Journal, JournalReading, StaleError
 from .machine import ADMITTED, UNKNOWN, Machine
 from .opa import OPA
-from .profile import ProjectProfile
+from .profile import ProfileError, ProjectProfile
 
 QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"  # it only reads; it records here; anything else, which is for a person
 
@@ -30,12 +30,14 @@ QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"  # it only reads; it rec
 @dataclass(frozen=True)
 class Asked:
     """One action of the entry. ``options``: those of the kernel that it takes; the ones of a domain are for its runtime to say.
-    ``operation``: it is about one, of the profile that is asked with. ``person``: what a person would write instead."""
+    ``operation``: it is about one, of the profile that is asked with; ``of``: it may name one, with ``--operation``.
+    ``person``: what a person would write instead."""
     kind: str
     options: tuple[str, ...] = ()
     profile: bool = False  # whether the command itself takes one
     operation: bool = False
     person: str | None = None
+    of: bool = False
 
 
 LIMITS = ("--goal", "--max-depth", "--max-states")
@@ -57,6 +59,37 @@ FORBIDDEN = ("--live", "--confirm", "--authorization", "--config", "--config-dir
 # The policy of a role is a file of the domain apart from the one that decides its effects, always this one (D-E3A-3).
 POLICY, DECISION = Path("policies") / "role.rego", "data.sawe.role.decision"
 EXPECTED, ANOTHER = "expected", "another"
+
+
+def declared(config: Mapping[str, Any], actions: Mapping[str, Asked] = ACTIONS) -> dict[str, Mapping[str, Any]]:
+    """The roles of the profile that coordinate: those with ``actions``, each one of the entry that is not for a person (D-E3B-1).
+
+    ``profiles`` are the names of its agents where it works. A role without ``actions`` is not looked at."""
+    operations = config.get("operations")
+    roles = operations.get("roles") if isinstance(operations, Mapping) else None
+    found = {n: r for n, r in roles.items() if isinstance(r, Mapping) and "actions" in r} if isinstance(roles, Mapping) else {}
+    for name, given in found.items():
+        told = given["actions"]
+        if not isinstance(told, list) or not told or not all(isinstance(a, str) for a in told) or len(set(told)) != len(told):
+            raise ProfileError(f"role {name}: actions must list different actions")
+        if wrong := sorted(a for a in told if a not in actions or actions[a].kind == SENSITIVE):
+            raise ProfileError(f"role {name}: not for a role: {', '.join(wrong)}")
+        if "profiles" in given and not (isinstance(who := given["profiles"], list) and who and all(
+                isinstance(w, str) and w.strip() for w in who)):
+            raise ProfileError(f"role {name}: profiles must list the names of its agents")
+    return found
+
+
+def offered(extensions: Iterable[Any]) -> dict[str, Asked]:
+    """The actions of the kernel, and those that each extension gives a class to (``role_actions``): one that only reads, or one
+    that is for a person. None changes one of the kernel, and none records: it would have neither machine nor revision (D-E3B-5)."""
+    found = dict(ACTIONS)
+    for extension in extensions:
+        for name, asked in getattr(extension, "role_actions", {}).items():
+            if not name.startswith(f"{extension.namespace} ") or name in found or asked.kind not in (QUERY, SENSITIVE):
+                raise ValueError(f"not an action that {extension.namespace} may give a class to: {name}")
+            found[name] = asked
+    return found
 
 
 class Prepared(Exception):
@@ -91,6 +124,7 @@ class Gate:
     allows: Collection[str]
     policy: DecisionEngine
     agent: Callable[[], str | None] = field(default=lambda: None)
+    actions: Mapping[str, Asked] = field(default_factory=lambda: ACTIONS)
 
     def ask(self, action: str, target: str, act: Callable[[Seen | None], Any], *, machine: Machine | None = None,
             observe: Callable[[], Seen] | None = None) -> dict[str, Any]:
@@ -98,7 +132,7 @@ class Gate:
 
         If something else was recorded meanwhile, it is all observed and judged once more, and then left to whoever asks again.
         A record that has to come first (``Prepared``) also leads to a new judgement, once, and is no change of another."""
-        asked = ACTIONS.get(action)
+        asked = self.actions.get(action)
         if asked is None:
             return refused("UNKNOWN_ACTION")
         if asked.kind == SENSITIVE:  # whatever the role, the machine or the policy says
@@ -180,7 +214,12 @@ class _Own(JournalReading):
 class _Query(cli.Context):
     """What a query reads of the journal is a copy. One that is there and cannot be read is an error, and never an empty one.
 
-    It is all of it, because what others do counts for what is asked. Only ``status`` lists those of the profile."""
+    It is all of it, because what others do counts for what is asked. Only ``status`` lists those of the profile, and an
+    extension those of ``owner``."""
+
+    @property
+    def owner(self) -> tuple[str, str]:  # type: ignore[override]
+        return self.runtime.domain, self.profile.name
 
     @cached_property
     def journal(self) -> JournalReading:  # type: ignore[override]
@@ -205,21 +244,22 @@ def _asked(argv: list[str]) -> tuple[str, str, list[str]]:
     return given["--role"], given["--profile"], argv[4:]
 
 
-def _action(words: list[str]) -> tuple[str | None, list[str]]:
+def _action(words: list[str], actions: Mapping[str, Asked]) -> tuple[str | None, list[str]]:
     """Which action they ask for, and what is given to it."""
     if any(w == "--" or w.partition("=")[0] in FORBIDDEN for w in words):
         raise _Usage
     if words[0] == "reconcile" and "--dry-run" in words:
         words = ["reconcile", "--dry-run", *(w for w in words[1:] if w != "--dry-run")]
-    for size in (2, 1):
-        if " ".join(words[:size]) in ACTIONS:
+    for size in (3, 2, 1):
+        if " ".join(words[:size]) in actions:
             return " ".join(words[:size]), words[size:]
     return None, []
 
 
-def _parsed(action: str, given: list[str], profile: str, composition: Composition, runtime: Runtime) -> argparse.Namespace:
+def _parsed(action: str, given: list[str], profile: str, composition: Composition, runtime: Runtime,
+            actions: Mapping[str, Asked]) -> argparse.Namespace:
     """The arguments of the command over ``runtime``, with nothing but the options that this entry decided to take."""
-    asked, command = ACTIONS[action], action.partition(" --")[0]
+    asked, command = actions[action], action.partition(" --")[0]
     options = {*asked.options, *getattr(runtime, "role_options", {}).get(command, ())} - {*FORBIDDEN}
     if any(w.startswith("-") and w.partition("=")[0] not in options for w in given):
         raise _Usage
@@ -237,12 +277,12 @@ def _parsed(action: str, given: list[str], profile: str, composition: Compositio
 
 
 def _readings(action: str, given: list[str], profile: str, composition: Composition,
-              runtimes: Iterable[Runtime]) -> dict[str, argparse.Namespace]:
+              runtimes: Iterable[Runtime], actions: Mapping[str, Asked]) -> dict[str, argparse.Namespace]:
     """The arguments as each domain reads them. What none of them takes is no invocation, whatever the profile says."""
     read = {}
     for runtime in runtimes:
         try:
-            read[runtime.domain] = _parsed(action, given, profile, composition, runtime)
+            read[runtime.domain] = _parsed(action, given, profile, composition, runtime, actions)
         except _Usage:
             pass
     if not read:
@@ -270,9 +310,10 @@ def _recorded(ctx: cli.Context, action: str, record: Mapping[str, Any], seen: Se
     return ctx.ask(_event(action), record, command=action, revision=seen.revision)
 
 
-def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
-            agent: Callable[[ProjectProfile, Mapping[str, Any] | None], str | None]) -> dict[str, Any]:
-    asked, args = ACTIONS[action], ctx.args
+def _answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
+            agent: Callable[[Mapping[str, Any]], str | None], actions: Mapping[str, Asked]) -> dict[str, Any]:
+    """``allows``: the role as the profile declares it."""
+    asked, args = actions[action], ctx.args
     profile, domain, runtime = ctx._resolved
     record = None
     if asked.operation:
@@ -280,7 +321,12 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
             record = copy.get(args.operation) or copy.by_dispatch(args.operation)
         if record is None or (record["domain"], record["profile"]) != (runtime.domain, profile.name):
             return refused("UNKNOWN_OPERATION")
-    gate = Gate(role, allows, _policy(domain), lambda: agent(profile, record))
+    elif asked.of and args.operation is not None:
+        with closing(_read(ctx.journal_path)) as copy:
+            named = copy.get(args.operation)
+        if named is None or (named["domain"], named["profile"]) != (runtime.domain, profile.name):
+            return refused("UNKNOWN_OPERATION")
+    gate = Gate(role, allows["actions"], _policy(domain), lambda: agent(allows) if asked.kind == LOCAL else None, actions)
     target = record["target"] if record is not None else getattr(args, "target", "")
     machine = getattr(runtime, "role_machine", None)
     if action.startswith("reconcile") and (machine is None or "reconcile" not in machine.events):
@@ -300,38 +346,38 @@ def _answer(ctx: cli.Context, action: str, role: str, allows: Collection[str],
     return gate.ask(action, target, lambda seen: _recorded(ctx, action, record, seen), machine=machine, observe=observe)
 
 
-def main(argv: Iterable[str], *, roles: Mapping[str, Collection[str]], runtimes: Iterable[Runtime], config_dir: Path, state_dir: Path,
-         agent: Callable[[ProjectProfile, Mapping[str, Any] | None], str | None] = lambda profile, record: None) -> int:
+def main(argv: Iterable[str], *, runtimes: Iterable[Runtime], config_dir: Path, state_dir: Path, extensions: Iterable[Any] = (),
+         agent: Callable[[Mapping[str, Any]], str | None] = lambda role: None) -> int:
     """``--role ROLE --profile NAME COMMAND ...``. Everything else is given by the host, and nothing of it by who asks.
 
-    ``roles``: the actions of each role, which only restrict. ``agent``: who acts, as the host observed it, of an operation or not.
+    The actions of the role are in the profile, and only restrict. ``agent``: who acts, as the host observed it, given what the
+    profile says of the role. It is asked only of what records.
     """
-    runtimes = tuple(runtimes)
+    runtimes, extensions = tuple(runtimes), tuple(extensions)
     told: dict[str, Any] = {"action": None, "role": None}
     try:
-        composition = Composition(runtimes, (), cli.COMMANDS)
+        composition, actions = Composition(runtimes, extensions, cli.COMMANDS), offered(extensions)
         role, name, words = _asked(list(argv))
-        told["role"] = role if role in roles else None  # what nobody declared is not told again
-        action, given = _action(words)
+        action, given = _action(words, actions)
         told["action"] = action
         if action is None:
             return _told(refused("UNKNOWN_ACTION"), told, 2)
-        asked = ACTIONS[action]
+        asked = actions[action]
         if asked.kind == SENSITIVE:
             return _told(refused("HUMAN_ONLY", command=asked.person), told, 2)
-        read = _readings(action, given, name, composition, runtimes)
-        if action not in roles.get(role, ()):
-            return _told(refused("NOT_OF_ROLE"), told, 2)
-        domain = runtimes[0].domain
-        if len(runtimes) > 1:  # which options there are depends on the domain of the profile
-            layout = cli.ConfigLayout(Path(config_dir).expanduser())
-            domain = composition.resolve(layout.profile(name), layout.domains_dir)[2].domain
-        if domain not in read:
+        read = _readings(action, given, name, composition, runtimes, actions)
+        layout = cli.ConfigLayout(Path(config_dir).expanduser())
+        profile, _, chosen = composition.resolve(layout.profile(name), layout.domains_dir)
+        roles, domain = declared(profile.config, actions), chosen.domain
+        told["role"] = role if role in roles else None  # what nobody declared is not told again
+        if domain not in read:  # an option of another domain: it is no invocation, whoever asks
             raise _Usage
+        if role not in roles or action not in roles[role]["actions"]:
+            return _told(refused("NOT_OF_ROLE"), told, 2)
         args = read[domain]
         args.config_dir, args.state_dir, args.authorization, args.config = Path(config_dir), Path(state_dir), None, None
         ctx = (_Query if asked.kind == QUERY else cli.Context)(args, composition)
-        answer = _answer(ctx, action, role, roles[role], agent)
+        answer = _answer(ctx, action, role, roles[role], agent, actions)
         if answer["status"] != "done":
             return _told(answer, told, 2)
         result = answer["result"]

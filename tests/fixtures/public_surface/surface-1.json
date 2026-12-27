@@ -1045,6 +1045,7 @@
    "options": [
     "--profile",
     "--purpose",
+    "--role",
     "--agent"
    ]
   },
@@ -1053,6 +1054,7 @@
    "options": [
     "--profile",
     "--purpose",
+    "--role",
     "--agent",
     "--worktree"
    ]
@@ -1062,6 +1064,7 @@
    "options": [
     "--profile",
     "--purpose",
+    "--role",
     "--agent",
     "--worktree"
    ]
@@ -1079,6 +1082,15 @@
     "--profile",
     "--agent",
     "--worktree"
+   ]
+  },
+  "sawe-role": {
+   "positionals": [
+    "command"
+   ],
+   "options": [
+    "--role",
+    "--profile"
    ]
   }
  }
