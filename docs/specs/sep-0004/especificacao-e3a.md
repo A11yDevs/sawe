@@ -10,9 +10,9 @@ Uma entrada nova, em código, pela qual um papel que coordena consulta e registr
 
 **Ainda não chega a quem usa.** Neste lote a entrada é chamada por um host e pelos testes. O comando instalado vem no E3b, junto do campo do perfil que diz o que o papel pode fazer. Assim, não existe um papel provisório para depois retirar.
 
-## 2. Decisões propostas
+## 2. Decisões
 
-O merge da PR que traz este documento as ratifica.
+O mantenedor as ratificou em 27/12/2026, no merge da PR que trouxe este documento ([#146](https://github.com/A11yDevs/sawe/pull/146)).
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |

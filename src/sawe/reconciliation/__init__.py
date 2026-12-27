@@ -192,11 +192,19 @@ def _ask(observer: observation.Observer, row: Mapping[str, Any], attempt: Mappin
         return None
 
 
+def _judged(operation_id: str, revision: int | None, now: int) -> None:
+    if revision is not None and now != revision:
+        raise StaleError(f"{operation_id} changed since it was judged ({revision} -> {now})")
+
+
 def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observation.Observer, *,
               unit_of: Callable[[Mapping[str, Any]], Any], host: Host | None = None,
-              dry_run: bool = False) -> list[dict[str, Any]]:
+              dry_run: bool = False, revision: int | None = None) -> list[dict[str, Any]]:
     """Reconcile each operation of ``rows`` with what ``observer`` reads of its execution. By operation, what was
-    concluded and whether it was written. An error of one operation is said of it, and the others go on."""
+    concluded and whether it was written. An error of one operation is said of it, and the others go on.
+
+    ``revision``: that of the only operation of ``rows`` that somebody judged. If it is another at any time until it is
+    written, nothing is written and it is ``StaleError``."""
     host = host or Host()
     rules = Rules(MODULE, *host.modules) if host.modules else RULES
     projected: list[Projected] = []
@@ -208,6 +216,7 @@ def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observa
                        "reasons": [], "written": False}
         try:
             row, before = journal.current(op)
+            _judged(op, revision, before)
             if row is None:
                 raise JournalError(f"unknown operation: {op}")
             results[op].update(state=row["state"])
@@ -217,10 +226,13 @@ def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observa
             if state_of(row["state"]) in ACTIVE and kind != "none":
                 first, second = _ask(observer, row, attempt), _ask(observer, row, attempt)
             _, after = journal.current(op)
+            _judged(op, revision, after)
             p = project(journal, row, first, second, unit=unit_of(row), revisions=(before, after))
             if p.observer == "readings":
                 host_facts.extend(host.facts(row, first))
             projected.append(p)
+        except StaleError:
+            raise
         except (JournalError, PlanningError, sqlite3.Error, KeyError, TypeError, ValueError) as exc:
             results[op].update(outcome="error", reasons=[{"code": "error", "detail": f"{type(exc).__name__}: {exc}"}])
     try:
@@ -235,6 +247,8 @@ def reconcile(journal: Any, rows: Iterable[Mapping[str, Any]], observer: observa
         try:
             done = settle(journal, verdict, p, dry_run=dry_run)
         except StaleError:  # X01: recorded since it was read; not tried again
+            if revision is not None:
+                raise
             result.update(outcome="journal_changed", reasons=[{"code": "journal_changed"}])
             continue
         except (JournalError, RuleError, sqlite3.Error) as exc:

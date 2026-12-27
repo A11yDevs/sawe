@@ -21,6 +21,7 @@ import tempfile
 import time
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
@@ -30,9 +31,11 @@ from sawe.coordination import Problem, held
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
 from sawe.layout import ConfigLayout
+from sawe.machine import Machine
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN, admitted, assess, compatibility,
                           comply, next_state, unaccepted)
+from sawe.role import Prepared
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
@@ -60,8 +63,11 @@ from .orca import ended as is_over
 from .orca import noted, observed, same_execution, summarized
 from .claude import ClaudeCode
 from .pi import Pi
+from .reconciliation import ENDED
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
+# What may follow an operation: what ``step`` offers for it, and what a role that coordinates may record of it.
+FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = recovery_module.ABANDON
 # What an authorization is given for, and what it may not set by itself.
@@ -614,8 +620,9 @@ class OrcaRuntime:
         return json.loads(operation["expectation"])
 
     def associate(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
-                  pr: int) -> Mapping[str, Any]:
-        """Tell which PR came out of an operation that started from an issue."""
+                  pr: int, *, revision: int | None = None) -> Mapping[str, Any]:
+        """Tell which PR came out of an operation that started from an issue. ``revision``: the one of it that was judged;
+        on any other nothing is recorded (``StaleError``)."""
         expectation = self.followed(profile, operation)
         if expectation["issue"] is None:
             raise ValueError(f"{operation['operation_id']} already started from a PR")
@@ -628,7 +635,7 @@ class OrcaRuntime:
         body = (not closes and pull.get("baseRefName") in _integration_branches(profile.config)
                 and expectation["issue"] in units.closing_issues_from_body(pull.get("body"), repository))
         return units.associate(journal, operation["operation_id"], expectation["work_unit"], pr,
-                               "closes_issue" if closes else "closes_issue_body" if body else "declared")
+                               "closes_issue" if closes else "closes_issue_body" if body else "declared", revision=revision)
 
     def _created(self, repository: str, session: Session, notes: list[str]) -> int | None:
         """The PR this dispatch created: GitHub dates it while the command that names it ran."""
@@ -643,13 +650,19 @@ class OrcaRuntime:
                 created.append(number)
         return created[0] if len(created) == 1 else None
 
-    def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+    def track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], *,
+              revision: int | None = None) -> Mapping[str, Any]:
         """Observe a followed operation: its worker, what it delivered and whether that is its objective.
 
         What a source said of a failure is in the answer, and never in the journal, which has its code (``recordable``).
         It is judged on what is recorded of it now, and recorded only if that is still it. If it changed while it was
         judged, it is observed once more; then it is left to whoever asks again (``StaleError``).
+
+        ``revision``: the one of it that somebody judged (``sawe.role``). Then it is recorded on that one or not at all, and
+        if the PR it created had to be recorded first, that is all that is done, and is told with ``Prepared``.
         """
+        if revision is not None:
+            return self._track(journal, profile, operation, judged=revision)
         try:
             return self._track(journal, profile, operation)
         except StaleError:
@@ -685,11 +698,13 @@ class OrcaRuntime:
         return identity, ended, claimed
 
     def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
-               prepared: bool = False) -> Mapping[str, Any]:
+               prepared: bool = False, judged: int | None = None) -> Mapping[str, Any]:
         expectation = self.followed(profile, operation)
         # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
         contracted = "contract" in expectation
         operation, revision = journal.current(operation["operation_id"])
+        if judged is not None and revision != judged:
+            raise StaleError(f"{operation['operation_id']} changed since it was judged ({judged} -> {revision})")
         before = json.loads(operation["observation"] or "{}")
         repository = operation["target"].partition("#")[0]
         if operation["state"] not in OPEN_STATES:
@@ -732,6 +747,7 @@ class OrcaRuntime:
                 and not prepared):
             created = self._created(repository, session, notes)
             if created is not None:
+                known = (unit.get("pr"), unit.get("pr_basis"))
                 try:
                     unit = units.associate(journal, operation["operation_id"], expectation["work_unit"], created,
                                            "created_by_operation", revision=revision)
@@ -741,7 +757,10 @@ class OrcaRuntime:
                 except JournalError as exc:
                     notes.append(str(exc))
                 else:
-                    if journal.current(operation["operation_id"])[1] != revision:
+                    if judged is not None:
+                        if (unit["pr"], unit["pr_basis"]) != known:
+                            raise Prepared
+                    elif journal.current(operation["operation_id"])[1] != revision:
                         # What it recorded changed what it was judged on: it is judged again, on what there is now.
                         return self._track(journal, profile, operation, prepared=True)
         if pr is None:
@@ -1444,8 +1463,72 @@ class OrcaRuntime:
     # ``reconcile`` decides the same on a copy of the journal, and writes nothing there (S-1b2, D-R4).
     supports_dry_run = True
 
-    def reconcile(self, journal: Journal, *, dry_run: bool = False) -> list[Mapping[str, Any]]:
-        return reconcile_operations(journal, self.orca, dry_run=dry_run)
+    def reconcile(self, journal: Journal, *, dry_run: bool = False, operation: str | None = None,
+                  revision: int | None = None) -> list[Mapping[str, Any]]:
+        """Of every pending operation, or only of ``operation``, at the ``revision`` that was judged (``sawe.role``)."""
+        return reconcile_operations(journal, self.orca, dry_run=dry_run, operation=operation, revision=revision)
+
+    # What a role that coordinates is judged by (``sawe.role.Mediated``).
+    role_machine = FOLLOW
+    role_options = {"operation register": ("--finding", "--head", "--base"), "operation associate": ("--pr",),
+                    "context": ("--dispatch",), "check": ("--issue", "--task", "--worktree", "--agent", "--model")}
+
+    def role_facts(self, journal: Journal, profile: ProjectProfile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
+        return self.followed_by(journal, record["operation_id"], record["state"], event)[0]
+
+    def followed_by(self, journal: Journal, operation: str, state: str, event: str | None = None,
+                    ) -> tuple[dict[str, Any], str | None, dict[str, Any] | None]:
+        """The facts of ``dev.follow`` about an operation in ``state``, with what was read to say them: what is told of its
+        worker, None if it was not asked, and of its publication. What is not known is None.
+
+        For one ``event``, only what may change its answer is read. Without one, what ``step`` tells is read too."""
+        if event == "associate":
+            return {}, None, None
+        record = journal.get(operation)
+        expected = json.loads(record["expectation"] or "{}") if record else {}
+        owes = bool(record and expected.get("writes") is False and expected.get("contract") and all(
+            c["unsent"] is not None for c in journal.calls(operation)))
+        facts: dict[str, Any] = {"owes_publication": owes}
+        if not owes or state not in (("submitted", "worker_completed") if event is None else ("submitted",)):
+            return facts, None, None
+        worker = self._worker_told(record, expected)
+        told_of = self._publication(expected) if worker == "succeeded" and event != "reconcile" else None
+        return ({**facts, "worker": None if worker == "unknown" else worker,
+                 "still_applies": None if told_of is None else told_of["possible"]}, worker, told_of)
+
+    def _worker_told(self, record: Mapping[str, Any], expected: Mapping[str, Any]) -> str:
+        """What Orca says now of the worker of this very execution, read only: running, how it ended, or unknown (D-G3-1)."""
+        dispatch_id = record.get("dispatch_id")
+        if not dispatch_id:
+            return "unknown"
+        try:
+            worker = self.worker(dispatch_id)
+        except OrcaError:
+            return "unknown"
+        if not same_execution(worker, expected.get("execution") or {}):
+            return "unknown"
+        if worker["liveness"] in ("live", "running"):
+            return "running"
+        return worker["state"] if worker["liveness"] == "exited" and worker["state"] in ENDED else "unknown"
+
+    def _publication(self, expected: Mapping[str, Any]) -> dict[str, Any]:
+        """Whether the report of a review that ended well may still be published, as far as can be told without it (A-05).
+
+        ``possible`` is None if the PR could not be read. ``authorization`` is only what the dispatch recorded of its own:
+        another, exact one may be given, so one that expired makes nothing impossible. What publishing asks for is still
+        checked when it is published."""
+        binding, reasons = expected["contract"]["binding"], []
+        try:
+            possible = publishing.of_revisions(self._pull(binding["repository"], binding["pr"]), binding["snapshot"])
+        except GitHubError:
+            possible = None
+        if possible is not True:
+            reasons.append("GITHUB_UNAVAILABLE" if possible is None else "SNAPSHOT_CHANGED")
+        grant = {"approved": True, "expires_at": (expected.get("authority") or {}).get("expires_at")}
+        given = "in_time" if valid_at(grant, time.time()) else "expired" if valid_at(grant, float("-inf")) else "unknown"
+        if given == "expired":
+            reasons.append("AUTHORIZATION_EXPIRED")
+        return {"possible": possible, "reasons": reasons, "authorization": given}
 
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]:
         checks: list[dict[str, Any]] = []

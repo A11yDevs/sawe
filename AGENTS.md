@@ -18,15 +18,14 @@ Run before submitting changes, with OPA 1.x in the `PATH`:
 
 ```sh
 SAWE_REQUIRE_OPA=1 python -m pytest -q
-opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies
-opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v
+(set -e; for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
 git diff --check
 ```
 
-The job `formal` of `CI` also asks TLC about the model of the kernel. To run it, with Java 21 and the [`tla2tools.jar` of 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4):
+The job `formal` of `CI` also asks TLC about the models of the kernel and of the mediation. To run it, with Java 21 and the [`tla2tools.jar` of 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4):
 
 ```sh
-SAWE_REQUIRE_TLC=1 SAWE_TLC_JAR=tla2tools.jar python -m pytest -q tests/test_tlc.py tests/test_kernel_formal.py
+SAWE_REQUIRE_TLC=1 SAWE_TLC_JAR=tla2tools.jar python -m pytest -q tests/test_tlc.py tests/test_kernel_formal.py tests/test_mediation_formal.py
 ```
 
 Without `SAWE_REQUIRE_TLC=1` those questions are skipped, and that proves nothing. After a change of `tests/formal/Kernel.tla`, write its steps again as `tests/test_kernel_formal.py` says, and review the difference.

@@ -24,7 +24,12 @@ jobs:
       - uses: open-policy-agent/setup-opa@v2
         with:
           version: '1.23.2'
-      - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies
-      - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v
+      - name: The policies, one domain at a time
+        run: |
+          set -e
+          for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do
+            opa check --strict $policies
+            opa test $policies -v
+          done
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
       - run: sawe demo README.md

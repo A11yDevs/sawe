@@ -33,13 +33,19 @@ jobs:
           python --version
           python -c "import sqlite3; print('sqlite', sqlite3.sqlite_version)"
           opa version
-      - run: opa check --strict tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies
-      - run: opa test tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies -v
+      - name: The policies, one domain at a time
+        run: |
+          set -e
+          for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do
+            opa check --strict $policies
+            opa test $policies -v
+          done
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
       - run: sawe demo README.md
 
-  # TLC checks the model of the kernel (SEP-0003, Q2-B). Only this job needs Java. It is asked of every push and PR, whatever
-  # changed, and nothing of an answer is kept from one run to another: only the .jar is, and it is checked again.
+  # TLC checks the models of the kernel (SEP-0003, Q2-B) and of the mediation (SEP-0004, E3a). Only this job needs Java. It is
+  # asked of every push and PR, whatever changed, and nothing of an answer is kept from one run to another: only the .jar is,
+  # and it is checked again.
   formal:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -68,7 +74,7 @@ jobs:
       - name: Ask TLC, and do in the real journal what it finds
         run: >-
           SAWE_REQUIRE_TLC=1 SAWE_TLC_JAR="$RUNNER_TEMP/tla2tools.jar" SAWE_TLC_MANIFESTS="$RUNNER_TEMP/manifests"
-          python -m pytest -q -p no:cacheprovider --durations=15 tests/test_tlc.py tests/test_kernel_formal.py
+          python -m pytest -q -p no:cacheprovider --durations=15 tests/test_tlc.py tests/test_kernel_formal.py tests/test_mediation_formal.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

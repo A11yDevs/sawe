@@ -27,7 +27,7 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | --- | --- |
 | [parecer.md](sep-0004/parecer.md) | O resultado em uma página: o que mudou, riscos, recomendação e o que depende do mantenedor |
 | [especificacao.md](sep-0004/especificacao.md) | Destino dos itens da #125, inventário, alternativas, protótipo, a #120 redesenhada, qualificação e lotes |
-| [especificacao-e3a.md](sep-0004/especificacao-e3a.md) | O lote E3a: a entrada do papel e a mediação da #120, com decisões, requisitos e mutações |
+| [especificacao-e3a.md](sep-0004/especificacao-e3a.md) | O lote E3a: a entrada do papel e a mediação da #120, com as decisões ratificadas na [#146](https://github.com/A11yDevs/sawe/pull/146), requisitos e mutações |
 | [prompt-e3a.md](sep-0004/prompt-e3a.md) | O que entregar ao Developer do E3a |
 | [prompt-developer.md](sep-0004/prompt-developer.md) | O que foi entregue ao Developer do primeiro lote de código da SEP (E2, [#144](https://github.com/A11yDevs/sawe/pull/144)) |
 | [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que foi entregue ao Developer das correções que não esperam a SEP (C0, [#143](https://github.com/A11yDevs/sawe/pull/143)) |
