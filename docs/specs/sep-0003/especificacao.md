@@ -94,7 +94,7 @@ Uma PR por vez, na ordem. O prompt do seguinte era escrito só depois do merge d
 | **Q2-C** (§4B) | Retirar `explore` e a função de transição em Python | Nenhum cenário novo; as mutações do Q2-A continuam detectadas | Integrado, PR [#133](https://github.com/A11yDevs/sawe/pull/133), em `4372572` |
 | **Q2-D** (§4C) | Piloto: as tabelas S e H em JSONC, com JSON Schema | MQ-19 a 22 | Em revisão, PR [#135](https://github.com/A11yDevs/sawe/pull/135) |
 | **Q3-A** (§5) | Fronteiras do Orca e da publicação; recorte do F03; paridade de V/Q, M e G | CQ-08 a 18 e 20; MQ-03, 04, 05 e 08 | Em revisão, PR [#137](https://github.com/A11yDevs/sawe/pull/137), empilhada sobre o Q2-D |
-| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, na PR que traz a [tabela de saída](#tabela-de-saída), empilhada sobre o Q3-A |
+| **Q3-B** (§5A) | Exemplo documental por último; página de uso; wheel; reconciliação de saída da #125 | QS-09, 14 e 16; o CQ-22 já está no Q2-A | Em revisão, PR [#139](https://github.com/A11yDevs/sawe/pull/139), empilhada sobre o Q3-A, com a [tabela de saída](#tabela-de-saída) |
 
 **Por que o Q2-C existe.** O protótipo do Q2-B mostrou que o grafo do TLC substitui o do Python sem perder nenhum passo. Retirar o Python na mesma PR que traz o TLC tiraria a comparação que prova isso. Por isso são duas PRs, e o Q3 começa sem o explorador, para não ganhar mais consumidores.
 
@@ -821,7 +821,7 @@ Linux, Python 3.13.18, OPA 1.23.2, quatro núcleos. Cobertura aqui é estática:
 
 **Para o Q3-A**, em `15dc34f`, na PR do Q2-D: 5.179 passaram e 124 puladas, em 101 s com quatro processos; gate formal com 130; Rego 58/58; CI e Compatibility verdes.
 
-**Para o Q3-B**, a base é a PR do Q3-A, e o Developer a mede antes de começar.
+**Para o Q3-B**, em `73c9aa3`, na PR do Q3-A: 5.228 passaram e 124 puladas, em 102 s (mediana de três) com quatro processos; Rego 58/58; CI e Compatibility verdes.
 
 A suíte da base foi rodada em `ccb6fa8`, que tem os mesmos arquivos do merge.
 
