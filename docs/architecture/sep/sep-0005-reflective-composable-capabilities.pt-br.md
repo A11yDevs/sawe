@@ -617,7 +617,7 @@ Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capabilit
 
 Todas as decisões abaixo estão **pendentes de ratificação pelo mantenedor**. Registram direção arquitetural, não progresso de implementação. São dois grupos:
 
-- **Proposta agora:** só direção. O merge desta SEP, se o mantenedor o fizer, ratifica estas seis (01, 03, 07, 08, 11 e 15) e autoriza apenas a C0.
+- **Proposta agora:** só direção. O merge desta SEP, se o mantenedor o fizer, ratifica estas seis (01, 03, 07, 08, 11 e 15). Ele não autoriza nenhuma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
 - **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. O merge não as ratifica, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
 
 | ID | Decisão | Estado |

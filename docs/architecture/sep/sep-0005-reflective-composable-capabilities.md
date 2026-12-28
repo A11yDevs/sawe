@@ -617,7 +617,7 @@ An eventual open protocol (working name **Reflective Composable Capability Proto
 
 All decisions below are **pending maintainer ratification**. They record architectural direction, not implementation progress. They come in two groups:
 
-- **Proposed now:** direction only. The merge of this SEP, if the maintainer makes it, ratifies these six (01, 03, 07, 08, 11 and 15) and authorizes only C0.
+- **Proposed now:** direction only. The merge of this SEP, if the maintainer makes it, ratifies these six (01, 03, 07, 08, 11 and 15). It authorizes no slice: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
 - **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge does not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
 
 | ID | Decision | Status |
