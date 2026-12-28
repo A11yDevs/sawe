@@ -42,23 +42,26 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [prototipo-e3b.patch](sep-0004/prototipo-e3b.patch) | Protótipo do papel no perfil e das regras sobre `main@c77463a`; descartável |
 | [prototipo-e4.patch](sep-0004/prototipo-e4.patch) | Protótipo do comando sobre `main@6cfcf06`; descartável |
 
-O piloto é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta, falam em inglês e pedem "yes" antes de cada efeito. A ordem que espera menos:
+O piloto usa a candidata da 1.2.0, e a [qualificação operacional](1.2.0/qualificacao-operacional.md) diz quando ele começa, em que PR e com que critérios. Ele é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta, falam em inglês e pedem "yes" antes de cada efeito. A ordem que espera menos:
 
 1. `piloto-parecer.py prepare` e `continue`, na worktree do revisor, em um terminal do Run da tarefa. Ele inicia o revisor e autoriza o parecer por 1 h.
 2. Enquanto essa autorização não vence, `piloto-e3b.py prepare` e `run`, em outra worktree, a de onde o papel coordena.
 3. `piloto-parecer.py continue` de novo: publica com outra autorização e mostra o relatório.
 
-Escolha uma PR aberta que precise mesmo de um parecer e que não receba commits nesse tempo. Com o OpenCode como revisor, o piloto também prova a recusa de um modelo não listado (#116). `--help` de cada roteiro traz os comandos completos.
+A PR é escolhida pela [elegibilidade](1.2.0/qualificacao-operacional.md#71-elegibilidade) e não recebe commits nesse tempo. Com o OpenCode como revisor, o piloto também prova a recusa de um modelo não listado (#116). `--help` de cada roteiro traz os comandos completos.
 
-## Adiada: 1.2.0
+## Em qualificação: 1.2.0
 
-As PRs A e B estão em `main`. A release foi adiada pela D-SEP3-24, e a PR C foi dividida: a #119 segue em PR própria, e a #120, na SEP-0004. O acompanhamento é a [#125](https://github.com/A11yDevs/sawe/issues/125).
+O próximo passo está na [qualificação operacional](1.2.0/qualificacao-operacional.md): uma candidata, `1.2.0rc1`, para o piloto da SEP-0004 e para o piloto guiado da [#103](https://github.com/A11yDevs/sawe/issues/103), depois da BHS do Toolbox. **Os pilotos usam a wheel qualificada da candidata, nunca uma instalação da `main`.**
+
+As PRs A e B estão em `main`. A release tinha sido adiada pela D-SEP3-24, e a PR C foi dividida: a #119 segue em PR própria, e a #120, na SEP-0004. O acompanhamento é a [#125](https://github.com/A11yDevs/sawe/issues/125).
 
 O que o piloto da 1.1.0 mostrou: trabalho pronto que se perdia ou exigia script quando algo falhava.
 
 | Arquivo | O que é |
 | --- | --- |
 | [especificacao.md](1.2.0/especificacao.md) | Requisitos, decisões D-120-1 a D-120-12, testes e limites |
+| [qualificacao-operacional.md](1.2.0/qualificacao-operacional.md) | A candidata, os dois pilotos no Acessilia Toolbox, a janela, os critérios e quando a versão pode sair; decisões D-120-13 a D-120-20, propostas |
 | [prompt-developer.md](1.2.0/prompt-developer.md) | O que entregar ao Developer, com a PR a fazer |
 | [prototipo.patch](1.2.0/prototipo.patch) | Protótipo da PR A sobre `main@70f6d0f` |
 
@@ -88,7 +91,7 @@ Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os 
 
 **Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. Feito em 25/12/2026: o resultado e os limites achados estão nas [notas](../releases/1.1.0.md).
 
-A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0 e continua aberta.
+A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0 e continua aberta. O plano dela está na [qualificação operacional da 1.2.0](1.2.0/qualificacao-operacional.md).
 
 ## Lições do piloto da 1.0.0
 
