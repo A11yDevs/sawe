@@ -432,3 +432,17 @@ Análise do Arquiteto. **Quem decide é o mantenedor**, e o merge desta seção 
 **Por que o parecer despachado é aproveitado.** Despacho, `track`, autorização e publicação são os mesmos bytes nas duas wheels, e nada da `1.2.0rc2` é publicado. Despachar outro revisor para o mesmo HEAD, só para completar o piloto, é o que o §16.4 não aceita. O relatório separa o que cada candidata mostrou.
 
 T0 e a contagem do §7.3 não reiniciam.
+
+### 17.4 O que aconteceu com a `1.2.0rc3`, em 28/12/2026
+
+Lido da saída dos roteiros na máquina do mantenedor, das sessões do OpenCode e do GitHub.
+
+- **Qualificação e ativação.** Wheel `caadae77…8dab67ae`, do commit `e8a1196`, com só `sawe_orca/opencode.py` diferente da anterior. Ativada às 20:10 (UTC), com a cópia do journal conferida e lida pelas duas versões.
+- **PQ-3, atendido.** O agente do papel foi reconhecido. O `build` foi recusado numa sessão nova e também na sessão que era do agente do papel. Uma linha do roteiro ficou em `NO PROOF`, porque ele não achou a sessão nova quando a procurou, por motivo não determinado. A leitura das sessões gravadas mostrou a recusa.
+- **PQ-4, atendido.** A recusa do terminal foi refeita com `OK`. O `track` não fechou o parecer, a autorização vencida foi recusada, e uma nova publicou o [parecer](https://github.com/A11yDevs/acessilia-toolbox/pull/393#pullrequestreview-6536056779) às 20:26 (UTC). A operação terminou `committed`, com o objetivo `proven`.
+- **Resultado do parecer.** Sem bloqueios. O piloto B não tem ocasião por ele.
+- **Independência.** O revisor leu na PR o parecer do Arquiteto publicado por engano (§16.5) e confirmou um achado dele. Os achados do revisor são próprios, mas ele não trabalhou sem conhecer o outro parecer.
+- **Sem prova.** A #114, porque o Orca não recusou nenhum despacho, e a `inbox`, porque não havia mensagem por ler. São os casos que o PQ-5 admite.
+- **Conclusão do Arquiteto.** O piloto A atende aos seus critérios. O aceite dos `NO PROOF` é do mantenedor.
+
+T0 não mudou. Total acumulado do §7.3: 0 PRs, porque falta o parecer arquitetural da PR 393.
