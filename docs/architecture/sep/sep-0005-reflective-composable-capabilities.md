@@ -49,6 +49,7 @@ A new agent should be able to bootstrap from a minimal instruction: discover cap
 Goals:
 
 - One semantic identifier and contract for a capability across CLI, Python/SDK, MCP and future remote adapters.
+- One CLI, `sawe`, for humans and agents. Authority comes from a context that the host verifies, never from the name of the executable.
 - Machine-readable reflection and human help generated from the same registry.
 - Strict structured inputs, outputs and errors, versioning and explicit effect classification.
 - Functional-first design: explicit inputs, immutable values, no hidden mutable working state, controlled side effects and reusable composition.
@@ -69,6 +70,13 @@ Non-goals: replacing Python, the journal, PDDL, CLIPS, Rego or the EFSM; promisi
 | Grant | Authority derived from a trusted principal or human approval and scoped to a specific permitted operation. Capability discovery or possession of a name is not a grant. |
 | Composition | Validated dataflow/control structure connecting capability invocations. |
 | Reflection | Inspection of registered, visible capability contracts and related metadata. |
+| Principal | Who acts: a person, an instance of an agent or a service, with who attests it and with what assurance. |
+| Assigned role | The responsibilities and limits given to a principal by trusted configuration. It is not what the principal says of itself. |
+| Workflow profile | The present SAWE profile: domain, policy and runtime. Choosing one gives no authority. |
+| Session and delegation | The link between principal, host and a period of work, with expiry or revocation where they apply. |
+| Scope | The project, target, profile, directories and operations within which the principal may ask. |
+| ExecutionContext | Immutable snapshot, for one invocation, of all of the above with its provenance and assurance. |
+| CapabilityView | The part of the one catalog that a context may discover and ask for. |
 
 For a pure capability the computational core can be modeled as:
 
@@ -90,6 +98,8 @@ Example: `planning.compile@1` may wrap a pure function that compiles a frozen IR
  Humans / LLM agents / symbolic clients / applications
                   |
  CLI / MCP / SDK / optional remote transport
+                  |
+   ContextProvider of the host -> ExecutionContext
                   |
         common invocation + reflection port
                   |
@@ -116,6 +126,55 @@ This is a logical decomposition, not a mandate for microservices. CLI/MCP are ad
 
 Follow the SEP-0002 distinction between installed packages, presets, profiles and grants. No user-provided descriptor may import Python modules, load arbitrary CLIPS/Rego code, name a shell executable or dynamically add authority. A profile selects and restricts; it may not override a capability's mandatory effect class or core guards.
 
+### 4.1 One CLI and contextual mediation
+
+Humans and agents use the same `sawe`. What each may see and do depends on the context that the host verified, and not on which executable was called. **This replaces D-SEP4-8 as to the mechanism of entry** (D-SEP5-15): the experimental `sawe-role` is removed at the end of slice C3a, without alias, shim or fallback. All the rest of SEP-0004 stays: the class of an action is code and a role that coordinates never reaches a `sensitive` one (D-SEP4-7), the state machine, the policy, the observed identity apart from the declared role, and the authority of a person.
+
+Conceptual contract, whose names are decided after C0:
+
+```python
+resolve_context(host_evidence, requested_selectors) -> ExecutionContext
+capability_view(registry, context, policy_snapshot) -> CapabilityView
+invoke(capability_id, input, context) -> CapabilityResult
+```
+
+Example of a context already resolved by the host. It is not a payload that SAWE accepts, nor a proof of identity:
+
+```json
+{
+  "principal": "orca/session-42/agent-7",
+  "principalKind": "agent",
+  "role": "coordinator",
+  "workflowProfile": "demo",
+  "sessionId": "session-42",
+  "scope": {"target": "EXAMPLE/REPO#1"},
+  "authoritySource": "host-delegation",
+  "assurance": "host_bound"
+}
+```
+
+**Where the context comes from.** The host or integrator that starts a session assigns principal, role, workflow profile and scope from trusted configuration, and gives evidence of it. The ContextProvider checks origin, scope, expiry and the link to the session, and says the assurance it reached. The caller chooses neither the provider nor a more permissive one. A reference such as `SAWE_CONTEXT=ctx_42` would be transport and not a credential: if whoever calls can change it, it proves nothing.
+
+**What does not prove identity:** a `--role` option, an environment variable, the user or process of the operating system, a terminal, the working directory, a field of the payload, or the absence of a context.
+
+**What exists today.** `sawe-role` receives a declared role and compares with the profile the agent that the host observed, through the session that `OPENCODE_SESSION_ID` names. The code and the documentation already say that this is an observation and not a proof, because a process can name another session. No verified context of the kind described here exists in SAWE, and this SEP does not claim that Orca provides one.
+
+**Without a sufficient context.** Absent, invalid, expired, contradictory or insufficiently assured context is never taken for a person. Only bootstrap and the neutral queries expressly allowed are answered; protected capabilities and mutations are refused. A person also has a context, established by the host, and it is not a universal grant.
+
+**The limit of an invocation** is the intersection of what the host serves, the scope of the principal and its role, the mandatory classes and restrictions, and the limits of profile and delegation. State, policy, guards and grant are judged afterwards and never widen it. Discoverable, askable, admissible now and proven are four different things. A delegation cannot give more than the session it comes from has.
+
+| Candidate capability (illustrative) | Coordinator | Maintainer | No trusted context |
+| --- | --- | --- | --- |
+| `reflect.list@1` | Filtered catalog | Catalog filtered by the policy | Allowed bootstrap |
+| `reflect.whoami@1` | Its own context, sanitized | Its own context, sanitized | Says that the context is absent or unknown |
+| `workflow.plan@1` | Query, within scope | Query, within scope | No |
+| `workflow.track@1` | Local, by explicit request, with verified context, machine and policy | The same | No |
+| `workflow.dispatch@1`, to execute | No | Only with a valid grant and the guards | No |
+
+**One gate for every path.** The present CLI, the new one, the SDK, batches, reflection, compositions and a future MCP adapter reach the same mediation, and there is no second gate of policy. A legacy command without an equivalent must not be reachable by a delegated agent. The text rules of a host are a complementary defense: they do not see what comes by stdin, and `sawe *` is not to be opened to an agent while some path escapes the gate.
+
+**What it does not protect.** SAWE mediates what passes through it. If agent and person share a user of the operating system and either can forge the evidence, there is no adversarial boundary, and cooperative tests do not make one. In that case the protected mutations stay closed in this path, RC-14 is not met, and `sawe-role` is not removed before what replaces it. Whether isolation, a separate user or mediated execution is needed is decided with the evidence of C0. No daemon, identity service or key infrastructure is required by default.
+
 ## 5. Capability registry and contracts
 
 ### 5.1 Identity and version
@@ -124,7 +183,13 @@ Proposed identifier syntax (ASCII, case-sensitive): `namespace.subnamespace.name
 
 Names describe semantics, not vendors. Exact versions are mandatory for programmatic invocation; no implicit "latest", alias or incompatible upgrade. A version cannot change its observable meaning, mandatory fields, effects or safety boundary incompatibly. Changes requiring new semantics get a new version; compatible implementation changes remain traceable by implementation/configuration digest. Existing SAWE IDs such as planning catalog/purpose IDs are not automatically CLI capabilities; inventory, explicit mapping and compatibility review must precede migration.
 
-**The new ID is an address, not a new identity.** Current names such as `publish_review` follow `[a-z][a-z0-9_]*` and are not valid IDs here, nor the reverse. The name takes part in the `operation_key` of the journal and is matched exactly by a grant. Therefore `operation_key`, journal records and grants keep the current name of the domain, and the registry holds a checked one-to-one map from the base ID (the ID without its version) of each capability that a domain already declares to that name. The same work asked through either path finds the same record, including an `uncertain` one. A new version alone never changes the key: only the domain can declare that something is different work, by another name.
+**The new ID is an address, not a new identity.** The public ID, the name of the capability inside its domain, the action of the policy and the purpose are different things. Current names such as `publish_review` follow `[a-z][a-z0-9_]*` and are not valid IDs here, nor the reverse. The name takes part in the `operation_key` of the journal and is matched exactly by a grant. Therefore:
+
+- `operation_key`, journal records, grants and historical digests keep the present names, algorithms and serialization. Neither the public ID, the mode, the correlation nor the transport enters the key.
+- In a given domain and host, each public version resolves to exactly one binding: the present capability, the normalizer of target and parameters, the purpose and the action of the policy. Reflection and pure functions have no operation, and do not invent one in the journal.
+- The same work asked through any path finds the same record, including an `uncertain` one, and starts nothing again.
+- `@2` is not by itself another operation or another grant. A version that changes semantics, effects or purpose needs a decision of its own on identity, risk of duplication and authorization. While equivalence is not proven, that version is not enabled for the effect.
+- An operation already recorded is judged by the contract frozen in it. If a new contract cannot interpret it safely, the answer is a refusal and the existing reconciliation, never a new reservation.
 
 The registry is constructed from explicitly trusted installed providers. It rejects ambiguous IDs, conflicts, unresolved references and cycles in registered compositions. Reflection lists only what is served and visible; listed does not mean executable now. The implementation identity includes the relevant effective configuration and rule/model versions. Existing SAWE digests must not be silently redefined. For new portable digests specify canonical serialization and its number/Unicode restrictions (RFC 8785 is a candidate) [R13]. A digest establishes identity, not trust or correctness.
 
@@ -138,9 +203,19 @@ Each public capability MUST declare:
 - If applicable: preconditions, expected effects, authorization requirements, evidence/receipt contract and domain bindings; descriptive metadata does not itself enforce them.
 - Trusted implementation binding (native, subprocess, remote adapter or composition) and identity. Private details need not be exposed.
 
-Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The proposed choice (D-SEP5-13) is a native validator, without a new runtime dependency, over a closed set of keywords: `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const` and the size and range limits. A schema with any other keyword is refused at registration. `jsonschema` stays in development and CI, as the oracle of parity, as in SEP-0004.
+Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The proposed choice (D-SEP5-13) is a small native reader of a closed and versioned profile, without a new runtime dependency:
 
-A type has one owner: its schema is registered once, under its ID, and a descriptor cites the ID and the digest, never a copy of the schema. A digest that does not match refuses the registration. Structure alone is not meaning. A Git commit ID and document-content hash may both be strings but are not interchangeable. Use nominal, versioned type IDs in the registry and validate concrete values against their schemas. For v1 composition, accept identical declared type IDs and digests or an explicitly registered compatibility/migration adapter. Do not attempt full general JSON Schema subtype inference. Explicit projections/bindings are checked and validated at every consuming edge.
+| Category | Keywords |
+| --- | --- |
+| Dialect and annotation | `$schema` (fixed at 2020-12), `title`, `description` |
+| Types and values | `type` (a single one), `enum`, `const` |
+| Objects | `properties`, `required`, `additionalProperties` (boolean), `minProperties`, `maxProperties` |
+| Arrays | `items` (a single schema), `minItems`, `maxItems` |
+| Limits | `minLength`, `maxLength`, `minimum`, `maximum` |
+
+Any other keyword refuses the registration, including `$ref`, the combinators, `pattern`, `format` and `default`. `false`, `0`, `null` and absent are different, and a boolean is not an integer. Size, depth and number of nodes are limited before interpretation, and a number outside the agreed range is refused, not rounded. `jsonschema` stays in development and CI, as an independent oracle. This is not full conformance with JSON Schema, and it is not a general validator: if real types ask for much more, an existing library and the native reader are compared before the profile grows. D-SEP4-4 stays for the state machine.
+
+A type has one owner: its schema is registered once, under its ID, and a descriptor cites the ID, never a copy of the schema. The host computes the digest of the type, and the published, frozen form of the descriptor carries it; a digest that the consumer gives is not trusted. Two schemas for one ID, a digest that does not match and a missing reference refuse the registration. Structure alone is not meaning. A Git commit ID and document-content hash may both be strings but are not interchangeable. Use nominal, versioned type IDs in the registry and validate concrete values against their schemas. For v1 composition, accept identical declared type IDs and digests or an explicitly registered compatibility/migration adapter. Do not attempt full general JSON Schema subtype inference. Explicit projections/bindings are checked and validated at every consuming edge.
 
 Illustrative type and descriptor (proposed, not a current SAWE API):
 
@@ -163,13 +238,12 @@ Illustrative type and descriptor (proposed, not a current SAWE API):
   "description": "Return NFC-normalized text.",
   "inputType": "text.value@1",
   "outputType": "text.value@1",
-  "typeDigests": {"text.value@1": "sha256:<digest of the type>"},
-  "effects": {"class": "pure", "deterministic": true},
+  "effects": {"class": "query", "purity": "pure", "deterministic": true},
   "limits": {"maxInputBytes": 65536, "timeoutMs": 1000}
 }
 ```
 
-The deployed descriptor also binds an implementation version/identity, the schema dialect, and the type registry identities. The Unicode normalization implementation/version belongs to the effective configuration. Detailed descriptor schemas and canonicalization vectors are deliverables, not purported existing standards.
+The deployed descriptor also carries the digests of its types and binds an implementation version/identity, the schema dialect, and the type registry identities. The Unicode normalization implementation/version belongs to the effective configuration. Detailed descriptor schemas and canonicalization vectors are deliverables, not purported existing standards.
 
 ### 5.3 Reflection
 
@@ -184,8 +258,9 @@ A minimal discoverable bootstrap is a stable, documented reflection entry point.
 | `reflect.examples@1` | Contract-valid examples; no secrets or live credentials. |
 | `reflect.dependencies@1` | Declared type/capability dependencies and provider availability, subject to visibility. |
 | `reflect.permissions@1` | Explain policy prerequisites and whether additional authority is required; not a transferable permit. |
+| `reflect.whoami@1` | The context that SAWE resolved for this call, sanitized: no secret, no reusable reference and no way to change it. |
 
-The first four are the minimum; the last three can initially be sections of `describe`. Listing is bounded, reproducible for a catalog snapshot and visibility context; cursors are not authorization tokens. Distinguish unknown, unavailable, not visible and not currently admissible without leaking protected catalog entries. Documentation from external sources is data, not instructions. A current contextual check can explain refusal but may not guarantee future admission.
+The first four are the minimum; the others are suggestions, and dependencies, examples and permissions can initially be sections of `describe`. List, describe, validate and invoke use the same universe and the same visibility. Listing is bounded, reproducible for a catalog snapshot and visibility context; cursors are not authorization tokens. Distinguish unknown, unavailable, not visible and not currently admissible without leaking protected catalog entries. Documentation from external sources is data, not instructions. A current contextual check can explain refusal but may not guarantee future admission.
 
 ## 6. CLI and wire protocol
 
@@ -194,14 +269,15 @@ The first four are the minimum; the last three can initially be sections of `des
 One grammar with exact version and a single structured payload:
 
 ```text
-sawe [<context>] <capability-name>@<version> [--live [--confirm <digest>]] [--value] [<json-object>]
-sawe [<context>] --jsonl
+sawe [<host-options>] [--profile NAME] [--mode observe|execute] [--confirm SHA256]
+     <capability-name>@<version> [--value] [<json-object>]
+sawe [<host-options>] [--profile NAME] --jsonl
 sawe [--help]
 
-<context> = [--profile <name>] [--config-dir <dir>] [--state-dir <dir>] [--authorization <file>]
+<host-options> = [--config-dir DIR] [--state-dir DIR] [--authorization FILE]
 ```
 
-Here the placeholder before @ means the unversioned dotted name; `--value` is the restricted output mode defined below. The context, defined after the examples, is never part of the payload. A single invocation accepts one JSON object from an argument **or** stdin, never both; omitted argument reads exactly one object until EOF (interactive TTY without input gives usage, not an implicit mutation). JSON is the data format; JSONL is the framing of a stream of independent messages. JSONC is for trusted static definitions only, not the wire. No shell interpolation, executable selector or undeclared global operational options in a payload. Host/bootstrap configuration and authentication remain separate; the profile is chosen by the context, never by a payload.
+Here the placeholder before @ means the unversioned dotted name; `--value` is the restricted output mode defined below. The context, defined after the examples, is never part of the payload. A single invocation accepts one JSON object from an argument **or** stdin, never both; omitted argument reads exactly one object until EOF (interactive TTY without input gives usage, not an implicit mutation). JSON is the data format; JSONL is the framing of a stream of independent messages. JSONC is for trusted static definitions only, not the wire. No shell interpolation, executable selector or undeclared global operational options in a payload. Host/bootstrap configuration and authentication remain separate; the profile is selected outside the payload, never in it.
 
 ```bash
 sawe reflect.list@1 '{"namespace":"planning"}'
@@ -209,20 +285,34 @@ sawe reflect.describe@1 '{"capability":"workflow.context@1"}'
 sawe reflect.validate@1 '{"capability":"text.normalize@1","input":{"text":"hello"}}'
 sawe text.normalize@1 < payload.json
 sawe --jsonl < requests.jsonl
-sawe --profile NAME dev.review.publish@1 < review.json                              # observes
-sawe --profile NAME --authorization grant.json dev.review.publish@1 --live < review.json  # executes
 ```
 
-**Context of an invocation.** It is given outside the payload, by whoever starts the process, with the options that are already stable in 1.0.0:
+**Three things apart.**
 
-- **Profile.** It selects the domain, and with it the capabilities, the policy and the runtime. Without one, only the capabilities that belong to no domain, such as reflection and pure ones, are listed and invocable; any other answers with a refusal that says a profile is needed.
-- **Authorization and state.** `--authorization`, `--config-dir` and `--state-dir` keep their present meaning. Naming an authorization file is not proof of authority: it is checked as today.
-- **Mode.** The default is to *observe*: a `sensitive` capability (§7.3) is evaluated and nothing is executed. `--live` asks for its execution, and is refused for any other class. A `local` one records when it is called, as its command does today, under the same mediation. Where the present contract requires confirmation, as in the guided step, `--confirm` with the digest of the proposal is also needed.
-- **Batch.** The context holds for the whole stream and a record cannot change it. In v1 a batch neither records nor executes: `--jsonl` does not take `--live`, and a request for a `local` capability is refused.
+| Structure | What it has | Who decides |
+| --- | --- | --- |
+| Requested context | Selector of the workflow profile, mode, confirmation, and the host options that are admitted | Whoever calls asks, and gains no authority by asking |
+| ExecutionContext (§4.1) | Principal, role, assurance, session, scope, resolved profile and domain, directories, checked authorization, policy, revision and bindings | The ContextProvider of the host and the existing controls |
+| Business payload | Only the typed data of the capability | Whoever calls gives it; the domain normalizes and validates |
 
-SDK and other transports carry the same four things as arguments of the host, apart from the input.
+- **Profile.** It selects domain, policy and runtime, and is neither a role nor authority. A capability that depends on a domain requires it. Without one, only bootstrap reflection and the operations declared neutral answer: profiles are not searched and none is assumed.
+- **Mode.** `observe` is the default. `execute` states the intention of an effect and is not an authorization. A `local` capability also needs it, and does not thereby need the approval of a person where SEP-0004 does not ask for one. If it has no diagnosis that writes nothing, `observe` is refused. `execute` does not turn a query into a mutation.
+- **Confirmation.** `--confirm` carries the digest of the exact proposal where the present flow requires it, and is refused where it does not apply. It never creates a grant.
+- **Host options.** `--config-dir`, its alias `--config`, `--state-dir` and `--authorization` keep their meaning where the context admits them. For a delegated agent the host fixes directories, profile and grant: an option that differs from what was fixed is refused.
+- **Payload.** A field such as `mode`, `role` or `authorization` in it configures nothing. Two sources of payload, a repeated selector and conflicting modes are refused, and the more permissive value is never chosen in silence.
+- **Batch.** In v1 `--jsonl` only takes `query`, in observe. Host, profile and principal are fixed for the stream; a record has only `protocol`, `id`, `capability` and `input`, and overrides none of them. Authority is checked again for each record.
+- **Legacy.** `--live` and the other present options keep exactly their meaning in the present commands.
 
-These examples illustrate proposed names. Legacy commands and `--help` remain supported during migration. Shell completion and compact help can be generated from reflection. Prefer stdin for large or sensitive data; argv may be visible to process inspection. Credentials must not be embedded in payloads or logs.
+Proposed example of a guided step, neither implemented nor to be run. The first only observes. The second asks for the effect, and needs a valid grant and a person's confirmation of that same proposal:
+
+```bash
+sawe --profile demo --mode observe workflow.step@1 '{"target":"EXAMPLE/REPO#1","goal":"owed_reviews_reported"}'
+
+sawe --profile demo --authorization grant.json --mode execute --confirm "$PROPOSAL_SHA256" \
+  workflow.step@1 '{"target":"EXAMPLE/REPO#1","goal":"owed_reviews_reported"}'
+```
+
+SDK and other transports carry the same requested context apart from the input. A remote one uses the context of its server, not paths given by the client.
 
 ### 6.2 Machine framing and errors
 
@@ -257,25 +347,42 @@ Example response (success refers to the call, not proof of external effects):
 }
 ```
 
-`path` is a JSON Pointer [R14] to the innermost value that exists; for a missing property it is the object that lacks it (here the root, `""`), and `property` names what is missing.
+`path` is a JSON Pointer [R14] to the innermost value that exists; for a missing property it is the object that lacks it (here the root, `""`), and `property` names what is missing. It is relative to the root of the validated value, here the input, with the escapes of RFC 6901. If there was no valid tree to point at, as when the text is not JSON, `path` is absent and the code says so.
 
-Outcomes are disjoint: `ok`, `observed`, `refused`, `unknown`, `error`, `pending`, `uncertain` (`observed` only for a `sensitive` capability that was not asked to execute; the last two only when it supports an operational lifecycle). `unknown` says that what is needed to answer is not known, and lists what is missing. It is neither a refusal nor a success, and it blocks whatever depends on it. `refused` carries `by`: `policy`, `authorization`, `state`, `role`, `guided-step` or `context`.
+The outcome of a call and the state of an operation are two layers. Proposed outcomes, whose final names wait for C0:
 
-Proposed correspondence with the present answers, which C0 confirms against the fixtures:
+| Outcome | Meaning | May feed the next step |
+| --- | --- | --- |
+| `ok` | The computation or query ended, with a valid value of the promised type | Yes, if the contract says that the value is consumable |
+| `observed` | Observed or proposed, without effect; `allowed`, reasons and digests are kept | No, except by an explicit qualified projection |
+| `denied` | Forbidden by the policy or for lack of a grant | No |
+| `refused` | A guard or the admissibility of the request said no | No |
+| `unknown` | What is needed to answer is not known: abstention, missing facts or a limit reached | No |
+| `blocked` | A determined impediment to the goal or step | No |
+| `pending` | Started or submitted, with the result still to come; never proof of an effect | No |
+| `uncertain` | An effect may have begun | No; reconciliation, never an automatic retry |
+| `error` | Syntax, validation, infrastructure or implementation failed. If something may have been sent, `uncertain` prevails | No |
+
+Minimum correspondence with the present answers. C0 completes it for every command, and what is not mapped is not exported:
 
 | Present answer | Outcome |
 | --- | --- |
-| Answer of a query; `plan` with `plan_found`, `goal_satisfied` or `unsolvable_in_model`; `step` with `proposed` or `goal_satisfied` | `ok` |
-| `check`, and `dispatch` without `--live`: `observed` | `observed`, with `allowed` |
-| `denied` | `refused`, `by` `policy` or `authorization` |
-| `step`: `refused` | `refused`, `by` `guided-step` |
-| `step`: `blocked` | `unknown` when the plan was not reached or abstained; otherwise `refused`, `by` `guided-step` |
+| `check`, and `dispatch` without `--live`: `observed` | `observed`; `allowed: true` authorizes nothing |
+| `dispatch` or `step`: `denied` | `denied` |
+| `step`: `refused`; a role refused by a determined guard | `refused` |
+| State machine: `unknown`; a role refused with `STATE_UNKNOWN` | `unknown`, with the missing facts |
 | `plan`: `abstain` or `search_limit` | `unknown` |
-| State machine: `refused`; `unknown` | `refused`, `by` `state`; `unknown` |
-| `submitted` | `pending`, with the operation |
-| `error`; `plan` with `invalid_model` | `error`; `uncertain` when an effect may have begun |
+| `plan`: `invalid_model` | `error` |
+| `plan`: `plan_found` | `ok`, as the answer of a query; it authorizes nothing |
+| `plan` or `step`: `goal_satisfied` | `ok`, with a type that says there is no step |
+| `plan`: `unsolvable_in_model` | `blocked`, in that limited model and not in the world |
+| `step`: `proposed` | `observed`, with the proposal and its digest |
+| `step`: `blocked` | `blocked`; `unknown` when the reason is lack of knowledge |
+| `dispatch` or `step`: `submitted` | `pending`, with the operation and the receipt |
+| Something possibly sent, whatever failed later | `uncertain`, with the attempt |
+| `operation show`, `context` or `operation track` of an `uncertain` or `failed` operation | The outcome of the reading; the state of the operation is a field of its own |
 
-The present codes in `reasons` are kept in the answer. The legacy commands keep their own `status` and exit codes.
+The present reasons are kept in typed fields, without external text. The legacy commands keep their own `status` and exit codes.
 
 An effectful result includes references to the durable operation, attempt, receipt and evidence when available; the existing operation state, effect realization, attribution and satisfaction remain separate. Stable diagnostic codes distinguish syntax/validation, version/type, unavailable provider, policy refusal, authorization missing, stale context, resource limits, implementation failure and ambiguous external effect.
 
@@ -322,7 +429,7 @@ A minimal composition descriptor:
 
 The composer resolves and freezes the graph, validates IDs, compatible types, acyclicity, limits, dependencies and effect restrictions before any invocation. Any unknown compatibility is rejected. Check does not execute or authorize. At runtime each leaf validates inputs and outputs. Intermediate values are immutable snapshots; outputs and receipts are kept distinct. A refusal, an error or an `unknown` blocks dependent nodes. Independent partial outputs may be diagnostic but cannot be labeled a successful composition.
 
-**In v1 a composition has no effects.** `compose.check` and the registry refuse a graph with any leaf that records or mutates, directly or through a nested composition. The journal knows operations and attempts, not instances of a composition, so nothing could say what to do with the first leaf when the second ended `uncertain` and the graph is asked again. Composition with effects needs a decision of its own, with resumption, one mediation and one authorization per leaf, and the relation to the persistent workflow that SEP-0002 leaves for later. What this document says of effectful leaves in a graph is a condition on that decision.
+**In v1 a composition has no effects.** `compose.check` and the registry refuse a graph with any leaf that records or mutates, directly or through a nested composition. The journal knows operations and attempts, not instances of a composition, so nothing could say what to do with the first leaf when the second ended `uncertain` and the graph is asked again. Composition with effects needs a decision of its own, with resumption, one mediation and one authorization per leaf, and the relation to the persistent workflow that SEP-0002 leaves for later. What this document says of effectful leaves in a graph is a condition on that decision. All of it is checked before the first leaf, including nested compositions and branches that seem unreachable, and a leaf without a verifiable class is refused. Repeating a composition is a new evaluation, and what it reads outside may have changed. One sensitive capability asked by itself is another matter: it is slice C3b.
 
 ### 7.2 Operators and closure under composition
 
@@ -373,14 +480,13 @@ Agents may propose JSONC compositions, validate and qualify them, and submit rep
 
 ### 7.3 Purity, state and effects
 
-| Class | Class in code (SEP-0004) | Example | Operational rule |
+| Class in code (D-SEP4-7) | Descriptive properties | Example | Operational rule |
 | --- | --- | --- | --- |
-| Pure | `query` | `contract.validate@1`, frozen `planning.compile@1` | Referentially transparent for fixed implementation/configuration; cache only when determinism is established for the implementation and its effective inputs. |
-| Observation | `query` | `workflow.context@1`, external status read | Does not intentionally mutate managed business state; freshness, identity, coverage and provenance matter. |
-| Local registration | `local` | Work Unit/attempt registration; `sawe next`, which records what it reads | Journal mutation, revision checks and role policy; classify by actual effects. |
-| Sensitive mutation | `sensitive` | dispatch, publish, close, recover, merge | Existing human authority, exact binding, receipt and reconciliation. |
+| `query` | Pure, or an observation of external state with its freshness; it records nothing of the managed state | Frozen `planning.compile@1`; `workflow.context@1`; `plan`; `step` that only proposes | Reflection, composition, value pipes and batch, when expressly offered. Cache only with established determinism |
+| `local` | Changes the local managed state, even if it also reads | `next`, `operation track`, `operation register`, `reconcile` without `--dry-run` | Individual and explicit request, with the existing mediation and revision checks |
+| `sensitive` | An external effect, or an action kept for a person even if it only changes local state | dispatch, publish, close, recover, merge, granting | Individual request under human authority, exact binding, receipt and reconciliation; never for a role that coordinates |
 
-The class of an action is code (D-SEP4-7), and it has one source: the descriptor shows what the code defines, and a descriptor that disagrees is refused at registration. Neither a profile nor a composition changes it. `--value` and the continue policy of the batch are only for `query`.
+The class of an action is code (D-SEP4-7), and it has one source: the descriptor shows what the code defines, and a descriptor that disagrees is refused at registration. Neither a profile, a mode nor a composition changes it: where a command has modes, such as `step`, the class is that of what was really asked, and the class of a composition is never less than that of any leaf. Purity, determinism, idempotence and cache are properties, and authorize nothing. `--value` and the continue policy of the batch are only for `query`.
 
 Some reads have operational side effects (logs, caches, SQLite bookkeeping); declare them and distinguish them from managed state mutations. A solver with variable timing, resource use or tie-breaking may not be deterministic. Idempotence, purity and statelessness are separate properties. No hidden mutable session state in capabilities: explicit state references or versioned snapshots cross boundaries; the journal remains the authority. Reuse processes only with tested isolation; cache keys include implementation/configuration identities and, for eligible observations, explicit freshness conditions.
 
@@ -409,19 +515,13 @@ Example: from an IssueRef and qualified observations, recommend the next review-
 
 The invocation pipeline MUST: (1) resolve the exact registered capability, (2) parse/validate bounded input, (3) derive trusted identity/context and effect class, (4) check role, EFSM where applicable, policy, mandatory guards and precise human authorization, (5) reserve/check the relevant revision/generation at the existing transactional boundary, (6) execute the trusted adapter, (7) validate the result, and (8) persist/associate applicable receipts and reconcile evidence using the existing operation semantics. These layers are conceptual; do not duplicate domain logic or move authoritative checks earlier than the last point the runtime controls.
 
-**The entry of a role stays apart (D-SEP4-8).** A role that coordinates asks through `sawe-role`, which becomes an adapter of the same executor and remains the restricted boundary:
-
-- it offers and lists only the `query` and `local` capabilities that the profile gives to the role, and never a `sensitive` one;
-- it accepts neither `--live`, `--confirm`, `--authorization`, another configuration or state, nor `--jsonl`, whose requests come by stdin where the text rules of a host do not see them;
-- the public CLI declares no role: whoever calls it is not mediated as one, and a `role` in a payload is refused. The rules of the host keep opening `sawe-role` to the agent and closing the rest of `sawe`, including `--jsonl`.
-
-This SEP does not amend D-SEP4-8.
+Steps (3) and (4) are those of §4.1, for every caller and every path. The context is resolved inside the trusted boundary and verified again at each call and at each leaf. A positive answer of reflection, validation or planning is not an authorization.
 
 Invariants:
 
 - Default deny on unknown/unavailable authority, unsupported version, incomplete binding, stale state or failed mandatory validation. A pure functional path need not open a journal just to normalize immutable data.
 - Caller-supplied role, identity, profile, snapshot, digest, grant ID, annotations or tool description are not proof of authority. Constrain a grant to the exact material capability/implementation/configuration, target, parameters, purpose and expiry under the existing authorization model; changes require re-evaluation or a fresh grant.
-- SEP-0002 explicitly notes that the existing grant digests do not yet cover the material effective configuration. Before promoting a sensitive invocation through this interface, define and qualify that binding; do not assume it already exists. It is the entry condition of slice C3b, with a criterion of its own (RC-13). Each effectful leaf checks current authority even after successful preflight and confirmation. Preserve SEP-0003/0004 invariants (revision/generation, uncertainty, unique call, no unsafe repeat), including the remaining external race window.
+- SEP-0002 explicitly notes that the existing grant digests do not yet cover the material effective configuration. Before promoting a sensitive invocation through this interface, define and qualify that binding; do not assume it already exists. That is slice C3g, the gate of C3b (D-SEP5-14, RC-13). The domain and host declare, with a version, which parts of the configuration are material and why: the binding, the contract, the implementation, the policy, the machine and the profile when it matters. Facts, revision and snapshot are not configuration, and the present guards keep checking them. The binding is checked at the last point before sending, for exact and scoped grants. A grant without it is not accepted in the new path, and the legacy path does not change. Each effectful leaf checks current authority even after successful preflight and confirmation. Preserve SEP-0003/0004 invariants (revision/generation, uncertainty, unique call, no unsafe repeat), including the remaining external race window.
 - Validate outputs without declaring an ambiguous external mutation undone when validation fails. Timeout, cancellation, disconnect or malformed receipt after sending leads to uncertainty and reconciliation, not blind retry; only a proven not-started case can be retried under the applicable contract and authority.
 - Record correlation, exact capability and contract digest, composition identity/step, effective configuration, input identity (redacted/minimized as required), policy/machine decision, attempt/call/receipt and evidence references for managed effects. Preserve historical contracts and avoid logging credentials, sensitive payloads or raw untrusted text.
 - No arbitrary subprocess/shell commands, dynamic imports, path traversal, remote schema fetches, prompt injection through metadata or unverified/untrusted provider registration. Bound bytes, depth, execution time, graph size, parallelism, recursion and memory; isolate untrusted providers and symbolic engines according to deployment.
@@ -436,13 +536,14 @@ Map the same semantics to MCP, without making MCP a dependency of the kernel. Ta
 | Registry/reflection | `tools/list` and, where needed, explicit reflection tools/resources |
 | ID + version | Collision-free legal tool name; reversible mapping table (e.g. `workflow.context.v1` where allowed) |
 | Input contract | `inputSchema` and `tools/call.arguments` |
-| Successful result | `outputSchema` and `structuredContent`, always an object by a rule of SAWE (the 2026-07-28 revision accepts any JSON value, earlier ones only an object); if projecting an envelope, its declared schema must match the projection |
-| Refusal/error | Correct protocol vs tool failure classification, stable native error data |
-| `pending`/`uncertain` | A complete tool result with the outcome and the reference of the operation, followed by its own observation capability; the tasks extension, outside the core protocol in 2026-07-28, is optional |
+| Successful result | `outputSchema` and `structuredContent`. The 2026-07-28 revision accepts any JSON value; using an object is a choice of the SAWE profile, which also serves earlier revisions |
+| Framing | `resultType: "complete"` says that the answer is complete, never that an effect happened |
+| Refusal/error | An unknown tool or a malformed request is a protocol error; a failure of the tool is `isError`; a domain refusal keeps its outcome and reasons |
+| `pending`/`uncertain` | A structured result with the outcome, the references of operation and receipt, and how to observe it; never a success of the effect, nor `input_required`. The tasks extension, outside the core protocol, is optional and needs its own decision |
 | Composition check/run | Optional explicitly exposed tools, still mediated per leaf |
 | Catalog updates | Revision-supported discovery/invalidation mechanisms, not assumed session behavior |
 
-A client receiving advertised metadata still needs contextual execution authorization. Do not assume all MCP revisions permit per-session catalog filtering or share change-notification semantics. In the 2026-07-28 revision the list must not vary per connection, but may vary by the authorization presented on each request: use that where requests are authenticated. Elsewhere, expose only a safe static subset per served endpoint and use authorized reflection/context checks for finer visibility. Do not put internal permissions or secrets in MCP metadata; client hints such as read-only annotations are not enforcement. CLI JSONL is not MCP JSON-RPC; implement transport translation, not protocol conflation.
+A client receiving advertised metadata still needs contextual execution authorization. Do not assume all MCP revisions permit per-session catalog filtering or share change-notification semantics. In the 2026-07-28 revision the list must not vary per connection, but may vary by the authorization presented on each request: use that where requests are authenticated. Order the list deterministically. Elsewhere, expose only a safe static subset per served endpoint and use authorized reflection/context checks for finer visibility. Do not put internal permissions or secrets in MCP metadata; client hints such as read-only annotations are not enforcement. CLI JSONL is not MCP JSON-RPC; implement transport translation, not protocol conflation. From C1 on, identity, types, reflection and outcomes are independent of the transport, with a documented mapping and vectors for that revision. The adapter itself is C4, and a capability whose outcomes it cannot represent is not exposed. No interoperability exists today.
 
 SDKs and HTTP/subprocess bindings use the same canonical request semantics and dispatcher. Native Python remains available for private implementation. A persistent local subprocess is an optional optimization to reduce engine startup costs, not a required daemon. Remote calls need authenticated transport, audience/principal binding, bounded execution and uncertainty semantics; no default networking.
 
@@ -454,32 +555,34 @@ No breaking replacement of the 1.0.0 stable public surface. Existing commands re
 
 | Slice | Deliverable and promotion evidence |
 | --- | --- |
-| C0 | Inventory real main/tag baseline: public commands/options, outputs, effect classes, capabilities, host/policy bindings, planning IDs and dependencies. Map, do not rename by guesswork. Record latency/size baseline. |
+| C0 | Inventory real main/tag baseline: public commands/options, outputs, effect classes, capabilities, host/policy bindings, planning IDs and dependencies. Map, do not rename by guesswork. Record latency/size baseline. Inventory also where the identity of person and agent comes from in Orca and in the local shell, the threat model, every consumer of `sawe-role` and every path that could escape the gate; propose the smallest ContextProvider. |
 | C1 | Minimal registry and nominal types, strict schema validation, reflection list/describe/validate/help; pure fixtures and native CLI/SDK entry. |
 | C2 | Sequential native composition, check/run, limits, error propagation, shell data mode; registered pure composite and second-domain fixture. |
-| C3a | Wrap existing read/observation commands and then governed local registration, also through the entry of a role; legacy parity, replay and policy gates. |
-| C3b | Entry condition: the binding between grant and material effective configuration (SEP-0002 §5) specified, implemented and qualified (RC-13). Then one sensitive operation in an authorized controlled test host, with reconciliation gates. No real work effects by default. |
+| C3a | Migrate queries, local records and the consumers of `sawe-role` to `sawe`, under one gate. Then remove its script, parser and entry point, keeping its functions of mediation in the common core. Only with the evidence of RC-14; if the host cannot give the protection, the removal waits. No new sensitive effect. |
+| C3g | Binding between grant and material effective configuration, under SEP-0002 §5 (E1) or here, with a single authority (D-SEP5-14, RC-13). It is the gate of C3b. |
+| C3b | One individual sensitive operation, after C3a and C3g, in a controlled test host with reconciliation gates. No real work effects by default. |
 | C4 | Only with an identified consumer. Generic MCP adapter against a pinned revision, schema/name/outcome mappings and cross-transport conformance; demonstrate no bypass. |
 | C5 | Explicit symbolic catalog projections and plan-to-composition validation in shadow first; guided step remains human-confirmed and authorized. Extend operators only with actual consumers and qualification. |
 | C6 | Cross-project prototype with Acessilia Toolbox or another independent provider, conformance suite and decision on protocol extraction. |
 
-The SEP can be completed once the agreed mandatory scope (proposed C0–C3b) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case; the maintainer must ratify or amend the cut. Do not delay the existing pilots on this initiative.
+The SEP can be completed once the agreed mandatory scope (proposed C0, C1, C2, C3a, C3g and C3b) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case; the maintainer must ratify or amend the cut. Do not delay the existing pilots on this initiative.
 
 | ID | Proposed acceptance criterion |
 | --- | --- |
-| RC-01 | Every migrated public capability has exact version, input/output schemas, semantic type, examples, dependency/effect metadata; unknown/duplicate version and invalid providers fail explicitly. |
-| RC-02 | A client with only bootstrap instructions can discover, validate and invoke a permitted unfamiliar capability; list/describe expose only authorized metadata. |
+| RC-01 | Every migrated public capability has exact version, input/output schemas, semantic type, examples, dependency/effect metadata; unknown/duplicate version and invalid providers fail explicitly. Each public ID resolves to one internal binding, each type to one schema, and the class is that of the code. |
+| RC-02 | A client with only bootstrap instructions can discover, validate and invoke a permitted unfamiliar capability; list/describe expose only authorized metadata, by the CapabilityView of the context, with and without a profile. |
 | RC-03 | Invalid JSON, duplicate keys, coercion attempts, overflow/size/depth violations and invalid outputs reject with stable typed diagnostics. No invalid request initiates an effect. |
-| RC-04 | Type-compatible sequences execute; same-shape different semantic types, cycles, missing bindings, exhausted limits and unregistered references are detected; no arbitrary evaluation. |
+| RC-04 | Type-compatible sequences execute; same-shape different semantic types, cycles, missing bindings, exhausted limits and unregistered references are detected; no arbitrary evaluation. Only `query` leaves, including nested ones. |
 | RC-05 | A registered composition is itself discoverable/invocable; nested effects/permissions cannot escalate. Failures/unknown block dependent stages; validate each leaf. |
-| RC-06 | Legacy command fixtures and new interface are semantically equivalent, including refusal and uncertain cases, with no change to documented legacy CLI contracts. The same work asked through both finds the same operation in the journal. |
+| RC-06 | Legacy command fixtures and new interface are semantically equivalent, including refusal and uncertain cases, with no change to documented legacy CLI contracts. The same work asked through both has the same `operation_key` and finds the same operation, in whatever state, without another call. |
 | RC-07 | Policy/EFSM/generation/authorization stale-race, missing-grant, ambiguous-send, replay, cancellation and concurrency tests preserve SEP-0003/0004 invariants. No predicted or merely returned result becomes proof. |
 | RC-08 | A second domain adds descriptors/implementations without modifications to generic CLI/composer; architecture/import tests verify dependencies. |
-| RC-09 | CLI and SDK conformance vectors yield equivalent decisions and results for the same frozen context, or an explicit transport limitation; no adapter bypass. The same vectors apply to MCP when C4 is promoted. |
+| RC-09 | CLI and SDK conformance vectors yield equivalent decisions and results for the same frozen context, or an explicit transport limitation; no adapter bypass. The mapping to MCP is documented with vectors; the same ones run against the adapter when C4 is promoted. |
 | RC-10 | Independent expected-value tests, schema-negative fixtures, mutations and, where relevant, TLC model plus implementation transition/interleaving checks. Model limits/failures are inconclusive, never proof. |
 | RC-11 | Measure cold/warm latency, CPU/memory, payload bytes, schema discovery size, startup costs and CI duration against baseline; agree budgets before implementation promotion. No claimed performance gain without evidence. |
 | RC-12 | Rollback keeps the original journal/evidence meaning. Dry-run/observe default and human-controlled sensitive actions survive migration; any incompatible extension requires a ratified decision. |
-| RC-13 | A grant given under one material effective configuration is refused under another, both exact and scoped, and existing grants have a stated migration. |
+| RC-13 | A grant given under one material effective configuration is refused under another, both exact and scoped, with no attempt and no external call, also when the change comes after the preflight. A change that is not material does not invalidate it. A grant without the binding is refused in the new path, and old grants and journal stay as they are. |
+| RC-14 | One CLI, with verified context. Two legitimate contexts see different views of one catalog. An absent, forged, expired or foreign context, a self-declared role, and a changed scope, profile, directory, grant or provider give no authority and cause zero effects. No path escapes the gate: legacy CLI, SDK, stdin, batch, reflection or composition. The chosen boundary has an integration test in the real host. At the end of C3a neither `sawe-role` nor a substitute of it exists. |
 
 ## 12. Related work and position
 
@@ -514,29 +617,28 @@ An eventual open protocol (working name **Reflective Composable Capability Proto
 
 All decisions below are **pending maintainer ratification**. They record architectural direction, not implementation progress. They come in two groups:
 
-- **Proposed now:** direction, and what keeps earlier decisions valid. The merge of this SEP ratifies them and authorizes C0, which only inventories.
-- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge does not ratify them.
+- **Proposed now:** direction only. The merge of this SEP, if the maintainer makes it, ratifies these six (01, 03, 07, 08, 11 and 15) and authorizes only C0.
+- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge does not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
 
 | ID | Decision | Status |
 | --- | --- | --- |
-| D-SEP5-01 | Adopt a transport-independent, capability-first public invocation boundary; retain ordinary functions internally. | Proposed now |
+| D-SEP5-01 | Adopt a transport-independent, capability-first public invocation boundary, with one CLI for humans and agents; retain ordinary functions internally. | Proposed now |
 | D-SEP5-02 | Exact versioned dotted IDs, strict JSON contracts plus nominal semantic types; JSONC only for trusted definitions. | Proposed after C0 |
 | D-SEP5-03 | Reflection is mandatory and visibility-aware; help derives from the registry. | Proposed now |
 | D-SEP5-04 | JSON single calls, framed JSONL batch mode, validated value pipes for non-mutating calls, structured errors. | Proposed after C0 |
 | D-SEP5-05 | Start with bounded sequences and registered compositions, without effects in v1; promote later operators only upon use and qualification. | Proposed after C0 |
 | D-SEP5-06 | Explicit effect classes, defined in code with one source, and per-leaf mediation; no new authorization, unsafe retry or journal authority. | Proposed after C0 |
 | D-SEP5-07 | Preserve action → capability → purpose and engine responsibilities; projections are validated mappings, not automatic equivalence. | Proposed now |
-| D-SEP5-08 | Legacy public surface remains compatible; migrations require parity and rollback. | Proposed now |
+| D-SEP5-08 | Legacy public surface remains compatible; migrations require parity and rollback. `operation_key`, journal and grants keep their present identities. The removal of the experimental `sawe-role` is a deliberate exception. | Proposed now |
 | D-SEP5-09 | Implement MCP as a thin adapter, pin its revision; no mandatory transport dependency or service deployment. | Proposed after C0 |
 | D-SEP5-10 | Aim for a shared protocol with Acessilia Toolbox after compatibility inventory and second implementation; avoid premature extraction. | Proposed after C0 |
-| D-SEP5-11 | C0–C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. | Proposed now |
+| D-SEP5-11 | C0, C1, C2, C3a, C3g and C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. | Proposed now |
 | D-SEP5-12 | Scientific evaluation and possible open RFC/MCP proposal follow evidence and community review; no novelty claim now. | Proposed after C0 |
 | D-SEP5-13 | Native runtime validator over a closed subset of JSON Schema, without a new dependency; `jsonschema` only in CI, as the oracle of parity. | Proposed after C0 |
-| D-SEP5-14 | `operation_key`, journal and grants keep the current name of the domain; the new ID is a public address with a checked one-to-one map. | Proposed now |
-| D-SEP5-15 | The entry of a role stays separate and restricted (D-SEP4-8), as an adapter of the same executor; the public CLI declares no role. | Proposed now |
-| D-SEP5-16 | A sensitive operation passes through this interface only after the grant is bound to the material effective configuration (RC-13). | Proposed now |
+| D-SEP5-14 | A new sensitive path requires a grant bound to the material effective configuration, exact or scoped; C3g comes before C3b. | Proposed after C0 |
+| D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. | Proposed now |
 
-Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; canonicalization and the limits of the schema subset; the projection of the configuration that a grant covers, and the final codes of the envelopes; whether and how a composition may have effects after v1; which host, second domain and controlled effect to qualify; baseline budgets and release order; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
+Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; canonicalization and the limits of the schema subset; the projection of the configuration that a grant covers, and the final codes of the envelopes; whether and how a composition may have effects after v1; what evidence of identity Orca and the local shell can give, and with what isolation; what happens with D-SEP4-9, which lets a coordinator of unknown identity make local records, and which the rule of §4.1 would narrow: it stays in force until the maintainer decides, with the evidence of C0; which host, second domain and controlled effect to qualify; baseline budgets and release order; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
 
 ## 14. References
 
