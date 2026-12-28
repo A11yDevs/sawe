@@ -50,7 +50,7 @@ class Scene(Workshop):
         self.folder, self.body = path / "folder", self.folders["reassessment"] / "review.md"
         self.text, self.no, self.word, self.decision, self.legitimate, self.later = "", (), "AUTHORIZE\n", "merged", "yes", 0
         self.effects, self.before_yes, self.lost, self.installed = [], lambda effect: None, False, ("1.2.0rc1", WHEEL, [])
-        self.serves = "developer"
+        self.serves, self.given = "developer", 0
         scene = self
 
         class House(self.script.Casa):
@@ -130,8 +130,10 @@ class Scene(Workshop):
 
     def names(self, text):
         """A new task for each worker, as Orca asks for."""
-        self.tasks.append(f"{TASK}_{len(self.tasks)}")
-        return self.tasks[-1]
+        self.given += 1
+        name = TASK if self.given == 1 else f"{TASK}_{self.given}"
+        self.tasks += [] if name in self.tasks else [name]  # of the Run of the terminal
+        return name
 
     def play(self, action="continue", *more):
         code = self.entry.main([action, "--folder", str(self.folder), *more])
