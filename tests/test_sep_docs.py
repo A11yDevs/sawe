@@ -49,7 +49,10 @@ def test_sep_02_every_sep_says_its_state_and_decisions(path):
 
 
 STATES = {"draft": "rascunho", "proposed": "proposta", "accepted": "aceita", "completed": "concluída", "superseded": "substituída"}
-ROWS = {"Proposed now": "Proposta agora", "Proposed after C0": "Proposta para depois da C0"}  # the states of one decision
+MERGED = "[#160](https://github.com/A11yDevs/sawe/pull/160)"
+RATIFIED = f"Ratificada pelo mantenedor, 28/12/2026, no merge da {MERGED}"
+ROWS = {f"Ratified by the maintainer, 2026-12-28, in the merge of {MERGED}": RATIFIED,
+        "Proposed after C0": "Proposta para depois da C0"}  # the states of one decision
 
 
 def _told(text: str, state: str) -> dict[str, object]:
@@ -78,8 +81,8 @@ def test_sep_02_a_translation_says_what_its_original_decides(path):
 
 
 @pytest.mark.parametrize("was, becomes, found", [
-    ("Proposta agora |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
-    ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Proposta", "**Estado:** Aceita", "state")])
+    (f"{RATIFIED} |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
+    ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Aceita", "**Estado:** Proposta", "state")])
 def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):
     original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
     assert was in translation

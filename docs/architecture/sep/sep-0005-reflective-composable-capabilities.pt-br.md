@@ -1,10 +1,10 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Proposta (não ratificada).\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). As outras nove decisões do §13 continuam propostas. Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
 **Data:** 28/12/2026.\
 **Tipo:** Arquitetura e interoperabilidade.\
 **Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; nenhuma versão de release é reservada. Esta proposta não bloqueia os pilotos operacionais existentes.\
-**Idioma:** Tradução brasileira do rascunho canônico em inglês: `sep-0005-reflective-composable-capabilities.md`.\
+**Idioma:** Tradução brasileira do texto canônico em inglês: `sep-0005-reflective-composable-capabilities.md`.\
 **Relação:** [SEP-0001](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0001-escopo-1.0.0.md), [SEP-0002](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0002-extensibilidade.md), [SEP-0003](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0003-qualificacao-simbolica.md), [SEP-0004](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0004-transicoes-declarativas.md).
 
 ## 1. Resumo
@@ -565,7 +565,7 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 | C5 | Projeções explícitas para o catálogo simbólico e validação de plano para composição em shadow primeiro; passo guiado permanece confirmado e autorizado por humano. Ampliar operadores somente com consumidores reais e qualificação. |
 | C6 | Protótipo entre projetos com Acessilia Toolbox ou outro provedor independente, suíte de conformidade e decisão de extração do protocolo. |
 
-A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a, C3g e C3b, proposto) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto; mantenedor deve ratificar ou emendar o recorte. Não adiar os pilotos existentes por esta iniciativa.
+A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
@@ -613,30 +613,30 @@ Manter fixos modelo/versão, funcionalidades das ferramentas, orçamentos, permi
 
 Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capability Protocol**, RCCP; verificação de colisão de nome pendente) poderia padronizar descoberta, identidade/versão, schema de contrato, enquadramento de entrada/saída/erro, compatibilidade de tipos semânticos, metadados de efeitos, composição limitada e considerações de interoperabilidade/segurança. Manter journal, motores, implementações de política e metodologias específicos do SAWE fora do núcleo do protocolo. Começar pela SEP do projeto, dois consumidores/provedores implementados independentemente e vetores portáveis de conformidade; então discutir publicamente um rascunho reproduzível. Um Internet-Draft pode ser submetido pelo IETF Datatracker; sua publicação como RFC Informational ou Experimental independente depende de avaliação editorial e relevância para a comunidade da Internet, não significa endosso como padrão [R20–R21]. Alternativamente propor uma SEP/extensão MCP delimitada se permanecer uma lacuna demonstrável de protocolo [R22]. Este rascunho não implica RFC, submissão externa, afiliação a projeto ou adoção.
 
-## 13. Decisões propostas
+## 13. Decisões
 
-Todas as decisões abaixo estão **pendentes de ratificação pelo mantenedor**. Registram direção arquitetural, não progresso de implementação. São dois grupos:
+As decisões abaixo registram direção arquitetural, não progresso de implementação. São dois grupos:
 
-- **Proposta agora:** só direção. O merge desta SEP, se o mantenedor o fizer, ratifica estas seis (01, 03, 07, 08, 11 e 15). Ele não autoriza nenhuma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
-- **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. O merge não as ratifica, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
+- **Ratificadas:** estas seis (01, 03, 07, 08, 11 e 15), só como direção, pelo mantenedor no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). Esse merge não autoriza nenhuma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
+- **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. O merge não as ratificou, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-SEP5-01 | Adotar fronteira pública de invocação independente de transporte, centrada em capacidades, com uma só CLI para humanos e agentes; manter funções comuns internamente. | Proposta agora |
+| D-SEP5-01 | Adotar fronteira pública de invocação independente de transporte, centrada em capacidades, com uma só CLI para humanos e agentes; manter funções comuns internamente. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-02 | IDs pontuados com versão exata, contratos JSON estritos e tipos semânticos nominais; JSONC apenas para definições confiáveis. | Proposta para depois da C0 |
-| D-SEP5-03 | Reflexão obrigatória e sujeita a visibilidade; ajuda derivada do registro. | Proposta agora |
+| D-SEP5-03 | Reflexão obrigatória e sujeita a visibilidade; ajuda derivada do registro. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-04 | Chamadas JSON individuais, lote enquadrado JSONL, pipes de valores validados para chamadas sem mutação, erros estruturados. | Proposta para depois da C0 |
 | D-SEP5-05 | Iniciar por sequências limitadas e composições registradas, sem efeitos na v1; promover operadores posteriores apenas mediante uso e qualificação. | Proposta para depois da C0 |
 | D-SEP5-06 | Classes explícitas de efeitos, definidas em código com uma só fonte, e mediação por folha; sem nova autorização, repetição insegura ou autoridade sobre o journal. | Proposta para depois da C0 |
-| D-SEP5-07 | Preservar ação → capacidade → propósito e responsabilidades dos motores; projeções são mapeamentos validados, não equivalência automática. | Proposta agora |
-| D-SEP5-08 | Superfície pública legada permanece compatível; migrações exigem paridade e rollback. `operation_key`, journal e grants mantêm as identidades atuais. A remoção do `sawe-role`, experimental, é exceção deliberada. | Proposta agora |
+| D-SEP5-07 | Preservar ação → capacidade → propósito e responsabilidades dos motores; projeções são mapeamentos validados, não equivalência automática. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
+| D-SEP5-08 | Superfície pública legada permanece compatível; migrações exigem paridade e rollback. `operation_key`, journal e grants mantêm as identidades atuais. A remoção do `sawe-role`, experimental, é exceção deliberada. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-09 | Implementar MCP como adaptador fino, fixar sua revisão; sem dependência obrigatória de transporte ou implantação de serviço. | Proposta para depois da C0 |
 | D-SEP5-10 | Almejar protocolo compartilhado com Acessilia Toolbox após inventário de compatibilidade e segunda implementação; evitar extração prematura. | Proposta para depois da C0 |
-| D-SEP5-11 | C0, C1, C2, C3a, C3g e C3b são o recorte de conclusão; C4–C6 são promovidas separadamente, por caso concreto; sem bloqueio de release/piloto ou exigência de Z3. | Proposta agora |
+| D-SEP5-11 | C0, C1, C2, C3a, C3g e C3b são o recorte de conclusão; C4–C6 são promovidas separadamente, por caso concreto; sem bloqueio de release/piloto ou exigência de Z3. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-12 | Avaliação científica e possível RFC aberta/proposta MCP sucedem evidência e revisão comunitária; sem reivindicar novidade agora. | Proposta para depois da C0 |
 | D-SEP5-13 | Validador nativo em runtime sobre um subconjunto fechado de JSON Schema, sem dependência nova; `jsonschema` só na CI, como oráculo de paridade. | Proposta para depois da C0 |
 | D-SEP5-14 | Um caminho sensível novo exige grant vinculado à configuração efetiva material, exato ou escopado; a C3g vem antes da C3b. | Proposta para depois da C0 |
-| D-SEP5-15 | Substituir a D-SEP4-8 quanto ao mecanismo de entrada: uma só CLI `sawe`, mediação por contexto verificado e um só executor; o `sawe-role` é removido no fim da C3a, sem shim, sob o RC-14. A D-SEP4-7 e as outras guardas permanecem. | Proposta agora |
+| D-SEP5-15 | Substituir a D-SEP4-8 quanto ao mecanismo de entrada: uma só CLI `sawe`, mediação por contexto verificado e um só executor; o `sawe-role` é removido no fim da C3a, sem shim, sob o RC-14. A D-SEP4-7 e as outras guardas permanecem. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 
 Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; canonicalização e limites do subconjunto de schemas; a projeção da configuração coberta por um grant e os códigos finais dos envelopes; se e como uma composição pode ter efeitos depois da v1; que evidência de identidade o Orca e o shell local podem dar, e com que isolamento; o que acontece com a D-SEP4-9, que deixa um coordenador de identidade desconhecida fazer registros locais, e que a regra do §4.1 restringiria: ela continua valendo até o mantenedor decidir, com a evidência da C0; qual host, segundo domínio e efeito controlado a qualificar; orçamentos de baseline e ordem de releases; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
 
