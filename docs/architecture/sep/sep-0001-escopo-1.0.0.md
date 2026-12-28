@@ -1,6 +1,6 @@
 # SEP-0001 — Escopo e critérios de conclusão da SAWE 1.0.0
 
-**Estado:** concluída. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). O mantenedor declarou a 1.0.0 concluída em 23/12/2026, nos termos do §9 ([declaração](https://github.com/A11yDevs/sawe/issues/88#issuecomment-7979875426)). A V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103).
+**Estado:** concluída. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). O mantenedor declarou a 1.0.0 concluída em 23/12/2026, nos termos do §9 ([declaração](https://github.com/A11yDevs/sawe/issues/88#issuecomment-7979875426)). A V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103); a V1-D10 (28/12/2026) permite fazê-la com uma candidata, sem reabrir a 1.0.0.
 **Base efetiva:** `main` no merge da [#85](https://github.com/A11yDevs/sawe/pull/85), com a preparação da 0.9.0 em PR própria ([#86](https://github.com/A11yDevs/sawe/pull/86)).
 **Relação:**
 - [SEP-0002](sep-0002-extensibilidade.md): fronteiras de extensão e horizonte posterior;
@@ -152,7 +152,7 @@ As metas têm duas dimensões:
 | V1-03 | Efeitos julgados por contrato; `worker_completed` não é entrega | Implementação no caminho guiado; demonstração nos dois domínios | Obrigatória | Cada passo guiado é julgado pelo contrato de efeito aplicável à capacidade (no documental, o único efeito de cada capacidade, e o contrato `documents.export@1` na exportação; no software, o contrato do propósito); `worker_completed` nunca equivale a entrega; negativos e recuperação preservam a incerteza. |
 | V1-04 | Consumo supervisionado da próxima ação (§3) | Implementação | Obrigatória | G-1 e G-2 aceitos em fixtures, com as guardas do §3.2 negadas uma a uma sem tentativa, os três oráculos do §3.2.1 e as quatro retomadas do §3.3. |
 | V1-05a | Operação real da candidata, com o ciclo guiado em ensaio e numa reprodução histórica | Demonstração | **Obrigatória:** sem ela, não há release | Os critérios do §7.1, sobre a wheel de um commit integrado. |
-| V1-05b | Piloto do §4 | Demonstração | Posterior | Os critérios do §7.2, na primeira PR com achado bloqueante legítimo. |
+| V1-05b | Piloto do §4 | Demonstração | Posterior | Os critérios do §7.2, na primeira PR elegível com achado bloqueante legítimo. |
 | V1-06 | Instalação, compatibilidade, upgrade e rollback (§6.2) | Implementação (matriz e testes); demonstração (upgrade) | Obrigatória, inclusive o ensaio de upgrade | Testes da matriz com a wheel candidata e as da 0.9.0; ensaio de upgrade sobre cópia de journal real; entrada "1.0.0" em "Moving between versions". |
 
 ## 6. Superfície pública e compatibilidade
@@ -219,7 +219,16 @@ O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueant
 
 ### 7.2 V1-05b, posterior
 
-O piloto do §4 roda na primeira PR em que um parecer arquitetural tenha achado bloqueante legítimo, com a versão então publicada. Um defeito encontrado nele é corrigido numa versão posterior. Critérios:
+O piloto do §4 roda na primeira PR elegível em que um parecer arquitetural tenha achado bloqueante legítimo e corrigível, com a versão então publicada ou com uma **candidata qualificada** de uma versão posterior (V1-D10). Um defeito encontrado nele é corrigido numa versão posterior ou, se o piloto usa uma candidata, na candidata seguinte.
+
+**Com uma candidata:**
+- as três operações do §4 usam a mesma wheel, identificada pelo SHA-256;
+- a evidência vale para a versão final se os arquivos dos pacotes nas duas wheels são idênticos byte a byte. Se uma candidata posterior mudar o pacote, o mantenedor decide se a evidência ainda vale, e o registro diz em que candidata o ciclo rodou;
+- a candidata não é release, e fazer o piloto com ela não a promove.
+
+**Ocasião legítima.** A PR existe por necessidade do projeto e pediria o parecer mesmo sem o piloto. Nenhum defeito é introduzido, o achado não é informado ao arquiteto, e a tarefa dele não cita o piloto nem o interesse em um bloqueio. Uma reprodução histórica não atende a esta meta. Enquanto não houver ocasião, a meta continua aberta: o tempo decorrido não a cumpre nem a dispensa.
+
+Critérios:
 
 1. A wheel é construída de um commit integrado identificado e instalada num ambiente dedicado. Commit, tag, wheel, instalação e ativação são registrados em separado.
 2. Uma Work Unit real em `A11yDevs/acessilia-toolbox`.
@@ -228,8 +237,9 @@ O piloto do §4 roda na primeira PR em que um parecer arquitetural tenha achado 
 5. Antes do primeiro efeito, uma recusa provocada de propósito (por exemplo, uma autorização de outra revisão ou uma proposta confirmada que não é mais a recalculada), sem tentativa gravada.
 6. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
 7. O resultado é `goal_satisfied`, ou um bloqueio explicado e retomável. O registro traz o fundamento (§3.4) de cada operação guiada.
+8. O registro mostra que o bloqueio surgiu sem o achado ser informado, e que a correção seguiu para a decisão humana de merge, com o resultado dela.
 
-## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026)
+## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026; V1-D10 proposta em 28/12/2026)
 
 | ID | Decisão |
 | --- | --- |
@@ -242,6 +252,7 @@ O piloto do §4 roda na primeira PR em que um parecer arquitetural tenha achado 
 | V1-D7 | Catálogo `dev.review-cycle@2`. O lugar canônico do vínculo ação → capacidade → propósito é a **declaração da transição** no domínio, onde a capacidade já vive hoje (`request_correction`, transições documentais). O catálogo continua referindo transições por nome e acrescenta só efeitos esperados e metas, sem precondições. As transições vinculadas do `@2` valem só para perfis que optam por ele, e o `@1` mantém leitura, semântica e digests. `human_only` não é despachado. |
 | V1-D8 | Distribuição: a 0.9.0 é qualificada e publicada pelos seus próprios critérios antes da 1.0.0. A 1.0.0 é distribuída por tag e wheel, e PyPI não é requisito. Integrar código, criar tag ou instalar a wheel não declara a release pronta. |
 | V1-D9 | (23/12/2026) A V1-05 é dividida. V1-05a, obrigatória: operação real da candidata, leitura guiada real e ciclo guiado em ensaio sobre a wheel instalada e com workers reais numa reprodução histórica (§7.1). V1-05b, posterior: o piloto do §4 (§7.2). Emenda a V1-D2, quanto ao piloto antes da release, e a V1-D5. A execução guiada continua obrigatória na 1.0.0, e o limite do §7.1, item 8, é declarado. |
+| V1-D10 | (28/12/2026, **proposta; o merge da PR que a traz a ratifica**) A V1-05b pode ser feita com uma candidata qualificada de uma versão posterior, além da versão publicada. O §7.2 passa a dizer o que é uma ocasião legítima, quando a evidência vale para a versão final e, no critério 8, o que já faltava comprovar pelo §7.1, item 8. Emenda a V1-D9 só nisso: a V1-05b continua posterior à 1.0.0, os sete critérios anteriores não mudam, e nada na 1.0.0 é reaberto. |
 
 ## 9. Fechamento
 
