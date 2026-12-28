@@ -8,10 +8,12 @@ Uma SEP registra requisitos e decisões de arquitetura ou de escopo que valem pa
 | [SEP-0002](sep-0002-extensibilidade.md) | Extensibilidade, pacotes, presets e perfis | Aceita como direção; etapas posteriores à 1.0.0 |
 | [SEP-0003](sep-0003-qualificacao-simbolica.md) | Infraestrutura genérica de modelagem e qualificação simbólica | Concluída |
 | [SEP-0004](sep-0004-transicoes-declarativas.md) | Transições declarativas e coordenação contextual | Aceita |
+| [SEP-0005](sep-0005-reflective-composable-capabilities.md) ([pt-BR](sep-0005-reflective-composable-capabilities.pt-br.md)) | Arquitetura reflexiva, tipada e componível de capacidades | Aceita como direção, em parte; nenhuma etapa autorizada |
 
 ## Regras
 
 - **Numeração.** `SEP-NNNN`, sequencial e nunca reutilizada. O arquivo é `sep-NNNN-<tema>.md`, nesta pasta.
+- **Idioma.** Uma SEP cujo texto canônico é em inglês tem a tradução ao lado, em `sep-NNNN-<tema>.pt-br.md`, com o mesmo número, o mesmo estado e as mesmas decisões.
 - **Estados.**
   - *Rascunho:* fora do repositório.
   - *Proposta:* em PR, decisões ainda pendentes.
