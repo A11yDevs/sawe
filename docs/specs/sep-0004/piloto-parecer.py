@@ -52,6 +52,7 @@ Parar, autoriza, titulo = e3b.Parar, e3b.autoriza, e3b.titulo
 
 PEDIDAS = ("repo", "profile", "alvo", "purpose", "agent", "model", "worktree", "texto", "sha")
 FLAGS = {"alvo": "target", "texto": "body-file", "sha": "wheel-sha256"}  # the others are options with the same name
+EM_CURSO = {"tarefa", "autorizacao", "esperada", "operacao", "substitui", "correction", "reassessment"}  # what only a pilot that went on has
 SEM_MODELO = "model-that-does-not-exist"
 
 
@@ -618,8 +619,9 @@ def comecar(dado: argparse.Namespace, pasta: Path, pedidas: tuple[str, ...] = PE
             raise Parar(f"--{FLAGS.get(nome, nome)} does not have the expected form")
     if any((p / ".git").exists() for p in (pasta, *pasta.parents)):
         raise Parar("--folder cannot be inside a repository: the reviewer would read the authorizations.")
-    if (pasta / "piloto.json").exists() and {"autorizacao", "correction"} & set(Piloto.lido(pasta).dado):
-        raise Parar('There is already a pilot in progress in this folder. Use "continue", or another folder.')
+    # Beginning again would forget whose the permissions in the worktree are (R157-03), and what was already asked for.
+    if (pasta / "piloto.json").exists() and any(n in EM_CURSO or n.startswith("regras") for n in Piloto.lido(pasta).dado):
+        raise Parar('There is already a pilot in progress in this folder. Use "continue". To give up, run "clean" and use another folder.')
     pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
     pasta.chmod(0o700)
     dados = {n: getattr(dado, n) for n in pedidas}

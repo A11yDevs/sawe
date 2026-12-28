@@ -88,15 +88,19 @@ def test_from_the_issue_to_a_delivery_that_is_proven(scene):
     assert not any(x in scene.report for x in (REPO, MODEL, str(scene.path), str(PR)))
 
 
-def test_a_pr_that_sawe_did_not_see_being_opened_is_said_by_a_person(scene):
+@pytest.mark.parametrize("body, closing, says", [
+    ("Part of the work", [], "said by the maintainer"), (f"Fixes #{ISSUE}", [], "its text says that it closes the issue"), ("", [ISSUE], "GitHub links it to the issue")])
+def test_a_pr_that_sawe_did_not_see_being_opened_is_told_by_how_it_is_known(scene, body, closing, says):
     assert scene.begin() == 0 and scene.play() == 0
+    scene.pull.body, scene.pull.closing = body, closing
     scene.develops(opens=False)
     scene.decision = ""
     assert scene.play() == 0 and "There is no PR yet" in scene.text and "3. PR" not in str(scene.said()["relato"])
     scene.decision, scene.no = str(PR), ("record in the journal",)
     assert scene.play() == 0 and "cannot be verified" in scene.text
     scene.no = ()
-    assert scene.play() == 0 and "STATED" in scene.report and "SAWE did not see who opened it" in scene.report and "objective is proven" in scene.report, scene.text
+    assert scene.play() == 0 and "STATED" in scene.report and says in scene.report and "objective is proven" in scene.report, scene.text
+    assert "did not prove who opened it" in scene.report and "opened by this operation" not in scene.report
 
 
 @pytest.mark.parametrize("state, closes, says", [("CLOSED", [], "has to be an open issue"), ("OPEN", [PR], "already knows a PR")])
@@ -131,6 +135,31 @@ def test_the_issue_is_looked_at_again_before_the_developer_starts(scene):
     assert scene.begin() == 0
     scene.closes = [PR]
     assert scene.play() == 1 and "already knows a PR" in scene.text and scene.started == []
+    assert scene.effects == [] and not scene.rules.exists() and "autorizacao" not in scene.said()
+
+
+def test_the_issue_is_looked_at_once_more_after_the_authorization(scene, monkeypatch):
+    real = scene.script.Casa.exata
+
+    def slow(house, *given):
+        made = real(house, *given)
+        scene.state_of_issue = "CLOSED"
+        return made
+    assert scene.begin() == 0
+    monkeypatch.setattr(scene.script.Casa, "exata", slow)
+    assert scene.play() == 1 and "has to be an open issue" in scene.text and scene.started == [] and scene.effects == ["apply", "authorize"]
+
+
+@pytest.mark.parametrize("cleaned", [False, True])
+def test_beginning_again_does_not_forget_whose_the_permissions_are(scene, cleaned):
+    """R157-03: they were written, and the person did not authorize. Another "prepare" is refused, and "clean" still takes them out."""
+    scene.word = "no\n"
+    assert scene.begin() == 0 and scene.play() == 1 and scene.rules.exists() and scene.said()["regras"]["state"] == "applied"
+    if cleaned:
+        assert scene.play("clean") == 0 and not scene.rules.exists()
+    before = scene.said()
+    assert scene.begin() == 1 and "already a pilot in progress" in scene.text and scene.said() == before
+    assert scene.play("clean") == 0 and not scene.rules.exists() and scene.effects.count("remove") == 1
 
 
 def test_an_authorization_about_to_expire_is_given_again(scene):
@@ -169,8 +198,17 @@ def test_an_operation_that_a_person_closed_takes_another_task_and_authorization(
     scene.host.finish(scene.said()["dispatch"], "failed", "exited")
     scene.journal.mark(first, "failed")
     assert scene.play() == 0 and "another attempt supersedes it" in scene.text and len(scene.started) == 1
+    assert "DIFFERENT" in scene.said()["relato"]["4. implementation ended with its objective proven"]
     assert scene.play() == 0 and len(scene.started) == 2 and scene.effects.count("authorize") == 2, scene.text
     assert next(o for o in scene.journal.every() if o["operation_id"] == scene.said()["operacao"])["parameters"].count(first) == 1
+
+
+def test_a_failure_that_tracking_sees_is_in_the_report(scene, monkeypatch):
+    assert scene.begin() == 0 and scene.play() == 0
+    monkeypatch.setattr(scene.entry.Implementacao, "acompanhar", lambda pilot: {
+        "state": "failed", "observation": {"worker": {"status": "ended"}, "objective": {"status": "unmet"}}})
+    assert scene.play() == 0 and "ended failed" in scene.text and scene.play("report") == 0
+    assert "DIFFERENT" in scene.report and "the operation is failed; its objective is unmet" in scene.report
 
 
 def test_a_developer_that_delivered_nothing_does_not_go_on(scene):

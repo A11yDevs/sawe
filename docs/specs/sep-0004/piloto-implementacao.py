@@ -41,11 +41,17 @@ e3b, Parar, Esperar, autoriza, titulo = parecer.e3b, parecer.Parar, parecer.Espe
 PEDIDAS = ("repo", "profile", "alvo", "agent", "model", "worktree", "sha")
 PURPOSE = "implementation"
 CAPACIDADE = "dispatch_developer"
+PROVADA = "4. implementation ended with its objective proven"
+# How SAWE knows the PR. Only the first is proof that this operation opened it.
+LIGACOES = {"created_by_operation": ("OK", "opened by this operation, as its session shows"),
+            "closes_issue": ("STATED", "GitHub links it to the issue; the session did not prove who opened it"),
+            "closes_issue_body": ("STATED", "its text says that it closes the issue; the session did not prove who opened it"),
+            "declared": ("STATED", "said by the maintainer; the session did not prove who opened it")}
 
 
 class Implementacao(parecer.Piloto):
     ONDE = "#125, as complementary evidence"
-    OBRIGATORIAS = ("1. issue without a PR", "2. developer dispatched from the issue", "3. PR of the issue", "4. implementation ended with its objective proven",
+    OBRIGATORIAS = ("1. issue without a PR", "2. developer dispatched from the issue", "3. PR of the issue", PROVADA,
                     "5. next stage told by SAWE")
 
     @staticmethod
@@ -90,6 +96,11 @@ class Implementacao(parecer.Piloto):
         self.guardar(preparado=True)
         print('\nCreate the task in the terminal of the Run and run "continue" in that terminal.')
 
+    def ainda_livre(self) -> None:
+        """Before anything is written or authorized: the issue may have been closed, or have a PR, since the last run."""
+        if not self.dado.get("dispatch") and self.dado.get("esperada") is None:
+            self.livre()
+
     # The developer -------------------------------------------------------------------------------------------------------------
 
     def pedido(self) -> dict[str, Any]:
@@ -122,7 +133,7 @@ class Implementacao(parecer.Piloto):
         titulo("A developer")
         autorizacao, dita = Path(self.dado["autorizacao"]), None
         if self.dado.get("esperada") is None:
-            self.livre()
+            self.livre()  # and once more, because the person took time to answer
             codigo, dito = self.resposta(self.casa.despacho, self.argumentos(), autorizacao)
             if codigo or dito.get("allowed") is not True:
                 raise Parar(f"SAWE would not dispatch now, and nothing was done: {self.recusa(dito)}")
@@ -158,22 +169,23 @@ class Implementacao(parecer.Piloto):
         titulo("Is the implementation delivered?")
         estado = next((o["state"] for o in self.casa.operacoes() if o["operation_id"] == self.dado["operacao"]), None)
         if estado in guiado.ENCERRADAS:  # a person may have closed it meanwhile
+            self.relatar(PROVADA, "DIFFERENT", f"the operation is {estado}")
             self.outra_tentativa(self.dado["operacao"], estado)
         dito = self.acompanhar()
         visto = dito.get("observation") or {}
         if dito.get("state") in guiado.ENCERRADAS:
+            self.relatar(PROVADA, "DIFFERENT", f"the operation is {dito['state']}; its objective is {(visto.get('objective') or {}).get('status')}")
             self.outra_tentativa(self.dado["operacao"], dito["state"])
         if (visto.get("worker") or {}).get("status") != "ended":
             raise Esperar("For Orca, the developer has not ended yet. Come back when it does.")
         if not visto.get("pr"):
             dito, visto = self.associar()
-        como = visto.get("association")
-        self.relatar("3. PR of the issue", "OK" if como == "created_by_operation" else "STATED",
-                     "opened by this operation, as its session shows" if como == "created_by_operation" else "said by the maintainer; SAWE did not see who opened it")
+        sinal, porque = LIGACOES.get(visto.get("association"), ("NO PROOF", "SAWE does not say how this PR is linked to the issue"))
+        self.relatar("3. PR of the issue", sinal, porque)
         self.guardar(pr=visto["pr"])
         estado, objetivo = dito.get("state"), (visto.get("objective") or {}).get("status")
         certo = (estado, objetivo) == ("committed", "proven")
-        self.relatar("4. implementation ended with its objective proven", "OK" if certo else "DIFFERENT" if objetivo == "unmet" else "NO PROOF",
+        self.relatar(PROVADA, "OK" if certo else "DIFFERENT" if objetivo == "unmet" else "NO PROOF",
                      f"the operation is {estado}; its objective is {objetivo}")
         if not certo:
             raise Esperar(f"The delivery is not proven, and no review begins from it. See: sawe operation show {self.dado['operacao']}")
@@ -220,7 +232,7 @@ class Implementacao(parecer.Piloto):
         if not self.dado.get("preparado"):
             raise Parar('The preparation did not end. Run "prepare" again.')
         self.identificar()
-        for passo in (self.tarefa, self.regras, self.autorizar, self.despachar, self.entregue, self.seguinte, self.limpar):
+        for passo in (self.ainda_livre, self.tarefa, self.regras, self.autorizar, self.despachar, self.entregue, self.seguinte, self.limpar):
             passo()
         self.relatorio()
 
