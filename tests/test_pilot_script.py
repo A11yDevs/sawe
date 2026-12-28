@@ -55,6 +55,9 @@ class Stage(Place, Table_):
         monkeypatch.setattr(self.script, "pastas", lambda: (self.path, self.state))
         self.installed = "1.2.0rc1", WHEEL, []
         monkeypatch.setattr(self.script, "instalado", lambda: self.installed)
+        self.sent, self.over = [], {}
+        monkeypatch.setattr(self.script, "operacoes", lambda: self.sent)
+        monkeypatch.setattr(self.script, "terminado", self.over.get)
         monkeypatch.setattr(self.script, "shutil", SimpleNamespace(which=lambda name: f"/opt/bin/{name}"))
         monkeypatch.chdir(self.tree)
 
@@ -326,6 +329,47 @@ def test_the_rules_stay_while_somebody_may_use_them(stage):
     assert stage.play() == 0 and stage.file.exists() and stage.effects == ["apply"]
     stage.closed = "closed"
     assert stage.play("clean") == 0 and not stage.file.exists()
+
+
+def sent(stage, **change):
+    return {"operation_id": "op_1", "parameters": json.dumps({"worktree": stage.selector}), "expectation": None, "state": "submitted", "dispatch_id": "ctx_1", **change}
+
+
+@pytest.mark.parametrize("change, over, stays", [
+    ({}, {"ctx_1": False}, "has not ended"), ({}, {}, "does not say"), ({"dispatch_id": None}, {}, "has no receipt"), ({"state": "abandoned"}, {"ctx_1": False}, "has not ended"),
+    ({}, {"ctx_1": True}, None), ({"state": "committed"}, {}, None), ({"parameters": json.dumps({"worktree": "id:repo::/elsewhere"})}, {"ctx_1": False}, None)])
+@pytest.mark.parametrize("when", ["before", "type \"closed\"", "Type \"yes\""])
+def test_a_worker_in_the_worktree_stops_the_cleaning_whenever_it_begins(stage, monkeypatch, change, over, stays, when):
+    """The rest of R157-03: also while the person answers either of the two questions."""
+    def begins(*_):
+        stage.sent.append(sent(stage, **change))
+        stage.over.update(over)
+
+    def person(text):
+        said = stage.person(text)
+        if when in text:
+            begins()
+        return said
+    stage.no = ("delete the",)
+    monkeypatch.setattr(stage.script, "ETAPAS", [])
+    assert stage.play() == 0 and stage.file.exists()
+    stage.no = ()
+    if when == "before":
+        begins()
+    monkeypatch.setattr(stage.script, "perguntar", person)
+    assert stage.play("clean") == 0 and stage.file.exists() is (stays is not None) and (stays or "were taken out") in stage.text, stage.text
+    assert stage.effects == (["apply"] if stays else ["apply", "remove"]) and "send no worker to this worktree" in stage.text
+
+
+def test_a_journal_that_cannot_be_read_stops_the_cleaning(stage, monkeypatch):
+    def broken():
+        raise stage.script.Parar("The journal of SAWE could not be read")
+    monkeypatch.setattr(stage.script, "operacoes", broken)
+    assert stage.play() == 0 and stage.file.exists() and "The rules were not taken out" in stage.text and stage.play("clean") == 1 and stage.file.exists()
+
+
+def test_what_the_person_states_is_not_told_as_checked(stage):
+    assert stage.play() == 0 and "Checked with Orca: no worker of SAWE was in this worktree. Stated by you, and not checked: OpenCode was closed." in stage.text
 
 
 def test_clean_takes_out_only_what_the_pilot_wrote(stage):

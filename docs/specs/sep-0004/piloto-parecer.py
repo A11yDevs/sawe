@@ -344,24 +344,8 @@ class Piloto:
         escrita.aplicar(chamada)
 
     def ocupada(self, worktree: str) -> str | None:
-        """Why a worker may still need the permissions of this worktree; None only if every one that was sent there is known to have ended."""
-        from sawe_orca.orca import directory
         lugar = self.casa.arquivo("opencode", worktree).parents[1].resolve()
-        for feita in self.casa.operacoes():
-            dado = json.loads(feita["parameters"] or "{}")
-            executada = (json.loads(feita["expectation"] or "{}").get("execution") or {}).get("worktree") or ""
-            nomes = (dado.get("worktree") or "", executada)
-            if worktree not in nomes and not any(d and Path(d).resolve() == lugar for d in map(directory, nomes)):
-                continue
-            aberta = feita["state"] in ("intended", "submitted", "uncertain")
-            if not feita["dispatch_id"]:
-                if aberta:
-                    return "an operation of this worktree is open and has no receipt, so a worker may be there"
-            elif (fim := self.casa.terminado(feita["dispatch_id"])) is False:
-                return "a worker of this worktree has not ended"
-            elif fim is None and (aberta or feita["operation_id"] in self.minhas()):
-                return "Orca does not say that a worker of this worktree has ended"
-        return None
+        return e3b.ocupada(self.casa.operacoes(), lugar, worktree, self.casa.terminado, self.minhas())
 
     def minhas(self) -> set[str]:
         return {self.dado["operacao"]} if self.dado.get("operacao") else set()
@@ -372,14 +356,18 @@ class Piloto:
         if not nossa:
             return print(porque)
         fica = 'They stay. To take them out later, run "clean".'
+        print("Until this ends, send no worker to this worktree: SAWE cannot hold it while the permissions are taken out.")
         if ocupada := self.ocupada(worktree):
             return print(f"The permissions are not taken out: {ocupada}. {fica}")
         onde = ["--agent", agente, "--worktree", worktree]
         if not autoriza("take out of the worktree the permissions that this pilot wrote", f"worker permissions remove {shlex.join(onde)}"):
             return print(fica)
-        nossa, porque = escrita.nossa()  # they may have changed while the person answered
+        # Everything may have changed while the person answered. The workers are the last thing that is looked at.
+        nossa, porque = escrita.nossa()
         if not nossa:
             return print(porque)
+        if ocupada := self.ocupada(worktree):
+            return print(f"The permissions are not taken out: {ocupada}. {fica}")
         codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
         if codigo:
             return print(f"They were NOT taken out: {self.recusa(dito)}")

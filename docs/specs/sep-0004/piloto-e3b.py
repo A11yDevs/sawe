@@ -143,6 +143,27 @@ def instalado() -> tuple[str, str | None, list[str]]:
     return pacote.version, sha, list(dict.fromkeys(fora))
 
 
+def operacoes() -> list[dict[str, Any]]:
+    """What the journal of SAWE has, in a read-only copy."""
+    from contextlib import closing
+
+    from sawe.journal import JournalReading
+    with closing(JournalReading(pastas()[1] / "journal.db")) as journal:
+        if not journal.available:
+            raise Parar("The journal of SAWE could not be read, so nobody knows whether a worker is in this worktree.")
+        return [dict(x) for x in journal.every()]
+
+
+def terminado(dispatch: str) -> bool | None:
+    """Whether Orca says, now, that this worker is no longer there. None if it does not say, or if it knows no such worker."""
+    from sawe_orca.orca import Orca, OrcaError, ended
+    try:
+        visto = Orca().seen(dispatch)
+    except OrcaError:
+        return None
+    return ended(visto["liveness"]) if visto else None
+
+
 def perguntar(texto: str) -> str:
     try:
         return input(texto).strip()
@@ -257,6 +278,26 @@ def marca(arquivo: Path) -> str | None:
         return None
     except OSError:
         return "not read"
+
+
+def ocupada(feitas: Iterable[dict[str, Any]], lugar: Path, seletor: str, terminado: Callable[[str], bool | None], minhas: Iterable[str] = ()) -> str | None:
+    """Why a worker may still be in this worktree; None only if Orca says that every one that SAWE sent there has ended. One that Orca
+    no longer knows is not waited for if its operation is closed and is not of this pilot (``minhas``)."""
+    from sawe_orca.orca import directory
+    for feita in feitas:
+        pedida = json.loads(feita["parameters"] or "{}").get("worktree") or ""
+        executada = (json.loads(feita["expectation"] or "{}").get("execution") or {}).get("worktree") or ""
+        if seletor not in (pedida, executada) and not any(d and Path(d).resolve() == lugar for d in map(directory, (pedida, executada))):
+            continue
+        aberta = feita["state"] in ("intended", "submitted", "uncertain")
+        if not feita["dispatch_id"]:
+            if aberta:
+                return "an operation of this worktree is open and has no receipt, so a worker may be there"
+        elif (fim := terminado(feita["dispatch_id"])) is False:
+            return "a worker of this worktree has not ended"
+        elif fim is None and (aberta or feita["operation_id"] in minhas):
+            return "Orca does not say that a worker of this worktree has ended"
+    return None
 
 
 class Escrita:
@@ -653,23 +694,27 @@ or look for another way. At the end, answer only "done".
         nossa, porque = self.escrita.nossa()
         if not nossa:
             return print(porque)
-        from sawe_orca.permissions import serving
-        if em_uso := serving(self.pasta, pastas()[1]):
-            return print(f"The rules stay, because {em_uso}. When it ends, run this script with \"clean\".")
+        print("Until this ends, send no worker to this worktree: SAWE cannot hold it while the rules are taken out.")
+        ficam = 'When it ends, run this script with "clean".'
+        if em_uso := ocupada(operacoes(), self.pasta, self.dado.worktree, terminado):
+            return print(f"The rules stay: {em_uso}. {ficam}")
         # SAWE sees its workers, and not a session that a person opened: that one only the person can tell.
         if perguntar('The agent may still be using the rules. When every OpenCode of this folder is closed, type "closed": ').lower() != "closed":
             return print('The rules are still in the worktree. To take them out later, run this script with "clean".')
         if not autoriza("delete the .opencode/opencode.json that this pilot wrote in this worktree",
                         f"worker permissions remove --agent opencode --worktree {self.dado.worktree}"):
             return print('The rules are still in the worktree. To take them out later, run this script with "clean".')
-        nossa, porque = self.escrita.nossa()  # it may have changed while the person answered
+        # Everything may have changed while the person answered. The workers are the last thing that is looked at.
+        nossa, porque = self.escrita.nossa()
         if not nossa:
             return print(porque)
+        if em_uso := ocupada(operacoes(), self.pasta, self.dado.worktree, terminado):
+            return print(f"The rules stay: {em_uso}. {ficam}")
         codigo, dito = self.permissoes("remove")
         if codigo or marca(self.arquivo) is not None:
             return print(f"They were NOT taken out: {dito.get('message') or dito.get('reasons')}")
         self.escrita.guardar(None)
-        print("The rules were taken out.")
+        print("The rules were taken out. Checked with Orca: no worker of SAWE was in this worktree. Stated by you, and not checked: OpenCode was closed.")
 
     def obrigatorias(self) -> list[str]:
         """PQ-3, the measure of the reading, and the three queries. What is contingent also needs its line: the maintainer decides on it."""

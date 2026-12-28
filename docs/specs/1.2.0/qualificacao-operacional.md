@@ -230,9 +230,16 @@ O teste de versão exige notas e caminho de volta com o nome exato da versão. A
 | --- | --- |
 | R157-01 | Toda ação confere a instalação: de onde vêm `sawe`, `sawe_dev` e `sawe_orca`, cada arquivo deles e os comandos `sawe` e `sawe-role` do PATH, com o Python que os roda. Na dúvida, para. O piloto do papel confere também qual `sawe-role` o OpenCode encontra |
 | R157-02 | Uma operação só é do piloto se tem a autorização que ele usou, e então capacidade, alvo, perfil, parâmetros e recibo têm de ser os pedidos. Sem isso, ou com mais de uma, não há prova |
-| R157-03 | A limpeza só retira o que o piloto escreveu onde não havia nada e que não mudou desde então, e só com o fim de todo worker daquela worktree confirmado pelo Orca. O que já estava lá fica. No piloto do papel, a pessoa diz também que fechou o OpenCode |
+| R157-03 | A limpeza só retira o que o piloto escreveu onde não havia nada e que não mudou desde então, e só com o fim de todo worker daquela worktree confirmado pelo Orca, antes da pergunta **e de novo depois da resposta**. Na dúvida, não retira. O que já estava lá fica |
 | R157-04 | Cada piloto tem a lista do que é obrigatório. O que não foi feito, autorizado ou visto sai como `NO PROOF`, e a conclusão o nomeia |
 | R157-05 | O SAWE grava a chamada antes de enviá-la. Entrega vista na PR: publicada. Chamada gravada sem entrega vista: incerta, nunca repetida. Nenhuma chamada, ou gravada como não enviada: pode ser pedida de novo, com outro "yes" |
+
+**Precondição da limpeza: uso exclusivo da worktree.** De quando o roteiro começa a limpar até ele terminar, ninguém despacha para aquela worktree. A segunda verificação fecha a espera pela pessoa, mas entre ela e a retirada resta um instante que o roteiro não consegue bloquear.
+
+**Limitações aceitas pelo mantenedor em 28/12/2026**, a reavaliar com a experiência dos pilotos:
+
+- **Integridade da instalação.** A conferência pega troca, mistura e alteração, mas não a adulteração deliberada dos próprios registros do `pip`. O modelo de confiança supõe um ambiente controlado pelo mantenedor. Ela não é uma garantia de segurança contra processos com acesso a esse ambiente.
+- **Sessões do OpenCode abertas fora do SAWE.** O fim dos workers é **verificado** com o Orca. O fim dessas sessões é só **declarado** pelo operador, e a declaração não é evidência de verificação automática. Sem ela, a limpeza não acontece.
 
 **Limite do roteiro do piloto B:** para pedir a autorização exata, ele usa funções internas de `sawe_orca.grants`, porque não há comando que escreva a de um passo guiado. Isso evitou mudar `src/`, e prende o roteiro à wheel que ele confere.
 

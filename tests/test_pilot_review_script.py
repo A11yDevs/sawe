@@ -340,6 +340,50 @@ def test_the_worker_of_somebody_else_in_the_worktree_is_also_waited_for(scene):
     assert scene.play("clean") == 0 and "has no receipt" in scene.text and scene.hooks.exists()
 
 
+def begins(scene, worktree, state, monkeypatch):
+    """Somebody sends a worker to this worktree. ``state``: what can be known of it."""
+    made, _ = scene.journal.reserve(operation_key="meanwhile", capability="dispatch_reviewer", target="A11yDevs/acessilia#1", parameters={"worktree": worktree},
+                                    profile="another", authority_id="x", executor="orca")
+    if state != "without a receipt":
+        attempt = scene.journal.begin_attempt(made["operation_id"])
+        scene.journal.record_receipt(made["operation_id"], attempt, {}, dispatch_id="ctx_meanwhile")
+        real = Orca.seen
+        found = {"dispatchId": "ctx_meanwhile", "state": "running", "liveness": "live"} if state == "live" else None
+        monkeypatch.setattr(Orca, "seen", lambda orca, asked: found if asked == "ctx_meanwhile" else real(orca, asked))
+
+
+BEGINS = [("live", "has not ended"), ("not known by Orca", "does not say"), ("without a receipt", "has no receipt")]
+
+
+@pytest.mark.parametrize("state, says", BEGINS)
+def test_a_worker_that_begins_while_the_person_answers_stops_the_cleaning(scene, monkeypatch, state, says):
+    """The rest of R157-03: what was true before the question may not be true after the answer."""
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1
+    before, asked = scene.hooks.read_bytes(), []
+
+    def person(text):
+        said = scene.person(text)
+        if text.startswith("Type"):
+            asked.append(text)
+            begins(scene, scene.selector, state, monkeypatch)
+        return said
+    monkeypatch.setattr(scene.script.e3b, "perguntar", person)
+    assert scene.play("clean") == 0 and len(asked) == 1 and says in scene.text and "send no worker to this worktree" in scene.text, scene.text
+    assert scene.hooks.read_bytes() == before and "remove" not in scene.effects and scene.said()["regras"]["state"] == "applied"
+
+
+def test_permissions_that_changed_while_the_person_answered_are_left(scene, monkeypatch):
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1
+
+    def person(text):
+        scene.hooks.write_text(scene.hooks.read_text() + "\n")
+        return scene.person(text)
+    monkeypatch.setattr(scene.script.e3b, "perguntar", person)
+    assert scene.play("clean") == 0 and "changed after this pilot" in scene.text and scene.hooks.exists() and "remove" not in scene.effects
+
+
 def test_permissions_that_were_there_are_used_and_stay(scene):
     assert scene.begin() == 0
     scene.script.Casa(scene.said()).permissoes(["apply", "--purpose", "technical_review", "--agent", scene.agent, "--worktree", scene.selector])

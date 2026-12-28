@@ -25,6 +25,7 @@ from test_documents import needs_opa
 from test_grants import Reached, Typed, unflushed  # noqa: F401 - a fixture that is used by all
 from test_guided_permissions import Workshop
 from test_managed import MODEL, TARGET
+from test_pilot_review_script import BEGINS, begins
 from test_permissions_opencode import waited  # noqa: F401 - the wait of every test here
 from test_software_guided_step import blocking, verdict
 
@@ -370,6 +371,22 @@ def test_permissions_stay_while_a_worker_may_need_them(scene):
     assert scene.play("clean") == 0 and "a worker of this worktree has not ended" in scene.text and file.exists() and "remove" not in scene.effects
     scene.host.finish(scene.said()["correction"]["dispatch"], "failed", "exited")
     assert scene.play("clean") == 0 and not file.exists() and scene.effects.count("remove") == 1, scene.text
+
+
+@pytest.mark.parametrize("state, says", BEGINS)
+def test_a_worker_that_begins_while_the_person_answers_stops_the_cleaning(scene, monkeypatch, state, says):
+    """The rest of R157-03 is inherited, for each worktree by itself."""
+    reassessing(scene)
+    scene.architect_writes()
+    files = {name: folder / ".opencode/opencode.json" for name, folder in scene.folders.items()}
+
+    def meanwhile(effect):
+        if "take out" in effect:
+            scene.before_yes = lambda effect: None
+            begins(scene, scene.selector("correction"), state, monkeypatch)
+    scene.before_yes = meanwhile
+    assert scene.play() == 0 and says in scene.text and files["correction"].exists() and not files["reassessment"].exists(), scene.text
+    assert scene.effects.count("remove") == 1 and scene.said()["regras_correction"]["state"] == "applied"
 
 
 def test_a_publication_that_stopped_before_the_call_is_asked_for_again(scene, monkeypatch):
