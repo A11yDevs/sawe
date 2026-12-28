@@ -9,6 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SEPS = ROOT / "docs/architecture/sep"
 FILES = sorted(SEPS.glob("sep-*.md"))
+TRANSLATIONS = [path for path in FILES if path.name.endswith(".pt-br.md")]
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
@@ -31,7 +32,8 @@ def test_sep_01_every_sep_is_indexed_and_numbered():
     for path in FILES:
         number = re.fullmatch(r"sep-(\d{4})-[a-z0-9.\-]+\.md", path.name)
         assert number, path.name
-        numbers.append(int(number.group(1)))
+        if path not in TRANSLATIONS:
+            numbers.append(int(number.group(1)))
         assert f"]({path.name})" in index, f"{path.name} is not in the index"
         title = path.read_text(encoding="utf-8").splitlines()[0]
         assert title.startswith(f"# SEP-{number.group(1)} — "), title
@@ -41,8 +43,47 @@ def test_sep_01_every_sep_is_indexed_and_numbered():
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
 def test_sep_02_every_sep_says_its_state_and_decisions(path):
     text = path.read_text(encoding="utf-8")
-    assert re.search(r"^\*\*Estado:\*\* (rascunho|proposta|aceita|concluída|substituída)", text, re.M | re.I)
+    state = r"^\*\*(Estado:\*\* (rascunho|proposta|aceita|concluída|substituída)|Status:\*\* (draft|proposed|accepted|completed|superseded))"
+    assert re.search(state, text, re.M | re.I)
     assert "| ID |" in text, "a SEP has a table of decisions"
+
+
+STATES = {"draft": "rascunho", "proposed": "proposta", "accepted": "aceita", "completed": "concluída", "superseded": "substituída"}
+ROWS = {"Proposed now": "Proposta agora", "Proposed after C0": "Proposta para depois da C0"}  # the states of one decision
+
+
+def _told(text: str, state: str) -> dict[str, object]:
+    """What a translation may not change: the state, each decision with its own, the other ids of tables, and the code."""
+    found = re.search(rf"^\*\*{state}:\*\* (\w+)", text, re.M)
+    return {"state": found and found.group(1).lower(),
+            "decisions": re.findall(r"^\| (D-SEP\d+-\d+) \|.*\| ([^|]+) \|$", text, re.M),
+            "ids": re.findall(r"^\| (RC-\d+|C\d[a-z]?) \|", text, re.M),
+            "code": re.findall(r"^```(?!text)\w+\n.*?^```$", text, re.M | re.S)}  # a diagram, in ``text``, is translated
+
+
+def _differs(original: str, translation: str) -> list[str]:
+    one, other = _told(original, "Status"), _told(translation, "Estado")
+    one["state"] = STATES.get(one["state"])
+    one["decisions"] = [(name, ROWS.get(state)) for name, state in one["decisions"]]
+    return [k for k in one if not one[k] or one[k] != other[k]]
+
+
+def _pair(path: Path) -> tuple[str, str]:
+    return path.with_name(path.name.replace(".pt-br.md", ".md")).read_text(encoding="utf-8"), path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", TRANSLATIONS, ids=lambda p: p.name)
+def test_sep_02_a_translation_says_what_its_original_decides(path):
+    assert _differs(*_pair(path)) == []
+
+
+@pytest.mark.parametrize("was, becomes, found", [
+    ("Proposta agora |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
+    ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Proposta", "**Estado:** Aceita", "state")])
+def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):
+    original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
+    assert was in translation
+    assert _differs(original, translation.replace(was, becomes, 1)) == [found]
 
 
 @pytest.mark.parametrize("path", [*FILES, SEPS / "README.md"], ids=lambda p: p.name)
