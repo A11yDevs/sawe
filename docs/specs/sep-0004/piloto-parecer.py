@@ -560,7 +560,8 @@ class Piloto:
         self.guardar(publicando=True)  # from here on the journal and the PR say what came of it, also after an interruption
         codigo, dito = self.publicar(self.dado["outra"], "--live")
         if codigo or (dito.get("receipt") or {}).get("outcome") != "answered":
-            print(f"\nThe publication did not answer as expected: {self.recusa(dito)}")
+            duvidas = (dito.get("receipt") or {}).get("doubts") or ()  # of fixed words, and never what GitHub said
+            print(f"\nThe publication did not answer as expected: {'; '.join(map(str, duvidas)) or self.recusa(dito)}")
         self.reconciliar()
         if not self.dado.get("publicada"):
             raise Esperar("The review was not published.")

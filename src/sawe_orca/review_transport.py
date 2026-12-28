@@ -23,6 +23,7 @@ from typing import Any, Callable, Mapping
 HOST = "api.github.com"
 API = f"https://{HOST}"
 VERSION = "2022-11-28"
+AGENT = "sawe"  # GitHub refuses a request without a User-Agent (403), and http.client adds none
 _REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _PATH = re.compile(r"repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls/([1-9][0-9]{0,18})/reviews")
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -162,7 +163,7 @@ class ReviewTransport:
             raise TransportRefused("a review has a text")
         token = usable_credential(self._credential)
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": VERSION,
-                   "Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+                   "Content-Type": "application/json", "User-Agent": AGENT, "Authorization": f"Bearer {token}"}
         body = json.dumps({k: payload[k] for k in ("commit_id", "event", "body")}).encode()
         if proceed is not None and not proceed():
             raise NotAllowed("not allowed any more")
