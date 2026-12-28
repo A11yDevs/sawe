@@ -290,7 +290,7 @@ A issue pode começar. **A PR dela só é elegível ou não quando existir**, po
 | Condição (§7.1) | A 359 | Situação |
 | --- | --- | --- |
 | 1. Necessidade real | Bug de acessibilidade, de urgência média, medido num documento real | Atende, com a prioridade confirmada pelo mantenedor |
-| 1. Pediria parecer arquitetural sem o piloto | No [perfil de referência](../../../integration/profiles/acessilia-toolbox-observe.json), uma correção (`fix`) dispensa esse parecer, a não ser que mude `contract/`, `schemas/`, `capabilities/` ou `docs/openapi.json`, que declare impacto arquitetural ou que quebre compatibilidade | **Em aberto.** O perfil em uso pode ser outro |
+| 1. Pediria parecer arquitetural sem o piloto | No [perfil de referência](../../../integration/profiles/acessilia-toolbox-observe.json), uma correção (`fix`) só dispensa esse parecer se a PR trouxer a linha `Architectural impact: none` e nada a contradisser: mudar `contract/`, `schemas/`, `capabilities/` ou `docs/openapi.json`, ou quebrar compatibilidade. Sem a linha, o parecer continua no ciclo | **Em aberto** até a PR existir: ver §15.4 |
 | 2. Fora do caminho crítico | Sem milestone. Durante a BHS, a homologação segue `release/0.3.0`, e `develop` fica livre | Atende, com a base `develop` |
 | 3. Sem trabalho em andamento | Sem responsável e sem PR conhecida | Atende, a confirmar no começo |
 | 4 e 5. Branch, CI e perfil | Dependem da PR e do perfil em uso | Conferir na PR |
@@ -328,3 +328,12 @@ Conferido com Orca, OpenCode e GitHub **simulados**, sem mudança em `src/`:
 **Quando parar.** Despacho sem recibo, operação `uncertain`, entrega não provada, outra pessoa na mesma worktree ou a 0.3.0 precisando do mesmo arquivo. O despacho nunca é repetido na dúvida.
 
 **Registro.** O relatório do `piloto-implementacao.py` vai para a #125 como evidência complementar. Uma falha nele é tratada como a de um piloto (§4): material, ela para o fluxo e gera a candidata seguinte.
+
+### 15.4 O que aconteceu, em 28/12/2026
+
+Lido da saída do roteiro na máquina do mantenedor e do GitHub.
+
+- **Entrega provada.** Um desenvolvedor, despachado pela candidata desde a issue, abriu a [PR 393](https://github.com/A11yDevs/acessilia-toolbox/pull/393) para `develop` (HEAD `b0ed648`). A operação terminou `committed`, com o objetivo `proven`, e a CI não teve falhas. As permissões foram retiradas da worktree.
+- **Ambiente.** Na primeira leitura a entrega ficou sem prova: o validador ACP do perfil roda no Python do SAWE, e faltava `jsonschema` no ambiente novo. Com ele instalado, a mesma sessão bastou, sem outro despacho. A wheel e os arquivos do SAWE não mudaram.
+- **Achado sobre o SAWE, não material.** `operation track` não disse que o validador não rodou: `notes` veio vazio, e só `sawe context` mostra essa fonte. Nada foi aceito por engano. A melhoria fica para depois dos pilotos.
+- **Impacto arquitetural.** A PR não traz a linha de impacto, e o SAWE o deu como `unknown`: pela regra do perfil de referência, o parecer arquitetural continua no ciclo. Se a PR entra no piloto A, quem decide é o mantenedor.
