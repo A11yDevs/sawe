@@ -6,7 +6,7 @@
 
 ## 1. O que muda
 
-A 1.2.0 passa por uma **candidata**, a `1.2.0rc1`. Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, depois da BHS (Bug Hunt Sprint) da release 0.3.0:
+A 1.2.0 passa por uma **candidata**, a `1.2.0rc1`. Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
 
 - **Piloto A**, da SEP-0004: um parecer técnico real e o papel que coordena;
 - **Piloto B**, a V1-05b: o ciclo guiado, quando um parecer arquitetural bloquear uma PR por um motivo legítimo.
@@ -29,6 +29,12 @@ A #103 só fecha com a evidência do piloto B, e só o mantenedor a fecha. Nenhu
 | **D-120-18** | Sem ocasião para o B até o fim da janela, e com o A qualificado, o mantenedor escolhe entre prorrogar e lançar com a #103 aberta. A exceção não cobre mais nada (§8) | Falta de ocasião não é falha, e uma falha não é falta de ocasião |
 | **D-120-19** | Uma candidata nova não herda evidência sozinha: o Arquiteto analisa o impacto por critério, e o mantenedor decide (§4) | Uma correção pode invalidar o que já foi provado |
 | **D-120-20** | O journal de uso diário é usado por uma versão de cada vez. Restaurar um backup antigo não é um retorno aceito depois de efeitos externos (§5) | O backup não conhece o que a candidata fez no GitHub e no Orca |
+
+**Tomada pelo mantenedor em 28/12/2026**, depois da qualificação da wheel de `515be2f`:
+
+| ID | Decisão | O que não muda |
+| --- | --- | --- |
+| **D-120-21** | A ativação e os pilotos estão autorizados e não esperam o fim da BHS | A PR 392 e o que vier dela na BHS continuam fora. O SAWE não interfere na release 0.3.0. As PRs têm de ser elegíveis (§7.1), T0 é a ativação (§7.3) e cada efeito pede a sua autorização |
 
 ## 3. A candidata
 
@@ -115,7 +121,7 @@ Depois do piloto A, as PRs seguintes seguem o fluxo normal até o passo 4.
 
 ### 7.1 Elegibilidade
 
-A escolha começa **depois da BHS**, entre os trabalhos normais do Toolbox. Este plano não indica a primeira PR: o Arquiteto revalida o que houver, e o mantenedor escolhe. Uma PR é elegível se atende a tudo isto:
+A escolha é feita entre os trabalhos normais do Toolbox e não espera o fim da BHS (D-120-21). Este plano não indica a primeira PR: o Arquiteto revalida o que houver, e o mantenedor escolhe. Uma PR é elegível se atende a tudo isto:
 
 1. Resolve uma necessidade real, na ordem de prioridades do projeto, e pediria parecer arquitetural sem o piloto.
 2. Não está no caminho crítico de uma release, de uma implantação ou de um incidente. A base é, de preferência, `develop`; outra exige justificativa e um perfil que a aceite.
@@ -137,7 +143,7 @@ As issues [349](https://github.com/A11yDevs/acessilia-toolbox/issues/349), [353]
 
 ### 7.3 A janela
 
-- **T0** é a ativação operacional da candidata qualificada no desenvolvimento normal do Toolbox, depois da BHS. Merge, build, tag ou instalação, sozinhos, não são T0.
+- **T0** é a ativação operacional da candidata qualificada no desenvolvimento normal do Toolbox. Merge, build, tag ou instalação, sozinhos, não são T0.
 - **Contagem.** Cada PR elegível com parecer arquitetural publicado desde T0 conta uma vez, qualquer que seja o número de pareceres. A do piloto A conta, se atender ao mesmo.
 - **Limite.** 12 PRs ou 30 dias, o que vier primeiro. Ele encerra a procura pela ocasião. Um ciclo B já iniciado segue até o seu desfecho.
 - **Troca de candidata** não reinicia T0 nem a contagem. Prorrogar ou reiniciar é decisão explícita e registrada.
@@ -249,19 +255,19 @@ O teste de versão exige notas e caminho de volta com o nome exato da versão. A
 | --- | --- | --- |
 | 1 | Merge da [#156](https://github.com/A11yDevs/sawe/pull/156): feito em 28/12/2026 | Mantenedor |
 | 2 | Sincronizar as issues (§13): feito em 28/12/2026 | Arquiteto, com o aval do mantenedor |
-| 3 | PR da `1.2.0rc1`, com o §11 | Arquiteto prepara; mantenedor mescla |
-| 4 | Qualificação da wheel e tag | Arquiteto qualifica; mantenedor cria a tag |
-| 5 | Fim da BHS. Revalidação dos trabalhos do Toolbox | Mantenedor e Arquiteto |
+| 3 | PR da `1.2.0rc1`, com o §11: feito em 28/12/2026, na [#157](https://github.com/A11yDevs/sawe/pull/157) (`515be2f`) | Arquiteto prepara; mantenedor mescla |
+| 4 | Qualificação da wheel: feita em 28/12/2026, SHA-256 `2331e29b3380eec24e3c8b03a6aaec9d674f6d0fc01fd5068c5e007b3cebefba`. Tag | Arquiteto qualifica; mantenedor cria a tag |
+| 5 | Revalidação dos trabalhos do Toolbox, sem esperar o fim da BHS (D-120-21) | Mantenedor e Arquiteto |
 | 6 | Ativação (§5), que marca T0, e escolha da primeira PR | Mantenedor |
 | 7 | Piloto A e pareceres arquiteturais do fluxo normal, até o B ou o limite da janela | Mantenedor |
 | 8 | Se preciso, correção e candidata nova (§4) | Arquiteto prepara; mantenedor mescla e decide a evidência |
 | 9 | Decisão do §8. PR da 1.2.0, qualificação, tag e release | Arquiteto prepara; mantenedor decide e publica |
 
-Os passos 1 a 4 não dependem da BHS e não tocam o Toolbox.
+Os passos 1 a 4 não tocam o Toolbox.
 
 ## 13. Sincronização das issues
 
-Feita em 28/12/2026, com o aval do mantenedor. Nenhuma issue foi fechada por isto.
+Feita em 28/12/2026, com o aval do mantenedor. Nenhuma issue foi fechada por isto. O texto da #155 é anterior à D-120-21, que vale no lugar de "depois da BHS".
 
 | Issue | Texto |
 | --- | --- |
