@@ -529,6 +529,23 @@ def test_a_call_that_may_have_been_sent_is_never_repeated(scene, monkeypatch, re
     assert re.search("^NO PROOF +M-4 the review is published.*may have been sent", scene.report, re.M)
 
 
+def test_what_is_known_of_a_call_without_an_answer_is_shown(scene, monkeypatch):
+    ready(scene)
+    real = scene.script.Casa.publicacao
+
+    def refused(house, args, authorization):
+        if "--live" not in args:
+            return real(house, args, authorization)
+        said = scene.said()
+        call, _ = scene.journal.begin_call(said["operacao"], execution=f"orca:{said['dispatch']}", effect="report_published", intent={})
+        doubts = ["TransportFailed: HTTP 403 (permission refused)"]
+        scene.journal.record_call(said["operacao"], call["call_id"], doubt=doubts[0])
+        print(json.dumps({"allowed": True, "receipt": {"outcome": "unresolved", "doubts": doubts}}))
+        return 0
+    monkeypatch.setattr(scene.script.Casa, "publicacao", refused)
+    assert scene.play() == 0 and "did not answer as expected: TransportFailed: HTTP 403 (permission refused)\n" in scene.text and scene.posted == []
+
+
 def test_a_call_recorded_as_not_sent_can_be_asked_for_again(scene, monkeypatch):
     ready(scene)
     real = scene.script.Casa.publicacao

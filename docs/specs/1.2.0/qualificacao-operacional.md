@@ -6,7 +6,7 @@
 
 ## 1. O que muda
 
-A 1.2.0 passa por uma **candidata**, a `1.2.0rc1`. Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
+A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; desde 28/12/2026 é a `1.2.0rc2` (§16). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
 
 - **Piloto A**, da SEP-0004: um parecer técnico real e o papel que coordena;
 - **Piloto B**, a V1-05b: o ciclo guiado, quando um parecer arquitetural bloquear uma PR por um motivo legítimo.
@@ -337,3 +337,42 @@ Lido da saída do roteiro na máquina do mantenedor e do GitHub.
 - **Ambiente.** Na primeira leitura a entrega ficou sem prova: o validador ACP do perfil roda no Python do SAWE, e faltava `jsonschema` no ambiente novo. Com ele instalado, a mesma sessão bastou, sem outro despacho. A wheel e os arquivos do SAWE não mudaram.
 - **Achado sobre o SAWE, não material.** `operation track` não disse que o validador não rodou: `notes` veio vazio, e só `sawe context` mostra essa fonte. Nada foi aceito por engano. A melhoria fica para depois dos pilotos.
 - **Impacto arquitetural.** A PR não traz a linha de impacto, e o SAWE o deu como `unknown`: pela regra do perfil de referência, o parecer arquitetural continua no ciclo. Se a PR entra no piloto A, quem decide é o mantenedor.
+
+## 16. A `1.2.0rc2`
+
+### 16.1 A falha da `1.2.0rc1`
+
+Lido da saída do roteiro na máquina do mantenedor, do que o SAWE gravou da chamada e do GitHub, em 28/12/2026.
+
+- **O que houve.** No piloto A, na [PR 393](https://github.com/A11yDevs/acessilia-toolbox/pull/393) do Toolbox, o parecer técnico foi despachado, acompanhado e autorizado de novo, mas não publicado. O GitHub respondeu `HTTP 403`. Nada chegou à PR.
+- **Causa.** O pedido ia sem `User-Agent`, que o [GitHub exige](https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api#user-agent). Até a `1.1.0`, a biblioteca usada o acrescentava. A #115 trocou essa biblioteca, para abrir a conexão antes de reservar a chamada, e a nova não o acrescenta. Um pedido de leitura na mesma máquina confirmou: 403 sem o cabeçalho, 200 com ele.
+- **Por que passou.** Os testes simulavam a resposta do GitHub e conferiam os cabeçalhos que o SAWE escreve, não os que ele deixa de enviar.
+- **O que funcionou.** O SAWE gravou a chamada como incerta e não a repetiu.
+
+### 16.2 A correção
+
+Um cabeçalho em `src/sawe_orca/review_transport.py` e um teste que lê os bytes enviados por uma conexão TLS local. Fora de `src/`, o `piloto-parecer.py` passa a mostrar o motivo gravado, em vez de "no readable answer". Nada muda em autorização, despacho, permissões, planejamento ou journal.
+
+### 16.3 O que fica da evidência (D-120-19)
+
+Análise do Arquiteto. **Quem decide é o mantenedor.**
+
+| Critério | Com a `1.2.0rc1` | Com a `1.2.0rc2` |
+| --- | --- | --- |
+| PQ-1, identidade | Registrada | Refazer: a wheel é outra |
+| PQ-2, PR e revisor no OpenCode | Atendido | Refazer, com o parecer que for publicado |
+| PQ-3, papel que coordena | Só a preparação rodou | Fazer inteiro |
+| PQ-4, recusas da #116 | `OK`, sem operação nova | O caminho mudou só na publicação, mas o roteiro as repete |
+| PQ-4, `track` antes de publicar (#117) | `OK`: não fechou o parecer | Refazer: só vale com a publicação que vem depois |
+| PQ-4, publicação e releitura | **Falhou** | Fazer inteiro, de um despacho novo até `committed` e `proven` |
+| #119, permissões em vigor e registro | `OK` | O roteiro repete |
+| Entrega da issue 359 (§15) | Provada; evidência complementar | Vale: não passa pela publicação do SAWE |
+| Piloto B | Não começou | Inteiro na `1.2.0rc2` |
+
+A operação da `1.2.0rc1` fica como está, com a chamada incerta. Ela não é encerrada à força, e o seu parecer não é publicado pelo SAWE. T0 e a contagem do §7.3 não reiniciam.
+
+**Intervenção manual a registrar.** O agente revisor deixou um `find` em segundo plano, que atrasou o fim do worker. O comando terminou sem que o parecer mudasse (mesmo SHA-256 antes e depois).
+
+### 16.4 O trabalho do Toolbox
+
+O parecer da PR 393 não bloqueia e traz cinco achados. Ele segue pelo fluxo normal do Toolbox (§4). O novo parecer técnico, com a `1.2.0rc2`, precisa de um motivo próprio: um HEAD novo da PR 393, se o mantenedor pedir as correções, ou outra PR elegível. O mesmo HEAD não é revisto de novo só para completar o piloto.

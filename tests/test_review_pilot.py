@@ -313,6 +313,11 @@ def test_a_connection_is_silent_until_the_one_request_goes_through_it(server):
         made(PATH, GOOD, ready=made.connect())
     got = server.received(1)
     assert len(got) == 2 and got[1].startswith(f'POST /{PATH} HTTP/1.1'.encode()) and got[1].count(b'POST') == 1
+    # Of the bytes themselves: what is simulated above does not say what http.client adds or leaves out. GitHub
+    # answers 403 to a request without a User-Agent, as the pilot of 1.2.0rc1 found.
+    lines = got[1].partition(b'\r\n\r\n')[0].split(b'\r\n')[1:]
+    sent = [line.partition(b': ') for line in lines]
+    assert [value for name, _, value in sent if name.lower() == b'user-agent'] == [b'sawe']
 
 
 def test_a_connection_that_was_lost_is_not_made_again(server):
