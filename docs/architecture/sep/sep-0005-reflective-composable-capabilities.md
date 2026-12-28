@@ -1,10 +1,10 @@
 # SEP-0005 — Reflective, typed and composable capability architecture
 
-**Status:** Proposed (not ratified).\
+**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160). The other nine decisions of §13 stay proposed. No slice is authorized: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.\
 **Date:** 2026-12-28.\
 **Type:** Architecture and interoperability.\
 **Horizon:** Incremental adoption after the relevant SEP-0004 foundations are qualified; no release number is reserved. This proposal does not block the existing operational pilots.\
-**Language:** English canonical draft; Brazilian Portuguese companion: `sep-0005-reflective-composable-capabilities.pt-br.md`.\
+**Language:** English canonical text; Brazilian Portuguese companion: `sep-0005-reflective-composable-capabilities.pt-br.md`.\
 **Related:** [SEP-0001](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0001-escopo-1.0.0.md), [SEP-0002](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0002-extensibilidade.md), [SEP-0003](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0003-qualificacao-simbolica.md), [SEP-0004](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0004-transicoes-declarativas.md).
 
 ## 1. Abstract
@@ -565,7 +565,7 @@ No breaking replacement of the 1.0.0 stable public surface. Existing commands re
 | C5 | Explicit symbolic catalog projections and plan-to-composition validation in shadow first; guided step remains human-confirmed and authorized. Extend operators only with actual consumers and qualification. |
 | C6 | Cross-project prototype with Acessilia Toolbox or another independent provider, conformance suite and decision on protocol extraction. |
 
-The SEP can be completed once the agreed mandatory scope (proposed C0, C1, C2, C3a, C3g and C3b) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case; the maintainer must ratify or amend the cut. Do not delay the existing pilots on this initiative.
+The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a, C3g and C3b, by D-SEP5-11) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case. Do not delay the existing pilots on this initiative.
 
 | ID | Proposed acceptance criterion |
 | --- | --- |
@@ -613,30 +613,30 @@ Hold model/version, tool functionality, budgets, permissions, tasks and environm
 
 An eventual open protocol (working name **Reflective Composable Capability Protocol**, RCCP; name collision check pending) could standardize discovery, identity/version, contract schema, input/output/error framing, semantic type compatibility, effect metadata, bounded composition and interoperability/security considerations. Keep SAWE-specific journal, motors, policy implementations and methodologies outside the protocol core. Start with project SEP, two independently implemented consumers/providers and portable conformance vectors; then discuss a reproducible draft publicly. An Internet-Draft can be submitted through IETF Datatracker; publication as an independent Informational or Experimental RFC is subject to editorial review and Internet-community relevance, not a standards endorsement [R20–R21]. Alternatively propose a scoped MCP SEP/extension if a demonstrable protocol gap remains [R22]. No RFC, external submission, project affiliation or adoption is implied by this draft.
 
-## 13. Proposed decisions
+## 13. Decisions
 
-All decisions below are **pending maintainer ratification**. They record architectural direction, not implementation progress. They come in two groups:
+The decisions below record architectural direction, not implementation progress. They come in two groups:
 
-- **Proposed now:** direction only. The merge of this SEP, if the maintainer makes it, ratifies these six (01, 03, 07, 08, 11 and 15). It authorizes no slice: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
-- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge does not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
+- **Ratified:** these six (01, 03, 07, 08, 11 and 15), as direction only, by the maintainer in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160). That merge authorizes no slice: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
+- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
 
 | ID | Decision | Status |
 | --- | --- | --- |
-| D-SEP5-01 | Adopt a transport-independent, capability-first public invocation boundary, with one CLI for humans and agents; retain ordinary functions internally. | Proposed now |
+| D-SEP5-01 | Adopt a transport-independent, capability-first public invocation boundary, with one CLI for humans and agents; retain ordinary functions internally. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-02 | Exact versioned dotted IDs, strict JSON contracts plus nominal semantic types; JSONC only for trusted definitions. | Proposed after C0 |
-| D-SEP5-03 | Reflection is mandatory and visibility-aware; help derives from the registry. | Proposed now |
+| D-SEP5-03 | Reflection is mandatory and visibility-aware; help derives from the registry. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-04 | JSON single calls, framed JSONL batch mode, validated value pipes for non-mutating calls, structured errors. | Proposed after C0 |
 | D-SEP5-05 | Start with bounded sequences and registered compositions, without effects in v1; promote later operators only upon use and qualification. | Proposed after C0 |
 | D-SEP5-06 | Explicit effect classes, defined in code with one source, and per-leaf mediation; no new authorization, unsafe retry or journal authority. | Proposed after C0 |
-| D-SEP5-07 | Preserve action → capability → purpose and engine responsibilities; projections are validated mappings, not automatic equivalence. | Proposed now |
-| D-SEP5-08 | Legacy public surface remains compatible; migrations require parity and rollback. `operation_key`, journal and grants keep their present identities. The removal of the experimental `sawe-role` is a deliberate exception. | Proposed now |
+| D-SEP5-07 | Preserve action → capability → purpose and engine responsibilities; projections are validated mappings, not automatic equivalence. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
+| D-SEP5-08 | Legacy public surface remains compatible; migrations require parity and rollback. `operation_key`, journal and grants keep their present identities. The removal of the experimental `sawe-role` is a deliberate exception. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-09 | Implement MCP as a thin adapter, pin its revision; no mandatory transport dependency or service deployment. | Proposed after C0 |
 | D-SEP5-10 | Aim for a shared protocol with Acessilia Toolbox after compatibility inventory and second implementation; avoid premature extraction. | Proposed after C0 |
-| D-SEP5-11 | C0, C1, C2, C3a, C3g and C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. | Proposed now |
+| D-SEP5-11 | C0, C1, C2, C3a, C3g and C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-12 | Scientific evaluation and possible open RFC/MCP proposal follow evidence and community review; no novelty claim now. | Proposed after C0 |
 | D-SEP5-13 | Native runtime validator over a closed subset of JSON Schema, without a new dependency; `jsonschema` only in CI, as the oracle of parity. | Proposed after C0 |
 | D-SEP5-14 | A new sensitive path requires a grant bound to the material effective configuration, exact or scoped; C3g comes before C3b. | Proposed after C0 |
-| D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. | Proposed now |
+| D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 
 Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; canonicalization and the limits of the schema subset; the projection of the configuration that a grant covers, and the final codes of the envelopes; whether and how a composition may have effects after v1; what evidence of identity Orca and the local shell can give, and with what isolation; what happens with D-SEP4-9, which lets a coordinator of unknown identity make local records, and which the rule of §4.1 would narrow: it stays in force until the maintainer decides, with the evidence of C0; which host, second domain and controlled effect to qualify; baseline budgets and release order; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
 
