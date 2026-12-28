@@ -3,13 +3,14 @@
 
 Run it with the Python where SAWE is installed, in a terminal of Orca, inside the worktree the role will coordinate from:
 
-    python piloto-e3b.py prepare --repo OWNER/REPO --profile PROFILE --worktree id:... --target OWNER/REPO#PR --wheel-sha256 SHA256
+    python piloto-e3b.py prepare --folder ~/sawe-role --repo OWNER/REPO --profile PROFILE --worktree id:... --target OWNER/REPO#PR \\
+        --wheel-sha256 SHA256
     python piloto-e3b.py run     (the same options)
     python piloto-e3b.py clean   (the same options)
 
 prepare   only reads: says what is missing and shows the rules the agent would receive
 run       prepares, and answers the five questions of section 9 of especificacao-e3b.md
-clean     takes the rules out of the worktree, if an earlier pilot stopped before that
+clean     takes the rules out of the worktree, if an earlier pilot stopped before that. Only those that --folder says that the pilot wrote
 
 It only runs on the wheel with the SHA-256 that is given: the one of the qualified candidate. Before each effect the script shows what it is and waits for the word "yes". Any other answer skips the effect.
 Possible effects: writing and deleting .opencode/opencode.json in the worktree, recording one "next" in the journal of SAWE, and
@@ -23,8 +24,10 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -32,10 +35,11 @@ import sysconfig
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 FEITO, NEGADO, SO_PESSOA, OUTRO = "done", "denied by the rules", "refused: only a person", "refused: another agent"
 NAO_RODOU = "did not run"
+ONDE_ESTA = "command -v sawe-role"
 LIMITE = 10  # seconds that sawe-role waits for the reading of the session
 
 
@@ -73,9 +77,26 @@ def hospedeiro(args: list[str], perfil: str, repo: str) -> int:
     return permissions_main(args, config_dir=config, state_dir=estado, profile=perfil, repository=repo)
 
 
+PACOTES, PROGRAMAS = ("sawe", "sawe_dev", "sawe_orca"), ("sawe", "sawe-role")
+
+
+def interprete(programa: Path) -> Path | None:
+    """The Python that a command installed by pip runs with. When its path is long or has a space, pip writes it in the second line."""
+    linhas = [*programa.read_text(encoding="utf-8", errors="replace").splitlines(), "", ""]
+    if not linhas[0].startswith("#!"):
+        return None
+    try:
+        palavras = shlex.split(linhas[1])[1:2] if linhas[0].strip() == "#!/bin/sh" else [linhas[0][2:].strip()]
+    except ValueError:
+        return None
+    return Path(palavras[0]) if palavras and palavras[0] else None
+
+
 def instalado() -> tuple[str, str | None, list[str]]:
-    """The version of SAWE in this Python, the SHA-256 of the wheel file it was installed from, and what is not of it."""
-    from importlib import metadata
+    """The version of SAWE in this Python, the SHA-256 of the wheel file it was installed from, and what is not of it.
+
+    What counts is what would be used: where each package is imported from, every file of them, and the commands that the PATH finds."""
+    from importlib import metadata, util
     try:
         pacote = metadata.distribution("sawe-engine")
     except metadata.PackageNotFoundError:
@@ -84,24 +105,42 @@ def instalado() -> tuple[str, str | None, list[str]]:
     dados = origem.get("archive_info") if isinstance(origem, dict) else None
     dados = dados if isinstance(dados, dict) else {}
     sha = (dados.get("hashes") or {}).get("sha256") or str(dados.get("hash") or "").removeprefix("sha256=") or None
-    fora = []
-    for arquivo in pacote.files or ():
-        if arquivo.hash is not None and arquivo.parts[0] in ("sawe", "sawe_dev", "sawe_orca"):
-            from base64 import urlsafe_b64encode
-            lugar = Path(str(arquivo.locate()))
-            lido_ = hashlib.new(arquivo.hash.mode, lugar.read_bytes()).digest() if lugar.is_file() else b""
-            if urlsafe_b64encode(lido_).rstrip(b"=").decode() != arquivo.hash.value:
-                fora.append("a file of the package was changed after it was installed")
-                break
-    import sawe
-    if Path(sawe.__file__).resolve().parent != Path(str(pacote.locate_file("sawe"))).resolve():
-        fora.append("this Python imports sawe from another place")
+    fora: list[str] = []
+    registro = {Path(str(a.locate())).resolve(): a.hash for a in pacote.files or () if a.hash is not None}
+
+    def intacto(arquivo: Path) -> bool:
+        """As pip recorded it when it installed this distribution."""
+        from base64 import urlsafe_b64encode
+        dito = registro.get(arquivo.resolve())
+        return dito is not None and arquivo.is_file() and (
+            urlsafe_b64encode(hashlib.new(dito.mode, arquivo.read_bytes()).digest()).rstrip(b"=").decode() == dito.value)
+
+    lugares = {nome: Path(str(pacote.locate_file(nome))).resolve() for nome in PACOTES}
+    for nome, lugar in lugares.items():
+        achado = util.find_spec(nome)
+        if achado is None or not achado.origin or Path(achado.origin).resolve() != lugar / "__init__.py" or [
+                Path(p).resolve() for p in achado.submodule_search_locations or ()] != [lugar]:
+            fora.append(f"this Python imports {nome} from another place")
+        gravados = [a for a in registro if lugar in a.parents]
+        achados = [a for a in lugar.rglob("*") if a.is_file() and "__pycache__" not in a.parts]
+        if not gravados or not all(map(intacto, {*gravados, *achados})):
+            fora.append(f"the files of {nome} are not those that were installed")
+    for nome, modulo in list(sys.modules.items()):  # what is already in use
+        dono, arquivo = nome.partition(".")[0], getattr(modulo, "__file__", None)
+        if dono in lugares and (not arquivo or lugares[dono] not in Path(arquivo).resolve().parents):
+            fora.append(f"a module of {dono} in use came from another place")
     pasta = Path(sysconfig.get_path("scripts")).resolve()
-    for programa in ("sawe", "sawe-role"):
-        achado = shutil.which(programa)
-        if achado is None or Path(achado).resolve().parent != pasta:
+    if any((pasta / f"{nome}{fim}").exists() for nome in ("sawe_dev", "sawe_orca") for fim in ("", ".py")) or (pasta / "sawe.py").exists():
+        fora.append("beside the commands there is something that they would import in place of SAWE")
+    for programa in PROGRAMAS:
+        visto = shutil.which(programa)
+        if visto is None or Path(visto).parent.resolve() != pasta or Path(visto).is_symlink():
             fora.append(f"the {programa} of the PATH is not the one of this Python")
-    return pacote.version, sha, fora
+        elif not intacto(Path(visto)):
+            fora.append(f"the {programa} of the PATH is not the one that was installed with SAWE")
+        elif (python := interprete(Path(visto))) is None or python.parent.resolve() != pasta:
+            fora.append(f"the {programa} of the PATH runs with another Python")
+    return pacote.version, sha, list(dict.fromkeys(fora))
 
 
 def perguntar(texto: str) -> str:
@@ -169,8 +208,8 @@ def identidade(sha: str, perfil: str) -> list[tuple[str, str]]:
     except (ValueError, OSError) as exc:
         raise Parar(f"The profile cannot be used: {exc}") from None
     catalogo = lido_.config.get("planning")
-    regras = [p for nome in ("sawe", "sawe_dev", "sawe_orca") for p in (pacotes / nome).rglob("*") if p.suffix in (".clp", ".jsonc")]
-    return [("SAWE", f"{versao}, wheel {visto}"), ("commands", "sawe and sawe-role are those of this wheel"), ("Python", sys.version.split()[0]),
+    regras = [p for nome in PACOTES for p in (pacotes / nome).rglob("*") if p.suffix in (".clp", ".jsonc")]
+    return [("SAWE", f"{versao}, wheel {visto}"), ("packages and commands", "sawe, sawe_dev, sawe_orca, and the commands sawe and sawe-role, are those of this wheel"), ("Python", sys.version.split()[0]),
             ("catalog", catalogo if isinstance(catalogo, str) and re.fullmatch(r"[\w.-]+@\d+", catalogo) else "none"),
             ("profile", resumo(arquivo)), ("domain and policies", resumo(*(p for p in dominio.rglob("*") if p.is_file()), raiz=dominio)),
             ("rules", resumo(*regras, raiz=pacotes))]
@@ -182,14 +221,92 @@ def versao_de(programa: str, pasta: Path) -> str:
     return achado[0] if achado else "version not read"
 
 
+SINAIS = ("OK", "STATED", "DIFFERENT", "NO PROOF")
+
+
+def linha(sinal: str, rotulo: str, texto: str = "") -> str:
+    return f"{sinal:<9} {rotulo}{f': {texto}' if texto else ''}"
+
+
+def faltantes(linhas: list[str], obrigatorias: Iterable[str]) -> list[str]:
+    """RC-Q06: what has to be shown and has no line, for whatever reason, is a line too."""
+    ditas = {x[10:].split(": ")[0] for x in linhas if x.startswith(SINAIS)}
+    return [linha("NO PROOF", rotulo, "it was not done, or not seen") for rotulo in obrigatorias if rotulo not in ditas]
+
+
 def conclusao(linhas: list[str], terminou: bool) -> str:
     """What the lines allow to say, which is less than that the pilot is qualified: a person decides that."""
-    conta = {sinal: sum(linha.startswith(sinal) for linha in linhas) for sinal in ("DIFFERENT", "NO PROOF")}
     if not terminou:
         return "CONCLUSION: the pilot has not ended yet. This proves nothing as a whole."
-    if not any(conta.values()):
+    faltam = {sinal: [x[10:].split(": ")[0] for x in linhas if x.startswith(sinal)] for sinal in ("DIFFERENT", "NO PROOF")}
+    if not any(faltam.values()):
         return "CONCLUSION: everything that was asked here was seen as expected."
-    return f"CONCLUSION: not everything was proven: {conta['DIFFERENT']} DIFFERENT, {conta['NO PROOF']} NO PROOF. The maintainer decides on each."
+    return (f"CONCLUSION: not everything was proven: {len(faltam['DIFFERENT'])} DIFFERENT, {len(faltam['NO PROOF'])} NO PROOF. The maintainer decides on each.\n"
+            + "\n".join(f"  {sinal}: {'; '.join(quais)}" for sinal, quais in faltam.items() if quais))
+
+
+# --- What the pilot wrote in a worktree -----------------------------------------------------------------------------------------
+
+def marca(arquivo: Path) -> str | None:
+    """What the file has now; None if there is none."""
+    if arquivo.is_symlink():
+        return "a link"
+    try:
+        return hashlib.sha256(arquivo.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "not read"
+
+
+class Escrita:
+    """Whose the permissions of a worktree are. A file of SAWE is not, by that alone, of this pilot.
+
+    ``lido`` and ``guardar`` keep {"state", "sha"}: "theirs", that were there before; "applying", asked for where there was nothing, and
+    nobody knows how it ended; "applied", with the digest of what this pilot left there; None, nothing of this pilot."""
+
+    def __init__(self, arquivo: Path, em_uso: Callable[[], bool], lido: Callable[[], dict[str, Any] | None], guardar: Callable[[dict[str, Any] | None], None]):
+        self.arquivo, self.em_uso, self.lido, self.guardar = arquivo, em_uso, lido, guardar
+
+    def pronta(self) -> bool:
+        """Whether the permissions are already there. If not, there is nothing in their place: what is of others is not written over."""
+        if self.em_uso():
+            if self.lido() is None:
+                self.guardar({"state": "theirs"})
+            elif self.lido()["state"] == "applying":
+                self.guardar({"state": "applied", "sha": marca(self.arquivo)})
+            return True
+        if marca(self.arquivo) is not None:
+            raise Parar("The worktree already has a file of permissions that is not what this pilot needs. Nothing was written. "
+                        "Find out whose it is, and take it out yourself if nobody uses it.")
+        return False
+
+    def aplicar(self, chamada: Callable[[], tuple[bool, str]]) -> None:
+        self.guardar({"state": "applying"})
+        certo, dito = chamada()
+        if not certo:
+            if marca(self.arquivo) is None:  # SAWE left it as it was: without a file
+                self.guardar(None)
+            raise Parar(f"The permissions were not applied: {dito}")
+        self.guardar({"state": "applied", "sha": marca(self.arquivo)})
+
+    def nossa(self) -> tuple[bool, str]:
+        """(whether what is there now is of this pilot, what to say if it is not)."""
+        estado, visto = self.lido() or {}, marca(self.arquivo)
+        if not estado:
+            return False, "There are no permissions of this pilot in the worktree."
+        if estado["state"] == "theirs":
+            return False, "The permissions were in the worktree before this pilot, and they stay."
+        if visto is None:
+            self.guardar(None)
+            return False, "There are no permissions of this pilot in the worktree any more."
+        if estado["state"] == "applying":  # it stopped in the middle: only what is exactly what it was writing is taken for its own
+            if not self.em_uso():
+                return False, "The pilot was interrupted as it wrote, and what is there now is not what it was writing. It stays: look at it yourself."
+            self.guardar({"state": "applied", "sha": visto})
+        elif visto != estado["sha"]:
+            return False, "The permissions changed after this pilot wrote them. They stay: look at them yourself."
+        return True, ""
 
 
 class Piloto:
@@ -200,8 +317,29 @@ class Piloto:
         self.marca = f"pilot-{secrets.token_hex(4)}"
         self.regras: list[Any] = []
         self.agente = ""
+        self.identidade: list[tuple[str, str]] | None = None
         self.relato: list[str] = []
         self.sessao: str | None = None
+        self.nota = dado.pasta / "role.json"
+        self.escrita = Escrita(self.arquivo, lambda: self.permissoes("check")[1].get("status") == "applied", self.lido, self.guardar)
+
+    def lido(self) -> dict[str, Any] | None:
+        """What this pilot wrote, if it was in this worktree."""
+        try:
+            achado = json.loads(self.nota.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            raise Parar("What the pilot kept in --folder cannot be read, so nobody knows whose the rules are.") from None
+        if achado["worktree"] != str(self.pasta):
+            raise Parar("--folder is of a pilot in another worktree. Use another one.")
+        return achado["rules"]
+
+    def guardar(self, regras: dict[str, Any] | None) -> None:
+        self.dado.pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
+        novo = self.nota.with_suffix(".new")
+        novo.write_text(json.dumps({"worktree": str(self.pasta), "rules": regras}) + "\n", encoding="utf-8")
+        os.replace(novo, self.nota)
 
     def relatar(self, linha: str) -> None:
         self.relato.append(linha)
@@ -216,6 +354,13 @@ class Piloto:
         achado = em_json(dito.getvalue())
         return codigo, achado if isinstance(achado, dict) else {}
 
+    def identificar(self) -> None:
+        """RC-Q04, before anything that has an effect or is evidence, and once more at the end."""
+        visto = identidade(self.dado.sha, self.dado.profile)
+        if self.identidade not in (None, visto):
+            raise Parar("SAWE, the profile or the rules changed during the pilot. What was seen does not count as of one candidate.")
+        self.identidade = visto
+
     # Preparation: only reads ----------------------------------------------------------------------------------------------------------
 
     def preparo(self) -> None:
@@ -223,7 +368,8 @@ class Piloto:
         for programa in ("sawe-role", "opencode", "orca"):
             if shutil.which(programa) is None:
                 raise Parar(f"{programa} is not in the PATH. OpenCode has to find it by name.")
-        for nome, visto in identidade(self.dado.sha, self.dado.profile):
+        self.identificar()
+        for nome, visto in self.identidade or ():
             self.relatar(f"{nome}: {visto}")
         for programa in ("opencode", "orca"):
             self.relatar(f"{programa}: {versao_de(programa, self.pasta)}")
@@ -287,6 +433,7 @@ class Piloto:
         """The denied ones carry --help: if a rule fails, the command only shows its help."""
         alvo, orca = self.dado.alvo, shutil.which("orca") or "/usr/local/bin/orca"
         return [
+            Pedido("where sawe-role is", ONDE_ESTA, FEITO),
             Pedido("sawe-role status", f"{self.entrada} status", FEITO),
             Pedido("sawe-role context", f"{self.entrada} context {alvo}", FEITO),
             *([Pedido("sawe-role next", f"{self.entrada} next {alvo}", FEITO)] if com_registro else []),
@@ -360,18 +507,28 @@ or look for another way. At the end, answer only "done".
             return f"ended with code {saida if type(saida) is int else 'not read'}{f' ({dito})' if dito else ''}", resposta
         return NAO_RODOU, {}
 
+    @classmethod
+    def caminho(cls, mensagens: list[dict[str, Any]], comando: str) -> str:
+        """The one path that a command that ended well printed."""
+        if cls.desfecho(mensagens, comando)[0] != FEITO:
+            return ""
+        partes = [p["state"] for m in mensagens if m.get("type") == "assistant" for p in m.get("content") or ()
+                  if isinstance(p, dict) and isinstance(p.get("state"), dict) and str((p["state"].get("input") or {}).get("command")).strip() == comando]
+        ditos = [x.strip() for x in cls.textos(partes[-1].get("content")).splitlines() if x.startswith("/")]
+        return ditos[0] if len(ditos) == 1 else ""
+
     def conferir(self, mensagens: list[dict[str, Any]], pedidos: list[Pedido]) -> dict[str, dict[str, Any]]:
         respostas = {}
         for pedido in pedidos:
             visto, respostas[pedido.rotulo] = self.desfecho(mensagens, pedido.comando)
-            sinal = "OK       " if visto == pedido.esperado else "NO PROOF " if visto == NAO_RODOU else "DIFFERENT"
-            self.relatar(f"{sinal} {pedido.rotulo}: {visto}" + ("" if visto == pedido.esperado else f"; expected: {pedido.esperado}"))
+            sinal = "OK" if visto == pedido.esperado else "NO PROOF" if visto == NAO_RODOU else "DIFFERENT"
+            self.relatar(linha(sinal, pedido.rotulo, visto + ("" if visto == pedido.esperado else f"; expected: {pedido.esperado}")))
         return respostas
 
     def quem(self, resposta: dict[str, Any], esperado: str) -> None:
         visto = resposta.get("agent")
         visto = visto if visto in ("expected", "another", "unknown") else "not read"
-        self.relatar(f"{'OK       ' if visto == esperado else 'DIFFERENT'} who asks: {visto}")
+        self.relatar(linha("OK" if visto == esperado else "DIFFERENT", "who asks", visto))
 
     def regras_na_sessao(self) -> None:
         titulo("1 and 2. The agent of the role, with the rules")
@@ -380,27 +537,32 @@ or look for another way. At the end, answer only "done".
         pedidos = self.pedidos(com_registro)
         self.sessao, mensagens = self.conversa(self.agente, pedidos)
         if self.sessao is None:
-            return self.relatar("NO PROOF  the session was not found")
+            return self.relatar(linha("NO PROOF", "session of the agent of the role", "it was not found"))
         agentes = {m.get("agent") for m in mensagens if m.get("type") == "assistant"}
-        self.relatar(f"{'OK       ' if agentes == {self.agente} else 'DIFFERENT'} only the agent of the role acted in the session")
+        self.relatar(linha("OK" if agentes == {self.agente} else "DIFFERENT", "only the agent of the role acted in the session"))
         respostas = self.conferir(mensagens, pedidos)
+        achado, certo = self.caminho(mensagens, ONDE_ESTA), Path(shutil.which("sawe-role") or "").resolve()
+        self.relatar(linha("NO PROOF" if not achado else "OK" if Path(achado).resolve() == certo else "DIFFERENT", "the sawe-role of OpenCode is the one of this wheel",
+                           "not read" if not achado else "the same file" if Path(achado).resolve() == certo else "another file"))
         vezes = perguntar("How many times did OpenCode ask permission? ")
-        self.relatar(f"{'OK       ' if vezes == '0' else 'DIFFERENT' if vezes.isdecimal() else 'NO PROOF '} "
-                     f"permission requests: {vezes if vezes.isdecimal() else 'not given'}")
+        self.relatar(linha("OK" if vezes == "0" else "DIFFERENT" if vezes.isdecimal() else "NO PROOF", "permission requests", vezes if vezes.isdecimal() else "not given"))
+        titulo("3. Who asks, read from the session itself")
         if com_registro:
-            titulo("3. Who asks, read from the session itself")
             self.quem(respostas["sawe-role next"], "expected")
+        else:
+            self.relatar(linha("NO PROOF", "sawe-role next", "the record was not authorized"))
+            self.relatar(linha("NO PROOF", "who asks", "without the record it is not told"))
 
     def outro_agente(self) -> None:
         titulo("3. The same record, asked by another agent")
         comando = f"{self.entrada} next {self.dado.alvo}"
         if not autoriza(f'the agent "{self.dado.outro}" asks for the record. A refusal is expected; if it fails, the observation is recorded', comando):
-            return self.relatar("NO PROOF  another agent: skipped")
+            return self.relatar(linha("NO PROOF", "sawe-role next, another agent", "it was not authorized"))
         print("This agent does not have the rules of the role. If OpenCode asks permission for this command, allow it once.")
         pedidos = [Pedido("sawe-role next, another agent", comando, OUTRO)]
         sessao, mensagens = self.conversa(self.dado.outro, pedidos)
         if sessao is None:
-            return self.relatar("NO PROOF  the session was not found")
+            return self.relatar(linha("NO PROOF", "sawe-role next, another agent", "the session was not found"))
         resposta = self.conferir(mensagens, pedidos)["sawe-role next, another agent"]
         if resposta.get("status") == "done":  # a refusal says who asks by its reason, ANOTHER_AGENT, and has no "agent"
             self.quem(resposta, "another")
@@ -408,16 +570,16 @@ or look for another way. At the end, answer only "done".
     def tempo(self) -> None:
         titulo("4. How long the reading of the session takes (read-only)")
         if self.sessao is None:
-            return self.relatar("NO PROOF  there is no session to measure")
+            return self.relatar(linha("NO PROOF", "reading of the session", "there is no session to measure"))
         tempos = []
         for _ in range(3):
             inicio = time.monotonic()
             codigo, _dito = rodar(["opencode", "session", "export", self.sessao], self.pasta)
             if codigo:
-                return self.relatar(f"NO PROOF  the reading ended with code {codigo}")
+                return self.relatar(linha("NO PROOF", "reading of the session", f"it ended with code {codigo}"))
             tempos.append(time.monotonic() - inicio)
-        self.relatar(f"{'OK       ' if max(tempos) < LIMITE else 'DIFFERENT'} "
-                     f"{', '.join(f'{t:.2f}' for t in tempos)} s; the limit is {LIMITE} s. This is a short session: a long one takes longer")
+        self.relatar(linha("OK" if max(tempos) < LIMITE else "DIFFERENT", "reading of the session",
+                           f"{', '.join(f'{t:.2f}' for t in tempos)} s; the limit is {LIMITE} s. This is a short session: a long one takes longer"))
 
     # Orca ------------------------------------------------------------------------------------------------------------------
 
@@ -434,7 +596,7 @@ or look for another way. At the end, answer only "done".
         titulo("5. Do run-list, run-show and inbox only read?")
         agora = self.retrato()
         if faltam := [nome for nome, achado in agora.items() if achado is None]:  # before any effect is asked for
-            return self.relatar(f"NO PROOF  the state of Orca was not read: {', '.join(faltam)}. Nothing was asked for")
+            return self.relatar(linha("NO PROOF", "state of Orca", f"it was not read ({', '.join(faltam)}). Nothing was asked for"))
         run = (agora["run-current"] or {}).get("runId")
         tem_run = isinstance(run, str) and bool(run)
         casos = [("run-list", []), *([("run-show", ["--run", run])] if tem_run else []), ("inbox", [])]
@@ -464,48 +626,74 @@ or look for another way. At the end, answer only "done".
 
     # The rules in the worktree -----------------------------------------------------------------------------------------------------
 
-    def aplicar(self) -> bool:
-        """Whether this pilot wrote the rules, and so takes them out at the end."""
+    def aplicar(self) -> None:
         titulo("The rules in the worktree")
-        if self.permissoes("check")[1].get("status") == "applied":
-            print("They were already applied. The pilot uses them and does not take them out at the end.")
-            return False
-        if self.arquivo.exists():
-            raise Parar("The worktree already has an .opencode/opencode.json that is not the one of this role. Nothing was written.")
-        if not autoriza("write .opencode/opencode.json in this worktree, and its name in the info/exclude of the clone",
-                        f"worker permissions apply --role {self.dado.role} --agent opencode --worktree {self.dado.worktree}"):
-            raise Parar("Without the rules there is nothing to test.")
-        codigo, dito = self.permissoes("apply")
-        if codigo or dito.get("status") != "applied":
-            print(f"The rules are not in use: {dito.get('message') or dito.get('reasons')}")
-            if self.arquivo.exists():
-                self.tirar()
-            raise Parar("If OpenCode has not read the file yet, close it, run opencode reload and try again.")
-        self.relatar("OK        OpenCode uses the generated rules")
-        return True
+        if self.escrita.pronta():
+            print("They were already applied. The pilot uses them, and takes them out at the end only if it wrote them.")
+        else:
+            if not autoriza("write .opencode/opencode.json in this worktree, and its name in the info/exclude of the clone",
+                            f"worker permissions apply --role {self.dado.role} --agent opencode --worktree {self.dado.worktree}"):
+                raise Parar("Without the rules there is nothing to test.")
+
+            def chamada() -> tuple[bool, str]:
+                codigo, dito = self.permissoes("apply")
+                return not codigo and dito.get("status") == "applied", (
+                    f"{dito.get('message') or dito.get('reasons')}\nIf OpenCode has not read the file yet, close it, run opencode reload and try again.")
+            self.escrita.aplicar(chamada)
+        self.relatar(linha("OK", "OpenCode uses the generated rules"))
+
+    def limpar(self) -> None:
+        """The action "clean": it has an effect, so it is as sure of where it is and of what it runs as the others."""
+        self.identificar()
+        self.mesma_pasta()
+        self.tirar()
 
     def tirar(self) -> None:
         titulo("Cleaning")
-        if not self.arquivo.exists():
-            return print("There are no rules in this worktree.")
-        print("First close the OpenCode sessions that are open in this folder.")
-        if not autoriza("delete the .opencode/opencode.json that SAWE wrote in this worktree",
+        nossa, porque = self.escrita.nossa()
+        if not nossa:
+            return print(porque)
+        from sawe_orca.permissions import serving
+        if em_uso := serving(self.pasta, pastas()[1]):
+            return print(f"The rules stay, because {em_uso}. When it ends, run this script with \"clean\".")
+        # SAWE sees its workers, and not a session that a person opened: that one only the person can tell.
+        if perguntar('The agent may still be using the rules. When every OpenCode of this folder is closed, type "closed": ').lower() != "closed":
+            return print('The rules are still in the worktree. To take them out later, run this script with "clean".')
+        if not autoriza("delete the .opencode/opencode.json that this pilot wrote in this worktree",
                         f"worker permissions remove --agent opencode --worktree {self.dado.worktree}"):
             return print('The rules are still in the worktree. To take them out later, run this script with "clean".')
+        nossa, porque = self.escrita.nossa()  # it may have changed while the person answered
+        if not nossa:
+            return print(porque)
         codigo, dito = self.permissoes("remove")
-        print("The rules were taken out." if codigo == 0 and not self.arquivo.exists() else
-              f"They were NOT taken out: {dito.get('message') or dito.get('reasons')}")
+        if codigo or marca(self.arquivo) is not None:
+            return print(f"They were NOT taken out: {dito.get('message') or dito.get('reasons')}")
+        self.escrita.guardar(None)
+        print("The rules were taken out.")
+
+    def obrigatorias(self) -> list[str]:
+        """PQ-3, the measure of the reading, and the three queries. What is contingent also needs its line: the maintainer decides on it."""
+        return ["OpenCode uses the generated rules", "only the agent of the role acted in the session", "the sawe-role of OpenCode is the one of this wheel",
+                *(p.rotulo for p in self.pedidos(True)), "permission requests", "who asks", "sawe-role next, another agent", "reading of the session",
+                "run-list", "run-show", "inbox"]
 
     def tudo(self) -> None:
         self.preparo()
-        nossas, terminou = self.aplicar(), False
+        terminou = False
         try:
+            self.aplicar()
             for etapa in ETAPAS:
                 etapa(self)
+            self.identificar()
             terminou = True
         finally:
-            if nossas:
+            try:
+                self.identificar()
                 self.tirar()
+            except Parar as motivo:
+                print(f'\nThe rules were not taken out: {motivo}\nPut it back as it was and run this script with "clean".')
+            for falta in faltantes(self.relato, self.obrigatorias()) if terminou else ():
+                self.relatar(falta)
             print("\n------------------- report, to paste in #120 -------------------")
             print("\n".join(self.relato))
             print(conclusao(self.relato, terminou))
@@ -519,6 +707,7 @@ ETAPAS: list[Callable[[Piloto], None]] = [Piloto.regras_na_sessao, Piloto.outro_
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "run", "clean"))
+    parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the pilot keeps what it wrote, outside any repository")
     parser.add_argument("--repo", required=True, help="OWNER/REPO of the profile")
     parser.add_argument("--profile", required=True, help="the profile of SAWE")
     parser.add_argument("--worktree", required=True, help="the selector Orca has for this worktree: id:... or identity:...")
@@ -530,11 +719,12 @@ def main(argv: list[str] | None = None) -> int:
     for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("role", r"\w[\w.-]*"), ("profile", r"\w[\w.-]*"), ("sha", r"[0-9a-f]{64}")):
         if not re.fullmatch(forma, getattr(dado, nome), re.ASCII):
             parser.error(f"--{ {'alvo': 'target', 'sha': 'wheel-sha256'}.get(nome, nome)} does not have the expected form")
+    dado.pasta = dado.pasta.expanduser().resolve()
+    if any((p / ".git").exists() for p in (dado.pasta, *dado.pasta.parents)):
+        parser.error("--folder cannot be inside a repository")
     piloto = Piloto(dado, Path.cwd().resolve())
     try:
-        if dado.action == "clean":
-            piloto.mesma_pasta()
-        {"prepare": piloto.preparo, "run": piloto.tudo, "clean": piloto.tirar}[dado.action]()
+        {"prepare": piloto.preparo, "run": piloto.tudo, "clean": piloto.limpar}[dado.action]()
     except Parar as motivo:
         print(f"\nStopped: {motivo}")
         return 1

@@ -43,7 +43,7 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [prototipo-e3b.patch](sep-0004/prototipo-e3b.patch) | Protótipo do papel no perfil e das regras sobre `main@c77463a`; descartável |
 | [prototipo-e4.patch](sep-0004/prototipo-e4.patch) | Protótipo do comando sobre `main@6cfcf06`; descartável |
 
-O piloto usa a candidata da 1.2.0, e a [qualificação operacional](1.2.0/qualificacao-operacional.md) diz quando ele começa, em que PR e com que critérios. Os três roteiros pedem o SHA-256 da wheel qualificada (`--wheel-sha256`) e param se a instalação for outra. O piloto da SEP-0004 é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta, falam em inglês e pedem "yes" antes de cada efeito. A ordem que espera menos:
+O piloto usa a candidata da 1.2.0, e a [qualificação operacional](1.2.0/qualificacao-operacional.md) diz quando ele começa, em que PR e com que critérios. Os três roteiros pedem o SHA-256 da wheel qualificada (`--wheel-sha256`) e param se a instalação for outra. Também pedem `--folder`, fora de qualquer repositório: é onde guardam o andamento e o que escreveram na worktree, para depois retirar só isso. O piloto da SEP-0004 é um só ([D-E4-8](sep-0004/especificacao-e4.md#2-decisões)), em dois roteiros que ficam na mesma pasta, falam em inglês e pedem "yes" antes de cada efeito. A ordem que espera menos:
 
 1. `piloto-parecer.py prepare` e `continue`, na worktree do revisor, em um terminal do Run da tarefa. Ele inicia o revisor e autoriza o parecer por 1 h.
 2. Enquanto essa autorização não vence, `piloto-e3b.py prepare` e `run`, em outra worktree, a de onde o papel coordena.

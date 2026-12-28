@@ -263,7 +263,7 @@ def test_a_call_that_may_have_been_made_is_never_repeated(scene):
 def test_an_interruption_never_dispatches_twice(scene, monkeypatch):
     real = scene.script.Guiado.nova_operacao
 
-    def stopped(pilot):
+    def stopped(pilot, *_):
         raise KeyboardInterrupt
     assert scene.begin() == 0
     monkeypatch.setattr(scene.script.Guiado, "nova_operacao", stopped)
@@ -344,3 +344,58 @@ def test_a_python_without_sawe_is_told_without_a_traceback(tmp_path):
     (tmp_path / "piloto.json").write_text(json.dumps({"developer_agent": "x", "preparado": True, "sha": WHEEL, "profile": "p"}))
     done = subprocess.run([sys.executable, "-I", "-S", str(FILE), "continue", "--folder", str(tmp_path)], capture_output=True, text=True, check=False)
     assert done.returncode == 1 and "this Python does not have SAWE" in done.stdout and done.stderr == ""
+
+
+def test_a_concurrent_operation_is_never_taken_for_the_one_of_the_pilot(scene, monkeypatch):
+    """R157-02: the step reserves nothing, and somebody else's correction of the same PR and profile appears meanwhile."""
+    real = scene.script.Casa.passo
+
+    def step(house, args, authorization):
+        if "--live" not in args or scene.effects.count("authorize") == 0:
+            return real(house, args, authorization)
+        scene.journal.reserve(operation_key="other", capability="dispatch_developer", target=TARGET, parameters={"purpose": "correction"},
+                              profile="p", authority_id="somebody-else", executor="orca")
+        print(json.dumps({"status": "refused", "reasons": [{"code": "busy"}]}))
+        return 2
+    assert scene.begin() == 0
+    monkeypatch.setattr(scene.script.Casa, "passo", step)
+    assert scene.play() == 0 and "Nothing was reserved or started" in scene.text and "It is not of this pilot" in scene.text, scene.text
+    assert "operacao" not in scene.said()["correction"] and "1. correction dispatched" not in scene.report and scene.started == []
+
+
+def test_permissions_stay_while_a_worker_may_need_them(scene):
+    """R157-03: "clean" in the middle takes nothing from the developer that is working, and takes it when it ended."""
+    file = scene.folders["correction"] / ".opencode/opencode.json"
+    assert scene.begin() == 0 and scene.play() == 0
+    assert scene.play("clean") == 0 and "a worker of this worktree has not ended" in scene.text and file.exists() and "remove" not in scene.effects
+    scene.host.finish(scene.said()["correction"]["dispatch"], "failed", "exited")
+    assert scene.play("clean") == 0 and not file.exists() and scene.effects.count("remove") == 1, scene.text
+
+
+def test_a_publication_that_stopped_before_the_call_is_asked_for_again(scene, monkeypatch):
+    """R157-05, in the guided pilot."""
+    reassessing(scene)
+    scene.architect_writes()
+    real = scene.script.Casa.publicacao
+
+    def stopped(house, args, authorization):
+        if "--live" in args:
+            raise KeyboardInterrupt
+        return real(house, args, authorization)
+    monkeypatch.setattr(scene.script.Casa, "publicacao", stopped)
+    assert scene.play() == 1 and scene.posted == [] and scene.said()["publicando"]
+    monkeypatch.setattr(scene.script.Casa, "publicacao", real)
+    assert scene.play() == 0 and "Nothing was sent" in scene.text and len(scene.posted) == 1 and "seen as expected" in scene.text, scene.text
+
+
+def test_a_criterion_without_a_line_is_told(scene):
+    """R157-04: whatever the reason, what is not in the report is in its end."""
+    reassessing(scene)
+    scene.architect_writes()
+    assert scene.play() == 0 and "seen as expected" in scene.text
+    said = scene.said()
+    del said["relato"]["0. confirmation of another proposal refused"]
+    (scene.folder / "piloto.json").write_text(json.dumps(said))
+    assert scene.play("report") == 0
+    last = scene.text.rsplit("to paste in", 1)[1]
+    assert "NO PROOF  0. confirmation of another proposal refused: it was not done" in last and "0 DIFFERENT, 1 NO PROOF" in last and "seen as expected" not in last

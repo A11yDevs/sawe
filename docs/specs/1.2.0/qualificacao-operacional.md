@@ -224,6 +224,16 @@ O teste de versão exige notas e caminho de volta com o nome exato da versão. A
 | RC-Q07 | CP-21 a CP-23 em `tests/test_compatibility.py` e o [README](../../../README.md#moving-between-versions) |
 | RC-Q08 | CI, Compatibility e [`docs/specs/release/`](../release/build_wheel.sh) |
 
+**O que os roteiros garantem**, depois da revisão da [#157](https://github.com/A11yDevs/sawe/pull/157):
+
+| Achado | Regra |
+| --- | --- |
+| R157-01 | Toda ação confere a instalação: de onde vêm `sawe`, `sawe_dev` e `sawe_orca`, cada arquivo deles e os comandos `sawe` e `sawe-role` do PATH, com o Python que os roda. Na dúvida, para. O piloto do papel confere também qual `sawe-role` o OpenCode encontra |
+| R157-02 | Uma operação só é do piloto se tem a autorização que ele usou, e então capacidade, alvo, perfil, parâmetros e recibo têm de ser os pedidos. Sem isso, ou com mais de uma, não há prova |
+| R157-03 | A limpeza só retira o que o piloto escreveu onde não havia nada e que não mudou desde então, e só com o fim de todo worker daquela worktree confirmado pelo Orca. O que já estava lá fica. No piloto do papel, a pessoa diz também que fechou o OpenCode |
+| R157-04 | Cada piloto tem a lista do que é obrigatório. O que não foi feito, autorizado ou visto sai como `NO PROOF`, e a conclusão o nomeia |
+| R157-05 | O SAWE grava a chamada antes de enviá-la. Entrega vista na PR: publicada. Chamada gravada sem entrega vista: incerta, nunca repetida. Nenhuma chamada, ou gravada como não enviada: pode ser pedida de novo, com outro "yes" |
+
 **Limite do roteiro do piloto B:** para pedir a autorização exata, ele usa funções internas de `sawe_orca.grants`, porque não há comando que escreva a de um passo guiado. Isso evitou mudar `src/`, e prende o roteiro à wheel que ele confere.
 
 ## 12. Sequência

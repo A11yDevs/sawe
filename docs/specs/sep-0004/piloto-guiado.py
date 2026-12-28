@@ -13,7 +13,8 @@ Run it with the Python of the qualified wheel, in a terminal of the Orca Run tha
 
 prepare    checks the machine and that the plan of this PR asks for a correction; keeps the options in --folder
 continue   takes the next step. When it has to wait, it says for what and leaves: run it again later
-clean      takes out of the two worktrees the permissions that the pilot wrote. At the end, "continue" already offers it
+clean      takes out of the two worktrees the permissions that the pilot wrote, and only those, when their workers are known to have
+           ended. At the end, "continue" already offers it
 report     shows what is already known
 
 The PR has to be one the project needed anyway, and the finding one that nobody asked for: the script asks you to state it, and cannot
@@ -102,6 +103,8 @@ class Guiado(parecer.Piloto):
     ONDE = "#103"
     PUBLICADA = ("3. reassessment published",)
     PROVADA = "3. reassessment ended with its objective proven"
+    OBRIGATORIAS = ("0. legitimate occasion", "0. confirmation of another proposal refused", "1. correction dispatched", "1. correction ended with its objective proven",
+                    "2. reassessment dispatched", *PUBLICADA, PROVADA, "4. plan calculated again", "5. human decision on the merge")
 
     @staticmethod
     def hospedeiro(dado: dict[str, Any]) -> Any:
@@ -170,20 +173,13 @@ class Guiado(parecer.Piloto):
             raise Esperar(f"Create the task of the {nome} in Orca and come back with its id.")
         self.anotar(nome, tarefa=dita)
 
-    def permitir(self, nome: str) -> None:
-        if not self.dado["conjuntos"][nome]:
-            return
-        quem = ETAPAS[nome][0]
-        onde = ["--purpose", nome, "--agent", self.dado[f"{quem}_agent"], "--worktree", self.dado[f"{quem}_worktree"]]
-        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":
-            return
-        titulo(f"The permissions of the {quem} in the worktree")
-        if not autoriza("write in the worktree the permissions of this purpose", f"worker permissions apply {shlex.join(onde)}"):
-            raise Parar("Without the permissions the dispatch would be refused.")
-        self.anotar(nome, aplicadas=True)  # before writing: if it stops in the middle, "clean" still takes them out
-        codigo, dito = self.resposta(self.casa.permissoes, ["apply", *onde])
-        if codigo or dito.get("status") != "applied":
-            raise Parar(f"The permissions were not applied: {self.recusa(dito)}")
+    def permitida(self, nome: str) -> None:
+        if self.dado["conjuntos"][nome]:
+            quem = ETAPAS[nome][0]
+            self.permitir(nome, self.dado[f"{quem}_agent"], self.dado[f"{quem}_worktree"], f"regras_{nome}", f"The permissions of the {quem} in the worktree")
+
+    def minhas(self) -> set[str]:
+        return {self.etapa(nome)["operacao"] for nome in ETAPAS if self.etapa(nome).get("operacao")}
 
     def recusa_proposital(self) -> None:
         """Criterion 5: a confirmation of another proposal, with an authorization that allows nothing. It has to stop before any record."""
@@ -228,8 +224,9 @@ class Guiado(parecer.Piloto):
                 self.outra_tentativa(nome, operacao, estado)
             return
         self.tarefa_de(nome)
-        if self.etapa(nome).get("antes") is None:
-            self.permitir(nome)
+        dita = None
+        if self.etapa(nome).get("esperada") is None:
+            self.permitida(nome)
             if nome == "correction":
                 self.recusa_proposital()
             self.autorizar_etapa(nome, self.proposta(nome))
@@ -241,14 +238,13 @@ class Guiado(parecer.Piloto):
             print("\n".join(f"  {k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in dito["proposal"]["parameters"].items() if v))
             if not autoriza(f"start ONE {ETAPAS[nome][0]} in Orca, with your model and your account", f"step --confirm {dito['proposal_sha256']} --live"):
                 raise Parar("No worker was started.")
-            self.anotar(nome, antes=[o["operation_id"] for o in self.casa.operacoes()])  # from here on, what is in the journal decides
-            codigo, resposta = self.passo(nome, "--confirm", dito["proposal_sha256"], "--live")
+            self.anotar(nome, esperada=self.esperar_operacao(self.etapa(nome)["autorizacao"], dito["proposal"]["capability"], dito["proposal"]["parameters"]))
+            codigo, dita = self.passo(nome, "--confirm", dito["proposal_sha256"], "--live")
             if codigo:
-                print(f"\nThe step was not accepted ({razoes(resposta)}). {resposta.get('message') or ''}")
-        self.guardar(antes=self.etapa(nome)["antes"])
-        feita = self.nova_operacao()
+                print(f"\nThe step was not accepted ({razoes(dita)}). {dita.get('message') or ''}")
+        feita = self.nova_operacao(self.etapa(nome)["esperada"], dita)
         if feita is None:
-            self.anotar(nome, antes=None)
+            self.anotar(nome, esperada=None)
             raise Esperar("Nothing was reserved or started. If the plan changed, the next run shows another proposal.")
         operacao = feita["operation_id"]
         if feita["state"] in ENCERRADAS:
@@ -262,7 +258,7 @@ class Guiado(parecer.Piloto):
         self.anotar(nome, operacao=operacao, dispatch=feita["dispatch_id"], conjunto=self.dado["conjuntos"][nome])
 
     def outra_tentativa(self, nome: str, operacao: str, estado: str) -> None:
-        self.anotar(nome, substitui=operacao, antes=None, dispatch=None, autorizacao=None)
+        self.anotar(nome, substitui=operacao, esperada=None, dispatch=None, autorizacao=None)
         raise Esperar(f"The {nome} ended {estado}. Find out why. If you go on, another attempt supersedes it, with another authorization.")
 
     def corrigida(self) -> None:
@@ -325,19 +321,9 @@ class Guiado(parecer.Piloto):
 
     def limpar(self) -> None:
         for nome, (quem, *_resto) in ETAPAS.items():
-            if not self.etapa(nome).get("aplicadas"):
-                continue
-            titulo(f"Cleaning, the {quem}")
-            print("If it is still working, it can no longer work without the permissions.")
-            onde = ["--agent", self.dado[f"{quem}_agent"], "--worktree", self.dado[f"{quem}_worktree"]]
-            if not autoriza("take out of the worktree the permissions that this pilot wrote", f"worker permissions remove {shlex.join(onde)}"):
-                print('They are still there. To take them out later, run "clean".')
-                continue
-            codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
-            if codigo:
-                print(f"They were NOT taken out: {self.recusa(dito)}")
-            else:
-                self.anotar(nome, aplicadas=False)
+            if self.dado.get(f"regras_{nome}"):
+                titulo(f"Cleaning, the {quem}")
+                self.retirar(nome, self.dado[f"{quem}_agent"], self.dado[f"{quem}_worktree"], f"regras_{nome}")
 
     def seguir(self) -> None:
         if not self.dado.get("preparado"):
@@ -346,7 +332,7 @@ class Guiado(parecer.Piloto):
         self.iniciar("correction", 1)
         self.corrigida()
         self.iniciar("reassessment", 2)
-        for passo in (self.reavaliada, self.outra, self.sair, self.provar, self.recalculado, self.decidida, self.limpar):
+        for passo in (self.reavaliada, self.reconciliar, self.outra, self.sair, self.provar, self.recalculado, self.decidida, self.limpar):
             passo()
         self.relatorio()
 
@@ -374,13 +360,13 @@ def main(argv: list[str] | None = None) -> int:
             piloto = Guiado.lido(pasta)
             if "developer_agent" not in piloto.dado:
                 raise Parar("This folder is of another pilot.")
-            {"continue": piloto.seguir, "clean": piloto.limpar, "report": piloto.relatorio}[dado.action]()
+            {"continue": piloto.seguir, "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
     except Esperar as motivo:
         print(f'\nThat is all for now. {motivo}\nTo go on: run "continue" again.')
         return 0
     except Parar as motivo:
         print(f"\nStopped: {motivo}")
-        if piloto and any(piloto.etapa(nome).get("aplicadas") for nome in ETAPAS):
+        if piloto and any((piloto.dado.get(f"regras_{nome}") or {}).get("state") in ("applying", "applied") for nome in ETAPAS):
             print('Permissions of this pilot are still in a worktree. If you will not go on, run "clean".')
         return 1
     except ImportError:

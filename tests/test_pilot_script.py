@@ -46,7 +46,8 @@ class Stage(Place, Table_):
         self.script = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, "piloto_e3b", self.script)
         spec.loader.exec_module(self.script)
-        self.no, self.ran, self.sessions, self.effects, self.text = (), [], {}, [], ""
+        self.no, self.ran, self.sessions, self.effects, self.text, self.closed = (), [], {}, [], "", "closed"
+        self.role_of_opencode = "/opt/bin/sawe-role"
         self.unread, self.consumes, self.broken_rules, self.knows, self.run_id, self.down = [{"id": "m"}], (), False, True, "run_1", ()
         monkeypatch.setattr(self.script, "rodar", self.run_)
         monkeypatch.setattr(self.script, "hospedeiro", self.host_)
@@ -69,6 +70,8 @@ class Stage(Place, Table_):
         if text.startswith("Type"):
             effect = said[said.rindex("EFFECT"):]
             return "no" if any(word in effect for word in self.no) else "yes"
+        if "is closed" in text:
+            return self.closed
         if text.startswith("How many"):
             return "0"
         [(mark, agent)] = re.findall(r"^\[(pilot-\w+-(\w+))\]", said, re.M)
@@ -85,6 +88,8 @@ class Stage(Place, Table_):
         if told and rules.effect(told["permissions"], "shell", command) != "allow":
             return {"name": "shell", "state": {"status": "error", "input": {"command": command}, "error": {"type": "permission.rejected"}}}
         out, code = "text", 0
+        if command == "command -v sawe-role":
+            out = f"{self.role_of_opencode}\n"
         if command.startswith("sawe-role"):
             code, out = self.entry(shlex.split(command)[1:], f"ses_{agent}" if self.knows else None)
         return {"name": "shell", "state": {"status": "completed", "input": {"command": command}, "metadata": {"exit": code},
@@ -121,7 +126,8 @@ class Stage(Place, Table_):
         return 0 if answer["ok"] else 1, json.dumps(answer)
 
     def play(self, action="run", *more):
-        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--target", TARGET, "--wheel-sha256", WHEEL, *more])
+        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--target", TARGET, "--wheel-sha256", WHEEL,
+                                 "--folder", str(self.path / "kept"), *more])
         self.text += self.capsys.readouterr().out
         return code
 
@@ -263,3 +269,76 @@ def test_only_the_qualified_wheel_is_piloted_and_the_report_says_it(tmp_path, ca
     assert stage.play() == 1 and "not installed by pip from a wheel file" in stage.text and stage.effects == []
     stage.installed = good
     assert stage.play() == 0 and f"SAWE: 1.2.0rc1, wheel {WHEEL}" in stage.report and "\nCONCLUSION: " in stage.report
+
+
+# What the review of #157 asked for ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("no, missing", [
+    (("the agent records",), ["sawe-role next", "who asks"]), (("asks for the record",), ["sawe-role next, another agent"]),
+    (("query of Orca",), ["run-list", "run-show", "inbox"])])
+def test_what_was_not_authorized_is_no_success(stage, no, missing):
+    """R157-04: a "no" is respected, and it is not evidence."""
+    stage.no = no
+    assert stage.play() == 0 and "seen as expected" not in stage.report and f"0 DIFFERENT, {len(missing)} NO PROOF" in stage.report, stage.report
+    assert f"  NO PROOF: {'; '.join(missing)}\n" in stage.report
+    for name in missing:
+        assert f"NO PROOF  {name}: " in stage.report
+
+
+def test_all_that_was_asked_and_seen_is_a_success(stage):
+    assert stage.play() == 0 and "CONCLUSION: everything that was asked here was seen as expected." in stage.report
+
+
+@pytest.mark.parametrize("step", range(4))
+def test_a_step_that_says_nothing_is_no_success(stage, monkeypatch, step):
+    steps = list(stage.script.ETAPAS)
+    steps[step] = lambda pilot: None
+    monkeypatch.setattr(stage.script, "ETAPAS", steps)
+    assert stage.play() == 0 and "it was not done, or not seen" in stage.report and "seen as expected" not in stage.report
+
+
+def test_a_session_that_was_not_found_leaves_every_question_without_proof(stage, monkeypatch):
+    monkeypatch.setattr(stage.script.Piloto, "conversa", lambda *_: (None, []))
+    assert stage.play() == 0
+    for name in ("sawe-role status", "sawe dispatch --live", "who asks", "permission requests", "only the agent of the role acted in the session"):
+        assert f"NO PROOF  {name}: " in stage.report, name
+
+
+def test_the_command_that_opencode_finds_is_also_the_one_of_the_wheel(stage):
+    """R157-01: the PATH of OpenCode may not be the one of this terminal."""
+    stage.role_of_opencode = "/usr/local/bin/sawe-role"
+    assert stage.play() == 0 and "DIFFERENT the sawe-role of OpenCode is the one of this wheel: another file" in stage.report
+    assert "/usr/local" not in stage.report
+
+
+def test_a_wheel_that_changes_in_the_middle_ends_it_without_an_effect(stage, monkeypatch):
+    def changes(pilot):
+        stage.installed = ("1.2.0rc1", WHEEL, ["this Python imports sawe_orca from another place"])
+    monkeypatch.setattr(stage.script, "ETAPAS", [changes])
+    assert stage.play() == 1 and "has not ended yet" in stage.report and stage.effects == ["apply"] and stage.file.exists()
+    assert stage.play("clean") == 1 and stage.file.exists()
+    stage.installed = ("1.2.0rc1", WHEEL, [])
+    assert stage.play("clean") == 0 and not stage.file.exists()
+
+
+def test_the_rules_stay_while_somebody_may_use_them(stage):
+    stage.closed = ""
+    assert stage.play() == 0 and stage.file.exists() and stage.effects == ["apply"]
+    stage.closed = "closed"
+    assert stage.play("clean") == 0 and not stage.file.exists()
+
+
+def test_clean_takes_out_only_what_the_pilot_wrote(stage):
+    """R157-03: rules of the same role that somebody else applied, and rules that changed since."""
+    assert stage.by_role("apply")[0] == 0
+    assert stage.play("clean") == 0 and stage.file.exists() and "no permissions of this pilot" in stage.text
+    assert stage.play() == 0 and stage.play("clean") == 0 and stage.file.exists() and stage.effects == [] and "before this pilot" in stage.text
+    stage.file.unlink()
+    stage.no = ("delete the",)
+    assert stage.play("clean") == 0 and stage.play() == 0 and stage.file.exists()
+
+
+def test_rules_that_opencode_did_not_take_leave_nothing(stage, monkeypatch):
+    real = stage.host_
+    monkeypatch.setattr(stage.script, "hospedeiro", lambda args, *more: print('{"status": "error", "message": "not read"}') or 1 if args[0] == "apply" else real(args, *more))
+    assert stage.play() == 1 and not stage.file.exists() and stage.effects == [] and "not applied: not read" in stage.text

@@ -14,7 +14,8 @@ Run it with the Python where SAWE is installed, in the worktree of the reviewer,
 prepare    checks the machine and keeps the options in --folder; shows the text that the task of Orca needs
 continue   takes the next step. When it has to wait, it says for what and leaves: run it again later
 outside    asks for a dispatch, without executing it, from where there is no Run: SAWE has to refuse
-clean      takes out of the worktree the permissions that the pilot wrote. At the end, "continue" already offers it
+clean      takes out of the worktree the permissions that the pilot wrote, and only those, when its worker is known to have ended.
+           At the end, "continue" already offers it
 report     shows what is already known
 
 It only runs on the wheel with the SHA-256 that is given: the one of the qualified candidate.
@@ -108,6 +109,28 @@ class Casa:
                 raise Parar("The journal of SAWE could not be read.")
             return [dict(linha) for linha in journal.every()]
 
+    def chamadas(self, operacao: str) -> list[dict[str, Any]]:
+        """The calls that SAWE recorded for the operation. It records one before it sends anything (``Journal.begin_call``)."""
+        from sawe.journal import JournalReading
+        with closing(JournalReading(self.estado / "journal.db")) as journal:
+            if not journal.available:
+                raise Parar("The journal of SAWE could not be read.")
+            return list(journal.calls(operacao))
+
+    def arquivo(self, agente: str, worktree: str) -> Path:
+        """Where SAWE writes the permissions of this agent in this worktree."""
+        from sawe_orca.permissions import ADAPTERS
+        return Path(self.runtime().orca.worktree_info(worktree)["directory"]) / ADAPTERS[agente]["file"]
+
+    def terminado(self, dispatch: str) -> bool | None:
+        """Whether Orca says, now, that this worker is no longer there. None if it does not say, or if it knows no such worker."""
+        from sawe_orca.orca import OrcaError, ended
+        try:
+            visto = self.runtime().orca.seen(dispatch)
+        except OrcaError:
+            return None
+        return ended(visto["liveness"]) if visto else None
+
 
 def agora() -> float:
     return time.time()
@@ -120,10 +143,18 @@ def codigos(dito: dict[str, Any]) -> list[str]:
     return [m for m in dito.get("reasons") or () if isinstance(m, str) and re.fullmatch(r"[A-Z_]+", m)]
 
 
+def lida(arquivo: str | Path) -> dict[str, Any]:
+    return json.loads(Path(arquivo).read_text(encoding="utf-8"))
+
+
 class Piloto:
     ONDE = "#125"  # where the report goes
     PUBLICADA = ("M-4 the review is published without an authorization written by hand", "#117 the review is still published after it was tracked")
     PROVADA = "M-4 the operation ended with its objective proven"
+    # RC-Q06: what has to have a line in the report. "#114" is contingent, and the maintainer decides on it.
+    OBRIGATORIAS = ("#115 connection to GitHub checked by doctor", "#118 text of the task", "#116 model not listed", "#116 terminal outside the Run",
+                    "#114 dispatch refused by Orca", "#117 tracking before publishing does not close the review", "#119 permissions in force",
+                    "#119 log of permissions", "M-4 with the authorization expired the review is not published", *PUBLICADA, PROVADA)
 
     def __init__(self, pasta: Path, dado: dict[str, Any]):
         self.pasta, self.dado, self.casa = pasta, dado, self.hospedeiro(dado)
@@ -153,7 +184,7 @@ class Piloto:
 
     def relatar(self, chave: str, sinal: str, texto: str) -> None:
         """One line for each key: a step that is repeated does not repeat its line."""
-        self.guardar(relato={**self.dado.get("relato", {}), chave: f"{sinal:<9} {chave}: {texto}"})
+        self.guardar(relato={**self.dado.get("relato", {}), chave: e3b.linha(sinal, chave, texto)})
         print(f"  {self.dado['relato'][chave]}")
 
     def conferir(self, chave: str, certo: bool, texto: str) -> None:
@@ -222,7 +253,7 @@ class Piloto:
         return next(p for n in range(1, 1000) if not os.path.lexists(p := self.pasta / f"{nome}-{n}.json"))
 
     def vence(self, arquivo: str) -> float:
-        return datetime.fromisoformat(json.loads(Path(arquivo).read_text(encoding="utf-8"))["expires_at"]).timestamp()
+        return datetime.fromisoformat(lida(arquivo)["expires_at"]).timestamp()
 
     def argumentos(self, **troca: str) -> list[str]:
         d = {**self.dado, **troca}
@@ -239,6 +270,8 @@ class Piloto:
         self.guardar(tarefa=dita)
 
     def autorizar(self) -> None:
+        if self.dado.get("esperada"):  # a dispatch was asked for with the one there is, and the journal has still to say what came of it
+            return
         if self.dado.get("autorizacao") and (self.dado.get("dispatch") or self.vence(self.dado["autorizacao"]) > agora() + 60):
             return
         titulo("Authorize the review, for 1 hour")
@@ -277,6 +310,7 @@ class Piloto:
         self.guardar(recusas=True)
 
     def fora(self) -> None:
+        self.identificar()
         if not self.dado.get("autorizacao") or self.dado.get("dispatch"):
             raise Parar('This step is only for when "continue" asks for it.')
         if os.environ.get("ORCA_TERMINAL_HANDLE"):
@@ -288,32 +322,109 @@ class Piloto:
         """The permissions of the purpose, if the profile gives them: unless they are applied, the dispatch is refused."""
         if not self.dado.get("conjunto") or self.dado.get("dispatch"):
             return
-        onde = ["--purpose", self.dado["purpose"], "--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
-        if self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied":  # also after an interruption: only what is there counts
-            return
-        titulo("The permissions of the reviewer in the worktree")
-        if not autoriza("write in the worktree the permissions that the preparation read", f"worker permissions apply {shlex.join(onde)}"):
-            raise Parar("Without the permissions the dispatch would be refused.")
-        self.guardar(aplicadas=True)  # before writing: if it stops in the middle, "clean" still takes them out
-        codigo, dito = self.resposta(self.casa.permissoes, ["apply", *onde])
-        if codigo or dito.get("status") != "applied":
-            self.guardar(aplicadas=False)
-            raise Parar(f"The permissions were not applied: {self.recusa(dito)}")
+        self.permitir(self.dado["purpose"], self.dado["agent"], self.dado["worktree"], "regras", "The permissions of the reviewer in the worktree")
 
-    def nova_operacao(self) -> dict[str, Any] | None:
-        """The one this pilot created. Also after an interruption, so as never to dispatch twice."""
-        novas = [o for o in self.casa.operacoes() if o["operation_id"] not in self.dado["antes"] and o["target"].casefold() == self.dado["alvo"].casefold()
-                 and str(o["capability"]).startswith("dispatch_") and o["profile"] == self.dado["profile"]]
-        if len(novas) > 1:
-            raise Parar("The journal has more than one new operation of this PR. Did another person or agent dispatch? Check with sawe status.")
-        return novas[0] if novas else None
+    def escrita(self, chave: str, agente: str, worktree: str, purpose: str) -> Any:
+        """Whose the permissions of this worktree are. ``chave``: where it is kept in the progress."""
+        onde = ["--purpose", purpose, "--agent", agente, "--worktree", worktree]
+        return e3b.Escrita(self.casa.arquivo(agente, worktree), lambda: self.resposta(self.casa.permissoes, ["check", *onde])[1].get("status") == "applied",
+                           lambda: self.dado.get(chave), lambda regras: self.guardar(**{chave: regras}))
+
+    def permitir(self, purpose: str, agente: str, worktree: str, chave: str, nome: str) -> None:
+        onde, escrita = ["--purpose", purpose, "--agent", agente, "--worktree", worktree], self.escrita(chave, agente, worktree, purpose)
+        if escrita.pronta():  # also after an interruption: only what is there counts
+            return
+        titulo(nome)
+        if not autoriza("write in the worktree the permissions of this purpose", f"worker permissions apply {shlex.join(onde)}"):
+            raise Parar("Without the permissions the dispatch would be refused.")
+
+        def chamada() -> tuple[bool, str]:
+            codigo, dito = self.resposta(self.casa.permissoes, ["apply", *onde])
+            return not codigo and dito.get("status") == "applied", self.recusa(dito)
+        escrita.aplicar(chamada)
+
+    def ocupada(self, worktree: str) -> str | None:
+        """Why a worker may still need the permissions of this worktree; None only if every one that was sent there is known to have ended."""
+        from sawe_orca.orca import directory
+        lugar = self.casa.arquivo("opencode", worktree).parents[1].resolve()
+        for feita in self.casa.operacoes():
+            dado = json.loads(feita["parameters"] or "{}")
+            executada = (json.loads(feita["expectation"] or "{}").get("execution") or {}).get("worktree") or ""
+            nomes = (dado.get("worktree") or "", executada)
+            if worktree not in nomes and not any(d and Path(d).resolve() == lugar for d in map(directory, nomes)):
+                continue
+            aberta = feita["state"] in ("intended", "submitted", "uncertain")
+            if not feita["dispatch_id"]:
+                if aberta:
+                    return "an operation of this worktree is open and has no receipt, so a worker may be there"
+            elif (fim := self.casa.terminado(feita["dispatch_id"])) is False:
+                return "a worker of this worktree has not ended"
+            elif fim is None and (aberta or feita["operation_id"] in self.minhas()):
+                return "Orca does not say that a worker of this worktree has ended"
+        return None
+
+    def minhas(self) -> set[str]:
+        return {self.dado["operacao"]} if self.dado.get("operacao") else set()
+
+    def retirar(self, purpose: str, agente: str, worktree: str, chave: str) -> None:
+        escrita = self.escrita(chave, agente, worktree, purpose)
+        nossa, porque = escrita.nossa()
+        if not nossa:
+            return print(porque)
+        fica = 'They stay. To take them out later, run "clean".'
+        if ocupada := self.ocupada(worktree):
+            return print(f"The permissions are not taken out: {ocupada}. {fica}")
+        onde = ["--agent", agente, "--worktree", worktree]
+        if not autoriza("take out of the worktree the permissions that this pilot wrote", f"worker permissions remove {shlex.join(onde)}"):
+            return print(fica)
+        nossa, porque = escrita.nossa()  # they may have changed while the person answered
+        if not nossa:
+            return print(porque)
+        codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
+        if codigo:
+            return print(f"They were NOT taken out: {self.recusa(dito)}")
+        escrita.guardar(None)
+        print("The permissions were taken out.")
+
+    # Which operation is of this pilot (R157-02) --------------------------------------------------------------------------------
+
+    def esperar_operacao(self, autorizacao: str | Path, capacidade: str, parametros: dict[str, Any]) -> dict[str, Any]:
+        """What the operation has to be, kept before the dispatch: from there on, only the journal says whether it was made."""
+        return {"antes": [o["operation_id"] for o in self.casa.operacoes()], "autoridade": lida(autorizacao)["authority_id"], "capacidade": capacidade,
+                "parametros": parametros}
+
+    def nova_operacao(self, esperada: dict[str, Any], dita: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """The one that this authorization reserved, and that is what was asked for. Also after an interruption, so as never to dispatch twice.
+
+        The target and the profile do not tell it from another: only the authorization does, which no other dispatch has. SAWE records it
+        with the reservation, before it starts anything. ``dita``: what the dispatch answered, if it did: it has to be the same one."""
+        novas = [o for o in self.casa.operacoes() if o["operation_id"] not in esperada["antes"]]
+        nossas = [o for o in novas if o["authority_id"] == esperada["autoridade"] and str(o["capability"]).startswith("dispatch_")]
+        if len(nossas) > 1:
+            raise Parar("The journal has more than one new operation with this authorization. Nobody can say which one is of the pilot: see sawe status.")
+        dita = dita or {}
+        disse = (dita.get("operation_id"), (dita.get("receipt") or {}).get("dispatchId"))
+        if not nossas:
+            if any(disse):
+                raise Parar("The dispatch answered with an operation that the journal does not have with this authorization. NO PROOF that it is of the pilot.")
+            if any(o["target"].casefold() == self.dado["alvo"].casefold() for o in novas):
+                print("\nThere is a new operation on this PR with another authorization. It is not of this pilot, and it is not used.")
+            return None
+        nossa = nossas[0]
+        igual = {"the capability": nossa["capability"] == esperada["capacidade"], "the target": nossa["target"].casefold() == self.dado["alvo"].casefold(),
+                 "the profile": nossa["profile"] == self.dado["profile"], "the parameters": json.loads(nossa["parameters"] or "{}") == esperada["parametros"],
+                 "the operation that was answered": disse[0] in (None, nossa["operation_id"]), "the receipt": disse[1] in (None, nossa["dispatch_id"])}
+        if outros := [nome for nome, certo in igual.items() if not certo]:
+            raise Parar(f"The operation with this authorization is not the one that was asked for ({', '.join(outros)}). NO PROOF that it is of the pilot.")
+        return nossa
 
     def despachar(self) -> None:
         if self.dado.get("dispatch"):
             return
         titulo("A reviewer")
         autorizacao = Path(self.dado["autorizacao"])
-        if self.dado.get("antes") is None:
+        dita = None
+        if self.dado.get("esperada") is None:
             codigo, dito = self.resposta(self.casa.despacho, self.argumentos(), autorizacao)
             if codigo or dito.get("allowed") is not True:
                 if "MODEL_NOT_LISTED" in codigos(dito) or "TERMINAL_NOT_OF_RUN" in codigos(dito):
@@ -321,13 +432,18 @@ class Piloto:
                 raise Parar(f"SAWE would not dispatch now, and nothing was done: {self.recusa(dito)}")
             if not autoriza("start ONE reviewer in Orca, with your model and your account", f"worker dispatch {shlex.join(self.argumentos())} --live"):
                 raise Parar("No reviewer was started.")
-            self.guardar(antes=[o["operation_id"] for o in self.casa.operacoes()])
-            codigo, dito = self.resposta(self.casa.despacho, [*self.argumentos(), "--live"], autorizacao)
+            d = self.dado
+            capacidade = next(c for c in lida(autorizacao)["capabilities"] if c.startswith("dispatch_"))
+            self.guardar(esperada=self.esperar_operacao(autorizacao, capacidade, {
+                "purpose": d["purpose"], "task_id": d["tarefa"], "worktree": d["worktree"], "agent": d["agent"], "model": d["model"], "findings": [],
+                "head": d["head"], "base": d["base"], **({"supersedes": d["substitui"]} if d.get("substitui") else {})}))
+            codigo, dita = self.resposta(self.casa.despacho, [*self.argumentos(), "--live"], autorizacao)
+            dito = dita
             if codigo:
                 print(f"\nThe dispatch was not accepted: {self.recusa(dito)}")
-        feita = self.nova_operacao()
+        feita = self.nova_operacao(self.dado["esperada"], dita)
         if feita is None:
-            self.guardar(antes=None)
+            self.guardar(esperada=None)
             raise Parar("Nothing was reserved or started. Fix what was said above and run it again.")
         if feita["state"] == "uncertain" and not feita["dispatch_id"]:
             self.encerrar(feita["operation_id"])
@@ -344,7 +460,7 @@ class Piloto:
         print("  The reviewer started.")
 
     def substituir(self, operacao: str) -> None:
-        self.guardar(substitui=operacao, antes=None)
+        self.guardar(substitui=operacao, esperada=None)
         raise Esperar("That operation is closed. Fix the cause that Orca told, if any, and go on: the next dispatch supersedes it.")
 
     def encerrar(self, operacao: str) -> None:
@@ -421,29 +537,44 @@ class Piloto:
             raise Parar(f"Nothing was authorized: {self.recusa(dito)}")
         self.guardar(outra=str(saida))
 
+    def reconciliar(self) -> None:
+        """R157-05: a publication that was asked for and whose end is not known here. Seen on the PR, it is done. If a call of it is in the
+        journal, it may have been sent, and it is never repeated. SAWE records the call before it sends: without one, or with one that it
+        recorded as not sent, nothing left, and it may be asked for again, with another "yes"."""
+        if self.dado.get("publicada") or not self.dado.get("publicando"):
+            return
+        titulo("What came of the publication")
+        dito = self.acompanhar()  # GitHub first, and then the journal: a call that begins meanwhile is seen
+        entrega = ((dito.get("observation") or {}).get("delivery") or {}).get("status")
+        talvez = [c for c in self.casa.chamadas(self.dado["operacao"]) if c["unsent"] is None]
+        if entrega == "confirmed":
+            for chave in self.PUBLICADA:
+                self.conferir(chave, bool(talvez), "delivery confirmed" if talvez else "delivery confirmed, but by no call of SAWE")
+            self.guardar(publicada=True)
+            return self.provar(dito)
+        if talvez:
+            for chave in self.PUBLICADA:
+                self.relatar(chave, "NO PROOF", f"a call may have been sent; delivery {entrega}")
+            raise Esperar("See on the PR whether the review is there. The script does not try to publish again; running it again only checks.")
+        self.guardar(publicando=False)
+        print("Nothing was sent: the journal has no call that may have been. It can be asked for again.")
+
     def sair(self) -> None:
         if self.dado.get("publicada"):
             return
         titulo("Publish the review")
-        if not self.dado.get("publicando"):
-            codigo, dito = self.publicar(self.dado["outra"])
-            if codigo or dito.get("allowed") is not True:
-                raise Parar(f"SAWE would not publish now, and nothing was sent: {self.recusa(dito)}")
-            if not autoriza("publish the text you authorized, as a review comment on the PR", f"review publish {self.dado['alvo']} --live"):
-                raise Parar("Nothing was published.")
-            self.guardar(publicando=True)  # from here on it only checks: the script never repeats the call
-            codigo, dito = self.publicar(self.dado["outra"], "--live")
-            respondida = codigo == 0 and (dito.get("receipt") or {}).get("outcome") == "answered"
-            if not respondida:
-                print(f"\nThe publication did not answer as expected: {self.recusa(dito)}")
-        dito = self.acompanhar()
-        entrega = ((dito.get("observation") or {}).get("delivery") or {}).get("status")
-        for chave in self.PUBLICADA:
-            self.conferir(chave, entrega == "confirmed", f"delivery {entrega}")
-        if entrega != "confirmed":
-            raise Esperar("See on the PR whether the review is there. The script does not try to publish again; running it again only checks.")
-        self.guardar(publicada=True)
-        self.provar(dito)
+        codigo, dito = self.publicar(self.dado["outra"])
+        if codigo or dito.get("allowed") is not True:
+            raise Parar(f"SAWE would not publish now, and nothing was sent: {self.recusa(dito)}")
+        if not autoriza("publish the text you authorized, as a review comment on the PR", f"review publish {self.dado['alvo']} --live"):
+            raise Parar("Nothing was published.")
+        self.guardar(publicando=True)  # from here on the journal and the PR say what came of it, also after an interruption
+        codigo, dito = self.publicar(self.dado["outra"], "--live")
+        if codigo or (dito.get("receipt") or {}).get("outcome") != "answered":
+            print(f"\nThe publication did not answer as expected: {self.recusa(dito)}")
+        self.reconciliar()
+        if not self.dado.get("publicada"):
+            raise Esperar("The review was not published.")
 
     def provar(self, dito: dict[str, Any] | None = None) -> None:
         """RC-Q06: a delivery that was seen is not the objective of the contract. It is committed only if the profile also accepts how the
@@ -458,31 +589,27 @@ class Piloto:
         self.guardar(provada=provada)
 
     def limpar(self) -> None:
-        if not self.dado.get("aplicadas"):
-            return print("\nThere are no permissions of this pilot in the worktree.")
         titulo("Cleaning")
-        if self.dado.get("dispatch") and not self.dado.get("acompanhada"):
-            print("The reviewer may still be working. Without the permissions, it can no longer work.")
-        onde = ["--agent", self.dado["agent"], "--worktree", self.dado["worktree"]]
-        if not autoriza("take out of the worktree the permissions that this pilot wrote", f"worker permissions remove {shlex.join(onde)}"):
-            return print('They are still there. To take them out later, run "clean".')
-        codigo, dito = self.resposta(self.casa.permissoes, ["remove", *onde])
-        if codigo:
-            print(f"They were NOT taken out: {self.recusa(dito)}")
-        else:
-            self.guardar(aplicadas=False)
-            print("The permissions were taken out.")
+        self.retirar(self.dado["purpose"], self.dado["agent"], self.dado["worktree"], "regras") if self.dado.get("regras") else print(
+            "There are no permissions of this pilot in the worktree.")
+
+    def sozinho(self, passo: Callable[[], None]) -> None:
+        """An action asked for by itself: "clean" has an effect, and "report" is evidence. Each is as sure of what it runs on as "continue"."""
+        self.identificar()
+        passo()
 
     def seguir(self) -> None:
         if not self.dado.get("preparado"):
             raise Parar('The preparation did not end. Run "prepare" again.')
         self.identificar()
-        for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.outra, self.sair, self.provar, self.limpar):
+        for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.reconciliar, self.outra, self.sair, self.provar, self.limpar):
             passo()
         self.relatorio()
 
     def relatorio(self) -> None:
         linhas = list(self.dado.get("relato", {}).values())
+        if self.terminou():
+            linhas += e3b.faltantes(linhas, self.OBRIGATORIAS)
         print(f"\n------------------- report, to paste in {self.ONDE} -------------------")
         print("\n".join(f"{nome}: {visto}" for nome, visto in (*self.dado.get("identidade", ()), *self.dado.get("ferramentas", ()))))
         print("\n".join(linhas) or "Nothing yet.")
@@ -529,13 +656,13 @@ def main(argv: list[str] | None = None) -> int:
             comecar(dado, pasta).preparo()
         else:
             piloto = Piloto.lido(pasta)
-            {"continue": piloto.seguir, "outside": piloto.fora, "clean": piloto.limpar, "report": piloto.relatorio}[dado.action]()
+            {"continue": piloto.seguir, "outside": piloto.fora, "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
     except Esperar as motivo:
         print(f'\nThat is all for now. {motivo}\nTo go on: run "continue" again.')
         return 0
     except Parar as motivo:
         print(f"\nStopped: {motivo}")
-        if dado.action == "continue" and piloto and piloto.dado.get("aplicadas"):
+        if dado.action == "continue" and piloto and (piloto.dado.get("regras") or {}).get("state") in ("applying", "applied"):
             print('The permissions of the reviewer are still in the worktree. If you will not go on, run "clean".')
         return 1
     except ImportError:

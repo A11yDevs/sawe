@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -180,6 +181,10 @@ def test_a_refusal_that_reserved_something_is_not_the_expected_one(scene, monkey
 def ready(scene):
     """Until there is a review to publish, and its authorization expired."""
     assert scene.begin() == 0, scene.text
+    ready_from_here(scene)
+
+
+def ready_from_here(scene):
     assert scene.play() == 0 and "has not ended yet" in scene.text, scene.text
     grant = json.loads(Path(scene.said()["autorizacao"]).read_text())
     assert 0 < datetime.fromisoformat(grant["expires_at"]).timestamp() - time.time() <= 3600
@@ -267,7 +272,7 @@ def test_an_interruption_never_dispatches_twice(scene, monkeypatch):
     assert scene.begin() == 0
     real = scene.script.Piloto.nova_operacao
 
-    def stopped(pilot):
+    def stopped(pilot, *_):
         raise KeyboardInterrupt
     monkeypatch.setattr(scene.script.Piloto, "nova_operacao", stopped)
     assert scene.play() == 1 and len(scene.started) == 1
@@ -298,18 +303,221 @@ def test_an_interruption_as_the_permissions_are_applied_asks_for_them_again(scen
     assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1, scene.text
 
 
-@pytest.mark.parametrize("dispatched", [False, True])
-def test_a_pilot_that_stops_for_good_can_be_cleaned(scene, dispatched):
-    scene.no = () if dispatched else ("start ONE",)
-    assert scene.begin() == 0 and scene.play() == (0 if dispatched else 1) and scene.hooks.exists()
-    assert dispatched or 'run "clean"' in scene.text
+def test_a_pilot_that_stops_for_good_can_be_cleaned(scene):
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1 and scene.hooks.exists() and 'run "clean"' in scene.text
     scene.no = ("take out of the worktree",)
     assert scene.play("clean") == 0 and scene.hooks.exists()
     scene.no = ()
-    assert scene.play("clean") == 0 and not scene.hooks.exists() and ("may still be working" in scene.text) is dispatched
+    assert scene.play("clean") == 0 and not scene.hooks.exists()
     assert scene.play("clean") == 0 and "There are no permissions" in scene.text and scene.effects.count("remove") == 1
-    if not dispatched:  # and it can still go on: they are asked for again
-        assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1
+    assert scene.play() == 0 and scene.hooks.exists() and len(scene.started) == 1  # and it can still go on: they are asked for again
+
+
+# R157-03: whose the permissions are, and who may still need them ------------------------------------------------------------------
+
+@pytest.mark.parametrize("liveness, says", [("live", "has not ended"), ("unverifiable", "does not say"), (None, "does not say")])
+def test_the_permissions_stay_unless_the_worker_is_known_to_have_ended(scene, monkeypatch, liveness, says):
+    assert scene.begin() == 0 and scene.play() == 0
+    dispatch = scene.said()["dispatch"]
+    seen = {"dispatchId": dispatch, "state": "running", "liveness": liveness} if liveness else None
+    monkeypatch.setattr(Orca, "seen", lambda orca, asked: seen)
+    assert scene.play("clean") == 0 and says in scene.text and scene.hooks.exists() and "remove" not in scene.effects
+    monkeypatch.undo()
+
+
+def test_the_permissions_go_when_the_worker_ended(scene):
+    assert scene.begin() == 0 and scene.play() == 0
+    scene.finishes()
+    assert scene.play("clean") == 0 and not scene.hooks.exists() and scene.effects.count("remove") == 1, scene.text
+
+
+def test_the_worker_of_somebody_else_in_the_worktree_is_also_waited_for(scene):
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1
+    scene.journal.reserve(operation_key="other", capability="dispatch_reviewer", target="A11yDevs/acessilia#1", parameters={"worktree": scene.selector},
+                          profile="another", authority_id="x", executor="orca")
+    assert scene.play("clean") == 0 and "has no receipt" in scene.text and scene.hooks.exists()
+
+
+def test_permissions_that_were_there_are_used_and_stay(scene):
+    assert scene.begin() == 0
+    scene.script.Casa(scene.said()).permissoes(["apply", "--purpose", "technical_review", "--agent", scene.agent, "--worktree", scene.selector])
+    before = scene.hooks.read_bytes()
+    ready_from_here(scene)
+    assert scene.play() == 0 and scene.posted and scene.hooks.read_bytes() == before and "remove" not in scene.effects
+    assert scene.play("clean") == 0 and scene.hooks.read_bytes() == before and "before this pilot" in scene.text
+
+
+def test_a_file_of_another_set_is_neither_written_over_nor_taken_out(scene):
+    """The reproduction of R157-03: SAWE would restore it after a refused ``apply``, and "clean" took it for its own."""
+    assert scene.begin() == 0
+    scene.hooks.parent.mkdir(exist_ok=True)
+    scene.hooks.write_text(json.dumps({"sawe-permissions": {"PreToolUse": []}}))
+    before = scene.hooks.read_bytes()
+    assert scene.play() == 1 and "Nothing was written" in scene.text and "apply" not in scene.effects
+    assert scene.play("clean") == 0 and scene.hooks.read_bytes() == before and "remove" not in scene.effects
+
+
+@pytest.mark.parametrize("stops", ["refused", "before", "after", "another"])
+def test_an_apply_that_did_not_end_leaves_only_what_is_of_others(scene, monkeypatch, stops):
+    real = scene.script.Casa.permissoes
+
+    def broken(house, args):
+        if args[0] != "apply":
+            return real(house, args)
+        if stops == "refused":
+            print(json.dumps({"status": "error", "message": "no"}))
+            return 1
+        if stops != "before":
+            real(house, args)
+        if stops == "another":
+            scene.hooks.write_text(json.dumps({"sawe-permissions": {"PreToolUse": []}}))
+        raise KeyboardInterrupt
+    assert scene.begin() == 0
+    monkeypatch.setattr(scene.script.Casa, "permissoes", broken)
+    assert scene.play() == 1
+    monkeypatch.setattr(scene.script.Casa, "permissoes", real)
+    assert (scene.said()["regras"] is None) is (stops == "refused")
+    assert scene.play("clean") == 0 and scene.hooks.exists() is (stops == "another"), scene.text
+    assert (stops != "another") or "It stays" in scene.text
+
+
+def test_permissions_that_changed_since_are_left(scene):
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1
+    scene.hooks.write_text(scene.hooks.read_text() + "\n")
+    assert scene.play("clean") == 0 and scene.hooks.exists() and "changed after this pilot" in scene.text and "remove" not in scene.effects
+
+
+# R157-02: which operation is of the pilot --------------------------------------------------------------------------------------------
+
+EXPECTED = {"antes": ["op_old"], "autoridade": "review-a", "capacidade": "dispatch_reviewer", "parametros": {"purpose": "technical_review", "head": "h"}}
+
+
+def row(**change):
+    return {"operation_id": "op_1", "authority_id": "review-a", "capability": "dispatch_reviewer", "target": TARGET, "profile": "p", "dispatch_id": "ctx_1",
+            "parameters": json.dumps(EXPECTED["parametros"]), "state": "submitted", **change}
+
+
+@pytest.mark.parametrize("rows, said, found", [
+    ([], None, None), ([row()], None, "op_1"), ([row(operation_id="op_old")], None, None),
+    ([row()], {"operation_id": "op_1", "receipt": {"dispatchId": "ctx_1"}}, "op_1"),
+    ([row(authority_id="somebody", capability="dispatch_developer")], None, None), ([row(authority_id=None)], None, None),
+    ([row(operation_id="op_2", authority_id="somebody"), row()], None, "op_1"),
+    ([row(authority_id="somebody")], {"receipt": {"dispatchId": "ctx_1"}}, "does not have with this authorization"),
+    ([row(), row(operation_id="op_2")], None, "more than one"), ([row(capability="dispatch_developer")], None, "the capability"),
+    ([row(target="A11yDevs/acessilia#1")], None, "the target"), ([row(profile="q")], None, "the profile"),
+    ([row(parameters=json.dumps({"purpose": "correction", "head": "h"}))], None, "the parameters"),
+    ([row()], {"operation_id": "op_9"}, "the operation that was answered"), ([row()], {"receipt": {"dispatchId": "ctx_9"}}, "the receipt")])
+def test_only_the_operation_of_this_authorization_and_request_is_of_the_pilot(scene, monkeypatch, rows, said, found):
+    monkeypatch.setattr(scene.script.Casa, "operacoes", lambda house: rows)
+    pilot = scene.script.Piloto(scene.folder, {"alvo": TARGET, "profile": "p"})
+    if found is None or found.startswith("op_"):
+        assert (pilot.nova_operacao(EXPECTED, said) or {}).get("operation_id") == found
+    else:
+        with pytest.raises(scene.script.Parar, match=found):
+            pilot.nova_operacao(EXPECTED, said)
+
+
+def test_a_concurrent_operation_is_not_the_reviewer_of_the_pilot(scene, monkeypatch):
+    """The reproduction of R157-02, through the script: the dispatch reserves nothing, and another one appears on the PR."""
+    real = scene.script.Casa.despacho
+
+    def dispatch(house, args, authorization):
+        if "--live" not in args:
+            return real(house, args, authorization)
+        scene.journal.reserve(operation_key="other", capability="dispatch_reviewer", target=TARGET, parameters={}, profile="p",
+                              authority_id="somebody-else", executor="orca")
+        return 1
+    assert scene.begin() == 0
+    monkeypatch.setattr(scene.script.Casa, "despacho", dispatch)
+    assert scene.play() == 1 and "It is not of this pilot" in scene.text and "Nothing was reserved" in scene.text and "operacao" not in scene.said()
+
+
+def test_an_authorization_that_expired_as_it_was_interrupted_is_not_replaced(scene, monkeypatch):
+    """The one of the dispatch is what tells its operation: another one, given in between, would hide it."""
+    real = scene.script.Piloto.nova_operacao
+    monkeypatch.setattr(scene.script.Piloto, "nova_operacao", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert scene.begin() == 0 and scene.play() == 1 and len(scene.started) == 1
+    monkeypatch.setattr(scene.script.Piloto, "nova_operacao", real)
+    scene.expires()
+    assert scene.play() == 0 and len(scene.started) == 1 and scene.effects.count("review") == 1 and scene.said()["dispatch"], scene.text
+
+
+# R157-05: a publication that stopped ------------------------------------------------------------------------------------------------
+
+def test_a_publication_that_stopped_before_the_call_is_asked_for_again(scene, monkeypatch):
+    ready(scene)
+    real = scene.script.Casa.publicacao
+
+    def stopped(house, args, authorization):
+        if "--live" in args:
+            raise KeyboardInterrupt
+        return real(house, args, authorization)
+    monkeypatch.setattr(scene.script.Casa, "publicacao", stopped)
+    assert scene.play() == 1 and scene.posted == [] and scene.said()["publicando"]
+    monkeypatch.setattr(scene.script.Casa, "publicacao", real)
+    scene.no = ("publish the text",)
+    assert scene.play() == 1 and "Nothing was sent" in scene.text and scene.posted == []  # not without another yes
+    scene.no = ()
+    assert scene.play() == 0 and len(scene.posted) == 1 and re.search("^OK +M-4 the review is published", scene.report, re.M), scene.text
+
+
+@pytest.mark.parametrize("recorded", ["begun", "in doubt"])
+def test_a_call_that_may_have_been_sent_is_never_repeated(scene, monkeypatch, recorded):
+    ready(scene)
+    real = scene.script.Casa.publicacao
+
+    def lost(house, args, authorization):
+        if "--live" not in args:
+            return real(house, args, authorization)
+        said = scene.said()
+        call, _ = scene.journal.begin_call(said["operacao"], execution=f"orca:{said['dispatch']}", effect="report_published", intent={})
+        if recorded == "in doubt":
+            scene.journal.record_call(said["operacao"], call["call_id"], doubt="timeout")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(scene.script.Casa, "publicacao", lost)
+    assert scene.play() == 1
+    monkeypatch.setattr(scene.script.Casa, "publicacao", real)
+    for _ in range(2):
+        assert scene.play() == 0 and "does not try to publish again" in scene.text and scene.posted == [] and scene.effects.count("publish") == 1
+    assert re.search("^NO PROOF +M-4 the review is published.*may have been sent", scene.report, re.M)
+
+
+def test_a_call_recorded_as_not_sent_can_be_asked_for_again(scene, monkeypatch):
+    ready(scene)
+    real = scene.script.Casa.publicacao
+
+    def unsent(house, args, authorization):
+        if "--live" not in args:
+            return real(house, args, authorization)
+        said = scene.said()
+        call, _ = scene.journal.begin_call(said["operacao"], execution=f"orca:{said['dispatch']}", effect="report_published", intent={})
+        scene.journal.record_call(said["operacao"], call["call_id"], unsent="no_credential")
+        return 1
+    monkeypatch.setattr(scene.script.Casa, "publicacao", unsent)
+    assert scene.play() == 0 and "The review was not published" in scene.text and not scene.said()["publicando"]
+    monkeypatch.setattr(scene.script.Casa, "publicacao", real)
+    assert scene.play() == 0 and len(scene.posted) == 1, scene.text
+
+
+def test_a_review_on_the_pr_that_sawe_did_not_send_is_no_proof_of_its_publication(scene, monkeypatch):
+    ready(scene)
+    assert scene.play() == 0
+    said = scene.said()
+    (scene.folder / "piloto.json").write_text(json.dumps({**said, "publicada": False, "provada": False}))
+    monkeypatch.setattr(scene.script.Casa, "chamadas", lambda *_: [])
+    assert scene.play() == 0 and len(scene.posted) == 1 and re.search("^DIFFERENT M-4 the review is published.*by no call of SAWE", scene.report, re.M)
+
+
+def test_the_log_without_a_set_has_its_line_at_the_end(scene):
+    """R157-04: a profile without permissions leaves #119 without a line."""
+    scene.with_config(operations=CONTRACTED)
+    ready(scene)
+    assert scene.play() == 0
+    last = scene.text.rsplit("to paste in", 1)[1]
+    assert "NO PROOF  #119 permissions in force: it was not done" in last and "NO PROOF  #119 log of permissions: it was not done" in last
 
 
 @pytest.mark.parametrize("broken", ["connection", "permissions"])
@@ -386,7 +594,7 @@ def test_the_report_tells_a_delivery_from_a_proven_objective(scene, monkeypatch)
 def test_an_answer_that_cannot_be_read_proves_nothing(scene, monkeypatch):
     ready(scene)
     monkeypatch.setattr(scene.script.Piloto, "acompanhar", lambda pilot: {})
-    assert scene.play() == 0 and "publicada" not in scene.said() and re.search("^DIFFERENT M-4 the review is published", scene.report, re.M)
+    assert scene.play() == 0 and "publicada" not in scene.said() and re.search("^NO PROOF +M-4 the review is published", scene.report, re.M)
     assert "the pilot has not ended yet" in scene.text.rsplit("Publish the review", 1)[1] or scene.play("report") == 0 and "has not ended yet" in scene.text
 
 
@@ -422,37 +630,117 @@ def test_the_report_says_what_it_ran_on_and_a_change_of_it_stops(scene):
     assert scene.play() == 1 and "no longer what the pilot began with: profile" in scene.text and scene.effects == []
 
 
-def test_the_wheel_is_told_by_what_pip_recorded(scene, tmp_path, monkeypatch):
-    """The real reading, of a package that is not this one."""
-    import base64
-    import hashlib
-    from importlib import metadata
+@pytest.mark.parametrize("action", ["outside", "clean", "report"])
+def test_every_action_is_only_of_the_qualified_wheel(scene, action):
+    """R157-01: also what is asked for by itself."""
+    scene.no = ("start ONE",)
+    assert scene.begin() == 0 and scene.play() == 1 and scene.hooks.exists()
+    scene.installed = ("1.2.0rc1", WHEEL, ["this Python imports sawe_orca from another place"])
+    before = scene.report
+    assert scene.play(action) == 1 and "not only the qualified wheel" in scene.text and scene.hooks.exists() and scene.report == before
 
-    import sawe
-    spec = importlib.util.spec_from_file_location("piloto_e3b_real", FILE.with_name("piloto-e3b.py"))
-    real = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "piloto_e3b_real", real)
-    spec.loader.exec_module(real)
-    site, scripts = tmp_path / "site", tmp_path / "bin"
-    info = site / "sawe_engine-9.dist-info"
-    for folder in (site / "sawe", info, scripts):
-        folder.mkdir(parents=True)
-    (site / "sawe/__init__.py").write_text("x = 1\n")
-    digest = base64.urlsafe_b64encode(hashlib.sha256(b"x = 1\n").digest()).rstrip(b"=").decode()
-    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: sawe-engine\nVersion: 9\n")
-    (info / "RECORD").write_text(f"sawe/__init__.py,sha256={digest},6\n")
+
+class Installed:
+    """A package that pip would have installed, with its commands, read by the script in a Python of its own."""
+
+    def __init__(self, path):
+        self.site, self.bin = path / "lib/site", path / "bin"
+        self.info = self.site / "sawe_engine-9.dist-info"
+        for name in ("sawe", "sawe_dev", "sawe_orca"):
+            (self.site / name).mkdir(parents=True)
+            (self.site / name / "__init__.py").write_text(f"name = '{name}'\n")
+        (self.site / "sawe_orca/cli.py").write_text("x = 1\n")
+        self.info.mkdir()
+        self.bin.mkdir()
+        for program in ("sawe", "sawe-role"):
+            self.command(program)
+        (self.info / "METADATA").write_text("Metadata-Version: 2.1\nName: sawe-engine\nVersion: 9\n")
+        self.origin({"archive_info": {"hashes": {"sha256": WHEEL}}})
+        self.record()
+
+    def command(self, program, first=None, more=""):
+        (self.bin / program).write_text(f"{first or f'#!{self.bin}/python3'}\nfrom sawe_orca.cli import main\n{more}")
+        (self.bin / program).chmod(0o755)
+
+    def origin(self, told):
+        (self.info / "direct_url.json").write_text(json.dumps({"url": "file:///x.whl", **told}))
+
+    def record(self):
+        import base64
+        import hashlib
+        files = [*self.site.glob("sawe*/*.py"), *self.bin.iterdir()]
+        (self.info / "RECORD").write_text("".join(
+            f"{os.path.relpath(f, self.site)},sha256={base64.urlsafe_b64encode(hashlib.sha256(f.read_bytes()).digest()).rstrip(b'=').decode()},1\n" for f in files))
+
+    def read(self, before=""):
+        code = f"""import sys; sys.path[:0] = [{str(self.site)!r}]
+import importlib.util as u, json
+s = u.spec_from_file_location("e3b", {str(FILE.with_name("piloto-e3b.py"))!r}); m = u.module_from_spec(s); sys.modules["e3b"] = m; s.loader.exec_module(m)
+m.sysconfig.get_path = lambda name: {str(self.bin)!r}
+{before}
+print(json.dumps(m.instalado()))"""
+        done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True, env={"PATH": str(self.bin)})
+        return json.loads(done.stdout)
+
+
+@pytest.fixture
+def installed(tmp_path):
+    return Installed(tmp_path / "a place")
+
+
+def test_the_wheel_is_told_by_what_pip_recorded(installed):
+    """The real reading, of a package that is not this one."""
+    assert installed.read() == ["9", WHEEL, []]
+    installed.origin({"dir_info": {"editable": True}})
+    assert installed.read()[1] is None
+    (installed.info / "direct_url.json").unlink()  # from an index: nobody can say which wheel
+    assert installed.read() == ["9", None, []]
+
+
+@pytest.mark.parametrize("name", ["sawe", "sawe_dev", "sawe_orca"])
+@pytest.mark.parametrize("how", ["shadowed", "changed", "added", "gone", "in use"])
+def test_no_package_of_another_place_passes_for_the_candidate(installed, tmp_path, name, how):
+    other, before = tmp_path / "other", ""
+    if how in ("shadowed", "in use"):
+        (other / name).mkdir(parents=True)
+        (other / name / "__init__.py").write_text("")
+        before = f"sys.path.insert(0, {str(other)!r})" + (f"; import {name}; sys.path.pop(0)" if how == "in use" else "")
+    elif how == "gone":
+        (installed.site / name / "__init__.py").unlink()
+    else:
+        (installed.site / name / ("__init__.py" if how == "changed" else "new.py")).write_text("x = 2\n")
+    found = installed.read(before)
+    assert found[:2] == ["9", WHEEL] and any(name in why for why in found[2]), found
+
+
+@pytest.mark.parametrize("program", ["sawe", "sawe-role"])
+@pytest.mark.parametrize("how, why", [("replaced", "not the one that was installed"), ("gone", "not the one of this Python"), ("link", "not the one of this Python"),
+                                      ("elsewhere", "not the one of this Python"), ("another python", "runs with another Python"), ("beside", "in place of SAWE")])
+def test_no_other_command_passes_for_the_one_of_the_candidate(installed, tmp_path, program, how, why):
+    command, before = installed.bin / program, ""
+    if how == "replaced":
+        installed.command(program, more="print('another')\n")
+    elif how == "gone":
+        command.unlink()
+    elif how == "link":
+        command.rename(tmp_path / "real")
+        command.symlink_to(tmp_path / "real")
+    elif how == "elsewhere":
+        (tmp_path / "first").mkdir()
+        (tmp_path / "first" / program).write_text("#!/bin/sh\n")
+        (tmp_path / "first" / program).chmod(0o755)
+        before = f"import os; os.environ['PATH'] = {str(tmp_path / 'first')!r} + os.pathsep + os.environ['PATH']"
+    elif how == "another python":
+        installed.command(program, first="#!/usr/bin/python3")
+        installed.record()
+    else:
+        (installed.bin / "sawe_orca").mkdir()
+    found = installed.read(before)
+    assert any(why in x for x in found[2]), found
+
+
+def test_a_long_path_of_python_is_read_from_the_second_line(installed):
     for program in ("sawe", "sawe-role"):
-        (scripts / program).write_text("#!/bin/sh\n")
-        (scripts / program).chmod(0o755)
-    monkeypatch.setattr(metadata, "distribution", lambda name: metadata.PathDistribution(info))
-    monkeypatch.setattr(sawe, "__file__", str(site / "sawe/__init__.py"))
-    monkeypatch.setattr(real.sysconfig, "get_path", lambda name: str(scripts))
-    monkeypatch.setenv("PATH", str(scripts))
-    assert real.instalado() == ("9", None, [])  # from a directory or an index: nobody can say which wheel
-    (info / "direct_url.json").write_text(json.dumps({"url": "file:///x", "dir_info": {"editable": True}}))
-    assert real.instalado()[1] is None
-    (info / "direct_url.json").write_text(json.dumps({"url": "file:///x.whl", "archive_info": {"hashes": {"sha256": WHEEL}}}))
-    assert real.instalado() == ("9", WHEEL, [])
-    (site / "sawe/__init__.py").write_text("x = 2\n")
-    (scripts / "sawe-role").unlink()
-    assert [x.split()[0] for x in real.instalado()[2]] == ["a", "the"]
+        installed.command(program, first=f"#!/bin/sh\n{3 * chr(39)}exec' \"{installed.bin}/python3\" \"$0\" \"$@\"\n' {3 * chr(39)}")
+    installed.record()
+    assert installed.read() == ["9", WHEEL, []]
