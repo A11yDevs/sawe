@@ -6,7 +6,7 @@
 
 ## 1. O que muda
 
-A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; a segunda, a `1.2.0rc2` (§16); a terceira, a `1.2.0rc3` (§17); desde 28/12/2026 é a `1.2.0rc4` (§18). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
+A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; a segunda, a `1.2.0rc2` (§16); a terceira, a `1.2.0rc3` (§17); a quarta e última, a `1.2.0rc4` (§18). O resultado e a decisão de lançar estão no §19. Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
 
 - **Piloto A**, da SEP-0004: um parecer técnico real e o papel que coordena;
 - **Piloto B**, a V1-05b: o ciclo guiado, quando um parecer arquitetural bloquear uma PR por um motivo legítimo.
@@ -36,6 +36,7 @@ A #103 só fecha com a evidência do piloto B, e só o mantenedor a fecha. Nenhu
 | --- | --- | --- |
 | **D-120-21** | A ativação e os pilotos estão autorizados e não esperam o fim da BHS | A PR 392 e o que vier dela na BHS continuam fora. O SAWE não interfere na release 0.3.0. As PRs têm de ser elegíveis (§7.1), T0 é a ativação (§7.3) e cada efeito pede a sua autorização |
 | **D-120-22** | O primeiro trabalho é a [issue 359 do Toolbox](https://github.com/A11yDevs/acessilia-toolbox/issues/359), conduzido pela `1.2.0rc1` ativada desde a issue: despacho do desenvolvedor, PR e verificação da entrega (§15) | É evidência complementar. Não conta para nenhum critério dos pilotos A e B, nem torna a PR elegível |
+| **D-120-23** | A 1.2.0 é lançada com a #103 aberta e o piloto B incompleto, sem esperar outra ocasião nem o fim da janela (§19) | Os oito critérios da V1-05b. A exceção não qualifica o piloto B nem fecha a #103 |
 
 ## 3. A candidata
 
@@ -485,3 +486,46 @@ A mudança toca verificação e journal, e para isso o §4 pede repetir o caminh
 **A operação da `1.2.0rc1` não passa a ser evidência de publicação.** O parecer dela foi publicado à mão, como comentário, e a operação termina `abandoned`.
 
 T0 e a contagem do §7.3 não reiniciam.
+
+### 18.4 O que aconteceu com a `1.2.0rc4`, em 28/12/2026
+
+Lido da saída dos roteiros e do SAWE na máquina do mantenedor, e do GitHub. Horários em UTC.
+
+- **Qualificação e ativação.** Wheel `2e8ff38d…a4ec5c4`, do commit `a1e1819`, sem tag. Ativada com a cópia do journal conferida e o `sawe doctor` sem falhas.
+- **O que o §18.3 mandou repetir, feito.** O `track` real da operação do parecer arquitetural terminou `committed`, com o objetivo `proven`. `operation close --unanswered` sem autorização respondeu `authorization_required`, e `grants settle` sem a palavra não escreveu nada. Com a autorização, a operação da `1.2.0rc1` terminou `abandoned`. O piloto A continua atendido.
+- **Piloto B, correção.** O mantenedor declarou a ocasião legítima. O plano pediu a correção do AR-02. A confirmação de outra proposta foi recusada, sem operação nova. Um desenvolvedor foi despachado e entregou o commit `faa257f` e o [relatório](https://github.com/A11yDevs/acessilia-toolbox/pull/393#issuecomment-8167789510). A operação terminou `committed`, com o objetivo `proven`, e a CI ficou verde.
+- **Piloto B, reavaliação: não aconteceu.** O Orca recusou iniciar o Arquiteto (`task_not_startable`), porque foi dada a tarefa da correção, já concluída. A operação ficou `uncertain`, e o SAWE não repetiu a chamada.
+- **A #114, num caso real que ninguém provocou.** Orca provou que nada daquela tentativa começou. O mantenedor autorizou com `grants settle`, e `operation recover --not-started` encerrou a operação como `not_committed`. Não se viu outro despacho no mesmo alvo depois disso.
+- **O merge.** A PR 393 foi mesclada às 23:38, por engano do mantenedor, antes da reavaliação. Numa PR mesclada o SAWE não planeja nada, e o ciclo não pode continuar. O AR-02 entrou em `develop` sem o Arquiteto ter confirmado a correção.
+- **Falhas na condução, do Arquiteto.** O desenvolvedor recebeu primeiro um texto antigo da tarefa, porque o arquivo novo tinha o mesmo nome. O trabalho foi pausado, e o texto certo, colado na sessão. Depois, as instruções não disseram que a reavaliação precisa de uma tarefa própria, e o roteiro aceitou a que já tinha sido usada. O `piloto-guiado.py` passou a recusá-la. A autorização sempre foi só para o AR-02.
+
+T0 não mudou. Total acumulado do §7.3: 1 PR, com um bloqueio legítimo.
+
+## 19. A `1.2.0`
+
+### 19.1 O piloto B, por critério
+
+| Critério da [SEP-0001, §7.2](../../architecture/sep/sep-0001-escopo-1.0.0.md#72-v1-05b-posterior) | Situação |
+| --- | --- |
+| 1. Wheel de um commit integrado, em ambiente dedicado | Atendido |
+| 2. Work Unit real no Toolbox | Atendido |
+| 3. As duas ações planejadas e a publicação, com recálculos | **Não.** Só a correção |
+| 4. Reavaliação `committed` e `proven` | **Não** |
+| 5. Recusa de propósito, sem tentativa gravada | Atendido |
+| 6. Incerteza sem repetição | Atendido: encerrada com prova e autorização |
+| 7. `goal_satisfied` ou bloqueio retomável, com o fundamento de cada operação | **Não.** O fundamento da correção foi gravado, mas o ciclo não é retomável |
+| 8. Bloqueio sem o achado informado, e correção até a decisão de merge | **Não.** O bloqueio surgiu sem ser informado, mas o merge foi um engano, e não a decisão que encerra o ciclo |
+
+Os oito valem juntos. O piloto B fica como registro parcial, e a #103, aberta.
+
+### 19.2 A decisão
+
+É a quinta linha do §8: o piloto B parou por fator externo, sem violação do SAWE, e o caso foi ao mantenedor. Em 28/12/2026 ele decidiu lançar assim (D-120-23). Motivos: a ocasião é rara, e os pilotos pedem muito trabalho manual. O risco é a reavaliação guiada não ter prova em trabalho em andamento. O que existe são os testes simulados e o ciclo com workers reais na reprodução histórica da 1.0.0. As notas dizem isso.
+
+### 19.3 O que falta para publicar
+
+1. O merge da PR da 1.2.0. Com ele, o mantenedor aceita também o que o piloto A deixou em `NO PROOF`, a consulta `inbox`, e o piloto supervisionado que o [§7 da SEP-0004](../../architecture/sep/sep-0004-transicoes-declarativas.md#7-conclusão) pede.
+2. CI, formal e Compatibility verdes no commit do merge.
+3. Wheel construída duas vezes, com o mesmo SHA-256, e `same_code.py` contra a `1.2.0rc4`. É o que faz valer para ela a evidência dos pilotos (§3, item 5).
+4. O destino de cada item na #125. Fechar issues é do mantenedor.
+5. A tag e a release, do mantenedor.
