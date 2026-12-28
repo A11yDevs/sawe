@@ -145,6 +145,7 @@ As issues [349](https://github.com/A11yDevs/acessilia-toolbox/issues/349), [353]
 ### 7.3 A janela
 
 - **T0** é a ativação operacional da candidata qualificada no desenvolvimento normal do Toolbox. Merge, build, tag ou instalação, sozinhos, não são T0.
+- **T0 registrado: 28/12/2026, 06:27 UTC.** O mantenedor ativou a `1.2.0rc1` (wheel `2331e29b…cebefba`), com a cópia do journal conferida, a leitura dela pela `1.1.0` e o `sawe doctor` sem falhas. O limite de 30 dias é 27/01/2027, às 06:27 UTC. Total acumulado: 0 PRs.
 - **Contagem.** Cada PR elegível com parecer arquitetural publicado desde T0 conta uma vez, qualquer que seja o número de pareceres. A do piloto A conta, se atender ao mesmo.
 - **Limite.** 12 PRs ou 30 dias, o que vier primeiro. Ele encerra a procura pela ocasião. Um ciclo B já iniciado segue até o seu desfecho.
 - **Troca de candidata** não reinicia T0 nem a contagem. Prorrogar ou reiniciar é decisão explícita e registrada.
