@@ -222,8 +222,8 @@ O piloto do §4 depende de um parecer arquitetural encontrar um achado bloqueant
 O piloto do §4 roda na primeira PR elegível em que um parecer arquitetural tenha achado bloqueante legítimo e corrigível, com a versão então publicada ou com uma **candidata qualificada** de uma versão posterior (V1-D10). Um defeito encontrado nele é corrigido numa versão posterior ou, se o piloto usa uma candidata, na candidata seguinte.
 
 **Com uma candidata:**
-- as três operações do §4 usam a mesma wheel, identificada pelo SHA-256;
-- a evidência vale para a versão final se os arquivos dos pacotes nas duas wheels são idênticos byte a byte. Se uma candidata posterior mudar o pacote, o mantenedor decide se a evidência ainda vale, e o registro diz em que candidata o ciclo rodou;
+- as três operações do §4 usam a mesma wheel, identificada pelo SHA-256. Um ciclo interrompido por defeito da candidata fica como registro parcial e não é completado com outra;
+- a evidência vale para a versão final se os arquivos dos pacotes nas duas wheels são idênticos byte a byte. Se uma candidata posterior mudar o pacote, o mantenedor decide, com uma análise do impacto por critério, se a evidência ainda vale, e o registro diz em que candidata o ciclo rodou;
 - a candidata não é release, e fazer o piloto com ela não a promove.
 
 **Ocasião legítima.** A PR existe por necessidade do projeto e pediria o parecer mesmo sem o piloto. Nenhum defeito é introduzido, o achado não é informado ao arquiteto, e a tarefa dele não cita o piloto nem o interesse em um bloqueio. Uma reprodução histórica não atende a esta meta. Enquanto não houver ocasião, a meta continua aberta: o tempo decorrido não a cumpre nem a dispensa.
@@ -237,7 +237,9 @@ Critérios:
 5. Antes do primeiro efeito, uma recusa provocada de propósito (por exemplo, uma autorização de outra revisão ou uma proposta confirmada que não é mais a recalculada), sem tentativa gravada.
 6. Uma incerteza, se surgir, é recuperada por nomeação humana ou fica bloqueada e explicada, sem repetição.
 7. O resultado é `goal_satisfied`, ou um bloqueio explicado e retomável. O registro traz o fundamento (§3.4) de cada operação guiada.
-8. O registro mostra que o bloqueio surgiu sem o achado ser informado, e que a correção seguiu para a decisão humana de merge, com o resultado dela.
+8. O registro mostra que o bloqueio surgiu sem o achado ser informado, e que a correção seguiu para a decisão humana de merge, com o resultado dela. A decisão é livre.
+
+Os oito valem juntos. Um bloqueio explicado e retomável (item 7) é um resultado intermediário legítimo, mas não cumpre a meta enquanto o item 8 não tiver evidência.
 
 ## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026; V1-D10 proposta em 28/12/2026)
 
