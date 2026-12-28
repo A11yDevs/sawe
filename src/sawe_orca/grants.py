@@ -20,7 +20,9 @@ about those revisions: it dispatches nothing, and publishes nothing else.
 
 ``settle`` reads the journal and Orca, as the closing it authorizes will again. It is for an attempt left ``uncertain``
 without a receipt: one that Orca proves to have started nothing (``operation recover --not-started``), or one whose brief
-was not delivered, which a human gives up at their own risk (``operation close --undelivered``).
+was not delivered, which a human gives up at their own risk (``operation close --undelivered``). It is also for a review
+whose worker ended and whose call to publish was never answered, if nothing in the PR, which is read whole, could be of that
+call (``operation close --unanswered``).
 
 Typing the word is no barrier against a process of the same user, which could write the same file.
 """
@@ -49,7 +51,7 @@ from sawe_dev import DOMAIN
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
-from . import permissions, preflight, publishing, recovery, review_transport
+from . import permissions, preflight, publishing, recovery, review_transport, unanswered
 from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
 from .github import GitHub, GitHubError
 from .orca import Orca, shown_text
@@ -88,7 +90,8 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--agent", required=True)
     review.add_argument("--model", required=True)
     settle = commands.add_parser("settle", allow_abbrev=False,
-                                 help="authorize closing an uncertain operation whose attempt has no receipt")
+                                 help="authorize closing an uncertain operation whose attempt has no receipt, or one"
+                                      " held by a call to publish that was never answered")
     settle.add_argument("operation", help="the id of the operation, as SAWE says it")
     settle.add_argument("--profile", required=True)
     settle.add_argument("--state-dir", type=Path, default=default_state_root())
@@ -345,7 +348,7 @@ def _nothing_is_sent(*_: Any, **__: Any) -> Any:
     raise RuntimeError("an authorization sends nothing")
 
 
-def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
+def _settle(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: TextIO, screen: TextIO) -> dict[str, Any]:
     """Authorize closing one attempt, in the only way that what Orca says of it now allows (A-30)."""
     _askable(args, terminal, screen)
     output = _output(args)
@@ -359,17 +362,37 @@ def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: Text
             raise Refused(f"unknown operation: {args.operation}")
         if row["profile"] != profile.name or (row.get("executor") or "") not in ("", EXECUTOR):
             raise Refused(f"{args.operation} is not an operation of Orca of profile {profile.name}")
-        said = recovery.judged(journal, orca, args.operation, time.time())
+        if row["state"] == "worker_completed":
+            runtime = OrcaRuntime(orca=orca, github=github, runtimes={}, allow_dispatch=False)
+            said = unanswered.judged(journal, runtime, profile, args.operation, time.time())
+        else:
+            said = recovery.judged(journal, orca, args.operation, time.time())
     if said["code"] not in (None, "brief_not_delivered"):
         wait = f": wait {said['seconds']} s" if "seconds" in said else ""
-        raise Refused(f"{args.operation} cannot be closed this way now ({said['code']}){wait}")
-    attempt, read, dispatch = said["attempt"], said["read"], said.get("dispatch")
-    failure, expires_at = shown_text(attempt["detail"]) or "not recorded", _until(args.hours)
+        which = f": {', '.join(map(str, said['reviews']))}" if "reviews" in said else ""
+        raise Refused(f"{args.operation} cannot be closed this way now ({said['code']}){wait}{which}")
+    call, expires_at = said.get("call"), _until(args.hours)
+    if call is not None:
+        read, dispatch, failure = said["read"], None, "; ".join(shown_text(d) or "" for d in said["doubts"]) or "not recorded"
+        asked = unanswered.material(args.operation, call)
+    else:
+        attempt, read, dispatch = said["attempt"], said["read"], said.get("dispatch")
+        failure = shown_text(attempt["detail"]) or "not recorded"
+        asked = recovery.settlement(args.operation, attempt["attempt_id"], dispatch)
     grant = {"approved": True, "authority_id": f"settle-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
              "profile": profile.name, "target": row["target"],
-             "capabilities": [recovery.SETTLE if dispatch is None else recovery.ABANDON],
-             "parameters_digest": parameters_digest(recovery.settlement(args.operation, attempt["attempt_id"], dispatch))}
-    if dispatch is None:
+             "capabilities": [recovery.SETTLE if dispatch is None and call is None else recovery.ABANDON],
+             "parameters_digest": parameters_digest(asked)}
+    source, what = "Orca", "is uncertain"
+    if call is not None:
+        source, what = "GitHub", "ended without an answer about its publication"
+        says = (f"the PR has {read['reviews']} reviews, all read; none of them can be of the call to publish {call},\n"
+                "             by its date and its text")
+        ends = "the operation ends abandoned; the call stays without an answer"
+        warning = ("It is NOT proven that the call published nothing: nobody answered it. With the word you give the operation up\n"
+                   "and take that risk. Nothing is sent again, and nothing is told as published.")
+        closing_it, why = ["close", args.operation, "--profile", profile.name, "--unanswered", call], "its publication was not answered"
+    elif dispatch is None:
         says = f"nothing of this attempt started ({read['workers']} workers read, twice; none of the task that may have run)"
         ends = "the operation and its attempt end not_committed"
         warning = "Orca proves that nothing started. With the word you decide that the operation is closed."
@@ -386,12 +409,12 @@ def _settle(args: argparse.Namespace, orca: Orca, terminal: TextIO, screen: Text
                                               ("--state-dir", args.state_dir, default_state_root()))
              if value != default for x in (option, str(value))]
     command = shlex.join(["sawe", *given, "--authorization", str(output.absolute()), "operation", *closing_it, "--reason", why])
-    print(f"""One authorization to close an operation that is uncertain, and nothing else.
+    print(f"""One authorization to close an operation that {what}, and nothing else.
 
   operation: {args.operation} (profile {profile.name})
   target:    {_shown('target', row['target'])}
   failure:   {failure}
-  Orca says: {says}
+  {source} says: {says}
   result:    {ends}
   valid:     {args.hours} h, until {grant['expires_at']}
   file:      {str(output)!r}
@@ -403,7 +426,7 @@ Its work may then be dispatched again, with --supersedes and an authorization of
     _write_new(output, grant)
     return {"status": "written", "authorization": str(output), "authority_id": grant["authority_id"], "operation": args.operation,
             "target": grant["target"], "capability": grant["capabilities"][0], "expires_at": grant["expires_at"],
-            **({"dispatch": dispatch} if dispatch is not None else {}), "command": command}
+            **({"dispatch": dispatch} if dispatch is not None else {}), **({"call": call} if call is not None else {}), "command": command}
 
 
 def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
@@ -413,7 +436,7 @@ def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
     try:
         args = parser().parse_args(argv)
         if args.command == "settle":
-            told = _settle(args, orca or Orca(), sys.stdin, sys.stderr)
+            told = _settle(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr)
         elif args.command == "publish":
             told = _publish(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect, validator)
         else:

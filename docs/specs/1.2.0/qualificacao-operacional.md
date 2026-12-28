@@ -6,7 +6,7 @@
 
 ## 1. O que muda
 
-A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; a segunda, a `1.2.0rc2` (§16); desde 28/12/2026 é a `1.2.0rc3` (§17). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
+A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; a segunda, a `1.2.0rc2` (§16); a terceira, a `1.2.0rc3` (§17); desde 28/12/2026 é a `1.2.0rc4` (§18). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
 
 - **Piloto A**, da SEP-0004: um parecer técnico real e o papel que coordena;
 - **Piloto B**, a V1-05b: o ciclo guiado, quando um parecer arquitetural bloquear uma PR por um motivo legítimo.
@@ -107,7 +107,7 @@ Nenhum registro é apagado para facilitar a volta.
 | 9 | Publicação da reavaliação, releitura por `operation track` e plano recalculado | B | Autorização própria |
 | 10 | Decisão de merge, livre | B | Mantenedor |
 
-Depois do piloto A, as PRs seguintes seguem o fluxo normal até o passo 4.
+Depois do piloto A, as PRs seguintes seguem o fluxo normal até o passo 4. O [`parecer-fluxo.py`](../sep-0004/parecer-fluxo.py) conduz cada parecer dele, também o do passo 4: não prova critério de piloto nem olha o veredito.
 
 **O que um piloto não dá ao outro:** as recusas do A (modelo não listado, terminal fora do Run) não são a do critério 5 da V1-05b. O parecer técnico do A não é uma das três operações do B. Um bloqueio só do parecer técnico não abre o B.
 
@@ -446,3 +446,42 @@ Lido da saída dos roteiros na máquina do mantenedor, das sessões do OpenCode 
 - **Conclusão do Arquiteto.** O piloto A atende aos seus critérios. O aceite dos `NO PROOF` é do mantenedor.
 
 T0 não mudou. Total acumulado do §7.3: 0 PRs, porque falta o parecer arquitetural da PR 393.
+
+## 18. A `1.2.0rc4`
+
+### 18.1 O que a `1.2.0rc3` não conseguiu
+
+O parecer arquitetural da PR 393, despachado e [publicado](https://github.com/A11yDevs/acessilia-toolbox/pull/393#pullrequestreview-6536877875) pelo SAWE em 28/12/2026 às 21:43 (UTC), bloqueou por um defeito real, o AR-02. O pedido ao Arquiteto não mencionava o piloto nem o que se esperava do parecer. É uma ocasião legítima para o piloto B (§7.2), mas a `1.2.0rc3` não planeja nada para essa PR, porque duas operações ficaram abertas:
+
+- **Sem saída para uma publicação em dúvida.** A operação do parecer da `1.2.0rc1`, cuja chamada o GitHub recusou com `HTTP 403`, não podia terminar por nenhum caminho: a chamada não se repete, nada prova o que ela fez, e `operation close` recusava por causa dela. O planejamento se abstém enquanto houver operação aberta na PR.
+- **O mesmo modelo tomado por dois.** Pedido `gemini-4-neon-high`, o Orca respondeu ter lançado `gemini-4-neon` com esforço `high`. O SAWE comparou só os nomes, e a operação do parecer arquitetural, com o objetivo `proven`, não terminou.
+
+O segundo caso erra para o lado seguro. O primeiro também, mas sem saída.
+
+### 18.2 A correção
+
+- `sawe operation close OP --unanswered CHAMADA`, com autorização escrita por `grants settle` ([regras](../../architecture/f06-planning-shadow.md#sem-resposta)). A pessoa assume o risco, e o SAWE nunca diz que nada foi publicado.
+- `track` compara o modelo com o nome e o esforço que o Orca diz ter lançado. Outro esforço continua a ser divergência.
+
+Em `src/`, mudam `sawe/{managed,journal,cli,composition}.py` e `sawe_orca/{runtime,orca,managed,grants}.py`, e há um módulo novo, `sawe_orca/unanswered.py`. Despacho, permissões, publicação, `grants publish`, políticas, planejamento, `sawe-role` e o formato do journal não mudam.
+
+### 18.3 O que fica da evidência (D-120-19)
+
+Análise do Arquiteto. **Quem decide é o mantenedor**, e o merge desta seção a ratifica.
+
+A mudança toca verificação e journal, e para isso o §4 pede repetir o caminho operacional e as recusas atingidas, nos dois pilotos.
+
+| Critério | Com a `1.2.0rc3` | Com a `1.2.0rc4` |
+| --- | --- | --- |
+| PQ-1, identidade | Registrada | Refazer: a wheel é outra |
+| PQ-2, PR e revisor no OpenCode | Atendido | Vale: despacho e permissões são os mesmos bytes |
+| PQ-3, papel que coordena | Atendido | Vale: nada do papel mudou |
+| PQ-4, publicação e autorização vencida | Atendido | Vale: são os mesmos bytes |
+| PQ-4, `track` e releitura | Atendido | **Repetir** com um `track` real: o da operação do parecer arquitetural, que deve terminar `committed`. A do piloto A já terminou, e o SAWE não julga de novo o que terminou |
+| Recusas atingidas | Não havia | `grants settle` sem a palavra e `operation close --unanswered` sem autorização, na operação da `1.2.0rc1`, antes de encerrá-la |
+| Parecer arquitetural da PR 393 | Publicado | Vale como ocasião do piloto B e para o §7.3 |
+| Piloto B | Não começou | Inteiro na `1.2.0rc4`: despacho, `track`, autorização e publicação são exercidos de novo |
+
+**A operação da `1.2.0rc1` não passa a ser evidência de publicação.** O parecer dela foi publicado à mão, como comentário, e a operação termina `abandoned`.
+
+T0 e a contagem do §7.3 não reiniciam.

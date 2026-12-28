@@ -61,6 +61,7 @@ OPTIONAL_RUNTIME = (
     "settling",
     "not_started",
     "undelivered",
+    "unanswered",
     "plan",
     "guided_parameters",
     "guided_operations",
@@ -427,6 +428,11 @@ def test_sp02_sp03_every_table_row_and_item_list_exercised_through_main(tmp_path
         c, r_kept = _sw_cli(sw_not, "operation", "close", *given)
         assert (c, r_kept["code"]) == (1, "terminal")
         record("operation close", r_kept, c, given, software=True)
+        # operation close --unanswered (code 1: it already ended, which is told as an error)
+        given = (not_op, "--profile", "p", "--unanswered", "call_x", "--reason", "nobody answered it")
+        c, r_kept = _sw_cli(sw_not, "operation", "close", *given)
+        assert (c, r_kept["status"]) == (1, "error")
+        record("operation close", r_kept, c, given, allow_error=True, software=True)
     finally:
         del sw_not.orca
 

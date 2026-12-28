@@ -356,14 +356,16 @@ def _recover(ctx: Context) -> Mapping[str, Any]:
 
 
 def _close(ctx: Context) -> Mapping[str, Any]:
-    """An ended operation is given up; with ``--undelivered`` (#114), one whose task did not reach its executor."""
-    if ctx.args.undelivered is None:
+    """An ended operation is given up; with ``--undelivered`` (#114), one whose task did not reach its executor; with
+    ``--unanswered``, one held by a call that nobody knows the end of."""
+    method = next((name for name in ("undelivered", "unanswered") if getattr(ctx.args, name) is not None), None)
+    if method is None:
         return _followed("close", "reason", "authorization")(ctx)
     record = _record(ctx)
     if record["domain"] != ctx.runtime.domain or record["profile"] != ctx.profile.name:
         raise ProfileError(f"{record['operation_id']} is not of profile {ctx.profile.name}")
-    return ctx.ask("undelivered", record, ctx.args.undelivered, ctx.args.reason, ctx.authorization,
-                   command="operation close --undelivered", settling=ctx.settling(record["operation_id"]))
+    return ctx.ask(method, record, getattr(ctx.args, method), ctx.args.reason, ctx.authorization,
+                   command=f"operation close --{method}", settling=ctx.settling(record["operation_id"]))
 
 
 def _refuse_constant(name: str) -> Any:
@@ -569,8 +571,11 @@ def _parser(composition: Composition, selected: Runtime | None, made: type[_Pars
         close = add(operations, "close", _close,
                     "give up an ended operation; needs a human authorization", operation=True, profile=True)
         close.add_argument("--reason", required=True)
-        close.add_argument("--undelivered", metavar="DISPATCH", help="give up an uncertain attempt whose only dispatch, this"
-                           " one, failed before its task was delivered: that it ran nothing is not proven")
+        doubtful = close.add_mutually_exclusive_group()
+        doubtful.add_argument("--undelivered", metavar="DISPATCH", help="give up an uncertain attempt whose only dispatch, this"
+                              " one, failed before its task was delivered: that it ran nothing is not proven")
+        doubtful.add_argument("--unanswered", metavar="CALL", help="give up an ended operation whose only call without an"
+                              " answer is this one: that it had no effect is not proven")
     model = sub.add_parser("model", parents=[common], help="verify a planning model that sawe plan --ir emitted")
     models = model.add_subparsers(dest="model_cmd", required=True)
     verifying = add(models, "verify", _verify_model, "whether a saved answer of sawe plan --ir is a well-formed model,"
@@ -639,7 +644,8 @@ def code(args: argparse.Namespace, result: Any) -> int:
     if getattr(args, "operation_cmd", None) == "recover" and result.get("kind") not in (
             ("would_settle", "not_started") if args.not_started else ("list", "would_recover", "recover")):
         return 1
-    if getattr(args, "operation_cmd", None) == "close" and args.undelivered is not None and result.get("kind") != "abandoned":
+    if getattr(args, "operation_cmd", None) == "close" and (
+            args.undelivered is not None or args.unanswered is not None) and result.get("kind") != "abandoned":
         return 1
     if args.cmd == "model" and result.get("status") != "verified":
         return 1

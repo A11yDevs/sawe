@@ -54,12 +54,17 @@ def evidence(publication: Mapping[str, Any], session: Session, repository: str, 
 
 
 def divergences(execution: Mapping[str, Any], session: Mapping[str, Any] | None,
-                compatibility: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Requested, launched and observed values that differ, field by field."""
+                compatibility: Mapping[str, Any], *, effort: str | None = None) -> list[dict[str, Any]]:
+    """Requested, launched and observed values that differ, field by field.
+
+    ``effort``: the one Orca launched with. It takes it out of the name of a model that was asked for as
+    ``model-effort``, and that is the same model, asked for and launched.
+    """
     found = []
     for field, seen in (("runtime", []), ("model", (session or {}).get("models") or [])):
         asked, launched = execution[field]["requested"], execution[field]["launched"]
-        if len({v for v in (asked, launched, *seen) if v}) > 1:
+        same = {f"{launched}-{effort}": launched} if field == "model" and launched and effort else {}
+        if len({same.get(v, v) for v in (asked, launched, *seen) if v}) > 1:
             found.append({"field": field, "requested": asked, "launched": launched, "observed": list(seen)})
     if compatibility["identity"] == "another":
         found.append({"field": "profile", "requested": compatibility["expected"], "launched": None,

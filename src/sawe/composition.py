@@ -96,6 +96,10 @@ class Runtime(Protocol):
                     authorization: Mapping[str, Any], *, settling: str | None = None) -> Mapping[str, Any]:
         """Give up an ``uncertain`` attempt whose task did not reach its executor: that it ran nothing is not proven."""
 
+    def unanswered(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], call: str, reason: str,
+                   authorization: Mapping[str, Any], *, settling: str | None = None) -> Mapping[str, Any]:
+        """Give up an ended operation held by one call without an answer: that it had no effect is not proven."""
+
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, goal: str | None, limits: Any,
              **parameters: Any) -> Mapping[str, Any]:
         """``declared``, ``bindings`` and ``include_qualified`` are only given to one that ``supports_bindings``."""

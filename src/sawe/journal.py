@@ -740,8 +740,10 @@ class Journal:
             return self._units_with(connection, domain, ref)
 
     def abandon(self, operation_id: str, reason: str, *, authority: Mapping[str, Any],
-                revision: int | None = None) -> dict[str, Any]:
-        """Give up an operation whose worker ended, keeping who decided, why and on what evidence."""
+                revision: int | None = None, evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Give up an operation whose worker ended, keeping who decided, why and on what evidence.
+
+        ``evidence``: what more than its observation it rests on, recorded with it."""
         if not reason.strip():
             raise JournalError("a reason is required")
         with self.transaction() as connection:
@@ -752,7 +754,8 @@ class Journal:
             connection.execute("update operations set state='abandoned', detail=?, updated_at=? where operation_id=?",
                                (reason[:500], time.time(), operation_id))
             self._event(connection, operation_id, "abandoned", {
-                "reason": reason, "authority": dict(authority), "observation": json.loads(row["observation"] or "null")})
+                "reason": reason, "authority": dict(authority), "observation": json.loads(row["observation"] or "null"),
+                **({"evidence": dict(evidence)} if evidence is not None else {})})
             return _row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)).fetchone())
 

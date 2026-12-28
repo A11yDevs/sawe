@@ -21,7 +21,7 @@ A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1
 | Código | Sentido |
 | --- | --- |
 | `0` | A pergunta foi respondida. Inclui `plan` que se abstém e `step` `blocked`: leia `status`. |
-| `1` | Erro (`status: error`), erro de uso (`type: UsageError`, D-SP-2), `doctor` com alguma verificação `ok: false`, `model verify` diferente de `verified`, ou `operation recover` fora de `list`, `would_recover` e `recover`, ou, com `--not-started`, fora de `would_settle` e `not_started`, ou `operation close --undelivered` que não encerrou. |
+| `1` | Erro (`status: error`), erro de uso (`type: UsageError`, D-SP-2), `doctor` com alguma verificação `ok: false`, `model verify` diferente de `verified`, ou `operation recover` fora de `list`, `would_recover` e `recover`, ou, com `--not-started`, fora de `would_settle` e `not_started`, ou `operation close` com `--undelivered` ou `--unanswered` que não encerrou. |
 | `2` | Negado pela política ou autorização (`status: denied`), ou passo guiado recusado com `--live` (`status: refused`). |
 
 **Erro e erro de uso (D-SP-2):** toda invocação que não seja `--help` escreve um único JSON no stdout. Em erro ou erro de uso, sai com código `1` e traz `status` (`"error"`), `type`, `message` e `note`, todos texto. Os valores de `type` não são estáveis. No erro de uso, a ajuda resumida e a mensagem do parser seguem no stderr e nenhum arquivo é criado em `--state-dir`.
@@ -55,7 +55,7 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | `operation track` | `operation` | `--profile` | — |
 | `operation associate` | `operation` | `--profile` | `--pr` |
 | `operation show` | `operation` | — | — |
-| `operation close` | `operation` | `--profile`, `--reason`, `--undelivered` | — |
+| `operation close` | `operation` | `--profile`, `--reason`, `--unanswered`, `--undelivered` | — |
 | `operation recover` | `operation` | `--profile`, `--dispatch`, `--not-started`, `--reason`, `--dry-run` | — |
 | `status` | — | — | — |
 | `doctor` | — | — | — |
@@ -70,6 +70,8 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 **`operation recover --not-started` (desde a 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114)):** a opção nova só acrescenta. Sem ela, o comando responde como na 1.0.0, com a mesma lista fechada de `kind`; com ela, `kind` é `would_settle` ou `not_started`, também uma lista fechada, ou o comando sai com código `1` e um `code`. Os valores de `code` não são enumerados aqui.
 
 **`operation close --undelivered DISPATCH` (desde a 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114)):** também só acrescenta. Quando encerra, responde com código `0` e os campos de sempre, com `state` igual a `abandoned`. Quando não encerra, sai com código `1`, `kind` e `code`.
+
+**`operation close --unanswered CHAMADA` (desde a 1.2.0):** só acrescenta, e responde como `--undelivered`. As duas opções não vão juntas.
 
 ### Respostas e campos JSON
 
@@ -235,7 +237,7 @@ São 20 comandos. `lista[].campo` significa "em cada item da lista"; `(software)
 | --- | --- |
 | `sawe.cli.main(argv=None, *, runtimes=(), extensions=())` | Devolve o código de saída; levanta `SystemExit` em `--help` (`0`) e erro de uso (`1`), e `CompositionError` numa composição contraditória |
 | `sawe.composition.Composition(runtimes, extensions, reserved)` | A construção e as recusas dela |
-| `sawe.composition.Runtime` | Obrigatórios: `domain`, `capabilities`, `capability`. Opcionais: `attestations`, `options`, `parameters`, `record`, `next`, `compact`, `context`, `register`, `track`, `associate`, `close`, `recover`, `settling`, `not_started` e `undelivered` (os três desde a 1.2.0), `status`, `doctor`, `reconcile`, `plan`, `guided_parameters`, `guided_operations`, `supports_dry_run`, `supports_bindings`, `supports_guided` |
+| `sawe.composition.Runtime` | Obrigatórios: `domain`, `capabilities`, `capability`. Opcionais: `attestations`, `options`, `parameters`, `record`, `next`, `compact`, `context`, `register`, `track`, `associate`, `close`, `recover`, `settling`, `not_started`, `undelivered` e `unanswered` (os quatro desde a 1.2.0), `status`, `doctor`, `reconcile`, `plan`, `guided_parameters`, `guided_operations`, `supports_dry_run`, `supports_bindings`, `supports_guided` |
 | `sawe.composition.Extension` | `namespace`, `help`, `domain`, `register_commands` |
 | `sawe.cli.Context` | `perform(capability, target, parameters=None, *, live=False, basis=None)`, `args`, `profile` |
 | Tipos das assinaturas | `sawe.engine.Capability(observe, execute)` (desde a 1.2.0, com um terceiro campo opcional e experimental, `notes`, que devolve `{"stage", "text"}`); `sawe.engine.Action` (`name`, `target`, `parameters`, `basis`); `ProjectProfile` (`name`, `config`); `sawe.guided.Blocked(code, **detail)` |

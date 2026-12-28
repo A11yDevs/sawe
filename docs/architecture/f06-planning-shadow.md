@@ -251,6 +251,17 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 - **O que grava.** `Journal.settle` muda operação e tentativa numa transação, e o evento guarda autoridade, motivo, tentativa, tarefa, dispatch lido e quantos workers foram lidos; no abandono, também `risk: "execution_not_disproven"`. A causa que o Orca dá aparece na tela e na resposta e nunca é gravada (D-120-12); o `--reason` impresso é um texto fixo. Uma abstenção não grava nada e termina com código 1. `--dry-run` não pede autorização e decide sobre uma cópia do journal.
 - **Limite.** A palavra digitada mostra que alguém estava no terminal; não autentica quem. É a mesma garantia de `grants review`.
 
+<a id="sem-resposta"></a>
+### Encerrar uma operação com publicação sem resposta (desde a 1.2.0)
+
+Uma chamada que falhou depois de enviada pode ter publicado, e o SAWE não a repete. Sem resposta, nada liga um parecer a ela, e nenhuma evidência encerra a operação, que fica em `worker_completed` e impede qualquer plano daquela PR. Desde a `1.2.0rc4`, uma pessoa pode encerrá-la com `sawe operation close OP --unanswered CHAMADA --reason TEXTO`.
+
+- **O que se exige.** O worker acabou; a chamada é a única sem resposta, e foi feita há mais de 10 minutos; os comentários e os pareceres da PR foram lidos inteiros; e nenhum parecer pode ser o dela.
+- **Qual parecer pode ser o dela.** Um enviado desde 2 minutos antes da chamada, ou sem data, com o mesmo texto. Também um cujo texto original não se conhece: editado, repetido com outro conteúdo ou ilegível. Nesses casos a resposta é `may_be_published`, com os números, e nada é gravado. Um comentário comum não conta, porque a chamada faz um parecer.
+- **Outras recusas.** `too_early` (com `seconds`), `worker_not_ended`, `another_execution`, `orca_unavailable`, `pr_not_read`, `nothing_unanswered`, `several_unanswered`, `another_call`, `not_worker_completed`, `no_contract` e `journal_changed`.
+- **Autorização.** `grants settle OP`, o mesmo comando, mostra a falha e o que foi lido, e escreve uma autorização exata de `abandon_operation`, só para aquela chamada. O encerramento refaz toda a leitura.
+- **O que grava.** A operação termina `abandoned`. A chamada continua sem resposta, e o evento guarda a autoridade, o motivo, a leitura e `risk: "publication_not_disproven"`. **Não é prova de que nada foi publicado**, nada é enviado de novo e nada passa a valer como publicado.
+
 <a id="s2b"></a>
 ## Implementações, verificadores e observadores no vínculo (S-2b)
 

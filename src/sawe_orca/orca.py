@@ -261,7 +261,7 @@ def observed(found: Any, dispatch: str) -> dict[str, Any]:
         if not isinstance(found.get(key), str) or not found[key]:
             raise OrcaMismatch(f"invalid worker record for {dispatch}: {key} missing", ours=True)
     text = lambda value: value if isinstance(value, str) and value else None  # noqa: E731
-    return {**found, "host": text(found.get("host")), **{
+    return {**found, "host": text(found.get("host")), **({"effort": text(found["effort"])} if "effort" in found else {}), **{
         name: {key: text(_part(found, name).get(key)) for key in ("requested", "launched")} for name in ("runtime", "model")}}
 
 
@@ -429,7 +429,8 @@ class Orca:
     def worker(self, dispatch: str) -> dict[str, Any]:
         """One dispatch as Orca recorded it: identifiers, launch settings and state.
 
-        ``launched`` is what Orca passed to the agent runtime, not what the runtime did.
+        ``launched`` is what Orca passed to the agent runtime, not what the runtime did. ``effort`` is told apart from the
+        model, even if it was asked for in its name.
         """
         result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
         record, worker = result.get("dispatch"), result.get("worker")
@@ -449,7 +450,8 @@ class Orca:
                  "state": worker.get("state"), "liveness": _part(projection, "liveness").get("verdict"),
                  "host": _part(record, "hostScope").get("hostId"), "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
-                 "model": {"requested": asked.get("model"), "launched": launched.get("model")}}, dispatch)
+                 "model": {"requested": asked.get("model"), "launched": launched.get("model")},
+                 "effort": launched.get("effort")}, dispatch)
 
     def dispatched(self, task: str) -> dict[str, Any] | None:
         """The dispatch Orca has of a task, as it recorded it; None only if it says that there is none."""
