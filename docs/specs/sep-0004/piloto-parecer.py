@@ -153,6 +153,7 @@ def lida(arquivo: str | Path) -> dict[str, Any]:
 
 class Piloto:
     ONDE = "#125"  # where the report goes
+    HORAS = "1"  # of the first authorization: the pilot waits for it to expire
     PUBLICADA = ("M-4 the review is published without an authorization written by hand", "#117 the review is still published after it was tracked")
     PROVADA = "M-4 the operation ended with its objective proven"
     # RC-Q06: what has to have a line in the report. "#114" is contingent, and the maintainer decides on it.
@@ -295,10 +296,10 @@ class Piloto:
             return
         if self.dado.get("autorizacao") and (self.dado.get("dispatch") or self.vence(self.dado["autorizacao"]) > agora() + 60):
             return
-        titulo("Authorize the review, for 1 hour")
+        titulo(f"Authorize the review, for {self.HORAS} hour(s)")
         saida = self.nova_saida("review")
         codigo, dito = self.resposta(self.casa.autorizar, ["review", self.dado["alvo"], "--purpose", self.dado["purpose"], "--agent", self.dado["agent"],
-                                                           "--model", self.dado["model"], "--hours", "1", "--output", str(saida)])
+                                                           "--model", self.dado["model"], "--hours", self.HORAS, "--output", str(saida)])
         if codigo:
             raise Parar(f"Nothing was authorized: {self.recusa(dito)}")
         self.guardar(autorizacao=str(saida), head=dito["head"], base=dito["base"])
@@ -612,9 +613,13 @@ class Piloto:
         if not self.dado.get("preparado"):
             raise Parar('The preparation did not end. Run "prepare" again.')
         self.identificar()
-        for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.reconciliar, self.outra, self.sair, self.provar, self.limpar):
+        for passo in self.passos():
             passo()
         self.relatorio()
+
+    def passos(self) -> tuple[Callable[[], None], ...]:
+        return (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.reconciliar, self.outra, self.sair,
+                self.provar, self.limpar)
 
     def relatorio(self) -> None:
         linhas = list(self.dado.get("relato", {}).values())
@@ -651,8 +656,8 @@ def comecar(dado: argparse.Namespace, pasta: Path, pedidas: tuple[str, ...] = PE
     return feito(pasta, {**dados, "texto": str(Path(dado.texto).expanduser().absolute())})
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+def main(argv: list[str] | None = None, *, feito: Callable[..., Any] = Piloto, descricao: str | None = __doc__) -> int:
+    parser = argparse.ArgumentParser(description=descricao, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "continue", "outside", "adopt", "clean", "report"))
     parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the progress and the authorizations are kept, outside any repository")
     for nome, ajuda in (("repo", "OWNER/REPO of the profile"), ("profile", "the profile of SAWE"), ("alvo", "an open PR: OWNER/REPO#NUMBER"),
@@ -666,9 +671,9 @@ def main(argv: list[str] | None = None) -> int:
     piloto: Piloto | None = None  # creating it already imports SAWE, which may be missing
     try:
         if dado.action == "prepare":
-            comecar(dado, pasta).preparo()
+            comecar(dado, pasta, feito=feito).preparo()
         else:
-            piloto = Piloto.lido(pasta)
+            piloto = feito.lido(pasta)
             {"continue": piloto.seguir, "outside": piloto.fora, "adopt": lambda: piloto.adotar(dado.sha), "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
     except Esperar as motivo:
         print(f'\nThat is all for now. {motivo}\nTo go on: run "continue" again.')

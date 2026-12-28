@@ -35,6 +35,7 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [prompt-e4.md](sep-0004/prompt-e4.md) | O que foi entregue ao Developer do E4 ([#152](https://github.com/A11yDevs/sawe/pull/152)) |
 | [piloto-e3b.py](sep-0004/piloto-e3b.py) | O piloto, parte do papel: o OpenCode com as regras geradas e a `sawe-role` (#120) |
 | [piloto-parecer.py](sep-0004/piloto-parecer.py) | O piloto, parte do parecer: a M-4 e o que falta provar da 1.2.0 (#114 a #119), com um revisor e uma publicação |
+| [parecer-fluxo.py](sep-0004/parecer-fluxo.py) | Um parecer do fluxo normal, técnico ou arquitetural, depois do piloto A: um despacho e uma publicação, sem as recusas nem a espera do piloto |
 | [piloto-guiado.py](sep-0004/piloto-guiado.py) | O piloto B, a V1-05b (#103): o ciclo guiado numa PR que um parecer arquitetural bloqueou. Usa os outros dois, na mesma pasta |
 | [piloto-implementacao.py](sep-0004/piloto-implementacao.py) | Antes dos pilotos: de uma issue à PR entregue, com um desenvolvedor despachado pelo SAWE. É evidência complementar (D-120-22). Usa os outros três, na mesma pasta |
 | [piloto-correcao.py](sep-0004/piloto-correcao.py) | Os achados não bloqueantes de um parecer, corrigidos por um desenvolvedor despachado pelo SAWE na própria PR. É evidência complementar (D-120-22) e não substitui o ciclo guiado do piloto B. Usa os outros quatro roteiros, na mesma pasta |

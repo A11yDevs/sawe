@@ -107,7 +107,7 @@ Nenhum registro é apagado para facilitar a volta.
 | 9 | Publicação da reavaliação, releitura por `operation track` e plano recalculado | B | Autorização própria |
 | 10 | Decisão de merge, livre | B | Mantenedor |
 
-Depois do piloto A, as PRs seguintes seguem o fluxo normal até o passo 4.
+Depois do piloto A, as PRs seguintes seguem o fluxo normal até o passo 4. O [`parecer-fluxo.py`](../sep-0004/parecer-fluxo.py) conduz cada parecer dele, também o do passo 4: não prova critério de piloto nem olha o veredito.
 
 **O que um piloto não dá ao outro:** as recusas do A (modelo não listado, terminal fora do Run) não são a do critério 5 da V1-05b. O parecer técnico do A não é uma das três operações do B. Um bloqueio só do parecer técnico não abre o B.
 
