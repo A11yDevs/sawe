@@ -101,7 +101,7 @@ class Stage(Place, Table_):
     def entry(self, words, session):
         """The real ``sawe-role``, in the session of who runs it."""
         self.text += self.capsys.readouterr().out
-        opencode = OpenCode(runner=lambda args, directory: json.dumps(self.sessions[args[3]]))
+        opencode = OpenCode(runner=lambda args, directory: self.run_(["opencode", *args[1:]], self.tree.resolve())[1])
         code = role.main(words, config_dir=self.path, state_dir=self.state, runtimes=[self.host_of({})], extensions=[DispatchPilotExtension()],
                          agent=lambda told: role_cli.who_asks(opencode, session, told.get("profiles")))
         return code, self.capsys.readouterr().out
@@ -117,11 +117,16 @@ class Stage(Place, Table_):
             return 0, json.dumps([{"id": i, "directory": str(self.tree)} for i in self.sessions])
         if args[:3] == ["opencode", "session", "export"]:
             return 0, json.dumps(self.sessions[args[3]])
+        if args[:3] == ["opencode", "api", "get"]:
+            [(name, asked)] = re.findall(r"^/api/session/([^/]+)/message\?(.*)$", args[3])
+            assert asked == "type=assistant&order=desc&limit=1"
+            return 0, json.dumps({"data": [m for m in reversed(self.sessions[name]["messages"]) if m["type"] == "assistant"][:1]})
         if args[1] == "worktree":
             return 0, json.dumps({"result": {"worktree": {"path": str(self.tree)}}})
         assert args[:2] == ["orca", "orchestration"] and args[-1] == "--json", args
         if args[2] in self.consumes:
             self.unread = []
+        assert args[2] != "run-show" or args[3:5] == ["--id", self.run_id], args  # what Orca 1.4.322 takes
         if args[2] in ("run-current", "task-list") and args[2] not in self.down:
             answer = of_run(args, self.run_id)
         else:

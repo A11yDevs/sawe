@@ -13,6 +13,7 @@ import os
 import subprocess
 from collections import Counter
 from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import quote
 
 from .orca import shown_text
 from .transcript import Boundary, RuntimeEvidenceError, Session, Step, evaluate, strings
@@ -67,12 +68,14 @@ class OpenCode:
         return found[0] if len(found) == 1 else None
 
     def acting(self, directory: str, session: str) -> str | None:
-        """The agent of the last message that this session generated: the one whose command is running now. None if it has no name."""
-        data = self._json(["session", "export", session], directory)
-        messages = data.get("messages") if isinstance(data, Mapping) else None
-        if not isinstance(messages, list) or not all(isinstance(m, Mapping) for m in messages):
-            raise RuntimeEvidenceError("invalid session export from opencode", ours=True)
-        last = next((m for m in reversed(messages) if m.get("type") == "assistant"), {}).get("agent")
+        """The agent of the last message that this session generates: the one whose command is running now. None if it has no name.
+
+        ``session export`` leaves out the message that has not ended, which is that one: it would tell who acted before."""
+        data = self._json(["api", "get", f"/api/session/{quote(session, safe='')}/message?type=assistant&order=desc&limit=1"], directory)
+        messages = data.get("data") if isinstance(data, Mapping) else None
+        if not isinstance(messages, list) or not all(isinstance(m, Mapping) and m.get("type") == "assistant" for m in messages):
+            raise RuntimeEvidenceError("invalid session messages from opencode", ours=True)
+        last = messages[0].get("agent") if messages else None
         return last if isinstance(last, str) and last else None
 
     def rules(self, directory: str, profile: str) -> list[Any]:

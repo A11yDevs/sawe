@@ -615,7 +615,7 @@ or look for another way. At the end, answer only "done".
         tempos = []
         for _ in range(3):
             inicio = time.monotonic()
-            codigo, _dito = rodar(["opencode", "session", "export", self.sessao], self.pasta)
+            codigo, _dito = rodar(["opencode", "api", "get", f"/api/session/{self.sessao}/message?type=assistant&order=desc&limit=1"], self.pasta)
             if codigo:
                 return self.relatar(linha("NO PROOF", "reading of the session", f"it ended with code {codigo}"))
             tempos.append(time.monotonic() - inicio)
@@ -640,7 +640,7 @@ or look for another way. At the end, answer only "done".
             return self.relatar(linha("NO PROOF", "state of Orca", f"it was not read ({', '.join(faltam)}). Nothing was asked for"))
         run = (agora["run-current"] or {}).get("runId")
         tem_run = isinstance(run, str) and bool(run)
-        casos = [("run-list", []), *([("run-show", ["--run", run])] if tem_run else []), ("inbox", [])]
+        casos = [("run-list", []), *([("run-show", ["--id", run])] if tem_run else []), ("inbox", [])]
         if not tem_run:
             self.relatar("NO PROOF  run-show: this terminal has no Run. The others are compared without the list of tasks")
         for nome, mais in casos:

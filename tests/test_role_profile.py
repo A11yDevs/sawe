@@ -186,8 +186,16 @@ def test_e3b_05_every_command_of_worker_has_a_class_and_every_option_was_decided
 
 # --- E3B-06 and E3B-07 · who asks -------------------------------------------------------------------------------------------------
 
+def of_session(messages, args):
+    """What OpenCode 2.6.7 answers of a session: the export leaves out a message that has not ended, and the list of messages does not."""
+    if args[1:3] == ["session", "export"]:
+        return json.dumps({"messages": [m for m in messages if not isinstance(m, dict) or m.get("type") != "assistant" or m.get("ended", True)]})
+    assert args[1:3] == ["api", "get"] and args[3].endswith("/message?type=assistant&order=desc&limit=1"), args
+    return json.dumps({"data": [m for m in reversed(messages) if not isinstance(m, dict) or m.get("type") == "assistant"][:1], "cursor": {}})
+
+
 def session(*messages):
-    return OpenCode(runner=lambda args, directory: json.dumps({"messages": list(messages)}))
+    return OpenCode(runner=lambda args, directory: of_session(messages, args))
 
 
 def says(*agents):
@@ -206,6 +214,21 @@ def test_e3b_06_the_last_message_says_who_asks(messages, told):
     assert role_cli.who_asks(session(*messages), "s", ["coordinator", "second"]) == told
 
 
+@pytest.mark.parametrize("before, acts, told", [
+    ((), "build", "another"), ((), "coordinator", "expected"),  # the first message of the session
+    (("coordinator",), "build", "another"), (("build",), "coordinator", "expected")])  # the agent was changed in the same session
+def test_e3b_06_the_message_that_has_not_ended_is_the_one_that_asks(before, acts, told):
+    switched = {"type": "agent-switched", "agent": acts}
+    now = {**says(acts)[0], "ended": False}  # its command is running: it is this one
+    assert role_cli.who_asks(session(*says(*before), switched, USER, now), "s", ["coordinator"]) == told
+
+
+def test_e3b_06_the_session_is_only_a_part_of_the_address():
+    asked = []
+    role_cli.who_asks(OpenCode(runner=lambda args, _: asked.append(args[3]) or "{}"), "../x?y", ["a"])
+    assert asked == ["/api/session/..%2Fx%3Fy/message?type=assistant&order=desc&limit=1"]
+
+
 def test_e3b_06_what_is_not_read_is_not_known():
     def never(*_):
         raise AssertionError("it was read")
@@ -216,7 +239,7 @@ def test_e3b_06_what_is_not_read_is_not_known():
         def fails(*_, wrong=wrong):
             raise wrong
         assert role_cli.who_asks(OpenCode(runner=fails), "s", ["a"]) is None
-    for text in ("", "{", "[]", "{}", '{"messages": {}}'):
+    for text in ("", "{", "[]", "{}", '{"data": {}}', '{"data": [{"type": "user", "agent": "a"}]}'):
         assert role_cli.who_asks(OpenCode(runner=lambda *_, text=text: text), "s", ["a"]) is None
 
 
@@ -231,7 +254,7 @@ def test_e3b_06_it_waits_for_ten_seconds_at_most(monkeypatch):
     told = []
     monkeypatch.setattr(role_cli.role, "main", lambda argv, agent, **_: told.extend(agent({"profiles": ["a"]}) for _ in range(3)) or 0)
     role_cli.main([])
-    assert told == [None] * 3 and [(a[1:], t) for a, t in waits] == [(["session", "export", "ses_1"], 10)]  # once, whatever is judged again
+    assert told == [None] * 3 and [(a[1:], t) for a, t in waits] == [(["api", "get", "/api/session/ses_1/message?type=assistant&order=desc&limit=1"], 10)]  # once, whatever is judged again
 
 
 @needs_opa
@@ -242,7 +265,7 @@ def test_e3b_06_another_agent_records_nothing_and_a_query_reads_no_session(desk)
     def ask(messages, *words):
         def runner(args, directory):
             reads.append(args)
-            return json.dumps({"messages": messages})
+            return of_session(messages, args)
         return desk.ask(*words, agent=lambda told: role_cli.who_asks(OpenCode(runner=runner), "ses_MARK", told.get("profiles")))
     code, out = ask(says("coordinator"), "status")
     assert (code, out["agent"], reads) == (0, "unknown", [])
