@@ -53,7 +53,7 @@ A PR é escolhida pela [elegibilidade](1.2.0/qualificacao-operacional.md#71-eleg
 
 ## Em qualificação: 1.2.0
 
-O próximo passo está na [qualificação operacional](1.2.0/qualificacao-operacional.md): uma candidata, `1.2.0rc1` ([notas](../releases/1.2.0rc1.md)), para o piloto da SEP-0004 e para o piloto guiado da [#103](https://github.com/A11yDevs/sawe/issues/103), depois da BHS do Toolbox. **Os pilotos usam a wheel qualificada da candidata, nunca uma instalação da `main`.**
+O próximo passo está na [qualificação operacional](1.2.0/qualificacao-operacional.md): uma candidata, `1.2.0rc1` ([notas](../releases/1.2.0rc1.md)), para o piloto da SEP-0004 e para o piloto guiado da [#103](https://github.com/A11yDevs/sawe/issues/103), sem esperar a BHS do Toolbox (D-120-21). **Os pilotos usam a wheel qualificada da candidata, nunca uma instalação da `main`.**
 
 As PRs A e B estão em `main`. A release tinha sido adiada pela D-SEP3-24, e a PR C foi dividida: a #119 segue em PR própria, e a #120, na SEP-0004. O acompanhamento é a [#125](https://github.com/A11yDevs/sawe/issues/125).
 
