@@ -35,6 +35,7 @@ A #103 só fecha com a evidência do piloto B, e só o mantenedor a fecha. Nenhu
 | ID | Decisão | O que não muda |
 | --- | --- | --- |
 | **D-120-21** | A ativação e os pilotos estão autorizados e não esperam o fim da BHS | A PR 392 e o que vier dela na BHS continuam fora. O SAWE não interfere na release 0.3.0. As PRs têm de ser elegíveis (§7.1), T0 é a ativação (§7.3) e cada efeito pede a sua autorização |
+| **D-120-22** | O primeiro trabalho é a [issue 359 do Toolbox](https://github.com/A11yDevs/acessilia-toolbox/issues/359), conduzido pela `1.2.0rc1` ativada desde a issue: despacho do desenvolvedor, PR e verificação da entrega (§15) | É evidência complementar. Não conta para nenhum critério dos pilotos A e B, nem torna a PR elegível |
 
 ## 3. A candidata
 
@@ -258,7 +259,7 @@ O teste de versão exige notas e caminho de volta com o nome exato da versão. A
 | 3 | PR da `1.2.0rc1`, com o §11: feito em 28/12/2026, na [#157](https://github.com/A11yDevs/sawe/pull/157) (`515be2f`) | Arquiteto prepara; mantenedor mescla |
 | 4 | Qualificação da wheel: feita em 28/12/2026, SHA-256 `2331e29b3380eec24e3c8b03a6aaec9d674f6d0fc01fd5068c5e007b3cebefba`. Tag | Arquiteto qualifica; mantenedor cria a tag |
 | 5 | Revalidação dos trabalhos do Toolbox, sem esperar o fim da BHS (D-120-21) | Mantenedor e Arquiteto |
-| 6 | Ativação (§5), que marca T0, e escolha da primeira PR | Mantenedor |
+| 6 | Ativação (§5), que marca T0, e a issue 359 até a PR (§15) | Mantenedor |
 | 7 | Piloto A e pareceres arquiteturais do fluxo normal, até o B ou o limite da janela | Mantenedor |
 | 8 | Se preciso, correção e candidata nova (§4) | Arquiteto prepara; mantenedor mescla e decide a evidência |
 | 9 | Decisão do §8. PR da 1.2.0, qualificação, tag e release | Arquiteto prepara; mantenedor decide e publica |
@@ -278,3 +279,51 @@ Feita em 28/12/2026, com o aval do mantenedor. Nenhuma issue foi fechada por ist
 ## 14. Fora de escopo
 
 Despacho autônomo, merge automático, mais de um passo guiado por vez, `A11yDevs/acessilia` como alvo e mudança nos critérios da SEP-0004.
+
+## 15. O primeiro trabalho: da issue 359 ao merge
+
+### 15.1 Elegibilidade, reavaliada em 28/12/2026
+
+A issue pode começar. **A PR dela só é elegível ou não quando existir**, porque uma das condições depende do que mudar.
+
+| Condição (§7.1) | A 359 | Situação |
+| --- | --- | --- |
+| 1. Necessidade real | Bug de acessibilidade, de urgência média, medido num documento real | Atende, com a prioridade confirmada pelo mantenedor |
+| 1. Pediria parecer arquitetural sem o piloto | No [perfil de referência](../../../integration/profiles/acessilia-toolbox-observe.json), uma correção (`fix`) dispensa esse parecer, a não ser que mude `contract/`, `schemas/`, `capabilities/` ou `docs/openapi.json`, que declare impacto arquitetural ou que quebre compatibilidade | **Em aberto.** O perfil em uso pode ser outro |
+| 2. Fora do caminho crítico | Sem milestone. Durante a BHS, a homologação segue `release/0.3.0`, e `develop` fica livre | Atende, com a base `develop` |
+| 3. Sem trabalho em andamento | Sem responsável e sem PR conhecida | Atende, a confirmar no começo |
+| 4 e 5. Branch, CI e perfil | Dependem da PR e do perfil em uso | Conferir na PR |
+| 6. Segue sem o SAWE | Sim | Atende |
+
+**Para não interferir na 0.3.0:** a PR não vai para `release/0.3.0` nem muda `docs/release-notes-0.3.0.md`. Se a BHS precisar desta mesma correção, o trabalho para aqui e segue pelo fluxo da release, sem o SAWE.
+
+**A condição em aberto não se resolve por conveniência.** Ninguém muda contrato nem declara impacto para a PR caber no piloto. A busca pelas fórmulas recusadas está descrita na documentação de `document.export.pdf_ua@2`, e mudar o seu resultado pode ser impacto arquitetural de verdade: quem diz é a mudança feita. Se ela não pedir o parecer, a PR segue o fluxo normal, a evidência complementar vale, e os pilotos esperam outra PR.
+
+### 15.2 O que o SAWE faz a partir de uma issue
+
+Conferido com Orca, OpenCode e GitHub **simulados**, sem mudança em `src/`:
+
+- `worker dispatch` aceita a issue para `implementation`, com autorização exata. `operation track` descobre a PR que o desenvolvedor abriu, confere HEAD e relatório, e termina a operação `committed`, com o objetivo `proven`.
+- `sawe context` lê a issue e a PR. **`next` e `plan` só respondem quando há PR.** Antes dela, a coordenação é do mantenedor, com `context` e `track`. O papel que coordena entra com a PR, no piloto A.
+- Nenhum comando escreve a autorização de uma implementação. O [`piloto-implementacao.py`](../sep-0004/piloto-implementacao.py) a mostra e pede o `AUTHORIZE`, com o mesmo código do `piloto-guiado.py` e o mesmo limite do §11.
+
+### 15.3 A sequência
+
+| # | Passo | Com o quê | Quem decide |
+| --- | --- | --- | --- |
+| 1 | Ativar a candidata (§5). **T0 começa aqui**, e a janela do §7.3 também | Wheel qualificada | Mantenedor |
+| 2 | Tarefa do desenvolvedor no Orca, numa worktree dele, a partir de `develop` | `piloto-implementacao.py prepare` | Mantenedor |
+| 3 | Permissões, autorização e despacho de **um** desenvolvedor | `piloto-implementacao.py continue` | "yes" a cada efeito e um `AUTHORIZE` |
+| 4 | Implementação, push, PR para `develop` e relatório | O desenvolvedor, no Orca | — |
+| 5 | Verificar a entrega: PR, HEAD, relatório, `committed` e `proven` | O mesmo `continue` | — |
+| 6 | **Parada: a PR é elegível?** Antes de qualquer parecer, com a CI verde | §7.1 | Arquiteto analisa; mantenedor decide |
+| 7 | Piloto A: parecer técnico e papel que coordena | `piloto-parecer.py` e `piloto-e3b.py` | §6, passos 1 a 3 |
+| 8 | Parecer arquitetural, com veredito livre | Fluxo normal, com autorização própria | §6, passo 4 |
+| 9 | Só com bloqueio legítimo e corrigível: piloto B | `piloto-guiado.py` | §6, passos 6 a 9 |
+| 10 | Decisão de merge. Depois dele, a issue é fechada à mão, porque a base não é `main` | — | Mantenedor |
+
+**Independência.** Desenvolvedor, revisor técnico e arquiteto têm tarefas, sessões e worktrees diferentes. Nenhum deles sabe do piloto, da janela ou do interesse num bloqueio. Quem implementou não dá parecer. O texto da tarefa não pede defeito, nem antecipa achados. Um defeito visto na entrega é corrigido, e não deixado para o parecer.
+
+**Quando parar.** Despacho sem recibo, operação `uncertain`, entrega não provada, outra pessoa na mesma worktree ou a 0.3.0 precisando do mesmo arquivo. O despacho nunca é repetido na dúvida.
+
+**Registro.** O relatório do `piloto-implementacao.py` vai para a #125 como evidência complementar. Uma falha nele é tratada como a de um piloto (§4): material, ela para o fluxo e gera a candidata seguinte.

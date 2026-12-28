@@ -36,6 +36,7 @@ Transições declaradas como dado e coordenação por papel ([SEP-0004](../archi
 | [piloto-e3b.py](sep-0004/piloto-e3b.py) | O piloto, parte do papel: o OpenCode com as regras geradas e a `sawe-role` (#120) |
 | [piloto-parecer.py](sep-0004/piloto-parecer.py) | O piloto, parte do parecer: a M-4 e o que falta provar da 1.2.0 (#114 a #119), com um revisor e uma publicação |
 | [piloto-guiado.py](sep-0004/piloto-guiado.py) | O piloto B, a V1-05b (#103): o ciclo guiado numa PR que um parecer arquitetural bloqueou. Usa os outros dois, na mesma pasta |
+| [piloto-implementacao.py](sep-0004/piloto-implementacao.py) | Antes dos pilotos: de uma issue à PR entregue, com um desenvolvedor despachado pelo SAWE. É evidência complementar (D-120-22). Usa os outros três, na mesma pasta |
 | [prompt-developer.md](sep-0004/prompt-developer.md) | O que foi entregue ao Developer do primeiro lote de código da SEP (E2, [#144](https://github.com/A11yDevs/sawe/pull/144)) |
 | [prompt-correcoes.md](sep-0004/prompt-correcoes.md) | O que foi entregue ao Developer das correções que não esperam a SEP (C0, [#143](https://github.com/A11yDevs/sawe/pull/143)) |
 | [prototipo.patch](sep-0004/prototipo.patch) | Protótipo da máquina e da mediação sobre `main@82d5a77`; descartável |

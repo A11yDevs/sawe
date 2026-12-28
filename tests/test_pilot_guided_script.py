@@ -37,13 +37,16 @@ pytestmark = needs_opa
 class Scene(Workshop):
     """A blocked PR, two worktrees, and somebody who answers the script."""
 
+    file, lives = FILE, False  # the script, and whether it dispatches by the host that is not guided
+
     def __init__(self, path, capsys, monkeypatch):
         super().__init__(path, capsys)
-        for name in ("piloto_e3b", "piloto_parecer"):
+        for name in ("piloto_e3b", "piloto_parecer", "piloto_guiado"):
             monkeypatch.setitem(sys.modules, name, None)
-        spec = importlib.util.spec_from_file_location("piloto_guiado", FILE)
-        self.script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.script)
+        spec = importlib.util.spec_from_file_location("piloto", self.file)
+        self.entry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.entry)
+        self.script = getattr(self.entry, "guiado", self.entry)
         self.folder, self.body = path / "folder", self.folders["reassessment"] / "review.md"
         self.text, self.no, self.word, self.decision, self.legitimate, self.later = "", (), "AUTHORIZE\n", "merged", "yes", 0
         self.effects, self.before_yes, self.lost, self.installed = [], lambda effect: None, False, ("1.2.0rc1", WHEEL, [])
@@ -64,7 +67,7 @@ class Scene(Workshop):
                 return permissions_main(args, **self.fixo, runtime=self.runtime())
 
             def despacho(self, args, autorizacao):
-                assert "--live" not in args, "this script dispatches only by the guided step"
+                assert scene.lives or "--live" not in args, "this script dispatches only by the guided step"
                 return pilot_main(args, **self.fixo, authorization=autorizacao, runtime=self.runtime())
 
             def passo(self, args, autorizacao):
@@ -74,11 +77,11 @@ class Scene(Workshop):
                 runtime = review_pilot.pilot_runtime(REPO, lambda: TOKEN, **scene.transports(), validator=scene.validate, runtimes={}, send=Wire(scene))
                 return review_pilot.pilot_main(args, **self.fixo, authorization=autorizacao, credential=lambda: TOKEN, runtime=runtime)
 
-            def exata(self, proposta, saida):
+            def exata(self, proposta, saida, *kind):
                 with pytest.MonkeyPatch.context() as patch:
                     patch.setattr(sys, "stdin", Typed(scene.word))
                     patch.setattr(sys, "stderr", scene.screen)
-                    made = super().exata(proposta, saida)
+                    made = super().exata(proposta, saida, *kind)
                 scene.effects.append("authorize")
                 return made
 
@@ -126,7 +129,7 @@ class Scene(Workshop):
         return TASK if "id of the task" in text else self.decision
 
     def play(self, action="continue", *more):
-        code = self.script.main([action, "--folder", str(self.folder), *more])
+        code = self.entry.main([action, "--folder", str(self.folder), *more])
         self.text += self.capsys.readouterr().out
         return code
 

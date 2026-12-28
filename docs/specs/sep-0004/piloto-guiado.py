@@ -61,8 +61,8 @@ class Casa(parecer.Casa):
         with closing(JournalReading(self.estado / "journal.db")) as journal:
             return [e["kind"] for e in journal.events(operacao)]
 
-    def exata(self, proposta: dict[str, Any], saida: Path) -> dict[str, Any]:
-        """The authorization of exactly this proposal, typed on the terminal as those of ``sawe_orca.grants`` are, and by its own code."""
+    def exata(self, proposta: dict[str, Any], saida: Path, tipo: str = "pr") -> dict[str, Any]:
+        """The authorization of exactly this proposal, on a PR or on an issue (``tipo``), typed on the terminal as those of ``sawe_orca.grants`` are, and by its own code."""
         import uuid
 
         from sawe.authorization import parameters_digest
@@ -73,10 +73,10 @@ class Casa(parecer.Casa):
         pedido = {k: v for k, v in proposta["parameters"].items() if k != "findings" or v}
         conjunto, _ = permissions.of(perfil.config, pedido["purpose"], pedido["agent"])
         numero = int(proposta["target"].rpartition("#")[2])
-        material = {"repository": perfil.config["repository"], "pr": numero, **pedido, **({"permissions": conjunto["ref"]} if conjunto else {})}
+        material = {"repository": perfil.config["repository"], tipo: numero, **pedido, **({"permissions": conjunto["ref"]} if conjunto else {})}
         ate = grants._until(2)
         pode = [f"    {linha}" for linha in permissions.described(conjunto, pedido["agent"])] if conjunto else ["    the profile gives it no set of permissions"]
-        print("\n".join(["", "One authorization to start one worker, for this and nothing else.", "", f"  PR:          {proposta['target']}",
+        print("\n".join(["", "One authorization to start one worker, for this and nothing else.", "", f"  {'PR' if tipo == 'pr' else 'issue'}:".ljust(15) + proposta["target"],
                          *(f"  {k + ':':<12} {', '.join(v) if isinstance(v, list) else v}" for k, v in pedido.items()),
                          f"  valid:       2 h, until {ate.isoformat()}", "  the agent may, without asking:", *pode, "", "With it you state that:",
                          *(f"  - {frase};" for frase in grants._ATTESTED.values()), ""]), file=sys.stderr, flush=True)
