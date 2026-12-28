@@ -51,7 +51,10 @@ LIGACOES = {"created_by_operation": ("OK", "opened by this operation, as its ses
 
 class Implementacao(parecer.Piloto):
     ONDE = "#125, as complementary evidence"
-    OBRIGATORIAS = ("1. issue without a PR", "2. developer dispatched from the issue", "3. PR of the issue", PROVADA,
+    PURPOSE, PROVADA, DESPACHADA = PURPOSE, PROVADA, "2. developer dispatched from the issue"
+    ALVO, FAZ = "issue", "pushes a branch and opens a PR"  # what it is dispatched on, and what the developer does
+    SEGUINTES = ("technical_review",)
+    OBRIGATORIAS = ("1. issue without a PR", DESPACHADA, "3. PR of the issue", PROVADA,
                     "5. next stage told by SAWE")
 
     @staticmethod
@@ -79,12 +82,12 @@ class Implementacao(parecer.Piloto):
         titulo("Preparation (read-only, except for the folder of this script)")
         self.maquina()
         self.livre()
-        codigo, dito = self.resposta(self.casa.permissoes, ["show", "--purpose", PURPOSE, "--agent", self.dado["agent"]])
+        codigo, dito = self.resposta(self.casa.permissoes, ["show", "--purpose", self.PURPOSE, "--agent", self.dado["agent"]])
         if codigo:
             raise Parar(f"The permissions could not be read: {self.recusa(dito)}")
         self.guardar(conjunto=dito.get("status") == "shown")
         if texto := dito.get("task_text"):
-            print("\nPut this text in the task of Orca, with the link of the issue and what your profile demands of the developer:\n")
+            print(f"\nPut this text in the task of Orca, with the link of the {self.ALVO} and what your profile demands of the developer:\n")
             print("\n".join(f"  | {linha}" for linha in texto.splitlines()))
         print("\nDo not tell the developer about the pilots, and ask for no defect and no review.\n"
               "\nState it only if it is true: the project needs this work anyway, it is not in the critical path of a release, and nobody else is\n"
@@ -92,9 +95,12 @@ class Implementacao(parecer.Piloto):
         if e3b.perguntar('Type "yes" to state it: ').lower() != "yes":
             raise Parar("Without that, this work does not begin here.")
         self.relatar("0. work the project needed", "STATED", "by the maintainer; the script cannot check it")
-        self.relatar("1. issue without a PR", "OK", "open, and no PR is known for it")
+        self.preparado()
         self.guardar(preparado=True)
         print('\nCreate the task in the terminal of the Run and run "continue" in that terminal.')
+
+    def preparado(self) -> None:
+        self.relatar("1. issue without a PR", "OK", "open, and no PR is known for it")
 
     def ainda_livre(self) -> None:
         """Before anything is written or authorized: the issue may have been closed, or have a PR, since the last run."""
@@ -105,26 +111,26 @@ class Implementacao(parecer.Piloto):
 
     def pedido(self) -> dict[str, Any]:
         d = self.dado
-        return {"purpose": PURPOSE, "task_id": d["tarefa"], "worktree": d["worktree"], "agent": d["agent"], "model": d["model"], "findings": [],
+        return {"purpose": self.PURPOSE, "task_id": d["tarefa"], "worktree": d["worktree"], "agent": d["agent"], "model": d["model"], "findings": [],
                 **({"supersedes": d["substitui"]} if d.get("substitui") else {})}
 
     def argumentos(self, **troca: str) -> list[str]:
         d = {**self.dado, **troca}
-        return [d["alvo"], "--purpose", PURPOSE, "--task", d["tarefa"], "--worktree", d["worktree"], "--agent", d["agent"], "--model", d["model"],
+        return [d["alvo"], "--purpose", self.PURPOSE, "--task", d["tarefa"], "--worktree", d["worktree"], "--agent", d["agent"], "--model", d["model"],
                 *(["--supersedes", d["substitui"]] if d.get("substitui") else [])]
 
     def regras(self) -> None:
         if self.dado["conjunto"] and not self.dado.get("dispatch"):
-            self.permitir(PURPOSE, self.dado["agent"], self.dado["worktree"], "regras", "The permissions of the developer in the worktree")
+            self.permitir(self.PURPOSE, self.dado["agent"], self.dado["worktree"], "regras", "The permissions of the developer in the worktree")
 
     def autorizar(self) -> None:
         if self.dado.get("esperada") or self.dado.get("dispatch"):
             return
         if self.dado.get("autorizacao") and self.dado.get("autorizado") == self.pedido() and self.vence(self.dado["autorizacao"]) > parecer.agora() + 60:
             return
-        titulo("Authorize the implementation")
-        saida = self.nova_saida(PURPOSE)
-        self.casa.exata({"target": self.dado["alvo"], "capability": CAPACIDADE, "parameters": self.pedido()}, saida, "issue")
+        titulo(f"Authorize the {self.PURPOSE}")
+        saida = self.nova_saida(self.PURPOSE)
+        self.casa.exata({"target": self.dado["alvo"], "capability": CAPACIDADE, "parameters": self.pedido()}, saida, self.ALVO)
         self.guardar(autorizacao=str(saida), autorizado=self.pedido())
 
     def despachar(self) -> None:
@@ -137,7 +143,7 @@ class Implementacao(parecer.Piloto):
             codigo, dito = self.resposta(self.casa.despacho, self.argumentos(), autorizacao)
             if codigo or dito.get("allowed") is not True:
                 raise Parar(f"SAWE would not dispatch now, and nothing was done: {self.recusa(dito)}")
-            if not autoriza("start ONE developer in Orca, with your model and your account. It pushes a branch and opens a PR",
+            if not autoriza(f"start ONE developer in Orca, with your model and your account. It {self.FAZ}",
                             f"worker dispatch {parecer.shlex.join(self.argumentos())} --live"):
                 raise Parar("No developer was started.")
             self.guardar(esperada=self.esperar_operacao(autorizacao, CAPACIDADE, self.pedido()))
@@ -151,15 +157,15 @@ class Implementacao(parecer.Piloto):
         if feita["state"] in guiado.ENCERRADAS:
             self.outra_tentativa(feita["operation_id"], feita["state"])
         if not feita["dispatch_id"]:
-            self.relatar("2. developer dispatched from the issue", "DIFFERENT", f"the operation is {feita['state']}, without a receipt")
+            self.relatar(self.DESPACHADA, "DIFFERENT", f"the operation is {feita['state']}, without a receipt")
             raise Esperar(f"The developer may have started, and it is not started again. See: sawe operation show {feita['operation_id']}\n"
                           "Recover its receipt, or prove that it did not start (python -m sawe_orca.grants settle), and come back.")
         self.guardar(operacao=feita["operation_id"], dispatch=feita["dispatch_id"])
-        self.relatar("2. developer dispatched from the issue", "OK", "one operation, with the authorization of this script")
+        self.relatar(self.DESPACHADA, "OK", "one operation, with the authorization of this script")
 
     def outra_tentativa(self, operacao: str, estado: str) -> None:
         self.guardar(substitui=operacao, esperada=None, dispatch=None, operacao=None, autorizacao=None, tarefa=None)
-        raise Esperar(f"The implementation ended {estado}. Find out why. If you go on, another attempt supersedes it, with another authorization.")
+        raise Esperar(f"The {self.PURPOSE} ended {estado}. Find out why. If you go on, another attempt supersedes it, with another authorization.")
 
     # What it delivered ---------------------------------------------------------------------------------------------------------
 
@@ -219,13 +225,13 @@ class Implementacao(parecer.Piloto):
         proxima = str(agora.get("next"))
         print(f"  PR:             {alvo}, into {foto.get('base_ref')}\n  next:           {proxima}\n  class of work:  {parecer.json.dumps(agora.get('class'))}\n"
               f"  checks:         {agora.get('required_checks')}")
-        self.conferir("5. next stage told by SAWE", proxima == "technical_review", re.sub(r"\W+", " ", proxima))
+        self.conferir("5. next stage told by SAWE", proxima in self.SEGUINTES, re.sub(r"\W+", " ", proxima))
         self.guardar(seguinte=True)
         print("\nBefore any review is asked for, show this PR to the Architect of SAWE: its eligibility for pilot A is decided now.")
 
     def limpar(self) -> None:
         titulo("Cleaning")
-        self.retirar(PURPOSE, self.dado["agent"], self.dado["worktree"], "regras") if self.dado.get("regras") else print(
+        self.retirar(self.PURPOSE, self.dado["agent"], self.dado["worktree"], "regras") if self.dado.get("regras") else print(
             "There are no permissions of this script in the worktree.")
 
     def seguir(self) -> None:
@@ -244,11 +250,12 @@ class Implementacao(parecer.Piloto):
         return bool(self.dado.get("provada") and self.dado.get("seguinte"))
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+def main(argv: list[str] | None = None, *, feito: type[Implementacao] = Implementacao, descricao: str | None = __doc__,
+         alvo: str = "an open issue: OWNER/REPO#NUMBER") -> int:
+    parser = argparse.ArgumentParser(description=descricao, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "continue", "clean", "report"))
     parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the progress and the authorization are kept, outside any repository")
-    ajudas = {"repo": "OWNER/REPO of the profile", "profile": "the profile of SAWE", "alvo": "an open issue: OWNER/REPO#NUMBER", "agent": "the agent, as Orca calls it",
+    ajudas = {"repo": "OWNER/REPO of the profile", "profile": "the profile of SAWE", "alvo": alvo, "agent": "the agent, as Orca calls it",
               "model": "the model, by its exact name", "worktree": "the selector Orca has for the worktree of the developer: id:... or identity:...",
               "sha": "the SHA-256 of the qualified wheel, as build_wheel.sh said it"}
     for nome in PEDIDAS:
@@ -260,10 +267,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if dado.action == "prepare":
             dado.texto = ""  # this work has no text to publish
-            parecer.comecar(dado, pasta, PEDIDAS, Implementacao).preparo()
+            parecer.comecar(dado, pasta, PEDIDAS, feito).preparo()
         else:
-            piloto = Implementacao.lido(pasta)
-            if set(PEDIDAS) - set(piloto.dado) or "purpose" in piloto.dado:
+            piloto = feito.lido(pasta)
+            if set(PEDIDAS) - set(piloto.dado) or "purpose" in piloto.dado or ("findings" in piloto.dado) != (feito.PURPOSE == "correction"):
                 raise Parar("This folder is of another pilot.")
             {"continue": piloto.seguir, "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
     except Esperar as motivo:
