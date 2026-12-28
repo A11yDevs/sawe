@@ -6,7 +6,7 @@
 
 ## 1. O que muda
 
-A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; desde 28/12/2026 é a `1.2.0rc2` (§16). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
+A 1.2.0 passa por uma **candidata**. A primeira foi a `1.2.0rc1`; a segunda, a `1.2.0rc2` (§16); desde 28/12/2026 é a `1.2.0rc3` (§17). Com ela, o mantenedor faz dois pilotos no trabalho normal do Acessilia Toolbox, sem esperar a BHS (Bug Hunt Sprint) da release 0.3.0 (D-120-21):
 
 - **Piloto A**, da SEP-0004: um parecer técnico real e o papel que coordena;
 - **Piloto B**, a V1-05b: o ciclo guiado, quando um parecer arquitetural bloquear uma PR por um motivo legítimo.
@@ -376,3 +376,59 @@ A operação da `1.2.0rc1` fica como está, com a chamada incerta. Ela não é e
 ### 16.4 O trabalho do Toolbox
 
 O parecer da PR 393 não bloqueia e traz cinco achados. Ele segue pelo fluxo normal do Toolbox (§4). O novo parecer técnico, com a `1.2.0rc2`, precisa de um motivo próprio: um HEAD novo da PR 393, se o mantenedor pedir as correções, ou outra PR elegível. O mesmo HEAD não é revisto de novo só para completar o piloto.
+
+### 16.5 O que aconteceu com a `1.2.0rc2`, em 28/12/2026
+
+Lido da saída dos roteiros na máquina do mantenedor e do GitHub.
+
+- **Ativação.** A wheel qualificada foi instalada em ambiente próprio e ativada às 17:44 (UTC).
+- **O parecer da `1.2.0rc1`.** O mantenedor o publicou à mão, como comentário na PR 393, e pediu a correção dos cinco achados.
+- **Correção despachada pelo SAWE; evidência complementar.** O [`piloto-correcao.py`](../sep-0004/piloto-correcao.py) despacha a correção de achados que não bloqueiam, sem o ciclo guiado. Um desenvolvedor entregou um HEAD novo e o relatório. A operação terminou `committed`, com o objetivo `proven`, e as permissões foram retiradas. O `next` ficou em `reconciliation`, por causa da chamada incerta da `1.2.0rc1`.
+- **Parecer publicado por engano.** Um parecer do Arquiteto, feito fora do SAWE, chegou à PR 393 depois da correção. Ele não é evidência de nenhum piloto. Se conta para o §7.3, decide o mantenedor.
+- **Piloto A, parecer.** Recusas da #115, #116 e #118 `OK`, sem operação nova. O terminal comum do macOS deu `NO PROOF`: de um terminal que o Orca não conhece, o SAWE não sabe dizer que está fora do Run. Num terminal novo do Orca, a recusa foi `TERMINAL_NOT_OF_RUN`. O revisor foi despachado.
+- **Piloto A, papel. Falhou no PQ-3.** O papel leu, registrou e teve os comandos proibidos negados, sem perguntas. Mas um pedido do agente `build` foi aceito como de quem é desconhecido. Pelo §4, o piloto parou.
+
+## 17. A `1.2.0rc3`
+
+### 17.1 A falha da `1.2.0rc2`
+
+- **Causa.** `sawe-role` lia quem pede em `opencode session export`. O OpenCode 2.6.7 omite dali a mensagem que ainda não terminou, e o comando que pede está sempre numa delas.
+- **O que acontece.** Reproduzido num OpenCode 2.6.7 real, com um modelo simulado:
+
+| Quem pede, sendo `coordinator` o esperado | `1.2.0rc2` | `1.2.0rc3` |
+| --- | --- | --- |
+| `build`, na primeira mensagem | desconhecido, e registra | outro, e recusa |
+| `coordinator`, na primeira mensagem | desconhecido | esperado |
+| `build`, depois de `coordinator` na mesma sessão | **esperado, e registra** | outro, e recusa |
+| `coordinator`, depois de `build` na mesma sessão | outro, e recusa | esperado |
+
+- **Alcance.** Só os registros de `sawe-role` no journal. Nenhum efeito externo passa por ele.
+- **Por que passou.** Os testes simulavam um `export` com a mensagem em andamento. O E3b dizia que isso não estava provado, e deixava a pergunta para o piloto.
+
+### 17.2 A correção
+
+Em `src/`, só a função `acting` de `src/sawe_orca/opencode.py`: lê a última mensagem gerada com `opencode api get /api/session/ID/message`. Sem conseguir ler, a resposta continua a ser desconhecido. O OpenCode chama essa rota de experimental. Os testes passam a simular o `export` como ele é.
+
+Nos roteiros:
+
+- `piloto-e3b.py` chama `run-show --id`, como o Orca pede, e mede a leitura nova.
+- `piloto-parecer.py outside` pede um terminal novo do Orca, e pode ser refeito até a publicação.
+- `piloto-parecer.py adopt` continua, com a candidata nova, um parecer já despachado. Só aceita a troca da wheel, e o relatório diz o que foi visto com cada uma.
+
+### 17.3 O que fica da evidência (D-120-19)
+
+Análise do Arquiteto. **Quem decide é o mantenedor**, e o merge desta seção a ratifica.
+
+| Critério | Com a `1.2.0rc2` | Com a `1.2.0rc3` |
+| --- | --- | --- |
+| PQ-1, identidade | Registrada | Refazer: a wheel é outra |
+| PQ-2, PR e revisor no OpenCode | Revisor despachado | Vale o mesmo parecer, publicado pela `1.2.0rc3` |
+| PQ-3, papel que coordena | **Falhou** | Fazer inteiro |
+| PQ-4, recusas da #116 | `OK` | O código não mudou. Refazer só a do terminal, para o relatório não ficar em `NO PROOF` |
+| PQ-4, `track`, vencimento, publicação e releitura | Não chegou a ser feito | Fazer inteiro |
+| Correção da PR 393 | Provada; evidência complementar | Vale |
+| Piloto B | Não começou | Inteiro na `1.2.0rc3` |
+
+**Por que o parecer despachado é aproveitado.** Despacho, `track`, autorização e publicação são os mesmos bytes nas duas wheels, e nada da `1.2.0rc2` é publicado. Despachar outro revisor para o mesmo HEAD, só para completar o piloto, é o que o §16.4 não aceita. O relatório separa o que cada candidata mostrou.
+
+T0 e a contagem do §7.3 não reiniciam.

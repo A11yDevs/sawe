@@ -7,13 +7,16 @@ Run it with the Python where SAWE is installed, in the worktree of the reviewer,
     python piloto-parecer.py prepare --folder ~/sawe-pilot --repo OWNER/REPO --profile PROFILE --target OWNER/REPO#PR \\
         --purpose technical_review --agent AGENT --model MODEL --worktree id:... --body-file parecer.md --wheel-sha256 SHA256
     python piloto-parecer.py continue --folder ~/sawe-pilot
-    python piloto-parecer.py outside --folder ~/sawe-pilot       (when "continue" asks for it, in a terminal outside Orca)
+    python piloto-parecer.py outside --folder ~/sawe-pilot       (when "continue" asks for it, in a NEW terminal of Orca)
+    python piloto-parecer.py adopt --folder ~/sawe-pilot --wheel-sha256 SHA256       (only if the candidate was replaced on the way)
     python piloto-parecer.py clean --folder ~/sawe-pilot         (if the pilot stops for good before its end)
     python piloto-parecer.py report --folder ~/sawe-pilot
 
 prepare    checks the machine and keeps the options in --folder; shows the text that the task of Orca needs
 continue   takes the next step. When it has to wait, it says for what and leaves: run it again later
-outside    asks for a dispatch, without executing it, from where there is no Run: SAWE has to refuse
+outside    asks for a dispatch, without executing it, from a terminal of no Run: SAWE has to refuse
+adopt      goes on with the review that is already dispatched, on the wheel of the candidate that replaced the other. The report
+           says what was seen with each
 clean      takes out of the worktree the permissions that the pilot wrote, and only those, when its worker is known to have ended.
            At the end, "continue" already offers it
 report     shows what is already known
@@ -186,6 +189,8 @@ class Piloto:
     def relatar(self, chave: str, sinal: str, texto: str) -> None:
         """One line for each key: a step that is repeated does not repeat its line."""
         self.guardar(relato={**self.dado.get("relato", {}), chave: e3b.linha(sinal, chave, texto)})
+        if self.dado.get("anteriores"):  # seen again: it is of the candidate that is here now
+            self.guardar(anteriores=[[qual, [c for c in chaves if c != chave]] for qual, chaves in self.dado["anteriores"]])
         print(f"  {self.dado['relato'][chave]}")
 
     def conferir(self, chave: str, certo: bool, texto: str) -> None:
@@ -214,6 +219,21 @@ class Piloto:
             mudou = ", ".join(a[0] for a, b in zip(visto, self.dado["identidade"]) if a != b)
             raise Parar(f"This is no longer what the pilot began with: {mudou}. Put it back, or begin another pilot.")
         self.guardar(identidade=visto)
+
+    def adotar(self, sha: str | None) -> None:
+        """The candidate was replaced with a reviewer already at work: its review is not lost, and nothing seen before passes as of the new one."""
+        if not re.fullmatch("[0-9a-f]{64}", sha or "", re.ASCII):
+            raise Parar("--wheel-sha256 does not have the expected form")
+        if not self.dado.get("dispatch") or self.dado.get("publicada"):
+            raise Parar("This is only for a review that was dispatched and not published. Otherwise begin another pilot.")
+        if sha == self.dado["sha"]:
+            raise Parar("The pilot is already of this wheel.")
+        antes, visto = dict(self.dado["identidade"]), [list(x) for x in e3b.identidade(sha, self.dado["profile"])]
+        if mudou := [nome for nome, valor in visto if nome != "SAWE" and antes.get(nome) != valor]:
+            raise Parar(f"More than the wheel changed: {', '.join(mudou)}. Put it back, or begin another pilot.")
+        ja = {chave for _, chaves in self.dado.get("anteriores", ()) for chave in chaves}
+        self.guardar(sha=sha, identidade=visto, anteriores=[*self.dado.get("anteriores", ()), [antes["SAWE"], [c for c in self.dado["relato"] if c not in ja]]])
+        print(f'\nThe pilot goes on with SAWE {dict(visto)["SAWE"]}. Run "continue".')
 
     def maquina(self) -> None:
         self.identificar()
@@ -303,7 +323,7 @@ class Piloto:
             self.recusado("#116 model not listed", "MODEL_NOT_LISTED", model=SEM_MODELO)
         else:
             self.relatar("#116 model not listed", "NO PROOF", "only OpenCode has a whole list of models")
-        print(f"\nNow, in a terminal OUTSIDE Orca, in the same worktree, run:\n\n  {shlex.join([sys.executable, os.path.abspath(__file__), 'outside', '--folder', str(self.pasta)])}")
+        print(f"\nNow, in a NEW terminal of Orca, in the same worktree and without creating a Run, run:\n\n  {shlex.join([sys.executable, os.path.abspath(__file__), 'outside', '--folder', str(self.pasta)])}")
         e3b.perguntar("\nWhen it ends, press Enter here: ")
         self.reler()
         if "#116 terminal outside the Run" not in self.dado["relato"]:
@@ -312,12 +332,12 @@ class Piloto:
 
     def fora(self) -> None:
         self.identificar()
-        if not self.dado.get("autorizacao") or self.dado.get("dispatch"):
-            raise Parar('This step is only for when "continue" asks for it.')
-        if os.environ.get("ORCA_TERMINAL_HANDLE"):
-            raise Parar("This terminal is of Orca. Open an ordinary terminal of the system.")
+        if not self.dado.get("autorizacao") or self.dado.get("publicada"):
+            raise Parar('This step is only for when "continue" asks for it, or later and before the review is published.')
+        if not os.environ.get("ORCA_TERMINAL_HANDLE"):  # of a terminal that Orca does not know, SAWE cannot say that it is of no Run
+            raise Parar("This terminal is not of Orca. Open a new one there.")
         self.recusado("#116 terminal outside the Run", "TERMINAL_NOT_OF_RUN")
-        print("\nDone. Go back to the terminal of Orca.")
+        print("\nDone. Go back to the terminal of the Run.")
 
     def regras(self) -> None:
         """The permissions of the purpose, if the profile gives them: unless they are applied, the dispatch is refused."""
@@ -602,6 +622,8 @@ class Piloto:
             linhas += e3b.faltantes(linhas, self.OBRIGATORIAS)
         print(f"\n------------------- report, to paste in {self.ONDE} -------------------")
         print("\n".join(f"{nome}: {visto}" for nome, visto in (*self.dado.get("identidade", ()), *self.dado.get("ferramentas", ()))))
+        for qual, chaves in self.dado.get("anteriores", ()):
+            print(f"Seen with SAWE {qual}, before this one: {'; '.join(chaves) or 'nothing that is still here'}")
         print("\n".join(linhas) or "Nothing yet.")
         print(e3b.conclusao(linhas, self.terminou()))
         print("---------------------------------------------------------------")
@@ -631,7 +653,7 @@ def comecar(dado: argparse.Namespace, pasta: Path, pedidas: tuple[str, ...] = PE
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("action", choices=("prepare", "continue", "outside", "clean", "report"))
+    parser.add_argument("action", choices=("prepare", "continue", "outside", "adopt", "clean", "report"))
     parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the progress and the authorizations are kept, outside any repository")
     for nome, ajuda in (("repo", "OWNER/REPO of the profile"), ("profile", "the profile of SAWE"), ("alvo", "an open PR: OWNER/REPO#NUMBER"),
                         ("purpose", "the purpose of the review, as in the profile"), ("agent", "the agent, as Orca calls it"), ("model", "the model, by its exact name"),
@@ -647,7 +669,7 @@ def main(argv: list[str] | None = None) -> int:
             comecar(dado, pasta).preparo()
         else:
             piloto = Piloto.lido(pasta)
-            {"continue": piloto.seguir, "outside": piloto.fora, "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
+            {"continue": piloto.seguir, "outside": piloto.fora, "adopt": lambda: piloto.adotar(dado.sha), "clean": lambda: piloto.sozinho(piloto.limpar), "report": lambda: piloto.sozinho(piloto.relatorio)}[dado.action]()
     except Esperar as motivo:
         print(f'\nThat is all for now. {motivo}\nTo go on: run "continue" again.')
         return 0

@@ -95,7 +95,7 @@ class Scene(Ruled):
         monkeypatch.setattr(self.script.e3b, "pastas", lambda: (self.path, self.state))
         monkeypatch.setattr(self.script, "agora", lambda: time.time() + self.later)
         monkeypatch.setattr(self.script.e3b, "perguntar", self.person)
-        monkeypatch.delenv("ORCA_TERMINAL_HANDLE", raising=False)
+        monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "t")
 
     def reached(self):
         if not self.tls:
@@ -615,12 +615,63 @@ def test_from_a_terminal_of_the_run_it_is_told_as_it_was(scene, monkeypatch):
     assert scene.begin() == 0 and scene.play() == 0 and re.search("^DIFFERENT #116 terminal.*observed", scene.report, re.M), scene.report
 
 
-def test_a_terminal_of_orca_is_not_outside(scene, monkeypatch):
-    assert scene.begin() == 0 and scene.play("outside") == 1
-    monkeypatch.setattr(scene.script.e3b, "perguntar", lambda text: (_ for _ in ()).throw(KeyboardInterrupt) if "Enter" in text else scene.person(text))
-    assert scene.play() == 1
-    monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "t")
-    assert scene.play("outside") == 1 and "is of Orca" in scene.text
+def test_what_orca_does_not_know_cannot_be_outside(scene, monkeypatch):
+    """The pilot of 1.2.0rc2: of a terminal of the system, SAWE cannot say that it is of no Run."""
+    assert scene.begin() == 0 and scene.play("outside") == 1 and 'only for when "continue" asks for it' in scene.text
+    scene.outside = False
+    assert scene.play() == 0 and re.search("^NO PROOF +#116 terminal", scene.report, re.M)
+    monkeypatch.delenv("ORCA_TERMINAL_HANDLE")
+    assert scene.play("outside") == 1 and "This terminal is not of Orca" in scene.text
+    monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "new")
+    monkeypatch.setattr(scene, "bound", OUTSIDE)
+    before = scene.operations()
+    scene.expires()  # later than the authorization, and with the reviewer at work
+    assert scene.play("outside") == 0 and re.search("^OK +#116 terminal", scene.report, re.M), scene.report
+    assert scene.operations() == before and len(scene.started) == 1
+
+
+# The candidate replaced on the way ----------------------------------------------------------------------------------------------------
+
+NEXT = "ef" * 32
+
+
+def test_the_review_at_work_goes_on_with_the_next_candidate_and_the_report_tells_them_apart(scene):
+    assert scene.begin() == 0 and scene.play() == 0 and "has not ended yet" in scene.text
+    seen = set(scene.said()["relato"])
+    scene.installed = "1.2.0rc3", NEXT, []
+    assert scene.play() == 1 and "from another wheel" in scene.text
+    assert scene.play("adopt", "--wheel-sha256", NEXT) == 0, scene.text
+    scene.finishes()
+    assert scene.play() == 0
+    scene.expires()
+    assert scene.play() == 0 and len(scene.posted) == len(scene.started) == 1, scene.text
+    said = scene.text.rsplit("to paste in", 1)[1]
+    assert f"SAWE: 1.2.0rc3, wheel {NEXT}" in said
+    [before] = re.findall(f"^Seen with SAWE 1.2.0rc1, wheel {WHEEL}, before this one: (.*)$", said, re.M)
+    assert "#116 terminal outside the Run" in before and "#117" not in before and "M-4" not in before and set(before.split("; ")) <= seen
+
+
+def test_what_is_seen_again_is_of_the_candidate_that_saw_it(scene, monkeypatch):
+    assert scene.begin() == 0 and scene.play() == 0
+    scene.installed = "1.2.0rc3", NEXT, []
+    assert scene.play("adopt", "--wheel-sha256", NEXT) == 0
+    monkeypatch.setattr(scene, "bound", OUTSIDE)
+    assert scene.play("outside") == 0
+    [[_, before]] = scene.said()["anteriores"]
+    assert "#116 terminal outside the Run" not in before and "#118 text of the task" in before
+
+
+def test_another_candidate_is_adopted_only_for_a_review_at_work_and_with_all_else_equal(scene):
+    good = scene.installed
+    assert scene.begin() == 0 and scene.play("adopt", "--wheel-sha256", NEXT) == 1 and "dispatched and not published" in scene.text
+    assert scene.play() == 0
+    for wrong, why in ((("--wheel-sha256", "x"), "expected form"), ((), "expected form"), (("--wheel-sha256", WHEEL), "already of this wheel"),
+                       (("--wheel-sha256", NEXT), "from another wheel")):
+        assert scene.play("adopt", *wrong) == 1 and why in scene.text
+    scene.installed = "1.2.0rc3", NEXT, []
+    scene.with_config(worker_limit=3)
+    assert scene.play("adopt", "--wheel-sha256", NEXT) == 1 and "More than the wheel changed: profile" in scene.text
+    assert scene.said()["sha"] == WHEEL and "anteriores" not in scene.said() and good[1] == WHEEL
 
 
 def test_a_model_that_opencode_does_not_list_is_refused(scene):
