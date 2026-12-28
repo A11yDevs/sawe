@@ -45,6 +45,7 @@ def test_one_authorization_dispatches_and_publishes_and_nothing_is_left(scene):
     assert [p["body"] for _, p in scene.posted] == [scene.body.read_text()] and scene.effects == ["review", "apply", "remove"]
     assert not scene.hooks.exists() and "to paste in #103" in scene.text and "OUTSIDE" not in scene.text and "without creating a Run" not in scene.text
     assert re.search("^OK +the review is published by SAWE", scene.report, re.M) and not re.search("M-4|#116|DIFFERENT", scene.report)
+    assert "was not done" not in scene.report and not re.search(r"^NO PROOF +\(", scene.report, re.M)
     assert scene.play() == 0 and len(scene.posted) == len(scene.started) == 1  # again: nothing is repeated
 
 

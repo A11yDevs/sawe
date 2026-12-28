@@ -35,14 +35,14 @@ _ao_lado = importlib.util.spec_from_file_location("piloto_parecer", Path(__file_
 base = importlib.util.module_from_spec(_ao_lado)
 _ao_lado.loader.exec_module(base)
 
-PUBLICADA = "the review is published by SAWE"
+A_PUBLICACAO = "the review is published by SAWE"
 
 
 class Fluxo(base.Piloto):
     ONDE, HORAS = "#103", "4"
-    PUBLICADA = (PUBLICADA,)
+    PUBLICADA = (A_PUBLICACAO,)
     PROVADA = "the operation ended with its objective proven"
-    OBRIGATORIAS = ("#119 permissions in force", PUBLICADA, PROVADA)
+    OBRIGATORIAS = ("#119 permissions in force", *PUBLICADA, PROVADA)
 
     def passos(self) -> tuple[Callable[[], None], ...]:
         return (self.tarefa, self.autorizar, self.regras, self.despachar, self.trabalho, self.reconciliar, self.outra, self.sair, self.provar, self.limpar)
