@@ -17,13 +17,13 @@ A #103 só fecha com a evidência do piloto B, e só o mantenedor a fecha. Nenhu
 
 **Tomada pelo mantenedor em 27/12/2026 (horário de Brasília):** a [PR 392 do Toolbox](https://github.com/A11yDevs/acessilia-toolbox/pull/392) não entra em nenhum piloto. Ela serve ao lançamento da release 0.3.0, sob a revisão direta dele, e já foi integrada em `release/0.3.0`. A exclusão vale também para o que vier dela na BHS: a qualificação não despacha agentes para esse trabalho, e a release não espera pelo SAWE.
 
-**Propostas.** O merge desta PR as ratifica.
+**Ratificadas pelo mantenedor em 28/12/2026**, no merge da [#156](https://github.com/A11yDevs/sawe/pull/156) (`1b8203b`), com a V1-D10 da SEP-0001.
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |
 | **D-120-13** | Os dois pilotos usam a mesma candidata, o mesmo perfil e o mesmo journal. Cada um mantém os seus critérios e o seu registro | Uma preparação só. Um resultado não substitui o outro |
 | **D-120-14** | O piloto A não espera o B. Se a PR do piloto A receber um bloqueio arquitetural legítimo, o B pode continuar nela | O A depende só de uma PR; o B, de um achado que ninguém agenda |
-| **D-120-15** | A candidata é a `1.2.0rc1`, com as regras do §3 | O journal e a wheel dizem o que foi testado. Hoje a `main` se identifica como `1.1.0` |
+| **D-120-15** | A candidata é a `1.2.0rc1`, com as regras do §3 | O journal e a wheel dizem o que foi testado. Antes dela, a `main` se identificava como `1.1.0` |
 | **D-120-16** | As PRs entram por necessidade do projeto, na ordem dele. A chance de haver um bloqueio nunca é critério | Escolher pelo bloqueio induziria o resultado |
 | **D-120-17** | A janela vai até 12 PRs elegíveis com parecer arquitetural ou 30 dias desde T0, o que vier primeiro (§7) | Um limite para procurar a ocasião, não para o ciclo que já começou |
 | **D-120-18** | Sem ocasião para o B até o fim da janela, e com o A qualificado, o mantenedor escolhe entre prorrogar e lançar com a #103 aberta. A exceção não cobre mais nada (§8) | Falta de ocasião não é falha, e uma falha não é falta de ocasião |
@@ -190,7 +190,7 @@ Os oito critérios da [SEP-0001, §7.2](../../architecture/sep/sep-0001-escopo-1
 
 | Pergunta | Resultado | Como |
 | --- | --- | --- |
-| O passo guiado aceita um conjunto de permissões no perfil? | A correção guiada, sim: é despachada e guarda o conjunto e o fundamento. Sem o conjunto na autorização ou na worktree, nada inicia nem é gravado. A reavaliação com um conjunto não foi testada | Protótipo descartável, em `c3c8ab0`, com Orca e GitHub **simulados** |
+| O passo guiado aceita um conjunto de permissões no perfil? | A correção guiada, sim: é despachada e guarda o conjunto e o fundamento. Sem o conjunto na autorização ou na worktree, nada inicia nem é gravado. A reavaliação com um conjunto passou a ser testada na PR da candidata (RC-Q01) | Protótipo descartável, em `c3c8ab0`, com Orca e GitHub **simulados** |
 | `next` entre a proposta e a confirmação a invalida? | Sim | `test_g2_22`, já em `main` |
 | A `1.1.0` lê um journal desta versão? | Sim, nos casos cobertos: chamada não enviada e operação reaberta (CP-19) | Compatibility, com journals de teste |
 
@@ -198,7 +198,7 @@ Os oito critérios da [SEP-0001, §7.2](../../architecture/sep/sep-0001-escopo-1
 
 ## 11. O que a PR da `1.2.0rc1` tem de trazer
 
-Nada disto é feito nesta PR. A PR da candidata reaproveita as fixtures, as tabelas e os gates que existem, sem um subsistema de testes novo. Se algum item exigir mudar `src/`, o Arquiteto para e pede a decisão do mantenedor.
+A PR da candidata reaproveita as fixtures, as tabelas e os gates que existem, sem um subsistema de testes novo. Se algum item exigir mudar `src/`, o Arquiteto para e pede a decisão do mantenedor.
 
 | ID | Exigido |
 | --- | --- |
@@ -213,12 +213,42 @@ Nada disto é feito nesta PR. A PR da candidata reaproveita as fixtures, as tabe
 
 O teste de versão exige notas e caminho de volta com o nome exato da versão. A PR os escreve para a candidata.
 
+**Onde está cada um.** O resultado das execuções fica na PR, não aqui.
+
+| ID | Onde |
+| --- | --- |
+| RC-Q01 a RC-Q03 | `tests/test_guided_permissions.py`; a ordem do `next` também em `tests/test_pilot_guided_script.py` |
+| RC-Q04 | `identidade` em [`piloto-e3b.py`](../sep-0004/piloto-e3b.py), usada pelos três roteiros: `--wheel-sha256` é obrigatório, e o roteiro para se a instalação for outra |
+| RC-Q05 | [`piloto-guiado.py`](../sep-0004/piloto-guiado.py) e `tests/test_pilot_guided_script.py` |
+| RC-Q06 | A última linha dos relatórios, `CONCLUSION`, e `tests/test_pilot_script.py`, `tests/test_pilot_review_script.py` e `tests/test_pilot_guided_script.py` |
+| RC-Q07 | CP-21 a CP-23 em `tests/test_compatibility.py` e o [README](../../../README.md#moving-between-versions) |
+| RC-Q08 | CI, Compatibility e [`docs/specs/release/`](../release/build_wheel.sh) |
+
+**O que os roteiros garantem**, depois da revisão da [#157](https://github.com/A11yDevs/sawe/pull/157):
+
+| Achado | Regra |
+| --- | --- |
+| R157-01 | Toda ação confere a instalação: de onde vêm `sawe`, `sawe_dev` e `sawe_orca`, cada arquivo deles e os comandos `sawe` e `sawe-role` do PATH, com o Python que os roda. Na dúvida, para. O piloto do papel confere também qual `sawe-role` o OpenCode encontra |
+| R157-02 | Uma operação só é do piloto se tem a autorização que ele usou, e então capacidade, alvo, perfil, parâmetros e recibo têm de ser os pedidos. Sem isso, ou com mais de uma, não há prova |
+| R157-03 | A limpeza só retira o que o piloto escreveu onde não havia nada e que não mudou desde então, e só com o fim de todo worker daquela worktree confirmado pelo Orca, antes da pergunta **e de novo depois da resposta**. Na dúvida, não retira. O que já estava lá fica |
+| R157-04 | Cada piloto tem a lista do que é obrigatório. O que não foi feito, autorizado ou visto sai como `NO PROOF`, e a conclusão o nomeia |
+| R157-05 | O SAWE grava a chamada antes de enviá-la. Entrega vista na PR: publicada. Chamada gravada sem entrega vista: incerta, nunca repetida. Nenhuma chamada, ou gravada como não enviada: pode ser pedida de novo, com outro "yes" |
+
+**Precondição da limpeza: uso exclusivo da worktree.** De quando o roteiro começa a limpar até ele terminar, ninguém despacha para aquela worktree. A segunda verificação fecha a espera pela pessoa, mas entre ela e a retirada resta um instante que o roteiro não consegue bloquear.
+
+**Limitações aceitas pelo mantenedor em 28/12/2026**, a reavaliar com a experiência dos pilotos:
+
+- **Integridade da instalação.** A conferência pega troca, mistura e alteração, mas não a adulteração deliberada dos próprios registros do `pip`. O modelo de confiança supõe um ambiente controlado pelo mantenedor. Ela não é uma garantia de segurança contra processos com acesso a esse ambiente.
+- **Sessões do OpenCode abertas fora do SAWE.** O fim dos workers é **verificado** com o Orca. O fim dessas sessões é só **declarado** pelo operador, e a declaração não é evidência de verificação automática. Sem ela, a limpeza não acontece.
+
+**Limite do roteiro do piloto B:** para pedir a autorização exata, ele usa funções internas de `sawe_orca.grants`, porque não há comando que escreva a de um passo guiado. Isso evitou mudar `src/`, e prende o roteiro à wheel que ele confere.
+
 ## 12. Sequência
 
 | # | Passo | Quem |
 | --- | --- | --- |
-| 1 | Merge desta PR | Mantenedor |
-| 2 | Sincronizar as issues (§13) | Arquiteto, com o aval do mantenedor |
+| 1 | Merge da [#156](https://github.com/A11yDevs/sawe/pull/156): feito em 28/12/2026 | Mantenedor |
+| 2 | Sincronizar as issues (§13): feito em 28/12/2026 | Arquiteto, com o aval do mantenedor |
 | 3 | PR da `1.2.0rc1`, com o §11 | Arquiteto prepara; mantenedor mescla |
 | 4 | Qualificação da wheel e tag | Arquiteto qualifica; mantenedor cria a tag |
 | 5 | Fim da BHS. Revalidação dos trabalhos do Toolbox | Mantenedor e Arquiteto |
@@ -231,9 +261,9 @@ Os passos 1 a 4 não dependem da BHS e não tocam o Toolbox.
 
 ## 13. Sincronização das issues
 
-Depois do merge desta PR e antes da ativação. Nenhuma issue é fechada por isto.
+Feita em 28/12/2026, com o aval do mantenedor. Nenhuma issue foi fechada por isto.
 
-| Issue | Texto proposto |
+| Issue | Texto |
 | --- | --- |
 | #103, no corpo | "**Quando:** na primeira PR elegível de `A11yDevs/acessilia-toolbox` em que um parecer arquitetural tenha achado bloqueante legítimo e corrigível, com a versão publicada ou com uma candidata qualificada (V1-D10). **Aceite:** os oito critérios da SEP-0001 §7.2. A janela e o registro seguem a qualificação operacional da 1.2.0. Esta issue não fecha por prazo nem por decisão de lançar com ressalva." |
 | #155, no corpo | "**Agora:** a 1.2.0 passa por uma candidata. O próximo passo é a PR da `1.2.0rc1`; os pilotos vêm depois da BHS, com a wheel qualificada. Não instale a partir da `main` para o piloto. Esta orientação substitui as seções 'Próximo passo' e 'Prompt para o próximo agente'." |

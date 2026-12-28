@@ -1,5 +1,5 @@
 """Compatibility and rollback matrix between v0.9.0 and the 1.0.0 candidate wheels (CP-01 to CP-18, #92 / V1-06), and what
-v1.1.0 makes of what only the candidate records (CP-19, C0-05 of SEP-0004).
+v1.1.0 makes of what only the candidate records (CP-19, C0-05 of SEP-0004). CP-21 to CP-23 are the way of 1.2.0 from 1.1.0 and back (RC-Q07).
 
 Every cross-version act runs in a fresh subprocess with the venv Python of its own wheel
 and a clean environment (never inheriting PYTHONPATH=src). Without the six SAWE_COMPAT_*
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -102,11 +103,16 @@ class Worlds:
         if kind not in self.made:
             shutil.rmtree(self.root / kind, ignore_errors=True)
             (self.root / kind).mkdir()
-            version, script, *given = {"guided": ("nova", "write_guided.py"), "plain": ("0.9.0", "write_plain.py"),
+            version, script, *given = {"guided": ("nova", "write_guided.py"), "plain": ("0.9.0", "write_plain.py"), "before": ("1.1.0", "write_plain.py"),
                                        "held": ("nova", "write_held.py", self.root / "guided")}[kind]
             if kind == "held":  # made from the guided ones
                 self("guided", "")
             _run(self.py, self.tree, version, script, *given, self.root / kind)
+            if kind == "before":  # one was copied while its writer had it open: the first who closes it would move its -wal into the file
+                for journal in (self.root / kind).glob("*/state/journal.db"):
+                    with sqlite3.connect(journal) as db:
+                        db.execute("pragma wal_checkpoint(truncate)")
+                    db.close()
             self.made.add(kind)
         return self.root / kind / name
 
@@ -137,14 +143,14 @@ def calm(v):
     return v
 
 
-def told(py: dict[str, str], tree: dict[str, str], world: Path, tmp_path: Path):
+def told(py: dict[str, str], tree: dict[str, str], world: Path, tmp_path: Path, old: str = "0.9.0"):
     def one(version: str):
         copy = tmp_path / version
         shutil.copytree(world, copy)
         return calm(json.loads(_run(py, tree, version, "read.py", copy)))
 
     with ThreadPoolExecutor(2) as pool:
-        return pool.map(one, ("0.9.0", "nova"))
+        return pool.map(one, (old, "nova"))
 
 
 def _mask_reassessment_capability(transitions: list[dict], expected_cap: str | None) -> list[dict]:
@@ -378,6 +384,67 @@ def test_cp20_v1_1_0_publishes_with_the_authorization_that_the_candidate_writes(
     assert (made["code"], made["told"]["status"], made["posted"]) == (0, "written", 0), made
     got = json.loads(_run(py, tree, "1.1.0", "exact.py", world, "publish"))
     assert (got["code"], got["told"]["status"], got["posted"]) == (0, "submitted", 1), got
+
+
+# --- CP-21 to CP-23 (RC-Q07 of 1.2.0): from 1.1.0 to the candidate, and back -----------------------------------------
+
+@pytest.mark.parametrize("name", PLAIN)
+def test_cp21_the_candidate_reads_and_continues_what_1_1_0_left(compat_env, worlds, tmp_path, name):
+    """Reading changes nothing, and both take each operation to the same state."""
+    py, tree = compat_env
+    old, new = told(py, tree, worlds("before", name), tmp_path, "1.1.0")
+    assert old["read_only"] is new["read_only"] is True
+    assert old.keys() == new.keys()
+    for key in old:
+        assert old[key][0] == new[key][0] if isinstance(old[key], list) else True, key
+        if key.startswith(("show", "after")):
+            assert old[key] == new[key], key
+
+
+def _kept(journal: Path, to: Path) -> None:
+    """The copy that the README asks for: SQLite's ``.backup``, checked before it is trusted."""
+    with sqlite3.connect(journal) as source, sqlite3.connect(to) as copy:
+        source.backup(copy)
+    source.close()
+    assert copy.execute("pragma integrity_check").fetchone() == ("ok",) and copy.execute("pragma user_version").fetchone() == (1,)
+    copy.close()
+
+
+def _acts(py, tree, world, *acts):
+    said = []
+    for version, what in acts:
+        if what not in ("track", "step", "p2", "p1"):
+            _run(py, tree, "1.1.0", "act.py", world, "grant", what)
+        got = json.loads(_run(py, tree, version, "act.py", world, "do", what))
+        said.append((what, got["code"], got["status"] or got["operation"]))
+    return said
+
+
+def test_cp22_activated_on_a_journal_of_1_1_0_and_back_with_the_journal_as_it_is(compat_env, worlds, tmp_path):
+    """D-120-20. The way back does not need the copy: 1.1.0 reads and settles what the candidate did, and repeats nothing."""
+    py, tree = compat_env
+    world = tmp_path / "w"
+    shutil.copytree(worlds("before", "dev-committed"), world)
+    _kept(world / "state/journal.db", tmp_path / "kept.db")
+    assert _acts(py, tree, world, ("nova", "p2"), ("nova", "step"), ("nova", "step-reassess"))[1:] == [("step", 0, "proposed"), ("step-reassess", 0, "submitted")]
+    _kept(world / "state/journal.db", tmp_path / "after.db")
+    assert _acts(py, tree, world, ("1.1.0", "reassess"), ("1.1.0", "track")) == [("reassess", 2, "denied"), ("track", 0, "submitted")]
+    with sqlite3.connect(tmp_path / "kept.db") as before, sqlite3.connect(world / "state/journal.db") as now:
+        count = "select count(*) from operations"
+        assert now.execute(count).fetchone()[0] == before.execute(count).fetchone()[0] + 1
+
+
+def test_cp23_an_old_copy_is_no_way_back_after_an_effect(compat_env, worlds, tmp_path):
+    """Why D-120-20 refuses it: the copy does not know the worker that the candidate started, and another one is accepted."""
+    py, tree = compat_env
+    world = tmp_path / "w"
+    shutil.copytree(worlds("before", "dev-committed"), world)
+    _kept(world / "state/journal.db", tmp_path / "kept.db")
+    _acts(py, tree, world, ("nova", "p2"), ("nova", "step-reassess"))
+    for name in ("journal.db", "journal.db-wal", "journal.db-shm"):
+        (world / "state" / name).unlink(missing_ok=True)
+    shutil.copy(tmp_path / "kept.db", world / "state/journal.db")
+    assert _acts(py, tree, world, ("1.1.0", "reassess")) == [("reassess", 0, "submitted")]
 
 
 def test_the_version_of_the_package_has_its_notes_and_its_way_back():
