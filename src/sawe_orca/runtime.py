@@ -52,6 +52,7 @@ from sawe_dev.variants import work_class
 
 from . import permissions, preflight, publishing, review_transport
 from . import recovery as recovery_module
+from . import unanswered as unanswered_module
 from .adapter import ATTESTATIONS, EXECUTOR, OrcaDomain, PurposedDispatch, reconcile_operations, validate_config, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
@@ -669,13 +670,13 @@ class OrcaRuntime:
             return self._track(journal, profile, operation)
 
     def _worker_end(self, operation: Mapping[str, Any], execution: Mapping[str, Any], before: Mapping[str, Any],
-                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None]:
-        """(identity, ended, claimed) of the worker of the identified execution, as Orca tells it."""
-        identity = None
+                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None, str | None]:
+        """(identity, ended, claimed, effort) of the worker of the identified execution, as Orca tells it."""
+        identity = effort = None
         try:
             worker = self.worker(operation["dispatch_id"])
             ended = is_over(worker["liveness"])
-            claimed = worker["state"]
+            claimed, effort = worker["state"], worker.get("effort")
         except OrcaMismatch as exc:
             notes.append(noted(exc))
             if contracted:  # of another dispatch, or in no form: no end it told before is of now either
@@ -694,8 +695,8 @@ class OrcaRuntime:
                 notes.append(Problem(
                     f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')}, {asked}",
                     f"{operation['dispatch_id']} is told of another run or task, {asked}"))
-                identity, ended, claimed = "another_execution", None, None
-        return identity, ended, claimed
+                identity, ended, claimed, effort = "another_execution", None, None, None
+        return identity, ended, claimed, effort
 
     def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
                prepared: bool = False, judged: int | None = None) -> Mapping[str, Any]:
@@ -716,9 +717,9 @@ class OrcaRuntime:
         if missing:
             notes.append(f"the execution of attempt {operation['attempt']} is not identified ({', '.join(missing)}):"
                          " no end of a worker is of it")
-            identity, ended, claimed = "unknown", None, None
+            identity, ended, claimed, effort = "unknown", None, None, None
         else:
-            identity, ended, claimed = self._worker_end(operation, execution, before, contracted, notes)
+            identity, ended, claimed, effort = self._worker_end(operation, execution, before, contracted, notes)
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -778,7 +779,7 @@ class OrcaRuntime:
             assessment["objective"].update(status=UNPROVEN, attribution="execution_unidentified")
         if produced.get("integrity"):
             notes.append(produced["integrity"])
-        divergences = managed.divergences(execution, seen, compatibility)
+        divergences = managed.divergences(execution, seen, compatibility, effort=effort)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
         rules = compliance_rules(profile.config, self._names(profile))
         observation = {
@@ -977,17 +978,7 @@ class OrcaRuntime:
         and one that is proven and accepted is committed instead.
         """
         expectation = self.followed(profile, operation)
-        if operation["state"] not in OPEN_STATES:
-            raise JournalError(f"operation {operation['operation_id']} is already {operation['state']}")
-        result = self.track(journal, profile, operation)
-        why = admitted("abandon", result["state"], result["observation"])[1]
-        if result["state"] != "worker_completed" or result["observation"]["worker"]["status"] != "ended":
-            raise JournalError(f"operation not abandoned: {why}")
-        now, revision = journal.current(operation["operation_id"])
-        if (now["state"], json.loads(now["observation"] or "null")) != (result["state"], managed.recordable(result["observation"])):
-            raise StaleError(f"operation not abandoned: {operation['operation_id']} was observed again meanwhile")
-        if why:  # the same decision, on what is recorded now
-            raise JournalError(f"operation not abandoned: {why}")
+        result, revision = self._given_up(journal, profile, operation)
         authority = self._authority(profile, ABANDON, operation["target"].partition("#")[0], expectation["issue"],
                                     result["observation"]["pr"], expectation["execution"], authorization,
                                     at=time.time(), own="pr" if operation["target"].endswith(f'#{expectation["pr"]}')
@@ -997,6 +988,46 @@ class OrcaRuntime:
             raise ValueError(f"abandoning needs an authorization with an authority_id for {ABANDON}:"
                              f" {authority.get('reason', authority['status'])}")
         return self._described(journal.abandon(operation["operation_id"], reason, authority=authority, revision=revision))
+
+    def _given_up(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
+                  taken: Sequence[str] = ()) -> tuple[Mapping[str, Any], int]:
+        """An operation observed once more, that may be given up now, and the revision that is said of."""
+        if operation["state"] not in OPEN_STATES:
+            raise JournalError(f"operation {operation['operation_id']} is already {operation['state']}")
+        result = self.track(journal, profile, operation)
+        why = admitted("abandon", result["state"], result["observation"], taken=taken)[1]
+        if result["state"] != "worker_completed" or result["observation"]["worker"]["status"] != "ended":
+            raise JournalError(f"operation not abandoned: {why}")
+        now, revision = journal.current(operation["operation_id"])
+        if (now["state"], json.loads(now["observation"] or "null")) != (result["state"], managed.recordable(result["observation"])):
+            raise StaleError(f"operation not abandoned: {operation['operation_id']} was observed again meanwhile")
+        if why:  # the same decision, on what is recorded now
+            raise JournalError(f"operation not abandoned: {why}")
+        return result, revision
+
+    def unanswered(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], call: str, reason: str,
+                   authorization: Mapping[str, Any], *, settling: str | None = None) -> Mapping[str, Any]:
+        """Give up an operation held by one call to publish without an answer, on a human's authority and at their risk.
+
+        It is observed once more first, and then judged on what is recorded, on Orca and on the whole PR."""
+        self._of_orca(operation, reason)
+        self.followed(profile, operation)
+        op = operation["operation_id"]
+        _, revision = self._given_up(journal, profile, operation, taken=(call,))
+        said = unanswered_module.judged(journal, self, profile, op, time.time())
+        code = said["code"]
+        if said.get("call", call) != call:
+            code = "another_call"
+        elif said["revision"] != revision:
+            code = "journal_changed"
+        answer: dict[str, Any] = {"operation": op, **unanswered_module.shown(said)}
+        if code is not None:
+            return {**answer, "kind": "abstain", "code": code}
+        authority = self._exact(profile, operation, authorization, recovery_module.ABANDON, unanswered_module.material(op, call))
+        if authority is None:
+            return {**answer, "kind": "abstain", "code": "authorization_required", **({"command": settling} if settling else {})}
+        closed = journal.abandon(op, reason, authority=authority, revision=revision, evidence=unanswered_module.evidence(said))
+        return {**answer, "kind": "abandoned", "operation_id": op, "state": closed["state"], "risk": unanswered_module.RISK}
 
     def recover(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], dispatch: str | None,
                 reason: str | None, authorization: Mapping[str, Any], *, dry_run: bool = False,
@@ -1028,19 +1059,23 @@ class OrcaRuntime:
         return shlex.join(["python", "-m", "sawe_orca.grants", "settle", operation, "--profile", profile, *located, "--output", "FILE"])
 
     @staticmethod
-    def _settler(profile: ProjectProfile, operation: Mapping[str, Any], authorization: Mapping[str, Any], capability: str):
+    def _exact(profile: ProjectProfile, operation: Mapping[str, Any], authorization: Mapping[str, Any], capability: str,
+               material: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Who authorized ``material`` of this operation, or None: only an exact grant, in time and with an id (A-31)."""
+        identity = authorization.get("authority_id")
+        if not isinstance(identity, str) or not identity.strip() or not valid_at(authorization, time.time()):
+            return None
+        try:
+            check_binding(authorization, profile=profile.name, target=operation["target"], capability=capability, material=material)
+        except ValueError:
+            return None
+        return {"status": "covered", "id": identity, "expires_at": authorization["expires_at"], "capability": capability}
+
+    @classmethod
+    def _settler(cls, profile: ProjectProfile, operation: Mapping[str, Any], authorization: Mapping[str, Any], capability: str):
         """Who authorized closing this very attempt, or None: only an exact grant, in time and with an id (A-31)."""
-        def authorize(attempt: str, dispatch: str | None) -> dict[str, Any] | None:
-            identity = authorization.get("authority_id")
-            if not isinstance(identity, str) or not identity.strip() or not valid_at(authorization, time.time()):
-                return None
-            try:
-                check_binding(authorization, profile=profile.name, target=operation["target"], capability=capability,
-                              material=recovery_module.settlement(operation["operation_id"], attempt, dispatch))
-            except ValueError:
-                return None
-            return {"status": "covered", "id": identity, "expires_at": authorization["expires_at"], "capability": capability}
-        return authorize
+        return lambda attempt, dispatch: cls._exact(
+            profile, operation, authorization, capability, recovery_module.settlement(operation["operation_id"], attempt, dispatch))
 
     def not_started(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any], reason: str,
                     authorization: Mapping[str, Any], *, settling: str | None = None,

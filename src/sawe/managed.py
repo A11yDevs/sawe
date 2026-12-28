@@ -11,7 +11,7 @@ What the worker says about itself is a claim. It is recorded, never used here.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 COMPATIBLE, INCOMPATIBLE, CONDITIONAL, UNVERIFIED = "compatible", "incompatible", "conditional", "unverified"
 PROVEN, UNMET, UNPROVEN, PENDING = "proven", "unmet", "unproven", "pending"
@@ -133,7 +133,8 @@ def next_state(state: str, assessment: Mapping[str, Any], accepted: bool) -> str
 
 
 
-def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepted: bool = True) -> tuple[str, str | None]:
+def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepted: bool = True,
+             taken: Collection[str] = ()) -> tuple[str, str | None]:
     """The state an operation may be moved to now, and why not the one asked for: one decision for whoever records it.
 
     ``observation`` is an assessment with what its sources left out: ``integrity`` (an answer of
@@ -141,6 +142,8 @@ def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepte
     ``unresolved`` if it may have done what nobody identified, and ``evaluation``, whose rules may have reached no answer
     (``rules_failed``): then nobody knows what it shows, and nothing is given up. Which facts an effect needs is not
     decided here; whether the record is still the one judged is the journal's.
+
+    ``taken``: the calls whose risk a human takes, to give up an operation that they alone hold. They settle nothing else.
     """
     integrity = observation.get("integrity")
     pending = [f"{c['call_id']} ({c['unresolved']})" for c in observation.get("calls") or () if c.get("unresolved")]
@@ -164,6 +167,8 @@ def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepte
         return state, f"its evaluation is not available (rules_failed){detail}"
     if unread := observation.get("unread"):  # what would settle it may be there
         return state, f"not all was read: {'; '.join(f'{k}: {why}' for k, why in unread.items())}"
+    pending = [f"{c['call_id']} ({c['unresolved']})" for c in observation.get("calls") or ()
+               if c.get("unresolved") and c["call_id"] not in taken]
     if pending:  # whoever finds it settles it
         return state, f"a call may have published what nobody identified yet: {', '.join(pending)}"
     if integrity:
