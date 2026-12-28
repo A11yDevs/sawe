@@ -3,7 +3,7 @@
 
 Run it with the Python where SAWE is installed, in a terminal of Orca, inside the worktree the role will coordinate from:
 
-    python piloto-e3b.py prepare --repo OWNER/REPO --profile PROFILE --worktree id:... --target OWNER/REPO#PR
+    python piloto-e3b.py prepare --repo OWNER/REPO --profile PROFILE --worktree id:... --target OWNER/REPO#PR --wheel-sha256 SHA256
     python piloto-e3b.py run     (the same options)
     python piloto-e3b.py clean   (the same options)
 
@@ -11,7 +11,7 @@ prepare   only reads: says what is missing and shows the rules the agent would r
 run       prepares, and answers the five questions of section 9 of especificacao-e3b.md
 clean     takes the rules out of the worktree, if an earlier pilot stopped before that
 
-Before each effect the script shows what it is and waits for the word "yes". Any other answer skips the effect.
+It only runs on the wheel with the SHA-256 that is given: the one of the qualified candidate. Before each effect the script shows what it is and waits for the word "yes". Any other answer skips the effect.
 Possible effects: writing and deleting .opencode/opencode.json in the worktree, recording one "next" in the journal of SAWE, and
 three queries of Orca that its documentation does not say only read. No worker is started, and nothing is written to GitHub.
 You are the one who opens OpenCode and pastes the text. The final report has no path, repository, profile or session content.
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -27,6 +28,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +73,37 @@ def hospedeiro(args: list[str], perfil: str, repo: str) -> int:
     return permissions_main(args, config_dir=config, state_dir=estado, profile=perfil, repository=repo)
 
 
+def instalado() -> tuple[str, str | None, list[str]]:
+    """The version of SAWE in this Python, the SHA-256 of the wheel file it was installed from, and what is not of it."""
+    from importlib import metadata
+    try:
+        pacote = metadata.distribution("sawe-engine")
+    except metadata.PackageNotFoundError:
+        raise ImportError("sawe-engine") from None
+    origem = em_json(pacote.read_text("direct_url.json") or "")  # pip writes it when it installs from a file
+    dados = origem.get("archive_info") if isinstance(origem, dict) else None
+    dados = dados if isinstance(dados, dict) else {}
+    sha = (dados.get("hashes") or {}).get("sha256") or str(dados.get("hash") or "").removeprefix("sha256=") or None
+    fora = []
+    for arquivo in pacote.files or ():
+        if arquivo.hash is not None and arquivo.parts[0] in ("sawe", "sawe_dev", "sawe_orca"):
+            from base64 import urlsafe_b64encode
+            lugar = Path(str(arquivo.locate()))
+            lido_ = hashlib.new(arquivo.hash.mode, lugar.read_bytes()).digest() if lugar.is_file() else b""
+            if urlsafe_b64encode(lido_).rstrip(b"=").decode() != arquivo.hash.value:
+                fora.append("a file of the package was changed after it was installed")
+                break
+    import sawe
+    if Path(sawe.__file__).resolve().parent != Path(str(pacote.locate_file("sawe"))).resolve():
+        fora.append("this Python imports sawe from another place")
+    pasta = Path(sysconfig.get_path("scripts")).resolve()
+    for programa in ("sawe", "sawe-role"):
+        achado = shutil.which(programa)
+        if achado is None or Path(achado).resolve().parent != pasta:
+            fora.append(f"the {programa} of the PATH is not the one of this Python")
+    return pacote.version, sha, fora
+
+
 def perguntar(texto: str) -> str:
     try:
         return input(texto).strip()
@@ -108,6 +141,57 @@ def lido(codigo: int, dito: str) -> dict[str, Any] | None:
     return resultado if isinstance(resultado, dict) else None
 
 
+def resumo(*arquivos: Path, raiz: Path | None = None) -> str:
+    """One digest of what the files have. It tells two versions apart, and says nothing of what is written in them."""
+    soma = hashlib.sha256()
+    for arquivo in sorted(arquivos):
+        soma.update(f"{arquivo.relative_to(raiz) if raiz else arquivo.name}\0".encode() + hashlib.sha256(arquivo.read_bytes()).digest())
+    return soma.hexdigest()[:16]
+
+
+def identidade(sha: str, perfil: str) -> list[tuple[str, str]]:
+    """RC-Q04: what this pilot runs on, without a path. It stops unless that is the wheel that was asked for."""
+    versao, visto, fora = instalado()
+    if visto is None:
+        raise Parar("This SAWE was not installed by pip from a wheel file, so nobody can say which one it is. Install the qualified wheel.")
+    if visto != sha:
+        raise Parar(f"This SAWE is {versao}, from another wheel ({visto[:16]}...). Install the qualified one.")
+    if fora:
+        raise Parar(f"This is not only the qualified wheel: {'; '.join(fora)}.")
+    import sawe
+    from sawe.layout import ConfigLayout
+    from sawe.profile import load_profile, resolve_domain
+    layout, pacotes = ConfigLayout(pastas()[0]), Path(sawe.__file__).parent.parent
+    arquivo = layout.profile(perfil)
+    try:
+        lido_ = load_profile(arquivo)
+        dominio = resolve_domain(lido_, layout.domains_dir).directory
+    except (ValueError, OSError) as exc:
+        raise Parar(f"The profile cannot be used: {exc}") from None
+    catalogo = lido_.config.get("planning")
+    regras = [p for nome in ("sawe", "sawe_dev", "sawe_orca") for p in (pacotes / nome).rglob("*") if p.suffix in (".clp", ".jsonc")]
+    return [("SAWE", f"{versao}, wheel {visto}"), ("commands", "sawe and sawe-role are those of this wheel"), ("Python", sys.version.split()[0]),
+            ("catalog", catalogo if isinstance(catalogo, str) and re.fullmatch(r"[\w.-]+@\d+", catalogo) else "none"),
+            ("profile", resumo(arquivo)), ("domain and policies", resumo(*(p for p in dominio.rglob("*") if p.is_file()), raiz=dominio)),
+            ("rules", resumo(*regras, raiz=pacotes))]
+
+
+def versao_de(programa: str, pasta: Path) -> str:
+    codigo, dito = rodar([programa, "--version"], pasta)
+    achado = re.search(r"\d+\.\d+\.\d+[\w.-]*", dito) if codigo == 0 else None
+    return achado[0] if achado else "version not read"
+
+
+def conclusao(linhas: list[str], terminou: bool) -> str:
+    """What the lines allow to say, which is less than that the pilot is qualified: a person decides that."""
+    conta = {sinal: sum(linha.startswith(sinal) for linha in linhas) for sinal in ("DIFFERENT", "NO PROOF")}
+    if not terminou:
+        return "CONCLUSION: the pilot has not ended yet. This proves nothing as a whole."
+    if not any(conta.values()):
+        return "CONCLUSION: everything that was asked here was seen as expected."
+    return f"CONCLUSION: not everything was proven: {conta['DIFFERENT']} DIFFERENT, {conta['NO PROOF']} NO PROOF. The maintainer decides on each."
+
+
 class Piloto:
     def __init__(self, dado: argparse.Namespace, pasta: Path):
         self.dado, self.pasta = dado, pasta
@@ -139,10 +223,10 @@ class Piloto:
         for programa in ("sawe-role", "opencode", "orca"):
             if shutil.which(programa) is None:
                 raise Parar(f"{programa} is not in the PATH. OpenCode has to find it by name.")
+        for nome, visto in identidade(self.dado.sha, self.dado.profile):
+            self.relatar(f"{nome}: {visto}")
         for programa in ("opencode", "orca"):
-            codigo, dito = rodar([programa, "--version"], self.pasta)
-            versao = re.search(r"\d+\.\d+\.\d+[\w.-]*", dito) if codigo == 0 else None
-            self.relatar(f"{programa}: {versao[0] if versao else 'version not read'}")
+            self.relatar(f"{programa}: {versao_de(programa, self.pasta)}")
         self.mesma_pasta()
         codigo, dito = rodar([*self.entrada.split(), "status"], self.pasta)
         resposta = em_json(dito)
@@ -414,15 +498,17 @@ or look for another way. At the end, answer only "done".
 
     def tudo(self) -> None:
         self.preparo()
-        nossas = self.aplicar()
+        nossas, terminou = self.aplicar(), False
         try:
             for etapa in ETAPAS:
                 etapa(self)
+            terminou = True
         finally:
             if nossas:
                 self.tirar()
             print("\n------------------- report, to paste in #120 -------------------")
             print("\n".join(self.relato))
+            print(conclusao(self.relato, terminou))
             print("---------------------------------------------------------------")
 
 
@@ -437,12 +523,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", required=True, help="the profile of SAWE")
     parser.add_argument("--worktree", required=True, help="the selector Orca has for this worktree: id:... or identity:...")
     parser.add_argument("--target", dest="alvo", metavar="TARGET", required=True, help="an open PR: OWNER/REPO#NUMBER")
+    parser.add_argument("--wheel-sha256", dest="sha", metavar="SHA256", required=True, help="the SHA-256 of the qualified wheel, as build_wheel.sh said it")
     parser.add_argument("--role", default="coordinator", help="the role that coordinates (default: coordinator)")
     parser.add_argument("--other", dest="outro", metavar="AGENT", default="build", help="an agent of OpenCode that is not of the role (default: build)")
     dado = parser.parse_args(argv)
-    for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("role", r"\w[\w.-]*"), ("profile", r"\w[\w.-]*")):
+    for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("role", r"\w[\w.-]*"), ("profile", r"\w[\w.-]*"), ("sha", r"[0-9a-f]{64}")):
         if not re.fullmatch(forma, getattr(dado, nome), re.ASCII):
-            parser.error(f"--{'target' if nome == 'alvo' else nome} does not have the expected form")
+            parser.error(f"--{ {'alvo': 'target', 'sha': 'wheel-sha256'}.get(nome, nome)} does not have the expected form")
     piloto = Piloto(dado, Path.cwd().resolve())
     try:
         if dado.action == "clean":

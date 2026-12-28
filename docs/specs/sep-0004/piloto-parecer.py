@@ -5,7 +5,7 @@ The part of the role that coordinates is piloto-e3b.py, beside this file, which 
 Run it with the Python where SAWE is installed, in the worktree of the reviewer, in a terminal of the Orca Run that has the task:
 
     python piloto-parecer.py prepare --folder ~/sawe-pilot --repo OWNER/REPO --profile PROFILE --target OWNER/REPO#PR \\
-        --purpose technical_review --agent AGENT --model MODEL --worktree id:... --body-file parecer.md
+        --purpose technical_review --agent AGENT --model MODEL --worktree id:... --body-file parecer.md --wheel-sha256 SHA256
     python piloto-parecer.py continue --folder ~/sawe-pilot
     python piloto-parecer.py outside --folder ~/sawe-pilot       (when "continue" asks for it, in a terminal outside Orca)
     python piloto-parecer.py clean --folder ~/sawe-pilot         (if the pilot stops for good before its end)
@@ -17,6 +17,7 @@ outside    asks for a dispatch, without executing it, from where there is no Run
 clean      takes out of the worktree the permissions that the pilot wrote. At the end, "continue" already offers it
 report     shows what is already known
 
+It only runs on the wheel with the SHA-256 that is given: the one of the qualified candidate.
 Before each effect the script shows what it is and waits for the word "yes". Any other answer stops there, and nothing is done.
 Possible effects: writing and taking out the permissions of the agent in the worktree, starting ONE reviewer, publishing ONE review
 as a comment on the PR and, only if Orca refuses the dispatch, closing that operation. You type each AUTHORIZE yourself, on the
@@ -48,8 +49,8 @@ sys.modules["piloto_e3b"] = e3b  # its dataclass looks for its own module
 _ao_lado.loader.exec_module(e3b)
 Parar, autoriza, titulo = e3b.Parar, e3b.autoriza, e3b.titulo
 
-PEDIDAS = ("repo", "profile", "alvo", "purpose", "agent", "model", "worktree", "texto")
-FLAGS = {"alvo": "target", "texto": "body-file"}  # the others are options with the same name
+PEDIDAS = ("repo", "profile", "alvo", "purpose", "agent", "model", "worktree", "texto", "sha")
+FLAGS = {"alvo": "target", "texto": "body-file", "sha": "wheel-sha256"}  # the others are options with the same name
 SEM_MODELO = "model-that-does-not-exist"
 
 
@@ -120,8 +121,16 @@ def codigos(dito: dict[str, Any]) -> list[str]:
 
 
 class Piloto:
+    ONDE = "#125"  # where the report goes
+    PUBLICADA = ("M-4 the review is published without an authorization written by hand", "#117 the review is still published after it was tracked")
+    PROVADA = "M-4 the operation ended with its objective proven"
+
     def __init__(self, pasta: Path, dado: dict[str, Any]):
-        self.pasta, self.dado, self.casa = pasta, dado, Casa(dado)
+        self.pasta, self.dado, self.casa = pasta, dado, self.hospedeiro(dado)
+
+    @staticmethod
+    def hospedeiro(dado: dict[str, Any]) -> Any:
+        return Casa(dado)
 
     # The progress --------------------------------------------------------------------------------------------------------------
 
@@ -166,8 +175,17 @@ class Piloto:
 
     # Preparation --------------------------------------------------------------------------------------------------------------------
 
-    def preparo(self) -> None:
-        titulo("Preparation (read-only, except for the folder of the pilot)")
+    def identificar(self) -> None:
+        """RC-Q04. Also when it goes on: another wheel, profile or rule would be another pilot."""
+        visto = [list(x) for x in e3b.identidade(self.dado["sha"], self.dado["profile"])]
+        if self.dado.get("identidade", visto) != visto:
+            mudou = ", ".join(a[0] for a, b in zip(visto, self.dado["identidade"]) if a != b)
+            raise Parar(f"This is no longer what the pilot began with: {mudou}. Put it back, or begin another pilot.")
+        self.guardar(identidade=visto)
+
+    def maquina(self) -> None:
+        self.identificar()
+        self.guardar(ferramentas=[[p, e3b.versao_de(p, self.pasta)] for p in ("orca", "opencode", "gh", "opa")])
         _, dito = self.resposta(self.casa.sawe, ["doctor"])  # it also ends with an error because of another profile: what counts are the checks here
         if "checks" not in dito:
             raise Parar(f"sawe doctor did not answer: {self.recusa(dito)}")
@@ -179,6 +197,10 @@ class Piloto:
         self.conferir("#115 connection to GitHub checked by doctor", bool(tls and tls["ok"]), "github-tls " + ("answers" if tls and tls["ok"] else "failed"))
         if not (tls and tls["ok"]):
             raise Parar(f"Without this connection the review is not published: {(tls or {}).get('detail')}")
+
+    def preparo(self) -> None:
+        titulo("Preparation (read-only, except for the folder of the pilot)")
+        self.maquina()
         codigo, dito = self.resposta(self.casa.permissoes, ["show", "--purpose", self.dado["purpose"], "--agent", self.dado["agent"]])
         if codigo:
             raise Parar(f"The permissions could not be read: {self.recusa(dito)}")
@@ -364,8 +386,9 @@ class Piloto:
                          {True: "they held for the whole session", False: "another agent acted"}.get(em_vigor, "the session does not say"))
             codigo, log = self.resposta(self.casa.permissoes, ["log", "--operation", self.dado["operacao"]])
             contas = Counter(p["answer"] for p in log.get("requests") or () if re.fullmatch(r"[a-z_]+", str(p.get("answer"))))
-            self.relatar("#119 log of permissions", "OK" if codigo == 0 and not log.get("unread") else "NO PROOF",
-                         ", ".join(f"{k} {v}" for k, v in sorted(contas.items())) or "no request recorded")
+            lido = codigo == 0 and isinstance(log.get("requests"), list) and not log.get("unread")
+            self.relatar("#119 log of permissions", "OK" if lido else "NO PROOF",
+                         ", ".join(f"{k} {v}" for k, v in sorted(contas.items())) or ("no request recorded" if lido else "it was not read whole"))
         self.guardar(acompanhada=True)
 
     def publicar(self, autorizacao: str, *mais: str) -> tuple[int, dict[str, Any]]:
@@ -415,12 +438,24 @@ class Piloto:
                 print(f"\nThe publication did not answer as expected: {self.recusa(dito)}")
         dito = self.acompanhar()
         entrega = ((dito.get("observation") or {}).get("delivery") or {}).get("status")
-        fim = f"delivery {entrega}; the operation is {dito.get('state')}"  # it is committed only if the profile also accepts how the reviewer worked
-        self.conferir("M-4 the review is published without an authorization written by hand", entrega == "confirmed", fim)
-        self.conferir("#117 the review is still published after it was tracked", entrega == "confirmed", fim)
+        for chave in self.PUBLICADA:
+            self.conferir(chave, entrega == "confirmed", f"delivery {entrega}")
         if entrega != "confirmed":
             raise Esperar("See on the PR whether the review is there. The script does not try to publish again; running it again only checks.")
         self.guardar(publicada=True)
+        self.provar(dito)
+
+    def provar(self, dito: dict[str, Any] | None = None) -> None:
+        """RC-Q06: a delivery that was seen is not the objective of the contract. It is committed only if the profile also accepts how the
+        worker worked. What was not proven is asked again each time."""
+        if self.dado.get("provada"):
+            return
+        dito = dito or self.acompanhar()
+        estado, objetivo = dito.get("state"), ((dito.get("observation") or {}).get("objective") or {}).get("status")
+        provada = (estado, objetivo) == ("committed", "proven")
+        self.relatar(self.PROVADA, "OK" if provada else "DIFFERENT" if objetivo == "unmet" or estado in ("failed", "abandoned") else "NO PROOF",
+                     f"the operation is {estado}; its objective is {objetivo}")
+        self.guardar(provada=provada)
 
     def limpar(self) -> None:
         if not self.dado.get("aplicadas"):
@@ -441,33 +476,39 @@ class Piloto:
     def seguir(self) -> None:
         if not self.dado.get("preparado"):
             raise Parar('The preparation did not end. Run "prepare" again.')
-        for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.outra, self.sair, self.limpar):
+        self.identificar()
+        for passo in (self.tarefa, self.autorizar, self.regras, self.recusas, self.despachar, self.trabalho, self.vencida, self.outra, self.sair, self.provar, self.limpar):
             passo()
         self.relatorio()
 
     def relatorio(self) -> None:
-        print("\n------------------- report, to paste in #125 -------------------")
-        print("\n".join(self.dado.get("relato", {}).values()) or "Nothing yet.")
-        if not self.dado.get("publicada"):
-            print("The pilot has not ended yet.")
+        linhas = list(self.dado.get("relato", {}).values())
+        print(f"\n------------------- report, to paste in {self.ONDE} -------------------")
+        print("\n".join(f"{nome}: {visto}" for nome, visto in (*self.dado.get("identidade", ()), *self.dado.get("ferramentas", ()))))
+        print("\n".join(linhas) or "Nothing yet.")
+        print(e3b.conclusao(linhas, self.terminou()))
         print("---------------------------------------------------------------")
 
 
-def comecar(dado: argparse.Namespace, pasta: Path) -> Piloto:
-    faltam = [f"--{FLAGS.get(n, n)}" for n in PEDIDAS if not getattr(dado, n)]
+    def terminou(self) -> bool:
+        return bool(self.dado.get("publicada"))
+
+
+def comecar(dado: argparse.Namespace, pasta: Path, pedidas: tuple[str, ...] = PEDIDAS, feito: Callable[..., Any] = Piloto) -> Any:
+    faltam = [f"--{FLAGS.get(n, n)}" for n in pedidas if not getattr(dado, n)]
     if faltam:
         raise Parar(f"Missing options: {', '.join(faltam)}")
-    for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("profile", r"\w[\w.-]*"), ("purpose", r"\w+")):
-        if not re.fullmatch(forma, getattr(dado, nome), re.ASCII):
+    for nome, forma in (("repo", r"[\w.-]+/[\w.-]+"), ("alvo", r"[\w.-]+/[\w.-]+#\d+"), ("profile", r"\w[\w.-]*"), ("purpose", r"\w+"), ("sha", r"[0-9a-f]{64}")):
+        if nome in pedidas and not re.fullmatch(forma, getattr(dado, nome), re.ASCII):
             raise Parar(f"--{FLAGS.get(nome, nome)} does not have the expected form")
     if any((p / ".git").exists() for p in (pasta, *pasta.parents)):
         raise Parar("--folder cannot be inside a repository: the reviewer would read the authorizations.")
-    if (pasta / "piloto.json").exists() and Piloto.lido(pasta).dado.get("autorizacao"):
+    if (pasta / "piloto.json").exists() and {"autorizacao", "correction"} & set(Piloto.lido(pasta).dado):
         raise Parar('There is already a pilot in progress in this folder. Use "continue", or another folder.')
     pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
     pasta.chmod(0o700)
-    dados = {n: getattr(dado, n) for n in PEDIDAS}
-    return Piloto(pasta, {**dados, "texto": str(Path(dado.texto).expanduser().absolute())})
+    dados = {n: getattr(dado, n) for n in pedidas}
+    return feito(pasta, {**dados, "texto": str(Path(dado.texto).expanduser().absolute())})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -476,7 +517,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--folder", dest="pasta", metavar="FOLDER", type=Path, required=True, help="where the progress and the authorizations are kept, outside any repository")
     for nome, ajuda in (("repo", "OWNER/REPO of the profile"), ("profile", "the profile of SAWE"), ("alvo", "an open PR: OWNER/REPO#NUMBER"),
                         ("purpose", "the purpose of the review, as in the profile"), ("agent", "the agent, as Orca calls it"), ("model", "the model, by its exact name"),
-                        ("worktree", "the selector Orca has for the worktree of the reviewer: id:... or identity:..."), ("texto", "the file where the reviewer writes the review")):
+                        ("worktree", "the selector Orca has for the worktree of the reviewer: id:... or identity:..."), ("texto", "the file where the reviewer writes the review"),
+                        ("sha", "the SHA-256 of the qualified wheel, as build_wheel.sh said it")):
         flag = FLAGS.get(nome, nome)
         parser.add_argument(f"--{flag}", dest=nome, metavar=flag.upper(), help=ajuda)
     dado = parser.parse_args(argv)

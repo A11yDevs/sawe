@@ -1,6 +1,6 @@
 """wheel_checks.py CHECKOUT VERSAO : checagens sobre a wheel INSTALADA. Rode com `<venv>/bin/python -I`.
 
-1. versão declarada; 2. pacotes em site-packages, idênticos aos de src/ do checkout; 3. módulos .clp presentes;
+1. versão declarada; 2. pacotes em site-packages, idênticos aos de src/ do checkout; 3. módulos .clp e máquinas .jsonc presentes;
 4. o fundamento de um passo guiado real, no domínio documental, grava essa versão; 5. o journal segue em user_version=1.
 """
 import json, shutil, sqlite3, subprocess, sys, tempfile
@@ -19,11 +19,11 @@ def check(n, good, what):
 check(1, metadata.version("sawe-engine") == version, metadata.version("sawe-engine"))
 site = Path(sawe.__file__).parent.parent
 tree = lambda base: {str(p.relative_to(base)): p.read_bytes() for k in ("sawe", "sawe_dev", "sawe_orca")  # noqa: E731
-                     for p in (base / k).rglob("*") if p.suffix in (".py", ".clp")}
+                     for p in (base / k).rglob("*") if p.suffix in (".py", ".clp", ".jsonc")}
 installed, source = tree(site), tree(root / "src")
 check(2, site.name == "site-packages" and installed == source, f"{len(installed)} arquivos em {site}")
-rules = [n for n in installed if n.endswith(".clp")]
-check(3, rules, f"{len(rules)} arquivos .clp")
+rules, machines = ([n for n in installed if n.endswith(kind)] for kind in (".clp", ".jsonc"))
+check(3, rules and machines, f"{len(rules)} arquivos .clp, {len(machines)} .jsonc")
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp, "documents"); shutil.copytree(root / "examples/documents", d, ignore=shutil.ignore_patterns("__pycache__"))
     profile = d / "profiles/documents.json"; told = json.loads(profile.read_text()); told["config"]["planning"] = "documents.planning@1"

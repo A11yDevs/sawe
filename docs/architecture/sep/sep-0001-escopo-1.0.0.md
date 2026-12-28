@@ -1,6 +1,6 @@
 # SEP-0001 — Escopo e critérios de conclusão da SAWE 1.0.0
 
-**Estado:** concluída. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9). O mantenedor declarou a 1.0.0 concluída em 23/12/2026, nos termos do §9 ([declaração](https://github.com/A11yDevs/sawe/issues/88#issuecomment-7979875426)). A V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103); a V1-D10 (28/12/2026) permite fazê-la com uma candidata, sem reabrir a 1.0.0.
+**Estado:** concluída. O escopo foi decidido pelo mantenedor em 21/12/2026, e a V1-05 foi emendada em 23/12/2026 (V1-D9) e em 28/12/2026 (V1-D10). O mantenedor declarou a 1.0.0 concluída em 23/12/2026, nos termos do §9 ([declaração](https://github.com/A11yDevs/sawe/issues/88#issuecomment-7979875426)). A V1-05b, posterior, segue na [#103](https://github.com/A11yDevs/sawe/issues/103); a V1-D10 (28/12/2026) permite fazê-la com uma candidata, sem reabrir a 1.0.0.
 **Base efetiva:** `main` no merge da [#85](https://github.com/A11yDevs/sawe/pull/85), com a preparação da 0.9.0 em PR própria ([#86](https://github.com/A11yDevs/sawe/pull/86)).
 **Relação:**
 - [SEP-0002](sep-0002-extensibilidade.md): fronteiras de extensão e horizonte posterior;
@@ -241,7 +241,7 @@ Critérios:
 
 Os oito valem juntos. Um bloqueio explicado e retomável (item 7) é um resultado intermediário legítimo, mas não cumpre a meta enquanto o item 8 não tiver evidência.
 
-## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026; V1-D10 proposta em 28/12/2026)
+## 8. Decisões (fechadas pelo mantenedor em 21/12/2026; V1-D9 em 23/12/2026; V1-D10 em 28/12/2026)
 
 | ID | Decisão |
 | --- | --- |
@@ -254,7 +254,7 @@ Os oito valem juntos. Um bloqueio explicado e retomável (item 7) é um resultad
 | V1-D7 | Catálogo `dev.review-cycle@2`. O lugar canônico do vínculo ação → capacidade → propósito é a **declaração da transição** no domínio, onde a capacidade já vive hoje (`request_correction`, transições documentais). O catálogo continua referindo transições por nome e acrescenta só efeitos esperados e metas, sem precondições. As transições vinculadas do `@2` valem só para perfis que optam por ele, e o `@1` mantém leitura, semântica e digests. `human_only` não é despachado. |
 | V1-D8 | Distribuição: a 0.9.0 é qualificada e publicada pelos seus próprios critérios antes da 1.0.0. A 1.0.0 é distribuída por tag e wheel, e PyPI não é requisito. Integrar código, criar tag ou instalar a wheel não declara a release pronta. |
 | V1-D9 | (23/12/2026) A V1-05 é dividida. V1-05a, obrigatória: operação real da candidata, leitura guiada real e ciclo guiado em ensaio sobre a wheel instalada e com workers reais numa reprodução histórica (§7.1). V1-05b, posterior: o piloto do §4 (§7.2). Emenda a V1-D2, quanto ao piloto antes da release, e a V1-D5. A execução guiada continua obrigatória na 1.0.0, e o limite do §7.1, item 8, é declarado. |
-| V1-D10 | (28/12/2026, **proposta; o merge da PR que a traz a ratifica**) A V1-05b pode ser feita com uma candidata qualificada de uma versão posterior, além da versão publicada. O §7.2 passa a dizer o que é uma ocasião legítima, quando a evidência vale para a versão final e, no critério 8, o que já faltava comprovar pelo §7.1, item 8. Emenda a V1-D9 só nisso: a V1-05b continua posterior à 1.0.0, os sete critérios anteriores não mudam, e nada na 1.0.0 é reaberto. |
+| V1-D10 | (28/12/2026, ratificada no merge da [#156](https://github.com/A11yDevs/sawe/pull/156)) A V1-05b pode ser feita com uma candidata qualificada de uma versão posterior, além da versão publicada. O §7.2 passa a dizer o que é uma ocasião legítima, quando a evidência vale para a versão final e, no critério 8, o que já faltava comprovar pelo §7.1, item 8. Emenda a V1-D9 só nisso: a V1-05b continua posterior à 1.0.0, os sete critérios anteriores não mudam, e nada na 1.0.0 é reaberto. |
 
 ## 9. Fechamento
 

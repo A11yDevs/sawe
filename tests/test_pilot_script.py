@@ -30,6 +30,7 @@ from test_role_software import ROLE, Table_
 
 FILE = Path(__file__).parents[1] / "docs/specs/sep-0004/piloto-e3b.py"
 ACTIONS = ["status", "context", "next"]
+WHEEL = "ab" * 32
 
 
 class Stage(Place, Table_):
@@ -51,6 +52,8 @@ class Stage(Place, Table_):
         monkeypatch.setattr(self.script, "hospedeiro", self.host_)
         monkeypatch.setattr(self.script, "perguntar", self.person)
         monkeypatch.setattr(self.script, "pastas", lambda: (self.path, self.state))
+        self.installed = "1.2.0rc1", WHEEL, []
+        monkeypatch.setattr(self.script, "instalado", lambda: self.installed)
         monkeypatch.setattr(self.script, "shutil", SimpleNamespace(which=lambda name: f"/opt/bin/{name}"))
         monkeypatch.chdir(self.tree)
 
@@ -118,7 +121,7 @@ class Stage(Place, Table_):
         return 0 if answer["ok"] else 1, json.dumps(answer)
 
     def play(self, action="run", *more):
-        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--target", TARGET, *more])
+        code = self.script.main([action, "--repo", REPO, "--profile", "p", "--worktree", self.selector, "--target", TARGET, "--wheel-sha256", WHEEL, *more])
         self.text += self.capsys.readouterr().out
         return code
 
@@ -252,3 +255,11 @@ def test_another_worktree_or_a_profile_without_a_set_stops_it(stage, monkeypatch
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(stage.script, "rodar", lambda args, folder: stage.run_(args, stage.tree.resolve()))
     assert stage.play() == 1 and "is not that of this folder" in stage.text and stage.play("clean") == 1
+
+
+def test_only_the_qualified_wheel_is_piloted_and_the_report_says_it(tmp_path, capsys, monkeypatch):
+    stage = Stage(tmp_path, capsys, monkeypatch)
+    good, stage.installed = stage.installed, ("1.1.0", None, [])
+    assert stage.play() == 1 and "not installed by pip from a wheel file" in stage.text and stage.effects == []
+    stage.installed = good
+    assert stage.play() == 0 and f"SAWE: 1.2.0rc1, wheel {WHEEL}" in stage.report and "\nCONCLUSION: " in stage.report

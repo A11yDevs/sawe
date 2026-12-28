@@ -32,6 +32,7 @@ from test_review_receipt import CONTRACTED, written
 
 FILE = Path(__file__).parents[1] / "docs/specs/sep-0004/piloto-parecer.py"
 RUN, OUTSIDE = "run_1", None
+WHEEL = "ab" * 32
 pytestmark = needs_opa
 
 
@@ -87,6 +88,10 @@ class Scene(Ruled):
                 return cli.main(["--config-dir", str(self.config), "--state-dir", str(self.estado), *args], runtimes=[self.runtime()])
 
         monkeypatch.setattr(self.script, "Casa", House)
+        self.installed = "1.2.0rc1", WHEEL, []
+        monkeypatch.setattr(self.script.e3b, "instalado", lambda: self.installed)
+        monkeypatch.setattr(self.script.e3b, "rodar", lambda args, folder: (0, f"{args[0]} 2.6.7"))
+        monkeypatch.setattr(self.script.e3b, "pastas", lambda: (self.path, self.state))
         monkeypatch.setattr(self.script, "agora", lambda: time.time() + self.later)
         monkeypatch.setattr(self.script.e3b, "perguntar", self.person)
         monkeypatch.delenv("ORCA_TERMINAL_HANDLE", raising=False)
@@ -130,7 +135,7 @@ class Scene(Ruled):
 
     def begin(self):
         return self.play("prepare", "--repo", REPO, "--profile", "p", "--target", TARGET, "--purpose", "technical_review", "--agent", self.agent,
-                         "--model", MODEL, "--worktree", self.selector, "--body-file", str(self.body))
+                         "--model", MODEL, "--worktree", self.selector, "--body-file", str(self.body), "--wheel-sha256", WHEEL)
 
     def said(self):
         """The progress that is kept, and the report."""
@@ -319,7 +324,7 @@ def test_a_preparation_that_did_not_end_is_not_followed(scene, broken, monkeypat
 @pytest.mark.parametrize("action", ["prepare", "continue", "clean", "report"])
 def test_a_python_without_sawe_is_told_without_a_traceback(tmp_path, action):
     (tmp_path / "piloto.json").write_text("{}")
-    given = [x for name in ("profile", "purpose", "agent", "model", "worktree", "body-file") for x in (f"--{name}", "x")]
+    given = [x for name in ("profile", "purpose", "agent", "model", "worktree", "body-file") for x in (f"--{name}", "x")] + ["--wheel-sha256", WHEEL]
     done = subprocess.run([sys.executable, "-I", "-S", str(FILE), action, "--folder", str(tmp_path), "--repo", REPO, "--target", TARGET, *given],
                           capture_output=True, text=True, check=False)
     assert done.returncode == 1 and "this Python does not have SAWE" in done.stdout and done.stderr == ""
@@ -363,3 +368,91 @@ def test_the_folder_is_out_of_every_repository_and_of_another_pilot(scene, capsy
     scene.folder = outside
     assert scene.play() == 1 and 'Begin with "prepare"' in scene.text
     assert scene.begin() == 0 and scene.play() == 0 and scene.begin() == 1 and "in progress" in scene.text
+
+
+def test_the_report_tells_a_delivery_from_a_proven_objective(scene, monkeypatch):
+    """RC-Q06: no session of agy is read here, so the review is seen on the PR and the operation does not end committed."""
+    ready(scene)
+    assert scene.play() == 0
+    assert re.search("^OK +M-4 the review is published.*: delivery confirmed$", scene.report, re.M)
+    assert re.search("^NO PROOF +M-4 the operation ended with its objective proven: the operation is worker_completed", scene.report, re.M), scene.report
+    assert "CONCLUSION: not everything was proven: 0 DIFFERENT" in scene.text and "seen as expected" not in scene.text
+    for state, objective, sign in (("worker_completed", "unmet", "DIFFERENT"), ("committed", "unproven", "NO PROOF"), ("committed", "proven", "OK")):
+        monkeypatch.setattr(scene.script.Piloto, "acompanhar", lambda pilot: {"state": state, "observation": {"objective": {"status": objective}}})  # noqa: B023
+        assert scene.play() == 0 and re.search(f"^{sign} +M-4 the operation ended", scene.report, re.M), (state, objective)
+    assert len(scene.posted) == 1
+
+
+def test_an_answer_that_cannot_be_read_proves_nothing(scene, monkeypatch):
+    ready(scene)
+    monkeypatch.setattr(scene.script.Piloto, "acompanhar", lambda pilot: {})
+    assert scene.play() == 0 and "publicada" not in scene.said() and re.search("^DIFFERENT M-4 the review is published", scene.report, re.M)
+    assert "the pilot has not ended yet" in scene.text.rsplit("Publish the review", 1)[1] or scene.play("report") == 0 and "has not ended yet" in scene.text
+
+
+def test_the_log_of_permissions_that_was_not_read_is_no_ok(scene, monkeypatch):
+    real = scene.script.Casa.permissoes
+    monkeypatch.setattr(scene.script.Casa, "permissoes", lambda house, args: 0 if args[0] == "log" else real(house, args))
+    ready(scene)
+    assert re.search("^NO PROOF +#119 log of permissions: it was not read whole", scene.report, re.M)
+
+
+@pytest.mark.parametrize("installed, why", [
+    (("1.1.0", None, []), "not installed by pip from a wheel file"), (("1.2.0rc1", "cd" * 32, []), "from another wheel"),
+    (("1.2.0rc1", WHEEL, ["the sawe of the PATH is not the one of this Python"]), "not only the qualified wheel")])
+def test_only_the_qualified_wheel_is_piloted(scene, installed, why):
+    """RC-Q04, PQ-1: an installation of main has no wheel to show."""
+    good, scene.installed = scene.installed, installed
+    assert scene.begin() == 1 and why in scene.text and scene.effects == []
+    scene.installed = good
+    assert scene.begin() == 0
+    scene.installed = installed
+    assert scene.play() == 1 and scene.effects == [] and scene.started == []
+
+
+def test_the_report_says_what_it_ran_on_and_a_change_of_it_stops(scene):
+    assert scene.begin() == 0 and scene.play("report") == 0
+    said = scene.text.rsplit("to paste in", 1)[1]
+    for name in (f"SAWE: 1.2.0rc1, wheel {WHEEL}", "orca: 2.6.7", "gh: 2.6.7", "opa: 2.6.7", "Python: 3.", "catalog: "):
+        assert name in said, name
+    for name in ("profile", "domain and policies", "rules"):
+        assert re.search(f"^{name}: [0-9a-f]{{16}}$", said, re.M), name
+    assert str(scene.path) not in said and REPO not in said
+    scene.with_config(worker_limit=3)
+    assert scene.play() == 1 and "no longer what the pilot began with: profile" in scene.text and scene.effects == []
+
+
+def test_the_wheel_is_told_by_what_pip_recorded(scene, tmp_path, monkeypatch):
+    """The real reading, of a package that is not this one."""
+    import base64
+    import hashlib
+    from importlib import metadata
+
+    import sawe
+    spec = importlib.util.spec_from_file_location("piloto_e3b_real", FILE.with_name("piloto-e3b.py"))
+    real = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "piloto_e3b_real", real)
+    spec.loader.exec_module(real)
+    site, scripts = tmp_path / "site", tmp_path / "bin"
+    info = site / "sawe_engine-9.dist-info"
+    for folder in (site / "sawe", info, scripts):
+        folder.mkdir(parents=True)
+    (site / "sawe/__init__.py").write_text("x = 1\n")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(b"x = 1\n").digest()).rstrip(b"=").decode()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: sawe-engine\nVersion: 9\n")
+    (info / "RECORD").write_text(f"sawe/__init__.py,sha256={digest},6\n")
+    for program in ("sawe", "sawe-role"):
+        (scripts / program).write_text("#!/bin/sh\n")
+        (scripts / program).chmod(0o755)
+    monkeypatch.setattr(metadata, "distribution", lambda name: metadata.PathDistribution(info))
+    monkeypatch.setattr(sawe, "__file__", str(site / "sawe/__init__.py"))
+    monkeypatch.setattr(real.sysconfig, "get_path", lambda name: str(scripts))
+    monkeypatch.setenv("PATH", str(scripts))
+    assert real.instalado() == ("9", None, [])  # from a directory or an index: nobody can say which wheel
+    (info / "direct_url.json").write_text(json.dumps({"url": "file:///x", "dir_info": {"editable": True}}))
+    assert real.instalado()[1] is None
+    (info / "direct_url.json").write_text(json.dumps({"url": "file:///x.whl", "archive_info": {"hashes": {"sha256": WHEEL}}}))
+    assert real.instalado() == ("9", WHEEL, [])
+    (site / "sawe/__init__.py").write_text("x = 2\n")
+    (scripts / "sawe-role").unlink()
+    assert [x.split()[0] for x in real.instalado()[2]] == ["a", "the"]
