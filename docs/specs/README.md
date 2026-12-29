@@ -54,9 +54,9 @@ O piloto usa a candidata da 1.2.0, e a [qualificação operacional](1.2.0/qualif
 
 A PR é escolhida pela [elegibilidade](1.2.0/qualificacao-operacional.md#71-elegibilidade) e não recebe commits nesse tempo. Com o OpenCode como revisor, o piloto também prova a recusa de um modelo não listado (#116). `--help` de cada roteiro traz os comandos completos.
 
-## Com o código em `main`: 1.2.0
+## Publicada: 1.2.0
 
-As [notas](../releases/1.2.0.md) dizem o que foi demonstrado e o que não foi. A [qualificação operacional](1.2.0/qualificacao-operacional.md) traz os pilotos, feitos com quatro candidatas, e a decisão de lançar com a [#103](https://github.com/A11yDevs/sawe/issues/103) aberta (§19). Falta qualificar a wheel do commit integrado e publicar. **Os pilotos usam a wheel qualificada, nunca uma instalação da `main`.**
+As [notas](../releases/1.2.0.md) dizem o que foi demonstrado e o que não foi. A [qualificação operacional](1.2.0/qualificacao-operacional.md) traz os pilotos, feitos com quatro candidatas, e a decisão de lançar com a [#103](https://github.com/A11yDevs/sawe/issues/103) aberta (§19). **Os pilotos usam a wheel qualificada, nunca uma instalação da `main`.**
 
 As PRs A e B estão em `main`. A release tinha sido adiada pela D-SEP3-24, e a PR C foi dividida: a #119 segue em PR própria, e a #120, na SEP-0004. O acompanhamento é a [#125](https://github.com/A11yDevs/sawe/issues/125).
 

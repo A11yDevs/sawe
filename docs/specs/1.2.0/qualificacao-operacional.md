@@ -522,10 +522,12 @@ Os oito valem juntos. O piloto B fica como registro parcial, e a #103, aberta.
 
 É a quinta linha do §8: o piloto B parou por fator externo, sem violação do SAWE, e o caso foi ao mantenedor. Em 28/12/2026 ele decidiu lançar assim (D-120-23). Motivos: a ocasião é rara, e os pilotos pedem muito trabalho manual. O risco é a reavaliação guiada não ter prova em trabalho em andamento. O que existe são os testes simulados e o ciclo com workers reais na reprodução histórica da 1.0.0. As notas dizem isso.
 
-### 19.3 O que falta para publicar
+### 19.3 O que faltava para publicar
 
 1. O merge da PR da 1.2.0. Com ele, o mantenedor aceita também o que o piloto A deixou em `NO PROOF`, a consulta `inbox`, e o piloto supervisionado que o [§7 da SEP-0004](../../architecture/sep/sep-0004-transicoes-declarativas.md#7-conclusão) pede.
 2. CI, formal e Compatibility verdes no commit do merge.
 3. Wheel construída duas vezes, com o mesmo SHA-256, e `same_code.py` contra a `1.2.0rc4`. É o que faz valer para ela a evidência dos pilotos (§3, item 5).
 4. O destino de cada item na #125. Fechar issues é do mantenedor.
 5. A tag e a release, do mantenedor.
+
+**Feito em 29/12/2026**, menos o item 4. Wheel `4f33c25a…3a495337`, do commit `901959d`, com o código idêntico ao da `1.2.0rc4`. CI, formal e Compatibility verdes nesse commit. O mantenedor criou a tag anotada `v1.2.0` e a [release](https://github.com/A11yDevs/sawe/releases/tag/v1.2.0), e a wheel baixada dela tem esse SHA-256.
