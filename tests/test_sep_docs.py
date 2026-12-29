@@ -92,7 +92,6 @@ def test_sep_02_a_translation_says_what_its_original_decides(path):
 
 @pytest.mark.parametrize("was, becomes, found", [
     (f"{RATIFIED} |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
-    ("Proposta neste adendo |", "Proposta para depois da C0 |", "decisions"), ("Proposta neste adendo |", f"{RATIFIED} |", "decisions"),
     ("| D-SEP5-18 |", "| D-SEP5-20 |", "decisions"), ("| RC-18 |", "| RC-19 |", "ids"),
     ('step("trim", "text.trim@1")', 'step("trim", "text.trim@2")', "code"), ("--format human\n", "--format table\n", "code"),
     ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Aceita", "**Estado:** Proposta", "state")])
@@ -102,10 +101,22 @@ def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):
     assert _differs(original, translation.replace(was, becomes, 1)) == [found]
 
 
-def test_sep_02_a_state_that_is_not_known_is_found_even_in_both_languages():
+def _decided(text: str, decision: str, state: str) -> str:
+    """The text with another state in the row of one decision, whatever the state it has now."""
+    changed, rows = re.subn(rf"^(\| {decision} \|.*\| )[^|\n]+ \|$", lambda row: f"{row[1]}{state} |", text, flags=re.M)
+    assert rows == 1, decision
+    return changed
+
+
+@pytest.mark.parametrize("one, other, found", [
+    ("Proposed in this amendment", "Proposta neste adendo", []), ("Proposed after C0", "Proposta para depois da C0", []),
+    ("Proposed in this amendment", "Proposta para depois da C0", ["decisions"]), ("Proposed in this amendment", RATIFIED, ["decisions"]),
+    (f"Ratified by the maintainer, 2026-12-28, in the merge of {MERGED}", "Proposta neste adendo", ["decisions"]),
+    ("Decided", "Decidida", ["decisions"]),
+    (f"Ratified by the maintainer, in the merge of {MERGED}", f"Ratificada pelo mantenedor, no merge da {MERGED}", ["decisions"])])
+def test_sep_02_the_state_of_one_decision_is_known_and_the_same_in_both(one, other, found):
     original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
-    for one, other in (("Decided", "Decidida"), (f"Ratified by the maintainer, in the merge of {MERGED}", f"Ratificada pelo mantenedor, no merge da {MERGED}")):
-        assert _differs(original.replace("Proposed in this amendment |", f"{one} |"), translation.replace("Proposta neste adendo |", f"{other} |")) == ["decisions"]
+    assert _differs(_decided(original, "D-SEP5-17", one), _decided(translation, "D-SEP5-17", other)) == found
 
 
 def test_sep_02_a_later_ratification_keeps_its_date_and_its_merge():
