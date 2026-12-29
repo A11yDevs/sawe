@@ -93,7 +93,7 @@ Propostas. O merge desta PR as ratifica, salvo as que você separar.
 
 ## 5. Depois da sua decisão
 
-1. O repositório `A11yDevs/ctk` já foi criado pelo mantenedor, em 29/12/2026. Falta ligá-lo a este projeto e conferir a licença.
+1. O repositório `A11yDevs/ctk` já foi criado pelo mantenedor, em 29/12/2026, com a licença MIT. Falta ligá-lo a este projeto.
 2. O Architect abre nele a PR de base: `AGENTS.md`, CI e empacotamento.
 3. O Developer recebe o [prompt da C1](prompt-c1.md), uma PR por vez.
 4. O Architect abre a PR que emenda a SEP e a issue #170 com todas as decisões aceitas (§4). As da C1 (D-C0-5 a D-C0-10) entram antes de o Developer começar.
