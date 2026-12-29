@@ -1,6 +1,6 @@
 # SEP-0005, fatia C0 — Plano de execução
 
-**Estado:** a execução da C0 foi autorizada pelo mantenedor em 29/12/2026. As decisões D-C0-1 a D-C0-4, no §8, são propostas deste plano.
+**Estado:** a execução da C0 foi autorizada pelo mantenedor em 29/12/2026. As decisões D-C0-1 a D-C0-4, no §8, foram ratificadas por ele no merge da [#169](https://github.com/A11yDevs/sawe/pull/169), na mesma data.
 **Base lida:** `main@8357ae1`, com a 1.2.0 publicada.
 **Acompanhamento:** [#170](https://github.com/A11yDevs/sawe/issues/170). O andamento fica lá, e não aqui.
 **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §11 (fatias e critérios), §4.1 (contexto), §4.2 (fronteira) e §10.1 (distribuição).
@@ -75,8 +75,8 @@ Esses números misturam lógica de domínio e exposição. O P6 separa as duas p
 
 | PR | Conteúdo |
 | --- | --- |
-| C0-A | P1 e P2: `inventario.md` e o teste que o confere contra a superfície |
-| C0-B | P3 e P4: `contexto-e-ameaca.md`, `contratos-toolbox.md` |
+| C0-A | P1, P2 e P4: [`inventario.md`](inventario.md), o teste que o confere contra a superfície, e [`contratos-toolbox.md`](contratos-toolbox.md) |
+| C0-B | P3: `contexto-e-ameaca.md` e o roteiro de leitura |
 | C0-C | P5 a P8: `prototipo-c0.patch`, medidas, `parecer-c0.md` e a especificação da C1 |
 
 ## 4. O protótipo (P5)
@@ -140,10 +140,10 @@ O RC-14 tem saída própria, independente das três: se o P3 não encontrar evid
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-C0-1 | O protótipo é um patch descartável em `docs/specs/sep-0005/`, sem código em `src/` durante a C0 | Proposta |
-| D-C0-2 | A recomendação sobre o repositório segue a tabela do §6 | Proposta |
-| D-C0-3 | O protótipo se limita a consultas: texto puro, exemplo documental e três do SAWE | Proposta |
-| D-C0-4 | A falta de evidência de identidade segura só a retirada do `sawe-role` e o que depende dela, e não a C1 nem a C2 | Proposta |
+| D-C0-1 | O protótipo é um patch descartável em `docs/specs/sep-0005/`, sem código em `src/` durante a C0 | Ratificada na #169 |
+| D-C0-2 | A recomendação sobre o repositório segue a tabela do §6 | Ratificada na #169 |
+| D-C0-3 | O protótipo se limita a consultas: texto puro, exemplo documental e três do SAWE | Ratificada na #169 |
+| D-C0-4 | A falta de evidência de identidade segura só a retirada do `sawe-role` e o que depende dela, e não a C1 nem a C2 | Ratificada na #169 |
 
 ## 9. Gates
 
