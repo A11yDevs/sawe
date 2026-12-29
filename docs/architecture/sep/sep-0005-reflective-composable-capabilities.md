@@ -1,6 +1,6 @@
 # SEP-0005 — Reflective, typed and composable capability architecture
 
-**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160). The other nine decisions of that text stay proposed, and the amendment of 2026-12-29 proposes four more, D-SEP5-16 to 19 (§13). No slice is authorized: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.\
+**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and D-SEP5-16 to 19, of the amendment, on 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168). The other nine decisions of §13 stay proposed. No slice is authorized: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.\
 **Date:** 2026-12-28; amendment of 2026-12-29, with the Capability Toolkit (CTK), the ergonomics of CLI and SDK, and providers.\
 **Type:** Architecture and interoperability.\
 **Horizon:** Incremental adoption after the relevant SEP-0004 foundations are qualified; no release number is reserved. The amendment proposes this SEP as the focus of a future 1.3.0, if the evidence of C0 and the maintainer say so (§11). This proposal does not block the existing operational pilots.\
@@ -136,7 +136,7 @@ This is a logical decomposition, not a mandate for microservices. CLI/MCP are ad
 
 | Owner | Responsibility |
 | --- | --- |
-| CTK (proposed, D-SEP5-18) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
+| CTK (D-SEP5-18; it does not exist yet) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
 | `sawe` | Existing journal/safety invariants, and the mediation that it connects to those ports. If C0 does not support a separate repository, the generic part is for a time an isolated module here, under the same rule of imports (§4.2). No GitHub, Orca or document semantics. |
 | Domain packages (e.g. `sawe_dev`) | Semantic types, public capability definitions, purposes, mappings to planning actions, domain evidence rules. |
 | Integration packages (e.g. `sawe_orca`) | Trusted implementations/adapters, origin and identity of observations, host mediation, transport adapters and effect-specific receipts. |
@@ -196,7 +196,7 @@ Example of a context already resolved by the host. It is not a payload that SAWE
 
 ### 4.2 The CTK and its hexagonal boundary
 
-The proposed architecture (D-SEP5-19) is hexagonal and functional. It is a rule of dependencies, and not a hierarchy of classes or a framework that takes control of the host.
+The architecture, ratified as direction (D-SEP5-19), is hexagonal and functional. It is a rule of dependencies, and not a hierarchy of classes or a framework that takes control of the host.
 
 | Principle | What it asks for here |
 | --- | --- |
@@ -798,11 +798,11 @@ An eventual open protocol (working name **Reflective Composable Capability Proto
 
 ## 13. Decisions
 
-The decisions below record architectural direction, not implementation progress. They come in three groups:
+The decisions below record architectural direction, not implementation progress. They come in two groups, and the last item says what the amendment does not decide:
 
-- **Ratified:** these six (01, 03, 07, 08, 11 and 15), as direction only, by the maintainer in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160). That merge authorizes no slice: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
-- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merge did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
-- **Proposed in this amendment:** 16, 17, 18 and 19, of 2026-12-29. They are candidates for ratification as direction only, and stay proposed until the maintainer decides and a later change records it, one by one. None of them creates the CTK, authorizes C0 or another slice, reserves the 1.3.0, or decides names, formats, options or APIs.
+- **Ratified:** as direction only, by the maintainer: six (01, 03, 07, 08, 11 and 15) in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and four (16, 17, 18 and 19) in that of [#168](https://github.com/A11yDevs/sawe/pull/168). Neither merge authorizes a slice: C0 and the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
+- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merges did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
+- **Limits of the four of the amendment:** none of them creates the CTK, authorizes C0 or another slice, reserves the 1.3.0, or decides names, formats, options or APIs.
 
 | ID | Decision | Status |
 | --- | --- | --- |
@@ -821,10 +821,10 @@ The decisions below record architectural direction, not implementation progress.
 | D-SEP5-13 | Native runtime validator over a closed and versioned subset of JSON Schema, without an additional dependency on a third-party validator in the runtime of the generic infrastructure; `jsonschema` only in development and CI, as the oracle of parity. Whether SAWE comes to depend on the CTK has a qualification and a decision of its own (§10.1). | Proposed after C0 |
 | D-SEP5-14 | A new sensitive path requires a grant bound to the material effective configuration, exact or scoped; C3g comes before C3b. | Proposed after C0 |
 | D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
-| D-SEP5-16 | One contract, registry and invocation service from which the interfaces for people and programs derive; the CLI is machine-first and human-friendly, one per toolbox. It fixes no syntax of formats, generated flags or completion, and asks for no TUI. | Proposed in this amendment |
-| D-SEP5-17 | Functional and reflective SDK, whose compositions use the same declarative, serializable representation as the other interfaces. Public composition in v1, whatever the interface, admits only `query` leaves, nested ones included. It fixes no concrete API, syntax, later operator or transport mechanism, and admits neither arbitrary code nor composition with effects. The concrete sequences and operators stay in D-SEP5-05, which this one does not ratify. | Proposed in this amendment |
-| D-SEP5-18 | The CTK as a generic and portable toolkit, preferably in a repository of its own, after the evidence of C0 and an express decision; a toolbox is a logical instance, and SAWE the first consumer. It creates no repository or package, fixes no version, and declares neither compatibility with the Toolbox nor an RFC. | Proposed in this amendment |
-| D-SEP5-19 | Hexagonal and functional boundary: dependency inversion, ports and adapters, registry, trusted providers and Composition Root. The core depends on no consumer or implementation, and the host keeps the authority. It imposes no hierarchy of classes, injection framework or new security system. | Proposed in this amendment |
+| D-SEP5-16 | One contract, registry and invocation service from which the interfaces for people and programs derive; the CLI is machine-first and human-friendly, one per toolbox. It fixes no syntax of formats, generated flags or completion, and asks for no TUI. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-17 | Functional and reflective SDK, whose compositions use the same declarative, serializable representation as the other interfaces. Public composition in v1, whatever the interface, admits only `query` leaves, nested ones included. It fixes no concrete API, syntax, later operator or transport mechanism, and admits neither arbitrary code nor composition with effects. The concrete sequences and operators stay in D-SEP5-05, which this one does not ratify. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-18 | The CTK as a generic and portable toolkit, preferably in a repository of its own, after the evidence of C0 and an express decision; a toolbox is a logical instance, and SAWE the first consumer. It creates no repository or package, fixes no version, and declares neither compatibility with the Toolbox nor an RFC. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-19 | Hexagonal and functional boundary: dependency inversion, ports and adapters, registry, trusted providers and Composition Root. The core depends on no consumer or implementation, and the host keeps the authority. It imposes no hierarchy of classes, injection framework or new security system. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
 
 Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; canonicalization and the limits of the schema subset; the projection of the configuration that a grant covers, and the final codes of the envelopes; whether and how a composition may have effects after v1; what evidence of identity Orca and the local shell can give, and with what isolation; what happens with D-SEP4-9, which lets a coordinator of unknown identity make local records, and which the rule of §4.1 would narrow: it stays in force until the maintainer decides, with the evidence of C0; which host, second domain and controlled effect to qualify; baseline budgets and release order; whether the boundary of the CTK holds and pays for a repository, with what names, license, packaging and policy of versions; the format of the manifest, the allocation of namespaces and the syntax of the human format; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
 

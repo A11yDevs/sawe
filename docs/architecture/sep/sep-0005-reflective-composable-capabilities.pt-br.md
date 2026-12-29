@@ -1,6 +1,6 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). As outras nove decisões daquele texto continuam propostas, e a emenda de 29/12/2026 propõe mais quatro, D-SEP5-16 a 19 (§13). Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). As outras nove decisões do §13 continuam propostas. Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
 **Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers.\
 **Tipo:** Arquitetura e interoperabilidade.\
 **Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; nenhuma versão de release é reservada. A emenda propõe esta SEP como foco de uma futura 1.3.0, se a evidência da C0 e o mantenedor assim decidirem (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
@@ -136,7 +136,7 @@ Trata-se de uma decomposição lógica, não de uma obrigação de microsserviç
 
 | Dono | Responsabilidade |
 | --- | --- |
-| CTK (proposto, D-SEP5-18) | Registro genérico, validação de descritores/contratos, reflexão, serviço de invocação, infraestrutura limitada de composição, as projeções para CLI e SDK, e os ports de contexto, mediação e execução. Sem semântica do SAWE, de um host, de um motor ou de um domínio. |
+| CTK (D-SEP5-18; ainda não existe) | Registro genérico, validação de descritores/contratos, reflexão, serviço de invocação, infraestrutura limitada de composição, as projeções para CLI e SDK, e os ports de contexto, mediação e execução. Sem semântica do SAWE, de um host, de um motor ou de um domínio. |
 | `sawe` | Invariantes existentes do journal/segurança, e a mediação que ele conecta àqueles ports. Se a C0 não sustentar um repositório separado, a parte genérica fica por um tempo aqui, em um módulo isolado, sob a mesma regra de imports (§4.2). Sem semântica de GitHub, Orca ou documentos. |
 | Pacotes de domínio (p. ex. `sawe_dev`) | Tipos semânticos, definições públicas de capacidades, propósitos, mapeamentos para ações de planejamento, regras de evidência do domínio. |
 | Pacotes de integração (p. ex. `sawe_orca`) | Implementações/adaptadores confiáveis, origem e identidade de observações, mediação do host, adaptadores de transporte e recibos específicos de efeito. |
@@ -196,7 +196,7 @@ Exemplo de um contexto já resolvido pelo host. Não é um payload que o SAWE ac
 
 ### 4.2 O CTK e a sua fronteira hexagonal
 
-A arquitetura proposta (D-SEP5-19) é hexagonal e funcional. É uma regra de dependências, e não uma hierarquia de classes ou um framework que toma o controle do host.
+A arquitetura, ratificada como direção (D-SEP5-19), é hexagonal e funcional. É uma regra de dependências, e não uma hierarquia de classes ou um framework que toma o controle do host.
 
 | Princípio | O que pede aqui |
 | --- | --- |
@@ -798,11 +798,11 @@ Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capabilit
 
 ## 13. Decisões
 
-As decisões abaixo registram direção arquitetural, não progresso de implementação. São três grupos:
+As decisões abaixo registram direção arquitetural, não progresso de implementação. São dois grupos, e o último item diz o que a emenda não decide:
 
-- **Ratificadas:** estas seis (01, 03, 07, 08, 11 e 15), só como direção, pelo mantenedor no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). Esse merge não autoriza nenhuma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
-- **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. O merge não as ratificou, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
-- **Proposta neste adendo:** 16, 17, 18 e 19, de 29/12/2026. São candidatas a ratificação só como direção, e continuam propostas até o mantenedor decidir e uma mudança posterior registrar isso, uma a uma. Nenhuma delas cria o CTK, autoriza a C0 ou outra fatia, reserva a 1.3.0, ou decide nomes, formatos, opções ou APIs.
+- **Ratificadas:** só como direção, pelo mantenedor: seis (01, 03, 07, 08, 11 e 15) no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e quatro (16, 17, 18 e 19) no da [#168](https://github.com/A11yDevs/sawe/pull/168). Nenhum dos dois merges autoriza uma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
+- **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. Os merges não as ratificaram, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
+- **Limites das quatro da emenda:** nenhuma delas cria o CTK, autoriza a C0 ou outra fatia, reserva a 1.3.0, ou decide nomes, formatos, opções ou APIs.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
@@ -821,10 +821,10 @@ As decisões abaixo registram direção arquitetural, não progresso de implemen
 | D-SEP5-13 | Validador nativo em runtime sobre um subconjunto fechado e versionado de JSON Schema, sem dependência adicional de validador de terceiros no runtime da infraestrutura genérica; `jsonschema` só no desenvolvimento e na CI, como oráculo de paridade. A eventual adoção do CTK como dependência do SAWE tem qualificação e decisão próprias (§10.1). | Proposta para depois da C0 |
 | D-SEP5-14 | Um caminho sensível novo exige grant vinculado à configuração efetiva material, exato ou escopado; a C3g vem antes da C3b. | Proposta para depois da C0 |
 | D-SEP5-15 | Substituir a D-SEP4-8 quanto ao mecanismo de entrada: uma só CLI `sawe`, mediação por contexto verificado e um só executor; o `sawe-role` é removido no fim da C3a, sem shim, sob o RC-14. A D-SEP4-7 e as outras guardas permanecem. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
-| D-SEP5-16 | Um só contrato, registro e serviço de invocação, de que derivam as interfaces para pessoas e programas; a CLI é feita primeiro para máquinas e amigável para pessoas, uma por toolbox. Não fixa sintaxe de formatos, flags geradas ou autocompletar, e não pede TUI. | Proposta neste adendo |
-| D-SEP5-17 | SDK funcional e reflexivo, cujas composições usam a mesma representação declarativa e serializável das demais interfaces. A composição pública na v1, seja qual for a interface, admite só folhas `query`, inclusive as aninhadas. Não fixa API concreta, sintaxe, operador posterior ou mecanismo de transporte, e não admite código arbitrário nem composição com efeitos. As sequências e os operadores concretos ficam na D-SEP5-05, que esta não ratifica. | Proposta neste adendo |
-| D-SEP5-18 | O CTK como toolkit genérico e portável, de preferência em repositório próprio, depois da evidência da C0 e de decisão expressa; uma toolbox é uma instância lógica, e o SAWE o primeiro consumidor. Não cria repositório ou pacote, não fixa versão, e não declara compatibilidade com a Toolbox nem RFC. | Proposta neste adendo |
-| D-SEP5-19 | Fronteira hexagonal e funcional: inversão de dependências, ports e adaptadores, registro, providers confiáveis e Composition Root. O núcleo não depende de consumidor ou implementação, e o host conserva a autoridade. Não impõe hierarquia de classes, framework de injeção ou sistema novo de segurança. | Proposta neste adendo |
+| D-SEP5-16 | Um só contrato, registro e serviço de invocação, de que derivam as interfaces para pessoas e programas; a CLI é feita primeiro para máquinas e amigável para pessoas, uma por toolbox. Não fixa sintaxe de formatos, flags geradas ou autocompletar, e não pede TUI. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-17 | SDK funcional e reflexivo, cujas composições usam a mesma representação declarativa e serializável das demais interfaces. A composição pública na v1, seja qual for a interface, admite só folhas `query`, inclusive as aninhadas. Não fixa API concreta, sintaxe, operador posterior ou mecanismo de transporte, e não admite código arbitrário nem composição com efeitos. As sequências e os operadores concretos ficam na D-SEP5-05, que esta não ratifica. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-18 | O CTK como toolkit genérico e portável, de preferência em repositório próprio, depois da evidência da C0 e de decisão expressa; uma toolbox é uma instância lógica, e o SAWE o primeiro consumidor. Não cria repositório ou pacote, não fixa versão, e não declara compatibilidade com a Toolbox nem RFC. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168) |
+| D-SEP5-19 | Fronteira hexagonal e funcional: inversão de dependências, ports e adaptadores, registro, providers confiáveis e Composition Root. O núcleo não depende de consumidor ou implementação, e o host conserva a autoridade. Não impõe hierarquia de classes, framework de injeção ou sistema novo de segurança. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168) |
 
 Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; canonicalização e limites do subconjunto de schemas; a projeção da configuração coberta por um grant e os códigos finais dos envelopes; se e como uma composição pode ter efeitos depois da v1; que evidência de identidade o Orca e o shell local podem dar, e com que isolamento; o que acontece com a D-SEP4-9, que deixa um coordenador de identidade desconhecida fazer registros locais, e que a regra do §4.1 restringiria: ela continua valendo até o mantenedor decidir, com a evidência da C0; qual host, segundo domínio e efeito controlado a qualificar; orçamentos de baseline e ordem de releases; se a fronteira do CTK se sustenta e compensa um repositório, com que nomes, licença, empacotamento e política de versões; o formato do manifesto, a alocação de namespaces e a sintaxe do formato humano; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
 
