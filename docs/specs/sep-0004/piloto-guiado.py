@@ -171,7 +171,11 @@ class Guiado(parecer.Piloto):
         dita = e3b.perguntar(f"\nThe id of the task of Orca for the {nome}: ")
         if not re.fullmatch(r"task_[\w-]+", dita, re.ASCII):
             raise Esperar(f"Create the task of the {nome} in Orca and come back with its id.")
+        usadas = [*self.dado.get("tarefas", []), *(self.etapa(outra).get("tarefa") for outra in ETAPAS)]
+        if dita in usadas:
+            raise Esperar(f"{dita} already had a worker, and Orca does not start another one for it. Create the task of the {nome} and come back with its id.")
         self.anotar(nome, tarefa=dita)
+        self.guardar(tarefas=[*self.dado.get("tarefas", []), dita])
 
     def permitida(self, nome: str) -> None:
         if self.dado["conjuntos"][nome]:
@@ -258,8 +262,8 @@ class Guiado(parecer.Piloto):
         self.anotar(nome, operacao=operacao, dispatch=feita["dispatch_id"], conjunto=self.dado["conjuntos"][nome])
 
     def outra_tentativa(self, nome: str, operacao: str, estado: str) -> None:
-        self.anotar(nome, substitui=operacao, esperada=None, dispatch=None, autorizacao=None)
-        raise Esperar(f"The {nome} ended {estado}. Find out why. If you go on, another attempt supersedes it, with another authorization.")
+        self.anotar(nome, substitui=operacao, esperada=None, dispatch=None, autorizacao=None, tarefa=None)
+        raise Esperar(f"The {nome} ended {estado}. Find out why. If you go on, another attempt supersedes it, with another task and another authorization.")
 
     def corrigida(self) -> None:
         if self.dado.get("corrigida"):

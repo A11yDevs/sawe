@@ -50,7 +50,7 @@ class Scene(Workshop):
         self.folder, self.body = path / "folder", self.folders["reassessment"] / "review.md"
         self.text, self.no, self.word, self.decision, self.legitimate, self.later = "", (), "AUTHORIZE\n", "merged", "yes", 0
         self.effects, self.before_yes, self.lost, self.installed = [], lambda effect: None, False, ("1.2.0rc1", WHEEL, [])
-        self.serves = "developer"
+        self.serves, self.given = "developer", 0
         scene = self
 
         class House(self.script.Casa):
@@ -126,7 +126,14 @@ class Scene(Workshop):
                 return "no"
             self.before_yes(effect)
             return "yes"
-        return TASK if "id of the task" in text else self.decision
+        return self.names(text) if "id of the task" in text else self.decision
+
+    def names(self, text):
+        """A new task for each worker, as Orca asks for."""
+        self.given += 1
+        name = TASK if self.given == 1 else f"{TASK}_{self.given}"
+        self.tasks += [] if name in self.tasks else [name]  # of the Run of the terminal
+        return name
 
     def play(self, action="continue", *more):
         code = self.entry.main([action, "--folder", str(self.folder), *more])
@@ -419,3 +426,47 @@ def test_a_criterion_without_a_line_is_told(scene):
     assert scene.play("report") == 0
     last = scene.text.rsplit("to paste in", 1)[1]
     assert "NO PROOF  0. confirmation of another proposal refused: it was not done" in last and "0 DIFFERENT, 1 NO PROOF" in last and "seen as expected" not in last
+
+
+def test_a_task_that_already_had_a_worker_is_not_taken_again(scene):
+    """The task of the correction, given for the reassessment: Orca would refuse it after the operation was reserved."""
+    assert scene.begin() == 0 and scene.play() == 0, scene.text
+    data = scene.said()
+    used = data.pop("tarefas")[0]  # a folder of before this list, too
+    (scene.folder / "piloto.json").write_text(json.dumps(data))
+    scene.names = lambda text: used
+    scene.developer_corrects()
+    assert scene.play() == 0 and f"{used} already had a worker" in scene.text, scene.text
+    assert len(scene.started) == 1 and scene.effects.count("authorize") == 1 and scene.operations() == 1
+
+
+def test_a_start_that_orca_refused_goes_on_with_another_task_once_settled(scene, monkeypatch):
+    assert scene.begin() == 0 and scene.play() == 0, scene.text
+    scene.developer_corrects()
+    data, real = scene.said(), scene.orca
+    first, worked = data["correction"]["tarefa"], data["correction"]["dispatch"]
+    data["reassessment"] = {"tarefa": first}  # as the script of before left it
+    (scene.folder / "piloto.json").write_text(json.dumps(data))
+
+    def refuses(args):
+        if args[1:3] == ["orchestration", "worker-start"]:
+            raise OrcaError(f"orca orchestration worker-start exited 1 (task_not_startable): Task {first} is completed")
+        if args[1:3] == ["orchestration", "dispatch-show"]:
+            return {"ok": True, "result": {"dispatch": {"id": worked, "task_id": first, "status": "completed"}}}
+        return real(args)
+    monkeypatch.setattr(scene, "orca", refuses)
+    assert scene.play() == 0 and "without a receipt" in scene.report and "it is not started again" in scene.text, scene.text
+    data = scene.said()
+    operation = next(o for o in scene.script.Casa(data).operacoes() if o["state"] == "uncertain")
+    later = time.time() + 600
+    monkeypatch.setattr(time, "time", lambda: later)
+    given = scene.path / "settle.json"
+    assert scene.script.Casa(data).autorizar(["settle", operation["operation_id"], "--output", str(given)]) == 0, scene.capsys.readouterr()
+    code = scene.script.Casa(data).sawe(["operation", "recover", operation["operation_id"], "--profile", "p", "--not-started",
+                                         "--reason", "Orca refused the task", "--authorization", str(given)])
+    assert code == 0, scene.capsys.readouterr()
+    monkeypatch.setattr(scene, "orca", real)
+    assert scene.play() == 0 and "ended not_committed" in scene.text and len(scene.started) == 1, scene.text
+    assert scene.play() == 0 and len(scene.started) == 2, scene.text
+    assert scene.said()["reassessment"]["tarefa"] != first
+    assert re.search("^OK +2. reassessment dispatched", scene.report, re.M), scene.report
