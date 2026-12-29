@@ -46,7 +46,7 @@ A separação é por arquivo, e por isso aproximada. As três são reservadas a 
 
 ### 2.4 Infraestrutura fixa
 
-O protótipo tem 477 linhas de núcleo e 98 de CLI e SDK. Os testes dele têm 478. A C1 e a C2 ficarão maiores: a estimativa da [issue #170](https://github.com/A11yDevs/sawe/issues/170), de 1.200 a 1.900 linhas nas duas, continua plausível, e nada aqui a confirma.
+O protótipo tem 511 linhas de núcleo e 103 de CLI e SDK. Os testes dele têm 526. A C1 e a C2 ficarão maiores: a estimativa da [issue #170](https://github.com/A11yDevs/sawe/issues/170), de 1.200 a 1.900 linhas nas duas, continua plausível, e nada aqui a confirma.
 
 **Para o RC-18:** esse custo fixo não se paga em linhas no recorte da 1.3.0. Ele se paga se valerem os contratos conferidos, a descoberta por agentes e um segundo consumidor. É uma escolha de qualidade e de reuso, e não de economia.
 
@@ -56,15 +56,16 @@ Contêiner Linux com 4 núcleos e Python 3.13. São 20 execuções por caso, em 
 
 | Caso | Mediana (ms) | p95 (ms) | Pico (MB) | Bytes da resposta |
 | --- | ---: | ---: | ---: | ---: |
-| `python -c pass` | 13 | 14 | 13 | 0 |
-| CTK sozinho, `text.trim@1` | 44 | 46 | 17 | 116 |
-| CTK sozinho, ajuda | 44 | 57 | 17 | 540 |
-| Hoje, `domain list` | 112 | 118 | 27 | 32 |
-| CTK com SAWE, `domain.list@1` | 107 | 117 | 25 | 138 |
-| Hoje, `plan` | 117 | 124 | 28 | 3.958 |
-| CTK com SAWE, `workflow.plan@1` | 113 | 128 | 26 | 4.063 |
+| `python -c pass` | 14 | 17 | 13 | 0 |
+| CTK sozinho, `text.trim@1` | 45 | 49 | 17 | 116 |
+| CTK sozinho, ajuda | 47 | 63 | 17 | 540 |
+| Hoje, `domain list` | 112 | 124 | 27 | 32 |
+| CTK com SAWE, `domain.list@1` | 110 | 159 | 25 | 138 |
+| Hoje, `plan` | 116 | 122 | 29 | 3.958 |
+| CTK com SAWE, `workflow.plan@1` | 113 | 151 | 26 | 4.063 |
 
 - **Os dois lados usam o domínio de exemplo**, e não a `sawe` instalada. Por isso os tempos de hoje são menores que os 184 a 204 ms do plano. A comparação vale entre as linhas desta tabela.
+- **A máquina é compartilhada, e o tempo varia com a carga.** Uma medição anterior, com outros processos rodando, deu 58 ms ao CTK sozinho e 126 a 137 ms ao SAWE, dos dois lados. O orçamento abaixo só se confere com a máquina parada.
 - **O protótipo é um pouco mais rápido porque monta menos coisa,** sem todos os subcomandos. Isso não é um ganho a prometer.
 - **Descoberta:** `reflect.list@1` com 12 capacidades tem 1,3 kB, e `reflect.describe@1` de `workflow.plan@1`, 1,4 kB. A ajuda atual do `plan` tem 1,2 kB, sem descrever a resposta.
 - **CI:** o job mais lento do último `main` levou 389 s. Os testes do protótipo levam cerca de 1 s.
@@ -85,7 +86,7 @@ Contêiner Linux com 4 núcleos e Python 3.13. São 20 execuções por caso, em 
 | --- | --- | --- |
 | Nome no PyPI | `ctk` está ocupado, por um pacote 0.1 sem descrição. `a11ydevs-ctk` e `capability-toolkit` estão livres | Distribuição `a11ydevs-ctk` |
 | Módulo Python | Colide com o do pacote ocupado só se os dois forem instalados juntos | `ctk` |
-| Repositório `A11yDevs/ctk` | **Não foi possível verificar daqui** | O mantenedor confere ao criar |
+| Repositório `A11yDevs/ctk` | Criado pelo mantenedor em 29/12/2026 | — |
 | Licença | O SAWE não tem licença; a Toolbox é MIT | MIT para o CTK, desde o primeiro commit. A do SAWE é decisão à parte |
 | Versões | — | `0.x` até a C6, com versão exata em quem consome. A versão do protocolo é outra, e começa em 1 |
 | Artefato | O SAWE publica a wheel e o seu SHA-256 em uma release do GitHub | O mesmo. O PyPI fica para quando houver um consumidor externo |

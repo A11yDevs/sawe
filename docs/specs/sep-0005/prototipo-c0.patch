@@ -7,23 +7,24 @@ index 0000000..bd36f46
 +"""Throwaway prototype of the CTK (SEP-0005, slice C0, package P5). Importing it loads no adapter and no provider."""
 diff --git a/prototype/c0/ctk/cli.py b/prototype/c0/ctk/cli.py
 new file mode 100644
-index 0000000..7d659cc
+index 0000000..a78e502
 --- /dev/null
 +++ b/prototype/c0/ctk/cli.py
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,46 @@
 +"""A command line over the service: one exact name, one JSON object, one envelope."""
 +from __future__ import annotations
 +
 +import json
++import sys
 +from typing import Any, Sequence, TextIO
 +
 +from .core import Service
 +from .schema import NotData, loads
 +
-+CODES = {"ok": 0, "observed": 0, "pending": 0, "denied": 2, "refused": 2}
++CODES = {"ok": 0, "observed": 0, "denied": 2, "refused": 2, "pending": 3}
 +
 +
-+def main(argv: Sequence[str], service: Service, stdin: TextIO, stdout: TextIO) -> int:
++def main(argv: Sequence[str], service: Service, stdin: TextIO, stdout: TextIO, stderr: TextIO | None = None) -> int:
 +    words, value_only, mode = list(argv), False, "observe"
 +    if not words or words == ["--help"]:
 +        listed = service.invoke("reflect.list@1", {})["result"]["capabilities"]
@@ -33,8 +34,9 @@ index 0000000..7d659cc
 +    name = words.pop(0)
 +    if words[:1] == ["--help"]:
 +        name, words = "reflect.help@1", ["--value", json.dumps({"capability": name})]
-+    if words[:1] == ["--value"]:
-+        value_only = bool(words.pop(0))
++    if "--value" in words[:3:2]:  # before or after the mode
++        words.remove("--value")
++        value_only = True
 +    if words[:1] == ["--mode"] and len(words) > 1:
 +        mode = words[1]
 +        words = words[2:]
@@ -51,13 +53,16 @@ index 0000000..7d659cc
 +    elif answer["status"] == "ok":
 +        result = answer["result"]
 +        print(result["text"] if name == "reflect.help@1" else json.dumps(result, ensure_ascii=False), file=stdout)
++    else:  # whoever reads the output takes it for a value: nothing goes there, and the code is never 0
++        print(json.dumps(answer, ensure_ascii=False), file=stderr or sys.stderr)
++        return CODES.get(answer["status"], 1) or 1
 +    return CODES.get(answer["status"], 1)
 diff --git a/prototype/c0/ctk/core.py b/prototype/c0/ctk/core.py
 new file mode 100644
-index 0000000..9438842
+index 0000000..c4b5b57
 --- /dev/null
 +++ b/prototype/c0/ctk/core.py
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,308 @@
 +"""Contracts, registry, reflection, composition and the one service that invokes. It knows no domain, host or transport."""
 +from __future__ import annotations
 +
@@ -80,7 +85,7 @@ index 0000000..9438842
 +
 +@dataclass(frozen=True)
 +class Outcome:
-+    """What an implementation says. ``operation`` tells whoever got no result yet whom to ask."""
++    """What an implementation says. An ``error`` has one reason. ``operation`` tells whoever got no result yet whom to ask."""
 +    status: str
 +    value: Any = None
 +    reasons: tuple[Mapping[str, Any], ...] = ()
@@ -167,8 +172,12 @@ index 0000000..9438842
 +            raise RegistryError(f"{name}: not of a descriptor: {', '.join(extra)}")
 +        if missing := sorted({"descriptorVersion", "description", "inputType", "outputType", "effects"} - shown.keys()):
 +            raise RegistryError(f"{name}: missing {', '.join(missing)}")
++        if not isinstance(shown["description"], str) or not isinstance(shown["effects"], dict):
++            raise RegistryError(f"{name}: a description is a text, and effects an object")
 +        if binding.effect not in (QUERY, LOCAL, SENSITIVE) or shown["effects"].get("class") != binding.effect:
 +            raise RegistryError(f"{name}: the class of effect is not the one of the code")
++        if binding.neutral and binding.effect != QUERY:  # it would run with nobody asked
++            raise RegistryError(f"{name}: only a query is neutral")
 +        if (binding.run is None) == (binding.definition is None):
 +            raise RegistryError(f"{name}: it has one implementation")
 +        definition = None if binding.definition is None else snapshot(dict(binding.definition))
@@ -179,25 +188,27 @@ index 0000000..9438842
 +        return {**shown, **{key[:-4]: {"id": shown[key], "digest": digest(self.types[shown[key]]), "schema": self.types[shown[key]]}
 +                            for key in ("inputType", "outputType")}}
 +
-+    def preflight(self, given: Any, inside: tuple[str, ...] = ()) -> str | None:
-+        """Why this definition cannot be run; None if it can. Every leaf is looked at, at every level, and none is run."""
++    def preflight(self, given: Any, inside: tuple[str, ...] = (), sees: Callable[[str], bool] = lambda name: True) -> str | None:
++        """Why this definition cannot be run; None if it can. Every leaf is looked at, at every level, and none is run.
++        A step that ``sees`` does not see is told as one that is not registered, before anything is said of it."""
 +        keys = {"compositionVersion", "inputType", "outputType", "steps", "output", "limits"}
-+        if not isinstance(given, dict) or given.keys() != keys or given["compositionVersion"] != 1:
++        if not isinstance(given, dict) or given.keys() != keys or type(given["compositionVersion"]) is not int or given["compositionVersion"] != 1:
 +            return "not a definition of version 1"
 +        steps, limits = given["steps"], given["limits"]
 +        if not isinstance(steps, list) or not 0 < len(steps) <= MAX_STEPS:
 +            return "it has no steps, or too many"
++        for step in steps:
++            if not isinstance(step, dict) or step.keys() != {"id", "capability", "from"} or not all(isinstance(v, str) for v in step.values()):
++                return "a step has an id, a capability and where its input is from"
++            if step["capability"] not in self.bindings or not sees(step["capability"]):
++                return f"{step['id']}: {step['capability']} is not registered"
 +        if not isinstance(limits, dict) or type(limits.get("maxCalls")) is not int or self.calls(given, inside) > limits["maxCalls"]:
 +            return "more calls than its limit"
 +        last, carried = "$input", given["inputType"]
 +        for step in steps:
-+            if not isinstance(step, dict) or step.keys() != {"id", "capability", "from"} or not all(isinstance(v, str) for v in step.values()):
-+                return "a step has an id, a capability and where its input is from"
 +            name = step["capability"]
 +            if step["from"] != last or step["id"] in {"$input"} | {s["id"] for s in steps if s is not step}:
 +                return f"{step['id']}: not a sequence of different steps"
-+            if name not in self.bindings:
-+                return f"{step['id']}: {name} is not registered"
 +            if name in inside:
 +                return f"{step['id']}: {name} contains itself"
 +            binding = self.bindings[name]
@@ -211,11 +222,11 @@ index 0000000..9438842
 +        return None if given["output"] == last and given["outputType"] == carried else "the output is not the one of the last step"
 +
 +    def calls(self, given: Mapping[str, Any], inside: tuple[str, ...] = ()) -> int:
-+        """How many leaves it calls. What is not registered, or contains itself, is told by ``preflight``."""
++        """How many leaves it calls. One that contains itself is told by ``preflight``."""
 +        found = 0
 +        for step in given["steps"]:
-+            name = step.get("capability") if isinstance(step, dict) else None
-+            binding = self.bindings.get(name) if isinstance(name, str) else None
++            name = step["capability"]
++            binding = self.bindings.get(name)
 +            nested = binding is not None and binding.definition is not None and name not in inside
 +            found += self.calls(binding.definition, (*inside, name)) if nested else 1  # type: ignore[union-attr, arg-type]
 +        return found
@@ -232,13 +243,12 @@ index 0000000..9438842
 +        told = {"protocol": 1, "capability": name if isinstance(name, str) else ""}
 +
 +        def end(status: str, code: str, message: str, **more: Any) -> dict[str, Any]:
-+            return {**told, "status": status, "error": {"code": code, "message": message, **{k: v for k, v in more.items() if v is not None}}}
++            why = {"code": code, "message": message, **{k: v for k, v in more.items() if v is not None}}
++            return {**told, "status": status, **({"error": why} if status == "error" else {"reasons": [why]})}
 +        binding = self._registry.bindings.get(name) if isinstance(name, str) else None
 +        context = self._who()
 +        if binding is None or not self._sees(context, binding):  # what is hidden is told as what is not there
 +            return end("error", "UNKNOWN_CAPABILITY", "No such capability here")
-+        if context is None and not binding.neutral:
-+            return end("refused", "CONTEXT_REQUIRED", "The host did not say who calls")
 +        try:
 +            value = snapshot(value)
 +        except NotData as exc:
@@ -253,7 +263,7 @@ index 0000000..9438842
 +            except Exception:
 +                return end("denied", "MEDIATION_UNAVAILABLE", "Nobody decided")
 +            if against:
-+                return {**end("denied", "DENIED", "The host said no"), "reasons": [{"code": c} for c in against]}
++                return {**told, "status": "denied", "reasons": [{"code": c} for c in against]}
 +        if binding.effect != QUERY and mode != "execute":
 +            return end("refused", "NOT_OBSERVABLE", "It has an effect, and this call only observes")
 +        if binding.effect == QUERY and mode != "observe":
@@ -261,8 +271,11 @@ index 0000000..9438842
 +        try:
 +            said = self._compose(binding.definition, value) if binding.definition is not None else binding.run(value, context)  # type: ignore[misc]
 +            said = said if isinstance(said, Outcome) else Outcome("ok", said)
-+            if said.status not in STATUSES or said.status in ("pending", "uncertain") and not said.operation:
++            waits = said.status in ("pending", "uncertain")
++            if said.status not in STATUSES or waits and not said.operation or said.operation and not waits:
 +                raise ValueError("an outcome that is none, or that does not say whom to ask")
++            if said.status == "error" and len(said.reasons) != 1:
++                raise ValueError("an error has one code")
 +            result, reasons = snapshot(said.value), snapshot([dict(r) for r in said.reasons])
 +            if said.status == "ok" and problem(result, self._registry.types[binding.descriptor["outputType"]]):
 +                raise ValueError("the result is not of its type")
@@ -270,10 +283,11 @@ index 0000000..9438842
 +            if binding.effect == QUERY:
 +                return end("error", "IMPLEMENTATION_FAILED", "It gave no valid answer")
 +            return end("uncertain", "IMPLEMENTATION_FAILED", "Something may have started")
++        why = {} if said.status == "ok" else {"error": reasons[0]} if said.status == "error" else {"reasons": reasons}
 +        return {**told, "status": said.status,
 +                **({"resultType": binding.descriptor["outputType"], "result": result} if said.status == "ok" else
 +                   {"details": result} if result is not None else {}),
-+                **({"reasons": reasons} if reasons else {}), **({"operation": dict(said.operation)} if said.operation else {})}
++                **why, **({"operation": dict(said.operation)} if said.operation else {})}
 +
 +    def _who(self) -> Any:
 +        try:
@@ -282,19 +296,21 @@ index 0000000..9438842
 +            return None
 +
 +    def _sees(self, context: Any, binding: Binding) -> bool:
-+        if binding.neutral or context is None:  # with no context the names are told by nobody, and the call says why it stops
++        """What is not neutral is there only for whom the host resolved, and says that sees it. Everything else hides it."""
++        if binding.neutral:
 +            return True
 +        try:
-+            return self._mediation is None or self._mediation.visible(context, binding.descriptor) is True
++            return context is not None and self._mediation is not None and self._mediation.visible(context, binding.descriptor) is True
 +        except Exception:
 +            return False
 +
 +    # What the core itself offers.
 +
 +    def _listed(self, value: Mapping[str, Any], context: Any) -> dict[str, Any]:
-+        seen = [b.descriptor for b in self._registry.bindings.values() if b.neutral or context is not None and self._sees(context, b)]
++        inside = f"{value['namespace']}." if value.get("namespace") else ""
++        seen = [b.descriptor for b in self._registry.bindings.values() if self._sees(context, b)]
 +        return {"capabilities": [{"id": d["id"], "description": d["description"], "class": d["effects"]["class"]}
-+                                 for d in sorted(seen, key=lambda d: d["id"]) if d["id"].startswith(value.get("namespace", ""))]}
++                                 for d in sorted(seen, key=lambda d: d["id"]) if d["id"].startswith(inside)]}
 +
 +    def _named(self, name: str, context: Any) -> str | None:
 +        return next((c["id"] for c in self._listed({}, context)["capabilities"] if c["id"] == name), None)
@@ -321,8 +337,7 @@ index 0000000..9438842
 +        return {"text": "\n".join(lines)}
 +
 +    def _check(self, value: Any, context: Any) -> Any:
-+        why = self._registry.preflight(value) or next(
-+            (f"{s['id']}: {s['capability']} is not registered" for s in value["steps"] if not self._named(s["capability"], context)), None)
++        why = self._registry.preflight(value, sees=lambda name: self._named(name, context) is not None)
 +        return {"valid": True} if why is None else {"valid": False, "message": why}
 +
 +    def _run(self, value: Mapping[str, Any], context: Any) -> Outcome:
@@ -336,7 +351,7 @@ index 0000000..9438842
 +        for step in definition["steps"]:
 +            answer = self.invoke(step["capability"], value)
 +            if answer["status"] != "ok":
-+                told = [{**r, "step": step["id"]} for r in answer.get("reasons", [answer.get("error", {})])]
++                told = [{**r, "step": step["id"]} for r in ([answer["error"]] if "error" in answer else answer["reasons"])]
 +                return Outcome(answer["status"], answer.get("details"), tuple(told), answer.get("operation"))
 +            value = answer["result"]
 +        return Outcome("ok", value)
@@ -358,15 +373,17 @@ index 0000000..9438842
 +        one("compose.run@1", "compose.request@1", "compose.value@1", service._run, "Run a composition of queries.")))
 diff --git a/prototype/c0/ctk/schema.py b/prototype/c0/ctk/schema.py
 new file mode 100644
-index 0000000..09231bb
+index 0000000..9bebbc5
 --- /dev/null
 +++ b/prototype/c0/ctk/schema.py
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,203 @@
 +"""JSON as data, and the closed profile of JSON Schema 2020-12 that types use (SEP-0005, 5.2). Only the standard library."""
 +from __future__ import annotations
 +
 +import hashlib
 +import json
++import re
++from decimal import Decimal, InvalidOperation
 +from typing import Any, Mapping, NamedTuple
 +
 +MAX_BYTES, MAX_DEPTH, MAX_NODES, MAX_INT = 1 << 20, 32, 20_000, 2**53 - 1
@@ -403,27 +420,47 @@ index 0000000..09231bb
 +    raise NotData(f"{name} is not a number of JSON")
 +
 +
++def _int(text: str) -> int:
++    if len(text) > 17 or abs(int(text)) > MAX_INT:
++        raise NotData("a number is out of range")
++    return int(text)
++
++
++def _float(text: str) -> int | float:
++    """``1.0`` is the integer 1. A fraction is the nearest double, as anywhere; one that would become an integer is refused."""
++    number = Decimal(text)
++    if number.copy_abs() > MAX_INT:
++        raise NotData("a number is out of range")
++    if number == number.to_integral_value():
++        return int(number)
++    if float(text).is_integer():
++        raise NotData("a number would lose its fraction")
++    return float(text)
++
++
++def _measure(text: str) -> None:
++    """Refuse what is too deep or has too many values by its marks alone, before anything is built."""
++    marks, depth = re.sub(r'"(?:[^"\\]|\\.)*"', "0", text, flags=re.DOTALL), 0
++    if 1 + marks.count(",") + len(re.findall(r"[\[{](?!\s*[\]}])", marks)) > MAX_NODES:
++        raise NotData("too many values")
++    for mark in re.findall(r"[\[{\]}]", marks):
++        depth += 1 if mark in "[{" else -1
++        if depth > MAX_DEPTH:
++            raise NotData("too deep")
++
++
 +def loads(text: str) -> Any:
 +    try:
 +        if len(text.encode()) > MAX_BYTES:
 +            raise NotData("too large")
-+        value = json.loads(text, object_pairs_hook=_pairs, parse_constant=_no_constant)
++        _measure(text)
++        value = json.loads(text, object_pairs_hook=_pairs, parse_constant=_no_constant, parse_int=_int, parse_float=_float)
 +        json.dumps(value, ensure_ascii=False).encode()  # an escape can spell half of a character
 +    except NotData:
 +        raise
-+    except (ValueError, RecursionError):
++    except (ValueError, InvalidOperation):
 +        raise NotData("not JSON") from None
-+    level, nodes = [value], 0
-+    for depth in range(MAX_DEPTH + 1):
-+        nodes += len(level)
-+        if nodes > MAX_NODES:
-+            raise NotData("too many values")
-+        if any(type(v) in (int, float) and not abs(v) <= MAX_INT for v in level):
-+            raise NotData("a number is out of range")
-+        level = [i for v in level if isinstance(v, (dict, list)) for i in (v.values() if isinstance(v, dict) else v)]
-+        if not level:
-+            return value
-+    raise NotData("too deep")
++    return value
 +
 +
 +def canonical(value: Any) -> str:
@@ -486,6 +523,8 @@ index 0000000..09231bb
 +        raise bad(f"not of {kind}: {', '.join(other)}")
 +    if schema.get("$schema", DIALECT) != DIALECT:
 +        raise bad("another dialect")
++    if any(not isinstance(schema.get(key, ""), str) for key in ("title", "description")):
++        raise bad("title and description are texts")
 +    if "enum" in schema and not (isinstance(schema["enum"], list) and schema["enum"]):
 +        raise bad("enum is a list with values")
 +    for key in COUNTS & schema.keys():
@@ -812,10 +851,10 @@ index 0000000..40c93b8
 +    main()
 diff --git a/prototype/c0/mutations.py b/prototype/c0/mutations.py
 new file mode 100644
-index 0000000..dc5461f
+index 0000000..6d36b9e
 --- /dev/null
 +++ b/prototype/c0/mutations.py
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,65 @@
 +"""Break the prototype in a copy, one way at a time, and see that a test finds it. Run: python prototype/c0/mutations.py"""
 +import shutil
 +import subprocess
@@ -829,47 +868,64 @@ index 0000000..dc5461f
 +    ("repeat a schema in the descriptor", "core.py", '"examples"}', '"examples", "inputSchema"}'),
 +    ("run in the check", "core.py", '        return {"valid": True} if why is None else {"valid": False, "message": why}',
 +     '        if why is None:\n            self._compose(value, {"text": "x"})\n        return {"valid": True} if why is None else {"valid": False, "message": why}'),
-+    ("look only at the first step", "core.py", "for step in steps:\n", "for step in steps[:1]:\n"),
++    ("look only at the first step", "core.py", "for step in steps:\n            name", "for step in steps[:1]:\n            name"),
 +    ("take no context for a person", "core.py", "        context = self._who()\n", '        context = self._who() or "person"\n'),
-+    ("show in the help what is hidden", "core.py", "if b.neutral or context is not None and self._sees(context, b)]", "]"),
++    ("show in the help what is hidden", "core.py", "for b in self._registry.bindings.values() if self._sees(context, b)]", "for b in self._registry.bindings.values()]"),
 +    ("let a mediation that failed allow", "core.py", 'return end("denied", "MEDIATION_UNAVAILABLE", "Nobody decided")', "against = ()"),
 +    ("compose over what is not ok", "core.py", 'if answer["status"] != "ok":', 'if answer["status"] == "error":'),
 +    ("compose an effect", "core.py", "if binding.effect != QUERY:\n", "if binding.effect == SENSITIVE:\n"),
-+    ("take pending with nobody to ask", "core.py", 'said.status in ("pending", "uncertain") and not said.operation', "False"),
++    ("take pending with nobody to ask", "core.py", 'waits and not said.operation or', ""),
 +    ("call a failed effect an error", "core.py", 'return end("uncertain", "IMPLEMENTATION_FAILED"', 'return end("error", "IMPLEMENTATION_FAILED"'),
 +    ("trust the class of the descriptor", "core.py", 'or shown["effects"].get("class") != binding.effect', ""),
 +    ("take true for a number", "schema.py", "isinstance(value, (int, float)) and not isinstance(value, bool)", "isinstance(value, (int, float))"),
 +    ("keep the last of a repeated key", "schema.py", "if len(found) != len(pairs):", "if False:"),
-+    ("ignore an unknown keyword", "schema.py", "if extra := sorted(schema.keys() - KEYS):", "if extra := []:")]
++    ("ignore an unknown keyword", "schema.py", "if extra := sorted(schema.keys() - KEYS):", "if extra := []:"),
++    ("see with no mediation", "core.py", "self._mediation is not None and self._mediation.visible(context, binding.descriptor) is True",
++     "(self._mediation is None or self._mediation.visible(context, binding.descriptor) is True)"),
++    ("let an effect be neutral", "core.py", "if binding.neutral and binding.effect != QUERY:", "if False:"),
++    ("tell the class of what is hidden", "core.py", "self._registry.preflight(value, sees=lambda name: self._named(name, context) is not None)",
++     "self._registry.preflight(value)"),
++    ("take a prefix for a namespace", "core.py", """f"{value['namespace']}." if""", """value['namespace'] if"""),
++    ("end well with no value", "cli.py", 'return CODES.get(answer["status"], 1) or 1', 'return CODES.get(answer["status"], 1)')]
++
++
++def outcome(change=None):
++    """Run the tests in a copy, changed or not: the code of pytest and the first test that failed."""
++    with tempfile.TemporaryDirectory() as folder:
++        root = Path(folder)
++        for part in ("src", "examples", "docs", "tests/fixtures", "prototype"):
++            shutil.copytree(HERE.parents[1] / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
++        if change:
++            file, old, new = change
++            target = root / "prototype/c0/ctk" / file
++            text = target.read_text()
++            assert text.count(old) == 1, f"{old}: {text.count(old)} places"
++            target.write_text(text.replace(old, new))
++        done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "prototype/c0"], cwd=root, capture_output=True, text=True)
++        return done.returncode, next((line.split(" - ")[0].split("::")[-1] for line in done.stdout.splitlines() if line.startswith("FAILED")), None)
 +
 +
 +def main() -> int:
++    if outcome() != (0, None):  # without pytest or clipspy every mutation would look found
++        print("The tests do not pass before any mutation: nothing was measured", file=sys.stderr)
++        return 2
 +    missed = 0
-+    for name, file, old, new in MUTATIONS:
-+        with tempfile.TemporaryDirectory() as folder:
-+            root = Path(folder)
-+            for part in ("src", "examples", "docs", "tests/fixtures", "prototype"):
-+                shutil.copytree(HERE.parents[1] / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
-+            target = root / "prototype/c0/ctk" / file
-+            text = target.read_text()
-+            assert text.count(old) == 1, f"{name}: {text.count(old)} places"
-+            target.write_text(text.replace(old, new))
-+            done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "prototype/c0"], cwd=root, capture_output=True, text=True)
-+            found = done.returncode == 1 or "ImportError" in done.stdout
-+            why = next((line for line in done.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), "").split(" - ")[0]
-+            print(("found  " if found else "MISSED ") + name + "  " + why.split("::")[-1])
-+            missed += not found
-+    return missed
++    for name, *change in MUTATIONS:
++        code, failed = outcome(change)
++        found = code == 1 and failed is not None  # a test that failed, and not one that could not be read
++        print(("found  " if found else "MISSED ") + name + "  " + (failed or f"pytest ended with {code}"))
++        missed += not found
++    return min(missed, 1)
 +
 +
 +if __name__ == "__main__":
 +    raise SystemExit(main())
 diff --git a/prototype/c0/sawe_provider.py b/prototype/c0/sawe_provider.py
 new file mode 100644
-index 0000000..c2951db
+index 0000000..b06ebe7
 --- /dev/null
 +++ b/prototype/c0/sawe_provider.py
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +"""Third provider: three queries of SAWE, through the handlers of its CLI. Nothing of the domain is written again.
 +
 +The profile and the folders are of the context that the host resolved, and never of the payload."""
@@ -953,7 +1009,8 @@ index 0000000..c2951db
 +            answer = cli._plan(context(host, cmd="plan", pddl=False, ir=False, bindings=False, **asked))
 +        except PlanningError:
 +            return Outcome("error", reasons=({"code": "PLANNING_NOT_ENABLED"},))
-+        return Outcome(PLANS[answer["status"]], answer, tuple(answer["reasons"]))
++        status = PLANS[answer["status"]]
++        return Outcome(status, answer, tuple(answer["reasons"]) if status != "error" else ({"code": answer["status"].upper()},))
 +
 +    def one(name, takes, gives, run, description):
 +        return Binding({"id": name, "descriptorVersion": 1, "description": description, "inputType": takes, "outputType": gives,
@@ -964,10 +1021,10 @@ index 0000000..c2951db
 +        one("workflow.plan@1", "sawe.plan-request@1", "sawe.plan@1", plan, "A plan in shadow mode. It authorizes nothing.")))
 diff --git a/prototype/c0/test_c0.py b/prototype/c0/test_c0.py
 new file mode 100644
-index 0000000..8b39699
+index 0000000..5abb810
 --- /dev/null
 +++ b/prototype/c0/test_c0.py
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,526 @@
 +"""The six questions of the slice C0 (plan, section 4). Run: pytest prototype/c0"""
 +import ast
 +import importlib.util
@@ -1014,6 +1071,11 @@ index 0000000..8b39699
 +        if self.broken:
 +            raise RuntimeError("no policy")
 +        return self.against
++
++
++class Blind(Mediation):
++    def visible(self, context, descriptor):
++        raise RuntimeError("no policy")
 +
 +
 +def shown(name, effect=QUERY, takes="text.value@1", gives="text.value@1", **more):
@@ -1113,7 +1175,7 @@ index 0000000..8b39699
 +    assert (old["status"], ended, new["status"]) == (status, code, outcome)
 +    if code == 0:
 +        assert new.get("result", new.get("details")) == old
-+        assert new.get("reasons", []) == (old["reasons"])
++        assert new["error"] == {"code": "INVALID_MODEL"} if outcome == "error" else new.get("reasons", []) == old["reasons"]
 +    assert not (both.path / "state").exists()
 +
 +
@@ -1138,7 +1200,7 @@ index 0000000..8b39699
 +def test_a_profile_without_planning_is_an_error_in_both(tmp_path, capsys):
 +    both = Both(tmp_path, capsys, planning=False)
 +    assert both.old("plan", "--profile", "documents", "report")[0] == 1
-+    assert both.new("workflow.plan@1", target="report")["reasons"] == [{"code": "PLANNING_NOT_ENABLED"}]
++    assert both.new("workflow.plan@1", target="report")["error"] == {"code": "PLANNING_NOT_ENABLED"}
 +
 +
 +def test_an_operation_is_shown_as_it_is_recorded(both):
@@ -1166,7 +1228,7 @@ index 0000000..8b39699
 +    assert (code, old["status"]) == (1, "error")
 +    shutil.rmtree(both.path / "state")
 +    new = both.new("workflow.operation@1", operation="nope")
-+    assert (new["status"], new["reasons"]) == ("error", [{"code": "UNKNOWN_OPERATION"}])
++    assert (new["status"], new["error"]) == ("error", {"code": "UNKNOWN_OPERATION"})
 +    assert not (both.path / "state").exists()  # the command of today creates the journal
 +
 +
@@ -1220,7 +1282,8 @@ index 0000000..8b39699
 +
 +
 +@pytest.mark.parametrize("change", [
-+    {"steps": []}, {"output": "s0"}, {"outputType": "documents.name@1"}, {"inputType": "documents.name@1"}, {"extra": 1}, {"compositionVersion": 2},
++    {"steps": []}, {"output": "s0"}, {"outputType": "documents.name@1"}, {"inputType": "documents.name@1"}, {"extra": 1}, {"compositionVersion": 2}, {"compositionVersion": True},
++    {"steps": [{"id": "s0", "capability": "text.trim@1", "from": "$input"}, {"capability": "text.trim@1", "from": "s0"}]},
 +    {"steps": [{"id": "s0", "capability": "text.trim@1", "from": "s1"}, {"id": "s1", "capability": "text.trim@1", "from": "s0"}]},
 +    {"steps": [{"id": "s0", "capability": "text.gone@1", "from": "$input"}], "output": "s0"}, {"limits": {}}, {"steps": 3}])
 +def test_a_definition_that_does_not_close_is_refused(change):
@@ -1240,26 +1303,32 @@ index 0000000..8b39699
 +
 +@pytest.mark.parametrize("status", ["observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error"])
 +def test_what_is_not_ok_feeds_nothing(status):
-+    whom = {"owner": "o", "id": "1", "observe": "a.look@1"}
-+    first, _ = counted("a.first@1", says=Outcome(status, {"text": "x"}, operation=whom), neutral=True)
++    whom = {"owner": "o", "id": "1", "observe": "a.look@1"} if status in ("pending", "uncertain") else None
++    why = ({"code": "WHY"},)
++    first, _ = counted("a.first@1", says=Outcome(status, {"text": "x"}, why, whom), neutral=True)
 +    second, calls = counted("a.second@1", neutral=True)
 +    answer = Client(Service([TEXT, first, second])).run(sequence("a.first@1", "a.second@1"), {"text": "x"})
-+    assert (answer["status"], answer["operation"], calls) == (status, whom, [])
++    assert (answer["status"], answer.get("operation"), calls) == (status, whom, [])
++    assert ("error" in answer, "reasons" in answer) == (status == "error", status != "error") and "result" not in answer
 +
 +
 +# C0-T5
 +
 +@pytest.mark.parametrize("mediation, context, status, code", [
-+    (None, lambda: "somebody", "denied", "MEDIATION_UNAVAILABLE"), (Mediation(broken=True), lambda: "somebody", "denied", "MEDIATION_UNAVAILABLE"),
-+    (Mediation(against=["NOT_YOURS"]), lambda: "somebody", "denied", "DENIED"), (Mediation(), None, "refused", "CONTEXT_REQUIRED"),
-+    (Mediation(), lambda: None, "refused", "CONTEXT_REQUIRED"), (Mediation(), lambda: 1 / 0, "refused", "CONTEXT_REQUIRED")])
++    (None, lambda: "somebody", "error", "UNKNOWN_CAPABILITY"), (Mediation(broken=True), lambda: "somebody", "denied", "MEDIATION_UNAVAILABLE"),
++    (Mediation(against=["NOT_YOURS"]), lambda: "somebody", "denied", "NOT_YOURS"), (Mediation(), None, "error", "UNKNOWN_CAPABILITY"),
++    (Mediation(), lambda: None, "error", "UNKNOWN_CAPABILITY"), (Mediation(), lambda: 1 / 0, "error", "UNKNOWN_CAPABILITY"),
++    (Blind(), lambda: "somebody", "error", "UNKNOWN_CAPABILITY")])
 +def test_without_mediation_or_context_nothing_runs(mediation, context, status, code):
 +    installed, calls = counted("a.first@1")
 +    service = Service([TEXT, installed], mediation, context)
 +    out = io.StringIO()
 +    shell.main(["a.first@1", '{"text":"x"}'], service, io.StringIO(), out)
 +    for answer in (service.invoke("a.first@1", {"text": "x"}), json.loads(out.getvalue())):
-+        assert (answer["status"], answer["error"]["code"]) == (status, code)
++        assert (answer["status"], (answer.get("error") or answer["reasons"][0])["code"]) == (status, code)
++    if code == "UNKNOWN_CAPABILITY":  # and it is not listed, nor told by its input
++        assert "a.first@1" not in json.dumps(service.invoke("reflect.list@1", {}))
++        assert service.invoke("a.first@1", {"text": 1})["error"]["code"] == code
 +    for answer in (Client(service).run(sequence("a.first@1"), {"text": "x"}),):
 +        assert answer["status"] in ("denied", "refused")
 +    assert calls == []
@@ -1288,6 +1357,9 @@ index 0000000..8b39699
 +    hidden, gone = (service.invoke(n, {"text": "x"}) for n in ("a.secret@1", "a.gone@1"))
 +    assert hidden["error"] == gone["error"]
 +    assert Client(service).run(sequence("a.secret@1"), {"text": "x"})["status"] == "refused" and calls == []
++    effect, _ = counted("a.effect@1", LOCAL)
++    guarded = Client(Service([TEXT, effect], Mediation(hidden=["a.effect@1"]), lambda: "somebody"))
++    assert guarded.check(sequence("a.effect@1", calls=0))["result"]["message"] == "s0: a.effect@1 is not registered"
 +    told = [Client(service).check(sequence(n))["result"]["message"].replace(n, "X") for n in ("a.secret@1", "a.gone@1")]
 +    assert told[0] == told[1]
 +    assert "a.secret@1" not in json.dumps(Service([TEXT, first], Mediation()).invoke("reflect.list@1", {}))  # nobody calls
@@ -1296,7 +1368,7 @@ index 0000000..8b39699
 +def test_an_effect_is_asked_for_and_its_failure_is_uncertain():
 +    installed, calls = counted("a.effect@1", LOCAL)
 +    service = Service([TEXT, installed], Mediation(), lambda: "somebody")
-+    assert service.invoke("a.effect@1", {"text": "x"})["error"]["code"] == "NOT_OBSERVABLE" and calls == []
++    assert service.invoke("a.effect@1", {"text": "x"})["reasons"][0]["code"] == "NOT_OBSERVABLE" and calls == []
 +    assert service.invoke("a.effect@1", {"text": "x"}, mode="execute")["status"] == "ok"
 +    broken, _ = counted("a.broken@1", SENSITIVE, says={"text": 1})
 +    assert Service([TEXT, broken], Mediation(), lambda: "x").invoke("a.broken@1", {"text": "x"}, mode="execute")["status"] == "uncertain"
@@ -1306,14 +1378,14 @@ index 0000000..8b39699
 +
 +# C0-T6
 +
-+GOOD = [{"type": "string", "minLength": 1, "maxLength": 3}, {"type": "integer", "minimum": 0, "maximum": 2}, {"type": "number", "minimum": 0.5},
++GOOD = [{"type": "string", "minLength": 1, "maxLength": 3}, {"type": "integer", "minimum": 0, "maximum": 2}, {"type": "number", "minimum": 0.5, "description": "a"},
 +        {"enum": ["a", 1, True, None]}, {"const": 1}, {"const": False}, {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 2},
 +        {"type": "object", "properties": {"a": {"type": "string"}, "b/~": {"type": "boolean"}}, "required": ["a"], "additionalProperties": False},
 +        {"type": "object", "minProperties": 1, "maxProperties": 1}, {"type": "null"}, {"enum": [[1], {"a": 0}]}, VALUE, *sawe_provider.TYPES.values()]
 +BAD = [{"type": ["string", "null"]}, {"$ref": "#/a"}, {"anyOf": [{"type": "string"}]}, {"type": "string", "pattern": "a"}, {"type": "string", "default": ""},
 +       {"type": "string", "format": "uri"}, {"type": "string", "minimum": 1}, {}, {"type": "text"}, {"type": "array", "items": [{"type": "string"}]},
 +       {"type": "object", "additionalProperties": {"type": "string"}}, {"type": "object", "properties": {"a": {"pattern": "x"}}}, True,
-+       {"type": "string", "minLength": True}, {"type": "string", "minLength": -1}, {"enum": []}, {"type": "object", "required": ["a", "a"]},
++       {"type": "string", "minLength": True}, {"type": "string", "minLength": -1}, {"enum": []}, {"type": "string", "description": 123}, {"type": "object", "required": ["a", "a"]},
 +       {"type": "string", "$schema": "http://json-schema.org/draft-07/schema#"}, {"type": "integer", "exclusiveMinimum": 0}]
 +
 +
@@ -1356,11 +1428,18 @@ index 0000000..8b39699
 +    assert problem({"a/b": [{"text": "x"}, {}]}, schema)[1:] == ("/a~1b/1", "text")
 +
 +
-+@pytest.mark.parametrize("text", ['{"a":1,"a":2}', "NaN", "[1e999]", "9007199254740993", "", "{", '"\\ud800"', "[" * 40 + "]" * 40,
++@pytest.mark.parametrize("text", ['{"a":1,"a":2}', "NaN", "[1e999]", "9007199254740993", "", "{", '"\\ud800"', "[" * 33 + "]" * 33, "1e-400",
++                                  "9007199254740991.4", "1.00000000000000000001", "1e99999999999999999999",
 +                                  "[" * 100_000, json.dumps(["x" * 1024] * 1100), json.dumps([0] * 30_000), "1 2"])
 +def test_text_that_is_no_data(text):
 +    with pytest.raises(NotData):
 +        loads(text)
++
++
++def test_data_at_its_limits():
++    assert loads("[" * 32 + "]" * 32) and loads('"' + "[" * 40 + '\\""') and len(loads(json.dumps([0] * 19_999))) == 19_999
++    assert [repr(loads(t)) for t in ("1.0", "-0.0", "1e3", "0.5", "-9007199254740991.0")] == ["1", "0", "1000", "0.5", "-9007199254740991"]
++    assert digest(snapshot({"a": 1.0})) == digest({"a": 1})
 +
 +
 +def test_the_profile_is_the_one_of_the_sep():
@@ -1433,7 +1512,9 @@ index 0000000..8b39699
 +    (Provider("p", {}, (Binding(shown("a.b@1", takes="a.gone@1"), QUERY, len),)), "not registered"),
 +    (Provider("p", {}, (Binding(shown("text.trim@1"), QUERY, len),)), "registered twice"),
 +    (Provider("p", {}, (Binding(shown("a.b@01"), QUERY, len),)), "not a name"),
-+    (Provider("p", {}, (Binding(shown("a.b@1"), QUERY),)), "one implementation")])
++    (Provider("p", {}, (Binding(shown("a.b@1"), QUERY),)), "one implementation"),
++    (Provider("p", {}, (Binding(shown("a.b@1", LOCAL), LOCAL, len, neutral=True),)), "only a query is neutral"),
++    (Provider("p", {}, (Binding(shown("a.b@1", description=1), QUERY, len),)), "a description is a text")])
 +def test_a_catalog_that_is_ambiguous_is_refused_whole(provider, why):
 +    with pytest.raises(RegistryError, match=why):
 +        Service([TEXT, provider])
@@ -1446,6 +1527,30 @@ index 0000000..8b39699
 +        assert shell.main(argv, service, io.StringIO(given), out) == 1 and json.loads(out.getvalue())["error"]["code"] == "NOT_DATA"
 +    out = io.StringIO()
 +    assert shell.main(["text.trim@1", "--value", "{}"], service, io.StringIO(), out) == 1 and out.getvalue() == ""
++
++
++def test_a_namespace_ends_at_a_dot():
++    near, _ = counted("textbook.read@1", neutral=True)
++    listed = Service([TEXT, near]).invoke("reflect.list@1", {"namespace": "text"})["result"]["capabilities"]
++    assert [c["id"] for c in listed] == ["text.clean@1", "text.normalize@1", "text.trim@1"]
++
++
++@pytest.mark.parametrize("status, code", [("observed", 1), ("pending", 3), ("denied", 2), ("error", 1)])
++def test_only_a_value_ends_well_when_a_value_is_asked_for(status, code):
++    whom = {"owner": "o", "id": "1", "observe": "a.look@1"} if status == "pending" else None
++    first, _ = counted("a.first@1", says=Outcome(status, None, ({"code": "WHY"},), whom), neutral=True)
++    out, told = io.StringIO(), io.StringIO()
++    assert shell.main(["a.first@1", "--value", '{"text":"x"}'], Service([TEXT, first]), io.StringIO(), out, told) == code
++    assert out.getvalue() == "" and "WHY" in told.getvalue()
++
++
++def test_options_in_any_order_and_help_of_what_is_not_there():
++    service = Service([TEXT])
++    for options in (["--value", "--mode", "observe"], ["--mode", "observe", "--value"]):
++        out = io.StringIO()
++        assert shell.main(["text.trim@1", *options, '{"text":" x "}'], service, io.StringIO(), out) == 0 and json.loads(out.getvalue()) == {"text": "x"}
++    out, told = io.StringIO(), io.StringIO()
++    assert shell.main(["a.gone@1", "--help"], service, io.StringIO(), out, told) == 1 and "UNKNOWN_CAPABILITY" in told.getvalue()
 diff --git a/prototype/c0/text_provider.py b/prototype/c0/text_provider.py
 new file mode 100644
 index 0000000..96d9252

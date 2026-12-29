@@ -14,8 +14,8 @@ python prototype/c0/measure.py
 
 ## 1. O que se conclui
 
-1. **A fronteira se sustenta.** As seis perguntas da C0 passam: 94 casos de teste, e as 15 mutações foram achadas.
-2. **O núcleo não precisou conhecer o SAWE, nem um documento, nem um job.** Ele tem 477 linhas, com o leitor de schema, e só usa a biblioteca padrão. A CLI e o SDK somam mais 98.
+1. **A fronteira se sustenta.** As seis perguntas da C0 passam: 111 casos de teste, e as 20 mutações foram achadas.
+2. **O núcleo não precisou conhecer o SAWE, nem um documento, nem um job.** Ele tem 511 linhas, com o leitor de schema, e só usa a biblioteca padrão. A CLI e o SDK somam mais 103.
 3. **As três consultas do SAWE reusam os handlers de hoje**, sem repetir lógica. As respostas são as mesmas, e o journal deixa de ser criado por uma leitura.
 4. **Um contrato real da Toolbox entrou sem mudar o núcleo.** Com isso, o critério do P4 está atendido para um contrato síncrono, puro e que cabe em um objeto JSON. Submeter e observar também coube, sem fila no núcleo.
 5. **O perfil de schema precisa de uma mudança:** uma forma de dizer "ou nulo". Ela falta nos dois projetos (§3).
@@ -33,7 +33,7 @@ Isto é evidência a favor do CTK como projeto separado. A recomendação, com a
 | C0-T5 | Sem mediação há recusa? | Sim | Sem o port, com ele em erro, sem contexto e com o contexto em erro: recusa e zero execuções, pelo SDK, pela CLI e por composição |
 | C0-T6 | O leitor do schema basta? | Para validar, sim; para descrever os tipos reais, quase | Mesma resposta que `jsonschema` em 54 mil valores gerados, sobre 18 schemas. O que não coube está no §3 |
 
-As mutações pedidas pelo plano são as seis primeiras do roteiro: importar o SAWE no núcleo, repetir um schema no descritor, executar no `check`, conferir só o começo do grafo, tomar a falta de contexto por uma pessoa, e mostrar o que o contexto não vê. As outras nove cobrem a mediação, os resultados e o leitor de JSON.
+As mutações pedidas pelo plano são as seis primeiras do roteiro: importar o SAWE no núcleo, repetir um schema no descritor, executar no `check`, conferir só o começo do grafo, tomar a falta de contexto por uma pessoa, e mostrar o que o contexto não vê. As outras cobrem a mediação, a visibilidade, os resultados, a CLI e o leitor de JSON. O roteiro para se os testes não passam antes da primeira mutação.
 
 ## 3. O que não coube no perfil de schema
 
@@ -55,9 +55,12 @@ O protótipo teve de escolher, e a SEP não diz:
 | Onde vai o conteúdo de um resultado que não é `ok` | Um campo `details`, sem tipo | Manter separado de `result`, para que nada o consuma como sucesso. Dizer no descritor o tipo dele, quando houver |
 | O tipo do resultado de `compose.run@1` | Um tipo aberto, igual para toda composição | Devolver o tipo de saída da definição, que já foi conferido |
 | A quem perguntar depois de `pending` ou `uncertain` | Um campo `operation`, com dono, ID e a capacidade que observa. `pending` sem ele é tratado como falha | Adotar. Em `uncertain`, exigir só quando a operação é conhecida: uma falha inesperada não tem o que apontar |
-| Capacidade protegida, sem contexto | Diz `CONTEXT_REQUIRED`, e assim revela que ela existe | Responder como uma desconhecida, salvo se o host disser o contrário |
+| Capacidade protegida, sem contexto ou sem mediação | Responde como uma desconhecida, e não a lista | Adotar, com o motivo só no diagnóstico do host |
+| Composição instalada com uma folha que o contexto não vê | `compose.check@1` a aceita, e a execução para na folha | Decidir na C2 |
 | Erros que o domínio prevê | O SAWE usa `ValueError` para quase tudo. Sem uma tradução por caso, um alvo inválido vira `IMPLEMENTATION_FAILED` | Dar um código a cada erro previsto. É trabalho do binding, e entra no custo da C1 |
 | Entradas dos handlers | Os handlers recebem o `Namespace` do `argparse`, e o binding monta um | Aceitável na C1. Separar os dois é uma simplificação para quando houver mais consultas |
+
+**A primeira versão do protótipo tinha defeitos que a revisão da PR achou,** e que foram corrigidos aqui, cada um com um teste: sem mediação, a reflexão mostrava o que era protegido; o `check` dizia a classe de uma capacidade escondida; um `error` tinha duas formas; um namespace aceitava um prefixo; os limites do JSON eram conferidos tarde; e o roteiro de mutações dava tudo por achado em um ambiente sem `pytest`.
 
 ## 5. Limites
 
