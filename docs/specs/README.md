@@ -12,6 +12,10 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [inventario.md](sep-0005/inventario.md) | C0, P1 e P2: cada comando com a sua capacidade candidata, classe e resultado; os caminhos até o journal e os efeitos; e quem usa o `sawe-role` |
 | [contratos-toolbox.md](sep-0005/contratos-toolbox.md) | C0, P4: o que os contratos da Acessilia Toolbox têm, o que cabe no modelo e o que a C1 precisa decidir |
 | [contexto-e-ameaca.md](sep-0005/contexto-e-ameaca.md) | C0, P3: o que o Orca, o OpenCode e o terminal provam sobre quem age, o modelo de ameaça, o menor contexto e as saídas para a C3a; com o [roteiro só de leitura](sep-0005/leitura-identidade.py) |
+| [prototipo-c0.md](sep-0005/prototipo-c0.md) | C0, P5: o protótipo descartável da fronteira do CTK, as seis perguntas, o que não coube no perfil de schema e o que a C1 precisa resolver; com o [patch](sep-0005/prototipo-c0.patch) |
+| [medidas-e-distribuicao.md](sep-0005/medidas-e-distribuicao.md) | C0, P6 e P7: custo de exposição, desempenho, orçamentos propostos, nomes, licença e a comparação entre repositório separado e módulo |
+| [parecer-c0.md](sep-0005/parecer-c0.md) | C0, P8: a recomendação, as decisões D-C0-5 a D-C0-13 propostas e o que falta conferir |
+| [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs; aguarda decisão e autorização. [Prompt](sep-0005/prompt-c1.md) |
 
 ## Concluída: SEP-0003
 

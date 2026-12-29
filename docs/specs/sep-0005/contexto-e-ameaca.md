@@ -93,7 +93,7 @@ A garantia `host_bound` do exemplo da SEP não existe hoje em nenhum dos dois ho
 
 Dois cuidados para a C3a:
 
-- O comando da sessão é o texto inteiro que o agente pediu, que pode ter mais de um programa. A comparação precisa ser exata sobre uma forma única, a que as regras do papel geram, e não uma busca por um trecho. O roteiro só buscou o nome do arquivo.
+- O comando da sessão é o texto inteiro que o agente pediu, que pode ter mais de um programa. A comparação precisa ser exata sobre uma forma única, a que as regras do papel geram, e não uma busca por um trecho. O roteiro só buscou o nome do arquivo. O OpenCode guarda a linha como foi escrita, com aspas, e o processo só vê os argumentos já separados: a comparação é entre listas de argumentos, e uma linha com operador do shell não corrobora.
 - A versão do OpenCode muda os campos. Um campo que falte leva a `unknown`, e o teste no host real precisa rodar a cada versão nova.
 
 ## 6. A D-SEP4-9
