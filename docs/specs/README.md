@@ -9,6 +9,8 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | Arquivo | O que é |
 | --- | --- |
 | [plano-c0.md](sep-0005/plano-c0.md) | O que a C0 responde, a base medida, os oito pacotes, o protótipo e o que decide a recomendação |
+| [inventario.md](sep-0005/inventario.md) | C0, P1 e P2: cada comando com a sua capacidade candidata, classe e resultado; os caminhos até o journal e os efeitos; e quem usa o `sawe-role` |
+| [contratos-toolbox.md](sep-0005/contratos-toolbox.md) | C0, P4: o que os contratos da Acessilia Toolbox têm, o que cabe no modelo e o que a C1 precisa decidir |
 
 ## Concluída: SEP-0003
 
