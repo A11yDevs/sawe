@@ -94,7 +94,7 @@ def process() -> None:
     say("terminal on the input", sys.stdin.isatty())
     say("programs above this one, nearest first", ", ".join(ancestors()) or "none")
     for prefix in ("OPENCODE", "ORCA"):
-        say(f"variables {prefix}*", ", ".join(sorted(k for k in os.environ if k.startswith(prefix) and re.fullmatch(r"[A-Z_]+", k))) or "none")
+        say(f"variables {prefix}*", ", ".join(sorted(k for k in os.environ if k.startswith(prefix) and re.fullmatch(r"[A-Z0-9_]+", k))) or "none")
 
 
 def last_message(session: str) -> Mapping[str, Any] | None:
@@ -125,7 +125,8 @@ def opencode() -> None:
     say("it says its agent", bool(message.get("agent")))
     say("fields of the message", fields(message))
     calls = [p for p in message.get("content") or () if isinstance(p, Mapping) and isinstance(p.get("state"), Mapping)]
-    here = [p for p in calls if Path(__file__).name in str((p["state"].get("input") or {}).get("command"))]
+    here = [p for p in calls if isinstance(p["state"].get("input"), Mapping)
+            and Path(__file__).name in str(p["state"]["input"].get("command"))]
     say("one call of the message is this very command", bool(here))
     if here:
         status = here[-1]["state"].get("status")
@@ -176,7 +177,7 @@ def of_file(what: str, path: Path) -> None:
 
 def sawe() -> None:
     print("SAWE")
-    config = Path.home() / ".config/sawe"
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "sawe"
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "sawe"
     of_file("configuration folder", config)
     of_file("authorization file", config / "pilot.json")
