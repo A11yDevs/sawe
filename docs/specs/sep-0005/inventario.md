@@ -123,6 +123,7 @@ Completa a tabela do §6.2 da SEP para todos os comandos estáveis. Um comando q
 <!-- c0:outcomes:end -->
 
 - **Regra conferida pelo teste:** o que hoje termina com código diferente de zero nunca vira `ok`. Um script que para hoje não pode passar a seguir em frente.
+- **`step` com `operations`** não é outra resposta. A superfície a descreve à parte, com códigos 0 e 2, mas é um `blocked` ou um `refused` que lista também as operações pendentes e os comandos que cabem a cada uma. O resultado é o da linha do seu `status`, e a lista vai em um campo do tipo.
 - **`step` com `blocked`** é `unknown` quando a razão é falta de conhecimento (`abstention`, `not_planned` por `abstain` ou `search_limit`), como a SEP já diz.
 - **`close` e `recover`** precisam também do `code`. Com `authorization_required`, o resultado é `denied`, porque o que falta é um grant: hoje ele vem com `abstain` ou com `refused`, conforme a forma. Com `abstain`, quando o código diz um fato determinado (`terminal`, `other_active`, `uncertain_with_receipt`, `nothing_started`, `nothing_unanswered`, `several_unanswered`, `another_call`, `another_execution`, `not_worker_completed`, `worker_not_ended`, `no_contract`, `brief_not_delivered` e `too_early`), é `refused`. Os outros são `unknown`, e um código que ninguém previu também.
 - **`doctor`** termina com 1 quando uma conferência falha. Pela regra acima, o resultado é `blocked`, com todas as conferências na resposta, e `ok` só quando todas passam.
@@ -196,7 +197,7 @@ Nenhuma dessas consultas grava uma operação. Mas a `query` da SEP não grava n
 
 | Caminho | Situação hoje | O que a C3a precisa |
 | --- | --- | --- |
-| `coordinator-sawe.json` libera `sawe status`, `next`, `check`, `reconcile` e `operation register`, `track`, `associate`, `show` | Vale para quem não declara o papel no perfil. A regra é de texto, sem papel, máquina nem política | Decidir o destino do arquivo: passar para o caminho mediado, ou sair do pacote. Sem isso, o RC-14 não é atendido |
+| `coordinator-sawe.json` libera `sawe status`, `doctor`, `reconcile`, `next`, `check`, `domain *`, `profile *`, `operation register`, `track`, `associate` e `show`, além de `--help` e `-h` | Os que gravam no journal são `next`, `reconcile` e os três registros; os outros só leem, com a ressalva do §4.2. Vale para quem não declara o papel no perfil. A regra é de texto, sem papel, máquina nem política | Decidir o destino do arquivo: passar para o caminho mediado, ou sair do pacote. Sem isso, o RC-14 não é atendido |
 | Um agente com shell chama `sawe` direto, por outro programa ou por um script | As regras geradas para um papel negam o que veem; o resto está fora | O contexto verificado recusa. É a pergunta do P3 |
 | `python -c` ou `python -m sawe_orca.cli` | O mesmo | O mesmo |
 | Quem escreve no arquivo do journal, no perfil, na política ou em um grant | Fora do alcance do SAWE | Continua fora, e o modelo de ameaça precisa dizer isso |

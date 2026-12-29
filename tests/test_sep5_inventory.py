@@ -73,7 +73,10 @@ def test_every_binding_is_in_the_code():
 
 
 def answers() -> dict[tuple[str, str], set[int]]:
-    """Every answer that the surface tells apart by ``status`` or ``kind``, with the codes it ends with."""
+    """Every answer that the surface tells apart by ``status`` or ``kind``, with the codes it ends with.
+
+    ``step`` with ``operations`` is not one more: it is ``blocked`` or ``refused``, which are here, and lists what is pending.
+    """
     found: dict[tuple[str, str], set[int]] = {}
     for command, spec in COMMANDS.items():
         if command.startswith("operation ") and command not in ("operation close", "operation recover"):
