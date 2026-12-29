@@ -51,8 +51,18 @@ def test_sep_02_every_sep_says_its_state_and_decisions(path):
 STATES = {"draft": "rascunho", "proposed": "proposta", "accepted": "aceita", "completed": "concluída", "superseded": "substituída"}
 MERGED = "[#160](https://github.com/A11yDevs/sawe/pull/160)"
 RATIFIED = f"Ratificada pelo mantenedor, 28/12/2026, no merge da {MERGED}"
-ROWS = {f"Ratified by the maintainer, 2026-12-28, in the merge of {MERGED}": RATIFIED,
-        "Proposed after C0": "Proposta para depois da C0"}  # the states of one decision
+ROWS = {"Proposed after C0": "Proposta para depois da C0",
+        "Proposed in this amendment": "Proposta neste adendo"}  # the states of one decision, apart from a ratification
+RATIFICATION = re.compile(r"Ratified by the maintainer, (\d{4})-(\d\d)-(\d\d), in the merge of (\[#(\d+)\]\(https://github\.com/A11yDevs/sawe/pull/\5\))")
+
+
+def _row(state: str) -> str | None:
+    """How the translation says the state of a decision; None if the state is not one of the known."""
+    ratified = RATIFICATION.fullmatch(state)
+    if not ratified:
+        return ROWS.get(state)
+    year, month, day, merged, _ = ratified.groups()
+    return f"Ratificada pelo mantenedor, {day}/{month}/{year}, no merge da {merged}"
 
 
 def _told(text: str, state: str) -> dict[str, object]:
@@ -67,7 +77,7 @@ def _told(text: str, state: str) -> dict[str, object]:
 def _differs(original: str, translation: str) -> list[str]:
     one, other = _told(original, "Status"), _told(translation, "Estado")
     one["state"] = STATES.get(one["state"])
-    one["decisions"] = [(name, ROWS.get(state)) for name, state in one["decisions"]]
+    one["decisions"] = [(name, _row(state)) for name, state in one["decisions"]]
     return [k for k in one if not one[k] or one[k] != other[k]]
 
 
@@ -82,11 +92,32 @@ def test_sep_02_a_translation_says_what_its_original_decides(path):
 
 @pytest.mark.parametrize("was, becomes, found", [
     (f"{RATIFIED} |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
+    ("Proposta neste adendo |", "Proposta para depois da C0 |", "decisions"), ("Proposta neste adendo |", f"{RATIFIED} |", "decisions"),
+    ("| D-SEP5-18 |", "| D-SEP5-20 |", "decisions"), ("| RC-18 |", "| RC-19 |", "ids"),
+    ('step("trim", "text.trim@1")', 'step("trim", "text.trim@2")', "code"), ("--format human\n", "--format table\n", "code"),
     ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Aceita", "**Estado:** Proposta", "state")])
 def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):
     original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
     assert was in translation
     assert _differs(original, translation.replace(was, becomes, 1)) == [found]
+
+
+def test_sep_02_a_state_that_is_not_known_is_found_even_in_both_languages():
+    original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
+    for one, other in (("Decided", "Decidida"), (f"Ratified by the maintainer, in the merge of {MERGED}", f"Ratificada pelo mantenedor, no merge da {MERGED}")):
+        assert _differs(original.replace("Proposed in this amendment |", f"{one} |"), translation.replace("Proposta neste adendo |", f"{other} |")) == ["decisions"]
+
+
+def test_sep_02_a_later_ratification_keeps_its_date_and_its_merge():
+    was = "Ratified by the maintainer, 2027-01-02, in the merge of [#999](https://github.com/A11yDevs/sawe/pull/999)"
+    assert _row(was) == "Ratificada pelo mantenedor, 02/01/2027, no merge da [#999](https://github.com/A11yDevs/sawe/pull/999)"
+    assert _row(was.replace("pull/999", "pull/998")) is None
+
+
+def test_sep_02_what_160_ratified_of_sep_0005_stays_ratified():
+    translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")[1]
+    ratified = [name for name, state in _told(translation, "Estado")["decisions"] if state == RATIFIED]
+    assert ratified == [f"D-SEP5-{n}" for n in ("01", "03", "07", "08", "11", "15")]
 
 
 @pytest.mark.parametrize("path", [*FILES, SEPS / "README.md"], ids=lambda p: p.name)

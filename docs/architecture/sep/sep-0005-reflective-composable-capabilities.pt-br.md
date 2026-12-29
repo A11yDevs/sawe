@@ -1,9 +1,9 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). As outras nove decisões do §13 continuam propostas. Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
-**Data:** 28/12/2026.\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). As outras nove decisões daquele texto continuam propostas, e a emenda de 29/12/2026 propõe mais quatro, D-SEP5-16 a 19 (§13). Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
+**Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers.\
 **Tipo:** Arquitetura e interoperabilidade.\
-**Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; nenhuma versão de release é reservada. Esta proposta não bloqueia os pilotos operacionais existentes.\
+**Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; nenhuma versão de release é reservada. A emenda propõe esta SEP como foco de uma futura 1.3.0, se a evidência da C0 e o mantenedor assim decidirem (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
 **Idioma:** Tradução brasileira do texto canônico em inglês: `sep-0005-reflective-composable-capabilities.md`.\
 **Relação:** [SEP-0001](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0001-escopo-1.0.0.md), [SEP-0002](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0002-extensibilidade.md), [SEP-0003](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0003-qualificacao-simbolica.md), [SEP-0004](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0004-transicoes-declarativas.md).
 
@@ -12,6 +12,8 @@
 O SAWE (Symbolic Agentic Workflow Engine) deve expor suas funcionalidades públicas por meio de uma interface uniforme, versionada e autodescritiva de capacidades, compartilhada por humanos, agentes baseados em modelos de linguagem, planejadores simbólicos e software convencional. Uma capacidade é uma operação semântica com contratos, condições de admissibilidade e efeitos explícitos, não apenas uma função de linguagem de programação ou um comando de shell.
 
 Esta SEP propõe um registro de capacidades, reflexão, invocação tipada em JSON, uma interface de linha de comando (CLI) componível, um modelo limitado de composição declarativa e adaptadores de transporte, particularmente MCP. Uma composição registrada pode tornar-se uma capacidade. Os motores simbólicos existentes permanecem autoridades dentro de suas respectivas responsabilidades. Planejamento, permissão, autorização humana, execução, observação e comprovação continuam separados.
+
+A parte genérica disso (registro, reflexão, validação, invocação, composição e as projeções para cada interface) é proposta como o **Capability Toolkit (CTK)**: um toolkit independente de domínio para construir, estender e operar toolboxes de capacidades interoperáveis, por meio de capacidades computacionais reflexivas, tipadas e componíveis. O SAWE é o primeiro consumidor a qualificar, e a Acessilia Toolbox um segundo consumidor potencial. O CTK é uma biblioteca. Não é um motor de workflow, não autoriza nada e ainda não existe.
 
 A direção de longo prazo é um protocolo independente de implementação que também possa servir à Acessilia Toolbox e a outros sistemas. Não se exige outra linguagem universal, motor de workflow distribuído ou ampliação automática de autoridade.
 
@@ -51,12 +53,21 @@ Objetivos:
 - Um identificador semântico e contrato por capacidade, através de CLI, Python/SDK, MCP e futuros adaptadores remotos.
 - Uma só CLI, `sawe`, para humanos e agentes. A autoridade vem de um contexto que o host verifica, nunca do nome do executável.
 - Reflexão legível por máquina e ajuda humana gerada a partir do mesmo registro.
+- Uma só interface, feita primeiro para máquinas e amigável para pessoas: o mesmo contrato e a mesma autoridade, com apresentações que quem chama pede.
+- Um SDK fino, funcional e reflexivo, em que uma composição construída em um programa é o mesmo dado declarativo que uma escrita à mão.
+- Um toolkit genérico, o CTK, separado de domínio e de host, que uma toolbox nova estende com providers e sem mudar o seu núcleo.
 - Entradas, saídas e erros estruturados estritos, versionamento e classificação explícita de efeitos.
 - Preferência funcional: entradas explícitas, valores imutáveis, ausência de estado de trabalho mutável oculto, efeitos colaterais controlados e composição reutilizável.
 - Composição verificável estaticamente quando viável, sempre com validação em runtime, e integração com planejamento e qualificação simbólicos existentes.
 - Compatibilidade incremental, extensão independente de domínio e interoperabilidade verificável entre projetos.
 
-Não objetivos: substituir Python, journal, PDDL, CLIPS, Rego ou EFSM; prometer efeitos remotos exatamente uma vez; desenvolver uma linguagem de shell, avaliador de propósito geral, carregador arbitrário de plugins, coordenador de transações distribuídas ou motor persistente de metodologia; tornar Docker, MCP, Java, Z3, um planejador externo ou um serviço de rede obrigatórios na instalação base; ampliar retroativamente a autonomia dos agentes ou reivindicar originalidade científica.
+Não objetivos: substituir Python, journal, PDDL, CLIPS, Rego ou EFSM; prometer efeitos remotos exatamente uma vez; desenvolver uma linguagem de shell, avaliador de propósito geral, carregador arbitrário de plugins, gerenciador universal de pacotes, catálogo remoto com instalação automática, framework de injeção de dependências, coordenador de transações distribuídas ou motor persistente de metodologia; tornar Docker, MCP, Java, Z3, um planejador externo ou um serviço de rede obrigatórios na instalação base; ampliar retroativamente a autonomia dos agentes ou reivindicar originalidade científica; publicar um padrão ou uma RFC agora.
+
+### 2.4 Por que um toolkit separado
+
+Um registro, um validador, um gerador de ajuda e um compositor não têm nada do SAWE. Escritos dentro dele, seriam escritos de novo pela próxima toolbox, e duas implementações do mesmo contrato passariam a divergir no que mais importa: os tipos, os resultados e as recusas. Separados, com uma fronteira que se testa pelos imports, uma capacidade nova traz o seu contrato e a sua implementação, e não um parser, um texto de ajuda e um adaptador por transporte.
+
+Isto é uma hipótese com custo. Um toolkit feito para um só consumidor pode abstrair a coisa errada, e um segundo repositório tem versões, releases e compatibilidade próprias. Por isso a C0 mede antes de qualquer separação, o ganho é contado por capacidade acrescentada e não por linhas removidas (RC-18), e há um fallback se a fronteira não se sustentar (§10.1).
 
 ## 3. Conceitos e modelo semântico
 
@@ -64,7 +75,14 @@ Não objetivos: substituir Python, journal, PDDL, CLIPS, Rego ou EFSM; prometer 
 | --- | --- |
 | Função | Mapeamento computacional de entradas a um resultado; uma função pura é determinística e não produz efeito colateral externamente observável para entrada e implementação/configuração fixas. |
 | Capacidade | Operação semântica nomeada, versionada e enquadrada por contratos de entradas, resultados, erros, efeitos e condições de execução. Pode ser implementada por função, adaptador, serviço ou composição. |
-| Adaptador | Vínculo confiável de uma capacidade a uma implementação/transporte concreto. Não é a identidade semântica da capacidade. |
+| Toolbox de capacidades | Instância lógica de um catálogo configurado de capacidades e providers, ligada a um host e às suas políticas. Não é necessariamente um processo, um serviço ou um contêiner. |
+| Capability Toolkit (CTK) | A biblioteca genérica e reutilizável proposta, com que toolboxes são construídas e operadas, e a implementação de referência do protocolo. Não é uma toolbox. |
+| Protocolo de capacidades | Aquilo em que duas implementações independentes precisam concordar para interoperar (§5.4). É experimental, e não um padrão aberto. |
+| Provider (provedor) | Pacote ou módulo confiável que fornece definições, tipos, bindings e implementações, e que um host registra explicitamente. |
+| Port (porta) | Contrato estrutural pelo qual o núcleo pede algo que não sabe fazer: resolver um contexto, mediar, executar. |
+| Adaptador | Integração técnica confiável que implementa um port ou traduz um transporte. Não é a identidade semântica da capacidade. |
+| Binding (vínculo) | Resolução explícita e inequívoca de um ID e versão, com seus tipos e semântica, para uma implementação confiável no contexto de um host. |
+| Composition Root | O lugar único em que um host monta o registro e conecta providers, contexto, mediação e limites. É uma fronteira de confiança. |
 | Ação | Representação de domínio/planejador de uma mudança candidata, com bindings, precondições e efeitos esperados. Uma ação pode referenciar uma capacidade; nem toda capacidade é ação planejável. |
 | Propósito | Objetivo pretendido e contrato de efeito de uma operação/tentativa, definidos pelo domínio. |
 | Grant (concessão de autorização) | Autoridade derivada de uma identidade confiável ou aprovação humana, delimitada a uma operação permitida específica. Descobrir uma capacidade ou possuir seu nome não constitui grant. |
@@ -118,10 +136,11 @@ Trata-se de uma decomposição lógica, não de uma obrigação de microsserviç
 
 | Dono | Responsabilidade |
 | --- | --- |
-| `sawe` | Registro genérico, validação de descritores/contratos, protocolo de invocação, infraestrutura limitada de composição e invariantes existentes do journal/segurança. Sem semântica de GitHub, Orca ou documentos. |
+| CTK (proposto, D-SEP5-18) | Registro genérico, validação de descritores/contratos, reflexão, serviço de invocação, infraestrutura limitada de composição, as projeções para CLI e SDK, e os ports de contexto, mediação e execução. Sem semântica do SAWE, de um host, de um motor ou de um domínio. |
+| `sawe` | Invariantes existentes do journal/segurança, e a mediação que ele conecta àqueles ports. Se a C0 não sustentar um repositório separado, a parte genérica fica por um tempo aqui, em um módulo isolado, sob a mesma regra de imports (§4.2). Sem semântica de GitHub, Orca ou documentos. |
 | Pacotes de domínio (p. ex. `sawe_dev`) | Tipos semânticos, definições públicas de capacidades, propósitos, mapeamentos para ações de planejamento, regras de evidência do domínio. |
 | Pacotes de integração (p. ex. `sawe_orca`) | Implementações/adaptadores confiáveis, origem e identidade de observações, mediação do host, adaptadores de transporte e recibos específicos de efeito. |
-| Composição do host | Registro explícito de provedores confiáveis e instalados; perfil selecionado, identidade observada, política e contexto de autoridade. |
+| Composição do host (Composition Root) | Registro explícito de provedores confiáveis e instalados; perfil selecionado, identidade observada, política e contexto de autoridade. |
 | Qualificação | Tabelas independentes, modelos, testes, fixtures de conformidade; sem autoridade para invocar efeitos. |
 
 Respeitar a distinção da SEP-0002 entre pacotes instalados, presets, perfis e grants. Nenhum descritor fornecido por usuário pode importar módulos Python, carregar código CLIPS/Rego arbitrário, nomear um executável de shell ou adicionar autoridade dinamicamente. O perfil seleciona e restringe; não pode sobrescrever a classe obrigatória de efeitos da capacidade nem as guardas do núcleo.
@@ -174,6 +193,53 @@ Exemplo de um contexto já resolvido pelo host. Não é um payload que o SAWE ac
 **Um só gate para todos os caminhos.** A CLI atual, a nova, o SDK, lotes, reflexão, composições e um futuro adaptador MCP chegam à mesma mediação, e não há um segundo gate de política. Um comando legado sem equivalente não pode estar ao alcance de um agente delegado. As regras de texto de um host são defesa complementar: não veem o que chega pelo stdin, e `sawe *` não deve ser aberto a um agente enquanto algum caminho escapar do gate.
 
 **O que isto não protege.** O SAWE medeia o que passa por ele. Se agente e pessoa dividem um usuário do sistema operacional e qualquer um pode forjar a evidência, não há fronteira adversarial, e testes cooperativos não a criam. Nesse caso as mutações protegidas ficam fechadas neste caminho, o RC-14 não é atendido, e o `sawe-role` não é removido antes do que o substitui. Se é preciso isolamento, um usuário separado ou execução mediada, decide-se com a evidência da C0. Nenhum daemon, serviço de identidade ou infraestrutura de chaves é exigido por padrão.
+
+### 4.2 O CTK e a sua fronteira hexagonal
+
+A arquitetura proposta (D-SEP5-19) é hexagonal e funcional. É uma regra de dependências, e não uma hierarquia de classes ou um framework que toma o controle do host.
+
+| Princípio | O que pede aqui |
+| --- | --- |
+| Ports e adaptadores | O núcleo não conhece CLI, MCP, HTTP, subprocesso, motor, domínio ou host. O que entra e o que sai passa por um port. |
+| Inversão de dependências | O núcleo define os ports. Adaptadores e providers dependem deles, e o núcleo nunca de uma implementação. |
+| Registro (Registry) | Tipos, capacidades, providers e composições são resolvidos explicitamente, e o que é ambíguo é recusado. |
+| Providers | Um domínio novo é um provider novo, e não muda o núcleo, a CLI nem o compositor. |
+| Composition Root | O host escolhe os providers e conecta implementações, contexto, mediação e limites, em um só lugar. |
+| Núcleo funcional, casca imperativa | Resolução, validação e preflight são funções sobre dados imutáveis. Os efeitos ficam nas implementações confiáveis, atrás da mediação. |
+
+Cada seta diz quem importa quem, e não quem chama quem:
+
+```text
+ SAWE / Acessilia Toolbox / outro host (Composition Root)
+        |                         |
+        v                         v
+ providers e adaptadores    adaptadores CLI / SDK / MCP
+        |                         |
+        +------------+------------+
+                     v
+             núcleo do CTK + ports
+                     |
+                     v
+         tipos e contratos genéricos
+```
+
+Em runtime, uma chamada vai do cliente a um adaptador de entrada, ao serviço de invocação, à resolução e validação, à mediação que o host conectou, ao port de execução e à implementação confiável; o resultado é validado na volta. Isso não inverte os imports.
+
+- **O que o núcleo não importa:** um provider, o SAWE, a Acessilia Toolbox, um motor, um host ou um transporte. Adaptadores genéricos (CLI, SDK, execução nativa) podem vir na mesma distribuição, como módulos fora do núcleo, e importar o pacote não carrega nenhum deles por si.
+- **CLI e SDK são entradas de um só serviço.** O port de execução não é oferecido a quem chama: não há atalho do SDK para uma implementação.
+- **A menor forma que funciona.** Funções tipadas, valores imutáveis e contratos estruturais (em Python, `Protocol`) bastam. Não se pedem herança, service locator, injeção automática nem abstrações sem um segundo uso.
+- **Sem mediação, recusa.** Se o host não conectou uma mediação, ou ela não responde, uma capacidade protegida é recusada. O núcleo não tem um modo próprio mais permissivo, e só as operações declaradas neutras (§4.1) dispensam um contexto verificado.
+
+| Assunto | CTK | SAWE ou outro host |
+| --- | --- | --- |
+| Identidade, tipos, contratos e reflexão | Valida e projeta | Define o que cada capacidade e tipo significa, e registra os bindings |
+| CLI, SDK e composição de consultas | Genéricos, sem lógica de domínio | Escolhe catálogo e contexto, e não repete a semântica |
+| Contexto, política e autorização | Define os ports e faz cumprir a resposta | Resolve a identidade, decide e responde pela decisão |
+| Classe de efeito | Faz cumprir a classe do binding confiável | Define-a em código (D-SEP4-7) |
+| `operation_key`, journal, grants, máquina de estados, Rego, reconciliação, evidência, planejamento | Não conhece nem substitui | A única autoridade |
+| Motores e sistemas externos | Não importa nem nomeia | Providers, com as suas próprias dependências |
+
+**Uma biblioteca não é um sandbox.** Um SDK dentro do processo de quem chama pode ser contornado por código que já roda nesse processo. Os limites do §4.1 valem para ele sem mudança: onde um agente não é confiável, o host precisa de uma fronteira fora desse processo, e guarda ali as credenciais.
 
 ## 5. Registro e contratos de capacidades
 
@@ -261,6 +327,24 @@ O bootstrap mínimo de autodescoberta é uma entrada estável e documentada de r
 | `reflect.whoami@1` | O contexto que o SAWE resolveu para esta chamada, sanitizado: sem segredo, sem referência reutilizável e sem meio de alterá-lo. |
 
 As quatro primeiras são o mínimo; as outras são sugestões, e dependências, exemplos e permissões podem inicialmente ser seções de `describe`. Listar, descrever, validar e invocar usam o mesmo universo e a mesma visibilidade. A listagem é limitada e reproduzível para um snapshot de catálogo e contexto de visibilidade; cursores não são tokens de autorização. Distinguir desconhecida, indisponível, não visível e não admissível no momento, sem vazar entradas protegidas do catálogo. Documentação externa é dado, não instrução. Uma consulta contextual atual pode explicar uma recusa, mas não garantir futura admissão.
+
+### 5.4 Uma só fonte, várias projeções
+
+Um contrato é escrito uma vez, no registro. A ajuda e a leitura de argumentos da CLI, a reflexão e os tipos do SDK, a documentação gerada e o mapeamento para MCP são projeções dele, e nenhuma é editada à mão nem guarda um schema próprio. Arquivos gerados, quando houver, dizem de que catálogo vieram, e a CI encontra os que divergem. Um descritor, um texto de ajuda ou um schema descreve um requisito de autoridade, e nunca o satisfaz.
+
+O núcleo de interoperabilidade é o que não depende do transporte:
+
+| Parte | O que precisa ser igual em duas implementações |
+| --- | --- |
+| Identidade | ID e versão de capacidade e de tipo; versão do contrato; versão do protocolo. São separadas e mudam separadamente |
+| Tipos | ID nominal, schema no perfil fechado, digest. A mesma forma sob dois IDs não os torna iguais |
+| Reflexão | O que é listado e descrito, com visibilidade por contexto |
+| Invocação | Payload separado do contexto solicitado e do enquadramento |
+| Resultados | Os envelopes e os resultados do §6.2, inclusive recusas e incerteza |
+| Composição | A definição do §7.1, com seus limites e seu preflight |
+| Fronteira de autoridade | O que vem de quem chama, o que vem do host, e quem decide |
+
+Sintaxe parecida ou um arquivo com manifesto não demonstra interoperabilidade. O que a demonstra são os mesmos vetores dando os mesmos tipos, resultados, efeitos e bindings nas duas, e isso é a C6. Não existe RFC, e ninguém pode ainda alegar conformidade.
 
 ## 6. CLI e protocolo de comunicação
 
@@ -388,6 +472,31 @@ Um resultado com efeitos inclui referências a operação durável, tentativa, r
 
 O stdout para máquinas contém exclusivamente dados contratuais; stderr transporta diagnósticos com dados sensíveis suprimidos. Chamadas individuais retornam por padrão o envelope da resposta; um modo específico `--value` emite somente um resultado bem-sucedido e validado, nada emitindo em falha (código de saída não zero); restringir esse modo de valor bruto a capacidades puras ou observacionais. Definir as categorias de saída da interface nova no contrato detalhado sem modificar os códigos legados. JSONL termina com código não zero em qualquer falha de requisição ou fluxo; os envelopes de cada registro são a referência, não o status de processo. Nenhuma invocação em lote é implicitamente atômica, e timeout/cancelamento não implica ausência de efeito.
 
+### 6.3 Para agentes e para pessoas
+
+A CLI é feita primeiro para máquinas e é amigável para pessoas: uma interface semântica, apresentações diferentes, a mesma autoridade (D-SEP5-16). Cada toolbox tem uma só CLI, com o seu próprio nome, e nenhuma capacidade escreve um parser ou um texto de ajuda. Não há CLI separada para agentes.
+
+```bash
+sawe --help
+sawe reflect.help@1 '{"capability":"text.normalize@1"}'
+sawe text.normalize@1 '{"text":"hello"}'
+sawe text.normalize@1 '{"text":"hello"}' --format human
+```
+
+`--format human` é um candidato, e não entra na gramática do §6.1 antes da C0.
+
+| Alcance | O quê |
+| --- | --- |
+| Mínimo, na C1 | `--help` e ajuda por ID a partir do registro; descoberta contextual; exemplos válidos; um diagnóstico que diz o que está errado, onde, e o que se esperava; JSON como saída padrão; um renderizador genérico para pessoas, pedido explicitamente |
+| Desejável, se for barato e houver caso real | Tabelas de resultados; autocompletar de IDs, versões e opções para Bash, Zsh e Fish. A falta deles não segura nada |
+| Posterior | Flags geradas da parte de um schema que não deixa ambiguidade, formulários interativos, uma TUI e configuração de apresentação |
+
+- **A apresentação não muda o significado.** Resultado, razões, códigos estáveis e código de saída são os do envelope. Uma recusa, um `unknown`, um `uncertain` e a necessidade da aprovação de uma pessoa continuam visíveis, e são legíveis sem cor.
+- **A apresentação não dá autoridade.** Um terminal pode, no máximo, influenciar a aparência. Ele não diz quem chama, não confirma, e não escolhe perfil, modo ou classe. O formato é pedido, e não adivinhado pelo terminal.
+- **A saída para máquinas continua limpa.** Um formato humano junto com `--value` ou `--jsonl` é recusado. Diagnósticos vão para o stderr, com dados sensíveis suprimidos.
+- **Ajuda e autocompletar veem a CapabilityView.** Não revelam uma capacidade protegida, nem por um erro diferente, e o autocompletar não executa nada.
+- **O payload JSON continua a fonte.** Qualquer conveniência posterior produz o mesmo payload, sem coerção silenciosa. Os comandos atuais mantêm a sua saída e os seus códigos (D-SEP5-08).
+
 ## 7. Composição funcional
 
 ### 7.1 Pipelines externos e grafos internos tipados
@@ -490,6 +599,34 @@ A classe de uma ação é código (D-SEP4-7) e tem uma só fonte: o descritor mo
 
 Algumas leituras têm efeitos colaterais operacionais (logs, caches, registros auxiliares do SQLite); declará-los e distingui-los de mutações do estado gerenciado. Um solver com tempo, consumo de recursos ou desempate variáveis pode não ser determinístico. Idempotência, pureza e ausência de estado são propriedades distintas. Sem estado mutável oculto de sessão nas capacidades: referências explícitas de estado ou snapshots versionados atravessam as fronteiras; o journal permanece autoridade. Reutilizar processos somente com isolamento testado; chaves de cache incluem identidades de implementação/configuração e, para observações elegíveis, condições explícitas de frescor.
 
+### 7.4 Composição construída em um programa
+
+O SDK é um adaptador fino do mesmo serviço de invocação: descobrir, descrever, validar e invocar na C1, construir composições na C2 (D-SEP5-17). O builder descreve e não executa. O que sai dele é a definição do §7.1, como dado. Exemplo conceitual, com nomes a decidir:
+
+```python
+from ctk import compose, step
+
+pipeline = compose(
+    step("normalize", "text.normalize@1"),
+    step("trim", "text.trim@1"),
+    input_type="text.value@1",
+    output_type="text.value@1",
+    limits={"maxCalls": 2, "timeoutMs": 2000},
+)
+
+definition = pipeline.to_definition()
+diagnosis = client.check(definition)
+result = client.run(definition, {"text": "  hello  "})
+```
+
+`definition` tem o mesmo conteúdo da `definition` de `text.clean@1` no §7.2, e o mesmo digest sob a mesma canonicalização. Por isso pode ser revisada em uma PR, instalada por um host confiável e refletida como capacidade nova, sem Python próprio.
+
+- **O host dá o `client`,** já com o seu contexto. O programa não atribui papel a si mesmo, nem escolhe um provider de contexto.
+- **Construir e conferir não executam nada.** `check` passa por todo o preflight do §7.1, inclusive composições aninhadas, e não autoriza nada. `run` confere de novo contexto, catálogo, tipos, política e limites, tenha havido ou não um `check`, e medeia cada folha.
+- **Só referências são serializadas:** capacidades registradas, tipos e bindings permitidos. Uma closure, uma função, um import ou uma expressão é recusada, não convertida. Chamar uma função Python privada e invocar uma capacidade pública continuam visivelmente diferentes.
+- **Os limites são os da v1.** Só folhas `query`, em todo ramo e nível. O SDK não acrescenta efeitos, repetições, retomada ou compensação, e não executa um plano. Uma capacidade sensível é pedida sozinha, na C3b.
+- **Tipos.** A reflexão em runtime é o requisito. Stubs `.pyi` ou `TypedDict` gerados são uma conveniência posterior: projeções do registro, que não substituem a validação nominal e de schema de cada chamada. Os operadores posteriores do §7.2 continuam posteriores também no SDK.
+
 ## 8. Integração simbólica e governança
 
 Utilizar um catálogo semântico compartilhado com **projeções explícitas**, não uma tradução indiscriminada entre linguagens.
@@ -511,6 +648,8 @@ O mapeamento autoritativo de domínio ação → capacidade → propósito perma
 
 Exemplo: a partir de uma IssueRef e observações qualificadas, recomendar a próxima ação do ciclo de revisão ou bloquear com evidências faltantes; o PR não precisa existir no momento da descoberta. Qualquer despacho real deve vincular-se a um propósito suportado e ao alvo atual exato, com autorização revalidada no despacho. A elegibilidade existente de issue/PR e os bindings de Work Unit não são relaxados pelo exemplo.
 
+Nenhum desses mecanismos faz parte do CTK. Um motor chega a uma toolbox como provider, com a fronteira da tabela acima, e o CTK não traduz entre eles nem escolhe entre as suas respostas.
+
 ## 9. Segurança, falhas e auditoria
 
 O pipeline de invocação DEVE: (1) resolver a capacidade registrada exata, (2) analisar/validar a entrada limitada, (3) derivar identidade/contexto confiáveis e classe de efeitos, (4) conferir papel, EFSM quando aplicável, política, guardas obrigatórias e autorização humana precisa, (5) reservar/conferir revisão/geração na fronteira transacional existente, (6) executar adaptador confiável, (7) validar resultado e (8) persistir/associar recibos aplicáveis e reconciliar evidências com a semântica de operação existente. São camadas conceituais; não duplicar lógica de domínio nem antecipar verificações autoritativas para antes do último ponto controlável pelo runtime.
@@ -526,6 +665,7 @@ Invariantes:
 - Registrar correlação, capacidade e digest exatos de contrato, identidade/passo de composição, configuração efetiva, identidade da entrada (suprimida/minimizada conforme necessário), decisão de política/máquina, tentativa/chamada/recibo e referências de evidência para efeitos gerenciados. Preservar contratos históricos e evitar registrar credenciais, payloads sensíveis ou texto externo bruto não confiável.
 - Sem comandos arbitrários de subprocesso/shell, imports dinâmicos, path traversal, recuperação remota de schemas, injeção de prompt por metadados ou registro de provedor não verificado/não confiável. Limitar bytes, profundidade, tempo de execução, tamanho de grafo, paralelismo, recursão e memória; isolar provedores não confiáveis e motores simbólicos conforme a implantação.
 - O gateway medeia apenas chamadas que passam por ele. Sandbox de SO/container/host, credenciais restritas, política de rede e controle de ferramentas diretas são complementares. Uma string de capacidade ou JSON Schema não é sandbox de execução. Não se alega mediação completa de um shell irrestrito.
+- O CTK faz as conferências genéricas (contrato, classe do binding, limites, uma mediação por folha) e pede ao host a decisão. Não tem autorização própria, nem journal, nem fallback quando o host não responde. Instalar um provider, registrá-lo, listar as suas capacidades e ler o seu manifesto não dão autoridade.
 
 ## 10. MCP, SDK, Toolbox e portabilidade
 
@@ -545,9 +685,44 @@ Mapear a mesma semântica para MCP, sem torná-lo dependência do núcleo. Fixar
 
 O cliente que recebe metadados anunciados ainda precisa de autorização contextual de execução. Não pressupor que todas as revisões MCP permitam filtragem do catálogo por sessão ou compartilhem semântica de notificação de mudanças. Na revisão 2026-07-28 a lista não pode variar por conexão, mas pode variar conforme a autorização apresentada em cada pedido: usar isso onde os pedidos são autenticados. Ordenar a lista de forma determinística. Nos outros casos, expor apenas subconjunto estático seguro por endpoint servido e utilizar reflexão autorizada/verificação contextual para visibilidade mais fina. Não colocar permissões internas ou segredos em metadados MCP; dicas de cliente como anotações de somente leitura não são mecanismos de imposição. JSONL da CLI não é JSON-RPC do MCP; implementar tradução de transporte, não fusão dos protocolos. Desde a C1, identidade, tipos, reflexão e resultados são independentes do transporte, com mapeamento e vetores documentados para aquela revisão. O adaptador em si é a C4, e uma capacidade cujos resultados ele não consiga representar não é exposta. Nenhuma interoperabilidade existe hoje.
 
-SDKs e bindings HTTP/subprocesso usam a mesma semântica canônica de requisições e despachante. Python nativo permanece disponível para implementação privada. Um subprocesso local persistente é otimização opcional para reduzir custos de inicialização dos motores, não daemon obrigatório. Chamadas remotas precisam de transporte autenticado, vínculo de audiência/identidade, execução limitada e semântica de incerteza; sem rede obrigatória por padrão.
+SDKs e bindings HTTP/subprocesso usam a mesma semântica canônica de requisições e despachante (§4.2, §7.4). No começo só é preciso a execução nativa de funções confiáveis; subprocesso e HTTP esperam uma necessidade concreta. Python nativo permanece disponível para implementação privada. Um subprocesso local persistente é otimização opcional para reduzir custos de inicialização dos motores, não daemon obrigatório. Chamadas remotas precisam de transporte autenticado, vínculo de audiência/identidade, execução limitada e semântica de incerteza; sem rede obrigatória por padrão.
 
-A Acessilia Toolbox já fornece arquitetura relacionada de capacidades; qualificar compatibilidade perante descritores e rotas reais antes de adotar sintaxe comum. Almejar identidade/versão, convenções de schemas/tipos, reflexão, invocação/resultados e vetores de conformidade compartilhados, não compartilhamento imediato de código nem implantação obrigatória de microsserviços de uma SAWE Toolbox. SAWE pode utilizar adaptadores leves locais/subprocesso para motores simbólicos, enquanto Acessilia mantém serviços de processamento documental. Se um protocolo comum for viável, uma especificação/SDK independentes e restritos podem ser extraídos após dois consumidores reais demonstrarem reuso.
+A Acessilia Toolbox já fornece arquitetura relacionada de capacidades; qualificar compatibilidade perante descritores e rotas reais antes de adotar sintaxe comum. Almejar identidade/versão, convenções de schemas/tipos, reflexão, invocação/resultados e vetores de conformidade compartilhados, não a implantação obrigatória de microsserviços de uma SAWE Toolbox. A Toolbox só adota o CTK por decisão do seu próprio projeto, e nada aqui a modifica. SAWE pode utilizar adaptadores leves locais/subprocesso para motores simbólicos, enquanto Acessilia mantém serviços de processamento documental. Se um protocolo comum for viável, uma especificação independente e restrita pode ser extraída após dois consumidores reais demonstrarem reuso.
+
+### 10.1 Distribuição: o CTK, e toolboxes feitas de providers
+
+Duas separações se confundem com facilidade, e têm evidências diferentes:
+
+| Separação | O que é | Evidência e decisão |
+| --- | --- | --- |
+| Código genérico | O CTK em um repositório próprio, com o SAWE como consumidor | A C0 mostra a fronteira e o benefício, e o mantenedor decide expressamente (D-SEP5-18) |
+| Protocolo público | Uma especificação que outros possam implementar, com compromisso de compatibilidade | Dois consumidores reais na C6, e uma decisão posterior (D-SEP5-10) |
+
+A primeira não prova a segunda: um repositório pequeno com um só consumidor não demonstra portabilidade.
+
+**O CTK.** Os candidatos são o repositório `A11yDevs/ctk`, o módulo Python `ctk` e uma CLI de referência opcional `ctk`. Se os nomes estão livres, a licença e a forma de distribuição são conferidos na C0, e nada disso existe agora. CTK, SAWE e Acessilia Toolbox têm versões próprias. Um consumidor depende de uma versão exata e qualificada de um artefato, e uma atualização tem a sua qualificação e o seu rollback: nunca um branch flutuante em uma release, um submódulo Git obrigatório ou uma dependência circular. Para o SAWE, o CTK seria uma dependência nova em runtime, e a C0 conta isso como custo; o que a D-SEP5-13 evita é um validador de terceiros. Enquanto for experimental, o protocolo mora com a sua implementação de referência.
+
+**O fallback.** Se a C0 não mostrar uma fronteira estável ou um benefício, ou se não couber no orçamento, a parte genérica fica por um tempo em um módulo isolado do SAWE, com os mesmos testes de imports, e nenhum repositório é criado sem nova decisão. A conclusão desta SEP não depende do repositório.
+
+**Toolboxes.** A unidade portável de extensão é o provider: um pacote confiável com manifesto, tipos, capacidades, composições, bindings e testes. Um layout possível, e não um formato ratificado:
+
+```text
+text-provider/
+  manifest.jsonc
+  types/
+  capabilities/
+  compositions/
+  implementations/
+  provider.py
+  tests/
+```
+
+- **O manifesto é dado.** Tem identidade, versão, namespaces, dependências e referências a contratos. Não nomeia módulo a importar, comando ou URL a executar. Só o Composition Root conecta uma implementação.
+- **Instalado, habilitado, visível, autorizado.** São quatro estados diferentes, e cada um é decidido separadamente. Entry points do Python, se usados, só mostram candidatos; a configuração explícita do host os habilita.
+- **Tudo é resolvido antes de o catálogo ser oferecido.** Um conflito de namespace, tipo ou ID, uma versão ou dependência ausente, um binding ambíguo, um digest que não confere ou um provider não habilitado é recusado com diagnóstico, e nunca resolvido em silêncio.
+- **O que não existe aqui:** download ou instalação automática, catálogo remoto, marketplace, ou um carregador que tire imports ou shell de JSONC ou de um payload.
+
+Providers externos são a etapa E3 da SEP-0002, e a evidência dela é exigida: compatibilidade, confiança, isolamento, teste da wheel e rollback, com caso real.
 
 ## 11. Migração, qualificação e aceite
 
@@ -555,17 +730,19 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 
 | Fatia | Entrega e evidência de promoção |
 | --- | --- |
-| C0 | Inventariar baseline real de main/tag: comandos/opções públicos, saídas, classes de efeito, capacidades, bindings de host/política, IDs de planejamento e dependências. Mapear, não renomear por suposição. Registrar baseline de latência/tamanho. Inventariar também de onde vem a identidade de pessoa e de agente no Orca e no shell local, o modelo de ameaça, todo consumidor do `sawe-role` e todo caminho que possa escapar do gate; propor o menor ContextProvider. |
-| C1 | Registro mínimo e tipos nominais, validação estrita de schemas, reflexão list/describe/validate/help; fixtures puras e entrada CLI/SDK nativa. |
-| C2 | Composição sequencial nativa, check/run, limites, propagação de erros, modo de dados do shell; composição pura registrada e fixture de segundo domínio. |
+| C0 | Inventariar baseline real de main/tag: comandos/opções públicos, saídas, classes de efeito, capacidades, bindings de host/política, IDs de planejamento e dependências. Mapear, não renomear por suposição. Registrar baseline de latência/tamanho. Inventariar também de onde vem a identidade de pessoa e de agente no Orca e no shell local, o modelo de ameaça, todo consumidor do `sawe-role` e todo caminho que possa escapar do gate; propor o menor ContextProvider. Para o CTK: prototipar a fronteira isoladamente, sem efeitos e sem criar repositório; comparar os contratos reais da Acessilia Toolbox (nomes, síncrono e assíncrono, estados de jobs, idempotência, isolamento); conferir nomes, licença e empacotamento; medir o baseline do RC-18, e recomendar o repositório separado ou o fallback. |
+| C1 | Registro mínimo e tipos nominais, validação estrita de schemas, reflexão list/describe/validate/help; fixtures puras e entrada CLI/SDK nativa. O mínimo do §6.3. No CTK, se o mantenedor decidiu por ele, ou no módulo isolado; uma fixture do SAWE entra por um port. |
+| C2 | Composição sequencial nativa, check/run, limites, propagação de erros, modo de dados do shell; composição pura registrada e fixture de segundo domínio. O builder do SDK, equivalente à definição declarativa, e o segundo domínio como provider, sem mudança no núcleo. |
 | C3a | Migrar para `sawe` as consultas, os registros locais e os consumidores do `sawe-role`, sob um só gate. Depois remover o seu script, parser e entrypoint, mantendo as funções de mediação no núcleo comum. Só com a evidência do RC-14; se o host não puder dar a proteção, a remoção espera. Sem efeito sensível novo. |
 | C3g | Vínculo entre grant e configuração efetiva material, sob a SEP-0002 §5 (E1) ou aqui, com uma só autoridade (D-SEP5-14, RC-13). É o gate da C3b. |
 | C3b | Uma operação sensível individual, depois da C3a e da C3g, em host de teste controlado, com gates de reconciliação. Sem efeitos em trabalho real por padrão. |
 | C4 | Só com um consumidor identificado. Adaptador MCP genérico perante revisão fixada, mapeamento schema/nome/resultado e conformidade entre transportes; demonstrar ausência de bypass. |
 | C5 | Projeções explícitas para o catálogo simbólico e validação de plano para composição em shadow primeiro; passo guiado permanece confirmado e autorizado por humano. Ampliar operadores somente com consumidores reais e qualificação. |
-| C6 | Protótipo entre projetos com Acessilia Toolbox ou outro provedor independente, suíte de conformidade e decisão de extração do protocolo. |
+| C6 | Protótipo entre projetos com Acessilia Toolbox ou outro provedor independente, com os seus contratos reais, suíte de conformidade e decisão de extração do protocolo. É a prova de portabilidade, e uma fixture não a substitui. |
 
 A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
+
+**Ordem de adoção (proposta).** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. A direção proposta para uma futura 1.3.0 é o recorte acima, depois da C0 e de uma decisão do mantenedor. Isso não reserva versão nem data, e nenhum piloto ou release espera por ela. C4, C5 e C6 não são condições da 1.3.0. Se a C0 mostrar que um CTK separado não cabe, o arquiteto traz a alternativa, e não muda o recorte ratificado. Criar o repositório, autorizar a C0 e autorizar cada fatia seguinte são decisões separadas.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
@@ -583,6 +760,12 @@ A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, 
 | RC-12 | Rollback preserva significado original do journal/evidências. Dry-run/observe por padrão e controle humano de ações sensíveis sobrevivem à migração; extensão incompatível exige decisão ratificada. |
 | RC-13 | Um grant dado sob uma configuração efetiva material é recusado sob outra, tanto o exato quanto o escopado, sem tentativa e sem chamada externa, também quando a mudança vem depois do preflight. Uma mudança não material não o invalida. Um grant sem o vínculo é recusado no caminho novo, e grants e journal antigos ficam como estão. |
 | RC-14 | Uma só CLI, com contexto verificado. Dois contextos legítimos veem visões diferentes de um só catálogo. Um contexto ausente, forjado, expirado ou de terceiro, um papel autodeclarado e um escopo, perfil, diretório, grant ou provider trocado não dão autoridade e causam zero efeitos. Nenhum caminho escapa do gate: CLI legada, SDK, stdin, lote, reflexão ou composição. A fronteira escolhida tem teste de integração no host real. No fim da C3a não existe `sawe-role` nem substituto dele. |
+| RC-15 | Um só contrato para pessoas e agentes. Uma capacidade recém-registrada aparece na ajuda e na reflexão, com o mesmo significado e visibilidade, exemplos válidos e diagnóstico coerente, e sem parser próprio. Uma apresentação não muda resultado, código de saída nem autoridade, e não polui JSON, JSONL ou pipes de valores. Complementa o RC-02 e o RC-09. |
+| RC-16 | Uma só composição, no SDK e como dado. O builder dá a mesma definição que a forma declarativa, e ir e voltar conserva tipos, IDs, limites e digest. CLI e SDK dão resultados e recusas equivalentes para um mesmo contexto congelado. Uma folha que não é `query`, direta ou aninhada, é recusada no preflight. Construir e conferir não executam nada. Complementa o RC-04 e o RC-05. |
+| RC-17 | Núcleo independente e providers confiáveis. Um provider de segundo domínio entra sem mudança em núcleo, CLI ou compositor. Testes de imports não encontram motor, SAWE, Toolbox ou transporte no núcleo. Um conflito, um binding ausente e um provider não habilitado são recusados; nada de um manifesto ou payload é importado ou executado. Sem mediação não há fallback privilegiado. Complementa o RC-08 e o RC-14. |
+| RC-18 | Custo de extensão, medido. Em casos comparáveis, antes e depois: a infraestrutura fixa, e por capacidade o Python, os descritores, a documentação, os testes e o tempo, com a lógica de domínio contada à parte; pontos genéricos modificados, com zero como objetivo no recorte suportado; latência, dependências e CI. Um aumento também é relatado. Nenhuma guarda ou teste é removido para economizar linhas, e nenhuma economia é alegada sem a medida. Complementa o RC-11. |
+
+**Mutações que as suítes futuras precisam encontrar,** cada uma na sua suíte e nunca em um piloto real: um schema duplicado em um descritor; uma capacidade protegida mostrada pela ajuda; uma recusa que o formato humano mostra como sucesso; uma chamada feita pelo builder ou pelo `check`; um grafo conferido só na raiz; um provider importado de um payload; uma dependência concreta no núcleo; a mediação retirada; um contexto ausente tomado pelo mantenedor. Estes critérios são das fatias que os entregam, e aceitar este texto não significa que algum deles esteja atendido.
 
 ## 12. Trabalhos relacionados e posicionamento
 
@@ -598,7 +781,7 @@ A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, 
 | WebAssembly Component Model/WIT [R16] | Interfaces tipadas independentes de linguagem e composição de componentes. | Estudar identidade de interface, compatibilidade e validação em vinculação; sem exigir Wasm. |
 | PDDL [R17] | Ações, estados e problemas de planejamento declarativos. | Reutilizar representação consagrada sem tratar efeitos esperados como realizados. |
 
-OWL-S + SHOP2 é o antecedente conceitual e científico mais próximo identificado; Nushell aproxima-se especialmente da experiência desejada de CLI e CWL dos workflows declarativos. WSMO é outra tradição pertinente de serviços semânticos [R18]. A comparação é delimitada, não um teste de conformidade funcional nem revisão exaustiva da literatura. Em particular, outros trabalhos podem tratar autorização, efeitos ou recuperação de workflows mais profundamente do que esta comparação. A possível contribuição é integrar um contrato de capacidades reflexivo, leve e independente de transporte e a composição tipada limitada com um workflow agêntico neurossimbólico que qualifica explicitamente evidência, efeitos e autoridade. Originalidade e benefícios permanecem hipóteses que exigem revisão sistemática e experimentação.
+OWL-S + SHOP2 é o antecedente conceitual e científico mais próximo identificado; Nushell aproxima-se especialmente da experiência desejada de CLI e CWL dos workflows declarativos. WSMO é outra tradição pertinente de serviços semânticos [R18]. A comparação é delimitada, não um teste de conformidade funcional nem revisão exaustiva da literatura. Em particular, outros trabalhos podem tratar autorização, efeitos ou recuperação de workflows mais profundamente do que esta comparação. A possível contribuição é integrar um contrato de capacidades reflexivo, leve e independente de transporte e a composição tipada limitada com um workflow agêntico neurossimbólico que qualifica explicitamente evidência, efeitos e autoridade. Separar a parte genérica em um toolkit acrescenta a hipótese de que um contrato escrito uma vez reduz o custo de cada capacidade nova (RC-18). Os seus padrões, como ports e adaptadores, são estabelecidos e não uma contribuição. Originalidade e benefícios permanecem hipóteses que exigem revisão sistemática e experimentação.
 
 ### 12.1 Potencial de avaliação científica e especificação aberta
 
@@ -611,14 +794,15 @@ Comparar agentes equivalentes em contratos de ferramentas inéditos, com tarefas
 
 Manter fixos modelo/versão, funcionalidades das ferramentas, orçamentos, permissões, tarefas e ambiente quando viável. Distinguir o efeito da interface dos efeitos do planejador e da recuperação do catálogo. Contabilizar tarefas concluídas com oráculos de efeito independentes, chamadas inválidas, tentativas não autorizadas e violações reais, recuperação após falhas injetadas, tokens de descoberta/schemas e totais, tempo, custo e overhead. Incluir capacidades desconhecidas, divergência de versões, falhas ambíguas e contexto limitado; reportar distribuições, categorias de falha, repetições e incerteza. Tarefas do SWE-bench podem fornecer cenário de software, mas não testam sozinhas descoberta, segurança ou atribuição [R19]. Não se afirmam economias nem acurácia superior antes de medições.
 
-Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capability Protocol**, RCCP; verificação de colisão de nome pendente) poderia padronizar descoberta, identidade/versão, schema de contrato, enquadramento de entrada/saída/erro, compatibilidade de tipos semânticos, metadados de efeitos, composição limitada e considerações de interoperabilidade/segurança. Manter journal, motores, implementações de política e metodologias específicos do SAWE fora do núcleo do protocolo. Começar pela SEP do projeto, dois consumidores/provedores implementados independentemente e vetores portáveis de conformidade; então discutir publicamente um rascunho reproduzível. Um Internet-Draft pode ser submetido pelo IETF Datatracker; sua publicação como RFC Informational ou Experimental independente depende de avaliação editorial e relevância para a comunidade da Internet, não significa endosso como padrão [R20–R21]. Alternativamente propor uma SEP/extensão MCP delimitada se permanecer uma lacuna demonstrável de protocolo [R22]. Este rascunho não implica RFC, submissão externa, afiliação a projeto ou adoção.
+Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capability Protocol**, RCCP; verificação de colisão de nome pendente) seria a especificação, e o CTK uma implementação dela. Ele poderia padronizar descoberta, identidade/versão, schema de contrato, enquadramento de entrada/saída/erro, compatibilidade de tipos semânticos, metadados de efeitos, composição limitada e considerações de interoperabilidade/segurança. Manter journal, motores, implementações de política e metodologias específicos do SAWE fora do núcleo do protocolo. Começar pela SEP do projeto, dois consumidores/provedores implementados independentemente e vetores portáveis de conformidade; então discutir publicamente um rascunho reproduzível. Um Internet-Draft pode ser submetido pelo IETF Datatracker; sua publicação como RFC Informational ou Experimental independente depende de avaliação editorial e relevância para a comunidade da Internet, não significa endosso como padrão [R20–R21]. Alternativamente propor uma SEP/extensão MCP delimitada se permanecer uma lacuna demonstrável de protocolo [R22]. Este rascunho não implica RFC, submissão externa, afiliação a projeto ou adoção.
 
 ## 13. Decisões
 
-As decisões abaixo registram direção arquitetural, não progresso de implementação. São dois grupos:
+As decisões abaixo registram direção arquitetural, não progresso de implementação. São três grupos:
 
 - **Ratificadas:** estas seis (01, 03, 07, 08, 11 e 15), só como direção, pelo mantenedor no merge da [#160](https://github.com/A11yDevs/sawe/pull/160). Esse merge não autoriza nenhuma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
 - **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. O merge não as ratificou, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
+- **Proposta neste adendo:** 16, 17, 18 e 19, de 29/12/2026. São candidatas a ratificação só como direção, e continuam propostas até o mantenedor decidir e uma mudança posterior registrar isso, uma a uma. Nenhuma delas cria o CTK, autoriza a C0 ou outra fatia, reserva a 1.3.0, ou decide nomes, formatos, opções ou APIs.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
@@ -631,14 +815,18 @@ As decisões abaixo registram direção arquitetural, não progresso de implemen
 | D-SEP5-07 | Preservar ação → capacidade → propósito e responsabilidades dos motores; projeções são mapeamentos validados, não equivalência automática. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-08 | Superfície pública legada permanece compatível; migrações exigem paridade e rollback. `operation_key`, journal e grants mantêm as identidades atuais. A remoção do `sawe-role`, experimental, é exceção deliberada. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-09 | Implementar MCP como adaptador fino, fixar sua revisão; sem dependência obrigatória de transporte ou implantação de serviço. | Proposta para depois da C0 |
-| D-SEP5-10 | Almejar protocolo compartilhado com Acessilia Toolbox após inventário de compatibilidade e segunda implementação; evitar extração prematura. | Proposta para depois da C0 |
+| D-SEP5-10 | Almejar protocolo compartilhado com Acessilia Toolbox após inventário de compatibilidade e segunda implementação, provado na C6; evitar extração prematura. Separar o código genérico no início (D-SEP5-18) é outro assunto: não publica protocolo, não assume compromisso de interoperabilidade e não prova portabilidade. | Proposta para depois da C0 |
 | D-SEP5-11 | C0, C1, C2, C3a, C3g e C3b são o recorte de conclusão; C4–C6 são promovidas separadamente, por caso concreto; sem bloqueio de release/piloto ou exigência de Z3. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-12 | Avaliação científica e possível RFC aberta/proposta MCP sucedem evidência e revisão comunitária; sem reivindicar novidade agora. | Proposta para depois da C0 |
 | D-SEP5-13 | Validador nativo em runtime sobre um subconjunto fechado de JSON Schema, sem dependência nova; `jsonschema` só na CI, como oráculo de paridade. | Proposta para depois da C0 |
 | D-SEP5-14 | Um caminho sensível novo exige grant vinculado à configuração efetiva material, exato ou escopado; a C3g vem antes da C3b. | Proposta para depois da C0 |
 | D-SEP5-15 | Substituir a D-SEP4-8 quanto ao mecanismo de entrada: uma só CLI `sawe`, mediação por contexto verificado e um só executor; o `sawe-role` é removido no fim da C3a, sem shim, sob o RC-14. A D-SEP4-7 e as outras guardas permanecem. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
+| D-SEP5-16 | Um só contrato, registro e serviço de invocação, de que derivam as interfaces para pessoas e programas; a CLI é feita primeiro para máquinas e amigável para pessoas, uma por toolbox. Não fixa sintaxe de formatos, flags geradas ou autocompletar, e não pede TUI. | Proposta neste adendo |
+| D-SEP5-17 | SDK funcional e reflexivo, cujas composições são a mesma representação declarativa e serializável, na v1 só com folhas `query`. Não fixa API concreta nem operador posterior, e não admite código arbitrário nem composição com efeitos. | Proposta neste adendo |
+| D-SEP5-18 | O CTK como toolkit genérico e portável, de preferência em repositório próprio, depois da evidência da C0 e de decisão expressa; uma toolbox é uma instância lógica, e o SAWE o primeiro consumidor. Não cria repositório ou pacote, não fixa versão, e não declara compatibilidade com a Toolbox nem RFC. | Proposta neste adendo |
+| D-SEP5-19 | Fronteira hexagonal e funcional: inversão de dependências, ports e adaptadores, registro, providers confiáveis e Composition Root. O núcleo não depende de consumidor ou implementação, e o host conserva a autoridade. Não impõe hierarquia de classes, framework de injeção ou sistema novo de segurança. | Proposta neste adendo |
 
-Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; canonicalização e limites do subconjunto de schemas; a projeção da configuração coberta por um grant e os códigos finais dos envelopes; se e como uma composição pode ter efeitos depois da v1; que evidência de identidade o Orca e o shell local podem dar, e com que isolamento; o que acontece com a D-SEP4-9, que deixa um coordenador de identidade desconhecida fazer registros locais, e que a regra do §4.1 restringiria: ela continua valendo até o mantenedor decidir, com a evidência da C0; qual host, segundo domínio e efeito controlado a qualificar; orçamentos de baseline e ordem de releases; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
+Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; canonicalização e limites do subconjunto de schemas; a projeção da configuração coberta por um grant e os códigos finais dos envelopes; se e como uma composição pode ter efeitos depois da v1; que evidência de identidade o Orca e o shell local podem dar, e com que isolamento; o que acontece com a D-SEP4-9, que deixa um coordenador de identidade desconhecida fazer registros locais, e que a regra do §4.1 restringiria: ela continua valendo até o mantenedor decidir, com a evidência da C0; qual host, segundo domínio e efeito controlado a qualificar; orçamentos de baseline e ordem de releases; se a fronteira do CTK se sustenta e compensa um repositório, com que nomes, licença, empacotamento e política de versões; o formato do manifesto, a alocação de namespaces e a sintaxe do formato humano; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
 
 ## 14. Referências
 
