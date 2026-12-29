@@ -1,7 +1,7 @@
 # SEP-0005, fatia C0 — O protótipo da fronteira do CTK
 
 **Pacote:** P5 do [plano da C0](plano-c0.md#4-o-protótipo-p5). **Código:** [`prototipo-c0.patch`](prototipo-c0.patch), descartável. Ele só cria a pasta `prototype/c0`, e não muda `src/`, testes, CI ou dependências.
-**Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §4.2, §5, §6.2 e §7; [inventário](inventario.md); [contratos da Toolbox](contratos-toolbox.md).
+**Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §4.2, §5, §6.2 e §7; [inventário](inventario.md); [contratos da Toolbox](contratos-toolbox.md); [medidas](medidas-e-distribuicao.md).
 
 Para rodar, em uma cópia do repositório:
 
@@ -9,6 +9,7 @@ Para rodar, em uma cópia do repositório:
 git apply docs/specs/sep-0005/prototipo-c0.patch
 pytest prototype/c0
 python prototype/c0/mutations.py
+python prototype/c0/measure.py
 ```
 
 ## 1. O que se conclui
@@ -19,7 +20,7 @@ python prototype/c0/mutations.py
 4. **Um contrato real da Toolbox entrou sem mudar o núcleo.** Com isso, o critério do P4 está atendido para um contrato síncrono, puro e que cabe em um objeto JSON. Submeter e observar também coube, sem fila no núcleo.
 5. **O perfil de schema precisa de uma mudança:** uma forma de dizer "ou nulo". Ela falta nos dois projetos (§3).
 
-Isto é evidência a favor do CTK como projeto separado, e ainda não a recomendação. Faltam as medidas (P6) e o custo de distribuição (P7).
+Isto é evidência a favor do CTK como projeto separado. A recomendação, com as medidas e o custo de distribuição, está no [parecer](parecer-c0.md).
 
 ## 2. As seis perguntas
 

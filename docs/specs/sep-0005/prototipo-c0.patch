@@ -722,6 +722,94 @@ index 0000000..989682b
 + }
 +}
 \ No newline at end of file
+diff --git a/prototype/c0/measure.py b/prototype/c0/measure.py
+new file mode 100644
+index 0000000..40c93b8
+--- /dev/null
++++ b/prototype/c0/measure.py
+@@ -0,0 +1,82 @@
++"""Cold latency, memory and size of what an agent has to read. Run: python prototype/c0/measure.py [times]"""
++import json
++import os
++import shutil
++import statistics
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++HERE = Path(__file__).parent
++ROOT = HERE.parents[1]
++NEW = """
++import sys
++sys.path[:0] = [{here!r}, {src!r}, {example!r}]
++{imports}
++class Yes:
++    def visible(self, *_): return True
++    def decide(self, *_): return ()
++from pathlib import Path
++from ctk.cli import main
++from ctk.core import Service
++from text_provider import TEXT
++providers, host = [TEXT], None
++{installs}
++raise SystemExit(main(sys.argv[1:], Service(providers, Yes(), lambda: host), sys.stdin, sys.stdout))
++"""
++SAWE = """
++import documents_demo, sawe_provider
++providers.append(sawe_provider.sawe([documents_demo.DocumentsHost()]))
++host = sawe_provider.Host(Path({config!r}), Path({config!r}) / "state", "documents")
++"""
++
++
++def main() -> None:
++    times = int(sys.argv[1]) if len(sys.argv) > 1 else 20
++    with tempfile.TemporaryDirectory() as folder:
++        config = Path(folder) / "d"
++        shutil.copytree(ROOT / "examples/documents", config)
++        profile = config / "profiles/documents.json"
++        told = json.loads(profile.read_text())
++        told["config"]["planning"] = "documents.planning@1"
++        profile.write_text(json.dumps(told))
++        given = {"here": str(HERE), "src": str(ROOT / "src"), "example": str(ROOT / "examples/documents"), "imports": ""}
++        core = [sys.executable, "-c", NEW.format(**given, installs="")]
++        new = [sys.executable, "-c", NEW.format(**given, installs=SAWE.format(config=str(config)))]
++        old = [sys.executable, str(ROOT / "examples/documents/documents_demo.py"), "--config-dir", str(config), "--state-dir", str(config / "old")]
++        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
++        cases = [("python, nothing", [sys.executable, "-c", "pass"]),
++                 ("ctk alone: text.trim@1", [*core, "text.trim@1", '{"text":" x "}']),
++                 ("ctk alone: --help", [*core, "--help"]),
++                 ("today: domain list", [*old, "domain", "list"]), ("ctk + sawe: domain.list@1", [*new, "domain.list@1", "{}"]),
++                 ("today: plan", [*old, "plan", "--profile", "documents", "report", "--goal", "validated"]),
++                 ("ctk + sawe: workflow.plan@1", [*new, "workflow.plan@1", '{"target":"report","goal":"validated"}']),
++                 ("today: --help", [*old, "--help"]), ("ctk + sawe: --help", [*new, "--help"])]
++        took, size, memory = {n: [] for n, _ in cases}, {}, {}
++        for turn in range(times + 1):  # the first is to warm; the cases take turns, so that the noise is of all
++            for name, command in cases:
++                start = time.perf_counter()
++                process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
++                out, err = process.communicate()
++                if process.returncode:
++                    raise SystemExit(f"{name}: {out}{err}")
++                if turn:
++                    took[name].append((time.perf_counter() - start) * 1000)
++                size[name] = len(out.encode())
++        for name, command in cases:  # one child of its own, whose peak is asked for
++            memory[name] = int(subprocess.run([sys.executable, "-c", "import resource,subprocess,sys;subprocess.run(sys.argv[1:],capture_output=True);"
++                                               "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)", *command], env=env,
++                                              capture_output=True, text=True).stdout)
++        print("| Case | Median ms | p95 ms | Peak MB | Bytes of the answer |\n| --- | ---: | ---: | ---: | ---: |")
++        for name, _ in cases:
++            many = sorted(took[name])
++            print(f"| {name} | {statistics.median(many):.0f} | {many[int(len(many) * .95) - 1]:.0f} | {memory[name] / 1024:.0f} | {size[name]} |")
++        for name in ("reflect.list@1 {}", 'reflect.describe@1 {"capability":"workflow.plan@1"}', 'reflect.describe@1 {"capability":"domain.list@1"}'):
++            print(name, len(subprocess.run([*new, *name.split(" ", 1)], env=env, capture_output=True).stdout), "bytes")
++        print("plan --help today", len(subprocess.run([*old, "plan", "--help"], env=env, capture_output=True).stdout), "bytes")
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/prototype/c0/mutations.py b/prototype/c0/mutations.py
 new file mode 100644
 index 0000000..dc5461f
