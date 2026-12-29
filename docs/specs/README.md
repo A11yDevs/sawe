@@ -2,6 +2,14 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
+## Em curso: SEP-0005, para a 1.3.0
+
+Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). Só a C0 está autorizada. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
+
+| Arquivo | O que é |
+| --- | --- |
+| [plano-c0.md](sep-0005/plano-c0.md) | O que a C0 responde, a base medida, os oito pacotes, o protótipo e o que decide a recomendação |
+
 ## Concluída: SEP-0003
 
 Um mecanismo comum para qualificar tabelas de decisão, sequências e concorrência ([SEP-0003](../architecture/sep/sep-0003-qualificacao-simbolica.md), concluída). Vem antes da PR C da 1.2.0. A versão em que sai não foi decidida; por isso, a pasta não tem número de versão.

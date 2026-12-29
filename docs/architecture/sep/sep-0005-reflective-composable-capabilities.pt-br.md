@@ -1,9 +1,9 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). As outras nove decisões do §13 continuam propostas. Nenhuma fatia está autorizada: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). As outras nove decisões do §13 continuam propostas. Em 29/12/2026 o mantenedor também fez desta SEP a principal iniciativa arquitetural da release 1.3.0 e autorizou a fatia C0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). As demais fatias aguardam evidência e autorização expressa do mantenedor. Nenhuma é requisito da release 1.2.0.\
 **Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers.\
 **Tipo:** Arquitetura e interoperabilidade.\
-**Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; nenhuma versão de release é reservada. A emenda propõe esta SEP como foco de uma futura 1.3.0, se a evidência da C0 e o mantenedor assim decidirem (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
+**Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; o alvo é a release 1.3.0, com o recorte da D-SEP5-11 e sem data (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
 **Idioma:** Tradução brasileira do texto canônico em inglês: `sep-0005-reflective-composable-capabilities.md`.\
 **Relação:** [SEP-0001](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0001-escopo-1.0.0.md), [SEP-0002](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0002-extensibilidade.md), [SEP-0003](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0003-qualificacao-simbolica.md), [SEP-0004](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0004-transicoes-declarativas.md).
 
@@ -742,7 +742,7 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 
 A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
 
-**Ordem de adoção (proposta).** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. A direção proposta para uma futura 1.3.0 é o recorte acima, depois da C0 e de uma decisão do mantenedor. Isso não reserva versão nem data, e nenhum piloto ou release espera por ela. C4, C5 e C6 não são condições da 1.3.0. Se a C0 mostrar que um CTK separado não cabe, o arquiteto traz a alternativa, e não muda o recorte ratificado. Criar o repositório, autorizar a C0 e autorizar cada fatia seguinte são decisões separadas.
+**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. O alvo da release 1.3.0, decidido pelo mantenedor em 29/12/2026, é o recorte acima. Ele não tem data, e nenhum piloto ou outra release espera por ele. Só a C0 está autorizada. C4, C5 e C6 não são condições da 1.3.0. Se a C0 mostrar que um CTK separado não cabe, o arquiteto traz a alternativa, e não muda o recorte ratificado. Criar o repositório e autorizar cada fatia seguinte são decisões separadas.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
@@ -800,9 +800,9 @@ Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capabilit
 
 As decisões abaixo registram direção arquitetural, não progresso de implementação. São dois grupos, e o último item diz o que a emenda não decide:
 
-- **Ratificadas:** só como direção, pelo mantenedor: seis (01, 03, 07, 08, 11 e 15) no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e quatro (16, 17, 18 e 19) no da [#168](https://github.com/A11yDevs/sawe/pull/168). Nenhum dos dois merges autoriza uma fatia: a C0 e as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
+- **Ratificadas:** só como direção, pelo mantenedor: seis (01, 03, 07, 08, 11 e 15) no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e quatro (16, 17, 18 e 19) no da [#168](https://github.com/A11yDevs/sawe/pull/168). Nenhum dos dois merges autorizou uma fatia. A C0 foi autorizada à parte, em 29/12/2026; as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
 - **Proposta para depois da C0:** dependem do inventário e de uma especificação em `docs/specs/sep-0005/`. Os merges não as ratificaram, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
-- **Limites das quatro da emenda:** nenhuma delas cria o CTK, autoriza a C0 ou outra fatia, reserva a 1.3.0, ou decide nomes, formatos, opções ou APIs.
+- **Limites das quatro da emenda:** nenhuma delas cria o CTK, autoriza uma fatia, ou decide nomes, formatos, opções ou APIs.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
