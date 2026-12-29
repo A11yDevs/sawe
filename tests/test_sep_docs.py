@@ -93,7 +93,7 @@ def test_sep_02_a_translation_says_what_its_original_decides(path):
 @pytest.mark.parametrize("was, becomes, found", [
     (f"{RATIFIED} |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
     ("| D-SEP5-18 |", "| D-SEP5-20 |", "decisions"), ("| RC-18 |", "| RC-19 |", "ids"),
-    ('step("trim", "text.trim@1")', 'step("trim", "text.trim@2")', "code"), ("--format human\n", "--format table\n", "code"),
+    ('step("trim", "text.trim@1")', 'step("trim", "text.trim@2")', "code"), ("--format human '", "--format table '", "code"),
     ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Aceita", "**Estado:** Proposta", "state")])
 def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):
     original, translation = _pair(SEPS / "sep-0005-reflective-composable-capabilities.pt-br.md")
