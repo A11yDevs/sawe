@@ -1,0 +1,1388 @@
+diff --git a/prototype/c0/ctk/__init__.py b/prototype/c0/ctk/__init__.py
+new file mode 100644
+index 0000000..bd36f46
+--- /dev/null
++++ b/prototype/c0/ctk/__init__.py
+@@ -0,0 +1 @@
++"""Throwaway prototype of the CTK (SEP-0005, slice C0, package P5). Importing it loads no adapter and no provider."""
+diff --git a/prototype/c0/ctk/cli.py b/prototype/c0/ctk/cli.py
+new file mode 100644
+index 0000000..7d659cc
+--- /dev/null
++++ b/prototype/c0/ctk/cli.py
+@@ -0,0 +1,41 @@
++"""A command line over the service: one exact name, one JSON object, one envelope."""
++from __future__ import annotations
++
++import json
++from typing import Any, Sequence, TextIO
++
++from .core import Service
++from .schema import NotData, loads
++
++CODES = {"ok": 0, "observed": 0, "pending": 0, "denied": 2, "refused": 2}
++
++
++def main(argv: Sequence[str], service: Service, stdin: TextIO, stdout: TextIO) -> int:
++    words, value_only, mode = list(argv), False, "observe"
++    if not words or words == ["--help"]:
++        listed = service.invoke("reflect.list@1", {})["result"]["capabilities"]
++        print("\n".join(["usage: NAME@VERSION [--value] [--mode observe|execute] [JSON]", *(
++            f"  {c['id']}  {c['description']}" for c in listed)]), file=stdout)
++        return 0
++    name = words.pop(0)
++    if words[:1] == ["--help"]:
++        name, words = "reflect.help@1", ["--value", json.dumps({"capability": name})]
++    if words[:1] == ["--value"]:
++        value_only = bool(words.pop(0))
++    if words[:1] == ["--mode"] and len(words) > 1:
++        mode = words[1]
++        words = words[2:]
++    try:
++        if len(words) > 1 or words and words[0].startswith("--") or not words and stdin.isatty() or mode not in ("observe", "execute"):
++            raise NotData("give one JSON object, as an argument or on the input")
++        given: Any = loads(words[0] if words else stdin.read())
++    except NotData as exc:
++        answer = {"protocol": 1, "capability": name, "status": "error", "error": {"code": "NOT_DATA", "message": str(exc)}}
++    else:
++        answer = service.invoke(name, given, mode=mode)
++    if not value_only:
++        print(json.dumps(answer, ensure_ascii=False), file=stdout)
++    elif answer["status"] == "ok":
++        result = answer["result"]
++        print(result["text"] if name == "reflect.help@1" else json.dumps(result, ensure_ascii=False), file=stdout)
++    return CODES.get(answer["status"], 1)
+diff --git a/prototype/c0/ctk/core.py b/prototype/c0/ctk/core.py
+new file mode 100644
+index 0000000..9438842
+--- /dev/null
++++ b/prototype/c0/ctk/core.py
+@@ -0,0 +1,298 @@
++"""Contracts, registry, reflection, composition and the one service that invokes. It knows no domain, host or transport."""
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass, field
++from typing import Any, Callable, Iterable, Mapping, Protocol
++
++from .schema import BadSchema, NotData, canonical, check_schema, digest, problem, snapshot
++
++NAME = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+@[1-9][0-9]*")
++QUERY, LOCAL, SENSITIVE = "query", "local", "sensitive"
++STATUSES = ("ok", "observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error")
++DESCRIPTOR = {"id", "descriptorVersion", "description", "inputType", "outputType", "effects", "limits", "examples"}
++MAX_STEPS = 16
++
++
++class RegistryError(ValueError):
++    """The catalog is refused whole: nothing of it is served."""
++
++
++@dataclass(frozen=True)
++class Outcome:
++    """What an implementation says. ``operation`` tells whoever got no result yet whom to ask."""
++    status: str
++    value: Any = None
++    reasons: tuple[Mapping[str, Any], ...] = ()
++    operation: Mapping[str, str] | None = None
++
++
++@dataclass(frozen=True)
++class Binding:
++    """Trusted code behind a descriptor. The class of effect is said here; the descriptor only shows it."""
++    descriptor: Mapping[str, Any]
++    effect: str
++    run: Callable[[Any, Any], Any] | None = None
++    definition: Mapping[str, Any] | None = None
++    neutral: bool = False  # it needs no context: it says nothing of the managed state
++
++
++@dataclass(frozen=True)
++class Provider:
++    name: str
++    types: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
++    bindings: tuple[Binding, ...] = ()
++
++
++class Mediation(Protocol):
++    """The host decides. ``context`` is what the host resolved, and the core does not look into it."""
++    def visible(self, context: Any, descriptor: Mapping[str, Any]) -> bool: ...
++    def decide(self, context: Any, descriptor: Mapping[str, Any], value: Any) -> tuple[str, ...]: ...  # reasons against
++
++
++ANY = {"type": "object"}
++NAMED = {"type": "object", "properties": {"capability": {"type": "string"}}, "required": ["capability"], "additionalProperties": False}
++OWN_TYPES: dict[str, Any] = {
++    "reflect.query@1": {"type": "object", "properties": {"namespace": {"type": "string"}}, "additionalProperties": False},
++    "reflect.catalog@1": {"type": "object", "properties": {"capabilities": {"type": "array", "items": ANY}},
++                          "required": ["capabilities"], "additionalProperties": False},
++    "reflect.name@1": NAMED, "reflect.described@1": ANY,
++    "reflect.attempt@1": {**NAMED, "properties": {**NAMED["properties"], "input": ANY}, "required": ["capability", "input"]},
++    "reflect.verdict@1": {"type": "object", "properties": {"valid": {"type": "boolean"}, "message": {"type": "string"},
++                                                          "path": {"type": "string"}, "property": {"type": "string"}},
++                          "required": ["valid"], "additionalProperties": False},
++    "reflect.text@1": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False},
++    "compose.definition@1": ANY,
++    "compose.request@1": {"type": "object", "properties": {"composition": ANY, "input": ANY}, "required": ["composition", "input"],
++                          "additionalProperties": False},
++    "compose.value@1": ANY,
++}
++
++
++class Registry:
++    """Everything that a host installed, checked once and never changed."""
++
++    def __init__(self, providers: Iterable[Provider]):
++        self.types: dict[str, Mapping[str, Any]] = {}
++        self.bindings: dict[str, Binding] = {}
++        for provider in providers:
++            for name, schema in provider.types.items():
++                if not NAME.fullmatch(name) or name in self.types:
++                    raise RegistryError(f"type {name}: {'registered twice' if name in self.types else 'not a name'}")
++                try:
++                    schema = snapshot(schema)
++                    check_schema(schema)
++                except (BadSchema, NotData) as exc:
++                    raise RegistryError(f"type {name}: {exc}") from None
++                self.types[name] = schema
++            for binding in provider.bindings:
++                self._add(binding)
++        for name, binding in self.bindings.items():
++            for key in ("inputType", "outputType"):
++                if binding.descriptor[key] not in self.types:
++                    raise RegistryError(f"{name}: {key} {binding.descriptor[key]} is not registered")
++        for name, binding in self.bindings.items():
++            if binding.definition is not None:
++                if why := self.preflight(binding.definition, (name,)):
++                    raise RegistryError(f"{name}: {why}")
++                if any(binding.definition[k] != binding.descriptor[k] for k in ("inputType", "outputType")):
++                    raise RegistryError(f"{name}: its types are not the ones of its definition")
++
++    def _add(self, binding: Binding) -> None:
++        shown = snapshot(dict(binding.descriptor))
++        name = str(shown.get("id"))
++        if not NAME.fullmatch(name) or name in self.bindings:
++            raise RegistryError(f"{name}: {'registered twice' if name in self.bindings else 'not a name'}")
++        if extra := sorted(shown.keys() - DESCRIPTOR):  # a schema is of its type, and is not repeated here
++            raise RegistryError(f"{name}: not of a descriptor: {', '.join(extra)}")
++        if missing := sorted({"descriptorVersion", "description", "inputType", "outputType", "effects"} - shown.keys()):
++            raise RegistryError(f"{name}: missing {', '.join(missing)}")
++        if binding.effect not in (QUERY, LOCAL, SENSITIVE) or shown["effects"].get("class") != binding.effect:
++            raise RegistryError(f"{name}: the class of effect is not the one of the code")
++        if (binding.run is None) == (binding.definition is None):
++            raise RegistryError(f"{name}: it has one implementation")
++        definition = None if binding.definition is None else snapshot(dict(binding.definition))
++        self.bindings[name] = Binding(shown, binding.effect, binding.run, definition, binding.neutral)
++
++    def described(self, name: str) -> dict[str, Any]:
++        shown = self.bindings[name].descriptor
++        return {**shown, **{key[:-4]: {"id": shown[key], "digest": digest(self.types[shown[key]]), "schema": self.types[shown[key]]}
++                            for key in ("inputType", "outputType")}}
++
++    def preflight(self, given: Any, inside: tuple[str, ...] = ()) -> str | None:
++        """Why this definition cannot be run; None if it can. Every leaf is looked at, at every level, and none is run."""
++        keys = {"compositionVersion", "inputType", "outputType", "steps", "output", "limits"}
++        if not isinstance(given, dict) or given.keys() != keys or given["compositionVersion"] != 1:
++            return "not a definition of version 1"
++        steps, limits = given["steps"], given["limits"]
++        if not isinstance(steps, list) or not 0 < len(steps) <= MAX_STEPS:
++            return "it has no steps, or too many"
++        if not isinstance(limits, dict) or type(limits.get("maxCalls")) is not int or self.calls(given, inside) > limits["maxCalls"]:
++            return "more calls than its limit"
++        last, carried = "$input", given["inputType"]
++        for step in steps:
++            if not isinstance(step, dict) or step.keys() != {"id", "capability", "from"} or not all(isinstance(v, str) for v in step.values()):
++                return "a step has an id, a capability and where its input is from"
++            name = step["capability"]
++            if step["from"] != last or step["id"] in {"$input"} | {s["id"] for s in steps if s is not step}:
++                return f"{step['id']}: not a sequence of different steps"
++            if name not in self.bindings:
++                return f"{step['id']}: {name} is not registered"
++            if name in inside:
++                return f"{step['id']}: {name} contains itself"
++            binding = self.bindings[name]
++            if binding.effect != QUERY:
++                return f"{step['id']}: {name} is {binding.effect}, and a composition has no effects"
++            if binding.descriptor["inputType"] != carried:
++                return f"{step['id']}: {name} takes {binding.descriptor['inputType']}, and gets {carried}"
++            if binding.definition is not None and (why := self.preflight(binding.definition, (*inside, name))):
++                return f"{step['id']}: {why}"
++            last, carried = step["id"], binding.descriptor["outputType"]
++        return None if given["output"] == last and given["outputType"] == carried else "the output is not the one of the last step"
++
++    def calls(self, given: Mapping[str, Any], inside: tuple[str, ...] = ()) -> int:
++        """How many leaves it calls. What is not registered, or contains itself, is told by ``preflight``."""
++        found = 0
++        for step in given["steps"]:
++            name = step.get("capability") if isinstance(step, dict) else None
++            binding = self.bindings.get(name) if isinstance(name, str) else None
++            nested = binding is not None and binding.definition is not None and name not in inside
++            found += self.calls(binding.definition, (*inside, name)) if nested else 1  # type: ignore[union-attr, arg-type]
++        return found
++
++
++class Service:
++    """The one entry of every adapter. ``context`` asks the host who calls, again at each call; the caller never says it."""
++
++    def __init__(self, providers: Iterable[Provider], mediation: Mediation | None = None, context: Callable[[], Any] | None = None):
++        self._mediation, self._context = mediation, context
++        self._registry = Registry((_own(self), *providers))
++
++    def invoke(self, name: str, value: Any, *, mode: str = "observe") -> dict[str, Any]:
++        told = {"protocol": 1, "capability": name if isinstance(name, str) else ""}
++
++        def end(status: str, code: str, message: str, **more: Any) -> dict[str, Any]:
++            return {**told, "status": status, "error": {"code": code, "message": message, **{k: v for k, v in more.items() if v is not None}}}
++        binding = self._registry.bindings.get(name) if isinstance(name, str) else None
++        context = self._who()
++        if binding is None or not self._sees(context, binding):  # what is hidden is told as what is not there
++            return end("error", "UNKNOWN_CAPABILITY", "No such capability here")
++        if context is None and not binding.neutral:
++            return end("refused", "CONTEXT_REQUIRED", "The host did not say who calls")
++        try:
++            value = snapshot(value)
++        except NotData as exc:
++            return end("error", "NOT_DATA", str(exc))
++        if found := problem(value, self._registry.types[binding.descriptor["inputType"]]):
++            return end("error", "INVALID_INPUT", found.message, path=found.path, property=found.property)
++        if not binding.neutral:
++            try:
++                against = self._mediation.decide(context, binding.descriptor, snapshot(value))  # type: ignore[union-attr]
++                if not isinstance(against, tuple):
++                    raise TypeError
++            except Exception:
++                return end("denied", "MEDIATION_UNAVAILABLE", "Nobody decided")
++            if against:
++                return {**end("denied", "DENIED", "The host said no"), "reasons": [{"code": c} for c in against]}
++        if binding.effect != QUERY and mode != "execute":
++            return end("refused", "NOT_OBSERVABLE", "It has an effect, and this call only observes")
++        if binding.effect == QUERY and mode != "observe":
++            return end("refused", "NO_EFFECT", "It has no effect to execute")
++        try:
++            said = self._compose(binding.definition, value) if binding.definition is not None else binding.run(value, context)  # type: ignore[misc]
++            said = said if isinstance(said, Outcome) else Outcome("ok", said)
++            if said.status not in STATUSES or said.status in ("pending", "uncertain") and not said.operation:
++                raise ValueError("an outcome that is none, or that does not say whom to ask")
++            result, reasons = snapshot(said.value), snapshot([dict(r) for r in said.reasons])
++            if said.status == "ok" and problem(result, self._registry.types[binding.descriptor["outputType"]]):
++                raise ValueError("the result is not of its type")
++        except Exception:
++            if binding.effect == QUERY:
++                return end("error", "IMPLEMENTATION_FAILED", "It gave no valid answer")
++            return end("uncertain", "IMPLEMENTATION_FAILED", "Something may have started")
++        return {**told, "status": said.status,
++                **({"resultType": binding.descriptor["outputType"], "result": result} if said.status == "ok" else
++                   {"details": result} if result is not None else {}),
++                **({"reasons": reasons} if reasons else {}), **({"operation": dict(said.operation)} if said.operation else {})}
++
++    def _who(self) -> Any:
++        try:
++            return None if self._context is None else self._context()
++        except Exception:
++            return None
++
++    def _sees(self, context: Any, binding: Binding) -> bool:
++        if binding.neutral or context is None:  # with no context the names are told by nobody, and the call says why it stops
++            return True
++        try:
++            return self._mediation is None or self._mediation.visible(context, binding.descriptor) is True
++        except Exception:
++            return False
++
++    # What the core itself offers.
++
++    def _listed(self, value: Mapping[str, Any], context: Any) -> dict[str, Any]:
++        seen = [b.descriptor for b in self._registry.bindings.values() if b.neutral or context is not None and self._sees(context, b)]
++        return {"capabilities": [{"id": d["id"], "description": d["description"], "class": d["effects"]["class"]}
++                                 for d in sorted(seen, key=lambda d: d["id"]) if d["id"].startswith(value.get("namespace", ""))]}
++
++    def _named(self, name: str, context: Any) -> str | None:
++        return next((c["id"] for c in self._listed({}, context)["capabilities"] if c["id"] == name), None)
++
++    def _describe(self, value: Mapping[str, Any], context: Any) -> Any:
++        return self._registry.described(name) if (name := self._named(value["capability"], context)) else _ABSENT
++
++    def _validate(self, value: Mapping[str, Any], context: Any) -> Any:
++        if not (name := self._named(value["capability"], context)):
++            return _ABSENT
++        found = problem(value["input"], self._registry.types[self._registry.bindings[name].descriptor["inputType"]])
++        return {"valid": True} if found is None else {"valid": False, "message": found.message, "path": found.path,
++                                                      **({"property": found.property} if found.property is not None else {})}
++
++    def _help(self, value: Mapping[str, Any], context: Any) -> Any:
++        if not (name := self._named(value["capability"], context)):
++            return _ABSENT
++        shown = self._registry.described(name)
++        lines = [f"{name} ({shown['effects']['class']})", shown["description"], f"Input {shown['inputType']}:"]
++        wanted = shown["input"]["schema"]
++        lines += [f"  {n}: {p.get('type', 'one of a list')}{'' if n in wanted.get('required', ()) else ', optional'}"
++                  f"{'. ' + p['description'] if 'description' in p else ''}" for n, p in wanted.get("properties", {}).items()] or ["  nothing"]
++        lines += [f"Output {shown['outputType']}"] + [f"Example: {name} '{canonical(e)}'" for e in shown.get("examples", ())]
++        return {"text": "\n".join(lines)}
++
++    def _check(self, value: Any, context: Any) -> Any:
++        why = self._registry.preflight(value) or next(
++            (f"{s['id']}: {s['capability']} is not registered" for s in value["steps"] if not self._named(s["capability"], context)), None)
++        return {"valid": True} if why is None else {"valid": False, "message": why}
++
++    def _run(self, value: Mapping[str, Any], context: Any) -> Outcome:
++        verdict = self._check(value["composition"], context)
++        if not verdict["valid"]:
++            return Outcome("refused", reasons=({"code": "INVALID_COMPOSITION", "message": verdict["message"]},))
++        return self._compose(value["composition"], value["input"])
++
++    def _compose(self, definition: Mapping[str, Any], value: Any) -> Outcome:
++        """Each leaf is a whole invocation, with its context, mediation and types. What is not ``ok`` feeds nothing."""
++        for step in definition["steps"]:
++            answer = self.invoke(step["capability"], value)
++            if answer["status"] != "ok":
++                told = [{**r, "step": step["id"]} for r in answer.get("reasons", [answer.get("error", {})])]
++                return Outcome(answer["status"], answer.get("details"), tuple(told), answer.get("operation"))
++            value = answer["result"]
++        return Outcome("ok", value)
++
++
++_ABSENT = Outcome("error", reasons=({"code": "UNKNOWN_CAPABILITY"},))
++
++
++def _own(service: Service) -> Provider:
++    def one(name: str, takes: str, gives: str, run: Any, description: str) -> Binding:
++        return Binding({"id": name, "descriptorVersion": 1, "description": description, "inputType": takes, "outputType": gives,
++                        "effects": {"class": QUERY}}, QUERY, run, neutral=True)
++    return Provider("ctk", OWN_TYPES, (
++        one("reflect.list@1", "reflect.query@1", "reflect.catalog@1", service._listed, "The capabilities that you can see."),
++        one("reflect.describe@1", "reflect.name@1", "reflect.described@1", service._describe, "One capability, with its types."),
++        one("reflect.validate@1", "reflect.attempt@1", "reflect.verdict@1", service._validate, "Whether an input is valid. Nothing is run."),
++        one("reflect.help@1", "reflect.name@1", "reflect.text@1", service._help, "Help for a person, made from the contract."),
++        one("compose.check@1", "compose.definition@1", "reflect.verdict@1", service._check, "Whether a composition could run. Nothing is run."),
++        one("compose.run@1", "compose.request@1", "compose.value@1", service._run, "Run a composition of queries.")))
+diff --git a/prototype/c0/ctk/schema.py b/prototype/c0/ctk/schema.py
+new file mode 100644
+index 0000000..09231bb
+--- /dev/null
++++ b/prototype/c0/ctk/schema.py
+@@ -0,0 +1,179 @@
++"""JSON as data, and the closed profile of JSON Schema 2020-12 that types use (SEP-0005, 5.2). Only the standard library."""
++from __future__ import annotations
++
++import hashlib
++import json
++from typing import Any, Mapping, NamedTuple
++
++MAX_BYTES, MAX_DEPTH, MAX_NODES, MAX_INT = 1 << 20, 32, 20_000, 2**53 - 1
++DIALECT = "https://json-schema.org/draft/2020-12/schema"
++KINDS = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
++COUNTS = {"minProperties", "maxProperties", "minItems", "maxItems", "minLength", "maxLength"}
++OF = {"object": {"properties", "required", "additionalProperties", "minProperties", "maxProperties"},
++      "array": {"items", "minItems", "maxItems"}, "string": {"minLength", "maxLength"}, "number": {"minimum", "maximum"}}
++KEYS = {"$schema", "title", "description", "type", "enum", "const"}.union(*OF.values())
++
++
++class NotData(ValueError):
++    """What was given is not JSON that this protocol takes."""
++
++
++class BadSchema(ValueError):
++    """A schema out of the profile: the type is not registered."""
++
++
++class Problem(NamedTuple):
++    message: str
++    path: str = ""
++    property: str | None = None
++
++
++def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++    found = dict(pairs)
++    if len(found) != len(pairs):
++        raise NotData("a key is repeated")
++    return found
++
++
++def _no_constant(name: str) -> Any:
++    raise NotData(f"{name} is not a number of JSON")
++
++
++def loads(text: str) -> Any:
++    try:
++        if len(text.encode()) > MAX_BYTES:
++            raise NotData("too large")
++        value = json.loads(text, object_pairs_hook=_pairs, parse_constant=_no_constant)
++        json.dumps(value, ensure_ascii=False).encode()  # an escape can spell half of a character
++    except NotData:
++        raise
++    except (ValueError, RecursionError):
++        raise NotData("not JSON") from None
++    level, nodes = [value], 0
++    for depth in range(MAX_DEPTH + 1):
++        nodes += len(level)
++        if nodes > MAX_NODES:
++            raise NotData("too many values")
++        if any(type(v) in (int, float) and not abs(v) <= MAX_INT for v in level):
++            raise NotData("a number is out of range")
++        level = [i for v in level if isinstance(v, (dict, list)) for i in (v.values() if isinstance(v, dict) else v)]
++        if not level:
++            return value
++    raise NotData("too deep")
++
++
++def canonical(value: Any) -> str:
++    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
++
++
++def snapshot(value: Any) -> Any:
++    """A copy of ``value`` that nobody else holds. Something that JSON would only take changed (a tuple, a key 1) is refused."""
++    try:
++        copy = loads(canonical(value))
++    except NotData:
++        raise
++    except (TypeError, ValueError, RecursionError):
++        raise NotData("not data") from None
++    if not _same(copy, value):
++        raise NotData("not data")
++    return copy
++
++
++def digest(value: Any) -> str:
++    return hashlib.sha256(canonical(value).encode()).hexdigest()
++
++
++def _number(value: Any) -> bool:
++    return isinstance(value, (int, float)) and not isinstance(value, bool)
++
++
++def _same(a: Any, b: Any) -> bool:
++    if _number(a) and _number(b):
++        return a == b
++    if type(a) is not type(b):
++        return False
++    if isinstance(a, dict):
++        return a.keys() == b.keys() and all(_same(v, b[k]) for k, v in a.items())
++    return len(a) == len(b) and all(map(_same, a, b)) if isinstance(a, list) else a == b
++
++
++def _is(value: Any, kind: str) -> bool:
++    if kind == "number":
++        return _number(value)
++    if kind == "integer":
++        return _number(value) and value == int(value)
++    return isinstance(value, KINDS[kind])
++
++
++def check_schema(schema: Any, at: str = "") -> None:
++    """Refuse what the profile does not have, or a keyword that says nothing of its type: it would be silently ignored."""
++    def bad(why: str) -> BadSchema:
++        return BadSchema(f"{at or '/'}: {why}")
++    if not isinstance(schema, dict):
++        raise bad("a schema is an object")
++    if extra := sorted(schema.keys() - KEYS):
++        raise bad(f"not in the profile: {', '.join(extra)}")
++    kind = schema.get("type")
++    if "type" in schema and not (isinstance(kind, str) and kind in {*KINDS, "number", "integer"}):
++        raise bad("type is one name")
++    if kind is None and not schema.keys() & {"enum", "const"}:
++        raise bad("it says no type, enum or const")
++    if other := sorted(k for name, keys in OF.items() for k in keys & schema.keys() if name != ("number" if kind == "integer" else kind)):
++        raise bad(f"not of {kind}: {', '.join(other)}")
++    if schema.get("$schema", DIALECT) != DIALECT:
++        raise bad("another dialect")
++    if "enum" in schema and not (isinstance(schema["enum"], list) and schema["enum"]):
++        raise bad("enum is a list with values")
++    for key in COUNTS & schema.keys():
++        if type(schema[key]) is not int or schema[key] < 0:
++            raise bad(f"{key} is a count")
++    for key in {"minimum", "maximum"} & schema.keys():
++        if not _number(schema[key]):
++            raise bad(f"{key} is a number")
++    if type(schema.get("additionalProperties", True)) is not bool:
++        raise bad("additionalProperties is true or false")
++    properties, required = schema.get("properties", {}), schema.get("required", [])
++    if not isinstance(properties, dict):
++        raise bad("properties is an object")
++    if not (isinstance(required, list) and all(isinstance(n, str) for n in required) and len(set(required)) == len(required)):
++        raise bad("required lists different names")
++    for name, inner in properties.items():
++        check_schema(inner, f"{at}/properties/{_token(name)}")
++    if "items" in schema:
++        check_schema(schema["items"], f"{at}/items")
++
++
++def _token(name: str) -> str:
++    return name.replace("~", "~0").replace("/", "~1")
++
++
++def problem(value: Any, schema: Mapping[str, Any], path: str = "") -> Problem | None:
++    """The first reason why ``value`` is not of ``schema``, which ``check_schema`` accepted; None if it is."""
++    if "type" in schema and not _is(value, schema["type"]):
++        return Problem(f"Expected {schema['type']}", path)
++    if "const" in schema and not _same(value, schema["const"]):
++        return Problem("Not the constant", path)
++    if "enum" in schema and not any(_same(value, one) for one in schema["enum"]):
++        return Problem("Not one of the values", path)
++    for low, high, size in (("minimum", "maximum", value), ("minLength", "maxLength", value), ("minItems", "maxItems", value),
++                            ("minProperties", "maxProperties", value)):
++        if low in schema or high in schema:
++            size = value if low == "minimum" else len(value)
++            if low in schema and size < schema[low] or high in schema and size > schema[high]:
++                return Problem(f"Out of {low}/{high}", path)
++    if isinstance(value, dict):
++        properties = schema.get("properties", {})
++        for name in schema.get("required", ()):
++            if name not in value:
++                return Problem("Required property missing", path, name)
++        for name, inner in value.items():
++            if name in properties:
++                if found := problem(inner, properties[name], f"{path}/{_token(name)}"):
++                    return found
++            elif schema.get("additionalProperties") is False:
++                return Problem("Unknown property", path, name)
++    if isinstance(value, list) and "items" in schema:
++        for n, inner in enumerate(value):
++            if found := problem(inner, schema["items"], f"{path}/{n}"):
++                return found
++    return None
+diff --git a/prototype/c0/ctk/sdk.py b/prototype/c0/ctk/sdk.py
+new file mode 100644
+index 0000000..8d1c4bc
+--- /dev/null
++++ b/prototype/c0/ctk/sdk.py
+@@ -0,0 +1,57 @@
++"""The same service from a program. The builder only describes: what comes out of it is data."""
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import Any, Mapping
++
++from .core import Service
++from .schema import snapshot
++
++
++@dataclass(frozen=True)
++class Step:
++    id: str
++    capability: str
++
++
++def step(id: str, capability: str) -> Step:
++    if not isinstance(id, str) or not isinstance(capability, str):
++        raise TypeError("a step names a registered capability; it takes no function")
++    return Step(id, capability)
++
++
++@dataclass(frozen=True)
++class Pipeline:
++    steps: tuple[Step, ...]
++    input_type: str
++    output_type: str
++    limits: Mapping[str, int]
++
++    def to_definition(self) -> dict[str, Any]:
++        origins = ("$input", *(s.id for s in self.steps))
++        return snapshot({"compositionVersion": 1, "inputType": self.input_type, "outputType": self.output_type,
++                         "steps": [{"id": s.id, "capability": s.capability, "from": o} for s, o in zip(self.steps, origins)],
++                         "output": origins[-1], "limits": dict(self.limits)})
++
++
++def compose(*steps: Step, input_type: str, output_type: str, limits: Mapping[str, int]) -> Pipeline:
++    return Pipeline(steps, input_type, output_type, limits)
++
++
++class Client:
++    """The host makes it, over a service that already has its context. It adds no check and skips none."""
++
++    def __init__(self, service: Service):
++        self._invoke = service.invoke
++
++    def invoke(self, capability: str, value: Mapping[str, Any], *, mode: str = "observe") -> dict[str, Any]:
++        return self._invoke(capability, value, mode=mode)
++
++    def describe(self, capability: str) -> dict[str, Any]:
++        return self._invoke("reflect.describe@1", {"capability": capability})
++
++    def check(self, definition: Mapping[str, Any]) -> dict[str, Any]:
++        return self._invoke("compose.check@1", definition)
++
++    def run(self, definition: Mapping[str, Any], value: Mapping[str, Any]) -> dict[str, Any]:
++        return self._invoke("compose.run@1", {"composition": definition, "input": value})
+diff --git a/prototype/c0/documents_provider.py b/prototype/c0/documents_provider.py
+new file mode 100644
+index 0000000..4867694
+--- /dev/null
++++ b/prototype/c0/documents_provider.py
+@@ -0,0 +1,21 @@
++"""Second provider: it reads a library of documents, and gives the text to whatever takes text."""
++from pathlib import Path
++
++from ctk.core import QUERY, Binding, Outcome, Provider
++
++NAME = {"type": "object", "properties": {"document": {"type": "string", "minLength": 1, "description": "The name of its folder"}},
++        "required": ["document"], "additionalProperties": False}
++
++
++def documents(library: Path) -> Provider:
++    def read(value, _):
++        name = value["document"]
++        if Path(name).name != name or name.startswith("."):
++            return Outcome("refused", reasons=({"code": "NOT_A_NAME"},))
++        try:
++            return {"text": (library / name / "source.txt").read_text(encoding="utf-8")}
++        except FileNotFoundError:
++            return Outcome("unknown", reasons=({"code": "DOCUMENT_MISSING"},))
++    return Provider("documents", {"documents.name@1": NAME}, (Binding(
++        {"id": "documents.read@1", "descriptorVersion": 1, "description": "The text of a document of the library.",
++         "inputType": "documents.name@1", "outputType": "text.value@1", "effects": {"class": QUERY}}, QUERY, read),))
+diff --git a/prototype/c0/foreign.json b/prototype/c0/foreign.json
+new file mode 100644
+index 0000000..989682b
+--- /dev/null
++++ b/prototype/c0/foreign.json
+@@ -0,0 +1,84 @@
++{
++ "notice": "The two schemas are of Acessilia Toolbox, commit b44c199, MIT License, Copyright of its authors: https://github.com/A11yDevs/acessilia-toolbox/blob/b44c19975463a57b1bb5db952bf3ce52ee87c427/LICENSE",
++ "code.normalize@1": {
++  "types": {
++   "code-block@1": {
++    "$schema": "http://json-schema.org/draft-07/schema#",
++    "$id": "urn:a11y-devs:schema:code-block:1.0.0",
++    "title": "Code Block",
++    "description": "A code block extracted from a document, with optional language hint.",
++    "type": "object",
++    "additionalProperties": false,
++    "required": [
++     "code"
++    ],
++    "properties": {
++     "code": {
++      "type": "string",
++      "description": "Raw code content, possibly with markdown fences or shell prompts."
++     },
++     "language": {
++      "type": "string",
++      "description": "Optional language hint (e.g. python, javascript)."
++     },
++     "filename": {
++      "type": "string",
++      "description": "Optional source filename for language detection."
++     }
++    }
++   },
++   "normalized-code@1": {
++    "$schema": "http://json-schema.org/draft-07/schema#",
++    "$id": "urn:a11y-devs:schema:normalized-code:1.0.0",
++    "title": "Normalized Code",
++    "description": "A normalized code block with detected language, cleaned content, and line statistics.",
++    "type": "object",
++    "additionalProperties": false,
++    "required": [
++     "original",
++     "normalized",
++     "language",
++     "line_count",
++     "blank_line_count",
++     "character_count"
++    ],
++    "properties": {
++     "original": {
++      "type": "string",
++      "description": "Original raw code before normalization."
++     },
++     "normalized": {
++      "type": "string",
++      "description": "Cleaned and normalized code content."
++     },
++     "language": {
++      "type": "string",
++      "description": "Detected or provided programming language."
++     },
++     "line_count": {
++      "type": "integer",
++      "minimum": 0,
++      "description": "Total number of code lines."
++     },
++     "blank_line_count": {
++      "type": "integer",
++      "minimum": 0,
++      "description": "Number of blank lines in the normalized code."
++     },
++     "character_count": {
++      "type": "integer",
++      "minimum": 0,
++      "description": "Total character count of normalized code."
++     }
++    }
++   }
++  },
++  "input": {
++   "code": "x = 1  \n\ny = 2  \n",
++   "language": "python"
++  }
++ },
++ "pdf.validate.pdf_ua@1": {
++  "input": "artifact/document@1"
++ }
++}
+\ No newline at end of file
+diff --git a/prototype/c0/mutations.py b/prototype/c0/mutations.py
+new file mode 100644
+index 0000000..dc5461f
+--- /dev/null
++++ b/prototype/c0/mutations.py
+@@ -0,0 +1,48 @@
++"""Break the prototype in a copy, one way at a time, and see that a test finds it. Run: python prototype/c0/mutations.py"""
++import shutil
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++HERE = Path(__file__).parent
++MUTATIONS = [
++    ("import a provider in the core", "core.py", "import re\n", "import re\nimport sawe\n"),
++    ("repeat a schema in the descriptor", "core.py", '"examples"}', '"examples", "inputSchema"}'),
++    ("run in the check", "core.py", '        return {"valid": True} if why is None else {"valid": False, "message": why}',
++     '        if why is None:\n            self._compose(value, {"text": "x"})\n        return {"valid": True} if why is None else {"valid": False, "message": why}'),
++    ("look only at the first step", "core.py", "for step in steps:\n", "for step in steps[:1]:\n"),
++    ("take no context for a person", "core.py", "        context = self._who()\n", '        context = self._who() or "person"\n'),
++    ("show in the help what is hidden", "core.py", "if b.neutral or context is not None and self._sees(context, b)]", "]"),
++    ("let a mediation that failed allow", "core.py", 'return end("denied", "MEDIATION_UNAVAILABLE", "Nobody decided")', "against = ()"),
++    ("compose over what is not ok", "core.py", 'if answer["status"] != "ok":', 'if answer["status"] == "error":'),
++    ("compose an effect", "core.py", "if binding.effect != QUERY:\n", "if binding.effect == SENSITIVE:\n"),
++    ("take pending with nobody to ask", "core.py", 'said.status in ("pending", "uncertain") and not said.operation', "False"),
++    ("call a failed effect an error", "core.py", 'return end("uncertain", "IMPLEMENTATION_FAILED"', 'return end("error", "IMPLEMENTATION_FAILED"'),
++    ("trust the class of the descriptor", "core.py", 'or shown["effects"].get("class") != binding.effect', ""),
++    ("take true for a number", "schema.py", "isinstance(value, (int, float)) and not isinstance(value, bool)", "isinstance(value, (int, float))"),
++    ("keep the last of a repeated key", "schema.py", "if len(found) != len(pairs):", "if False:"),
++    ("ignore an unknown keyword", "schema.py", "if extra := sorted(schema.keys() - KEYS):", "if extra := []:")]
++
++
++def main() -> int:
++    missed = 0
++    for name, file, old, new in MUTATIONS:
++        with tempfile.TemporaryDirectory() as folder:
++            root = Path(folder)
++            for part in ("src", "examples", "docs", "tests/fixtures", "prototype"):
++                shutil.copytree(HERE.parents[1] / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
++            target = root / "prototype/c0/ctk" / file
++            text = target.read_text()
++            assert text.count(old) == 1, f"{name}: {text.count(old)} places"
++            target.write_text(text.replace(old, new))
++            done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "prototype/c0"], cwd=root, capture_output=True, text=True)
++            found = done.returncode == 1 or "ImportError" in done.stdout
++            why = next((line for line in done.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), "").split(" - ")[0]
++            print(("found  " if found else "MISSED ") + name + "  " + why.split("::")[-1])
++            missed += not found
++    return missed
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/prototype/c0/sawe_provider.py b/prototype/c0/sawe_provider.py
+new file mode 100644
+index 0000000..c2951db
+--- /dev/null
++++ b/prototype/c0/sawe_provider.py
+@@ -0,0 +1,92 @@
++"""Third provider: three queries of SAWE, through the handlers of its CLI. Nothing of the domain is written again.
++
++The profile and the folders are of the context that the host resolved, and never of the payload."""
++import argparse
++from contextlib import closing
++from dataclasses import dataclass
++from functools import cached_property
++from pathlib import Path
++
++from ctk.core import QUERY, Binding, Outcome, Provider
++from sawe import cli
++from sawe.composition import Composition
++from sawe.journal import JournalReading
++from sawe.planning import PlanningError
++
++STATES = ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"]
++WORD, ANY, LIST = {"type": "string"}, {"type": "object"}, {"type": "array", "items": {"type": "object"}}
++TYPES = {
++    "sawe.nothing@1": {"type": "object", "additionalProperties": False},
++    "sawe.domains@1": {"type": "object", "properties": {"domains": {"type": "array", "items": WORD}}, "required": ["domains"],
++                       "additionalProperties": False},
++    "sawe.operation-name@1": {"type": "object", "properties": {"operation": {**WORD, "description": "Its id, or the one of its dispatch"}},
++                              "required": ["operation"], "additionalProperties": False},
++    # ``dispatch_id`` and ``profile`` may be null, and the profile of schemas cannot say "a string or null": they are left out.
++    "sawe.operation@1": {"type": "object", "properties": {
++        "operation_id": WORD, "state": {"enum": STATES}, "capability": WORD, "target": WORD, "domain": WORD, "unit_id": WORD,
++        "events": {"type": "array", "items": {"type": "object", "properties": {"at": {"type": "number"}, "kind": WORD}, "required": ["at", "kind"]}}},
++        "required": ["operation_id", "state", "capability", "target", "domain", "unit_id", "events"]},
++    "sawe.plan-request@1": {"type": "object", "properties": {
++        "target": WORD, "goal": {**WORD, "description": "By default, the one of the catalog"},
++        "max_depth": {"type": "integer", "minimum": 1}, "max_states": {"type": "integer", "minimum": 1}},
++        "required": ["target"], "additionalProperties": False},
++    "sawe.plan@1": {"type": "object", "properties": {
++        "status": {"enum": ["plan_found", "goal_satisfied"]}, "shadow": {"const": True}, "domain": WORD, "goal": ANY, "reasons": LIST,
++        "steps": {"type": "array", "items": {"type": "object", "properties": {
++            "action": WORD, "stage": WORD, "human_only": {"type": "boolean"}}, "required": ["action", "human_only"]}}},
++        "required": ["status", "shadow", "domain", "steps", "reasons"]},
++}
++PLANS = {"plan_found": "ok", "goal_satisfied": "ok", "unsolvable_in_model": "blocked", "search_limit": "unknown", "abstain": "unknown",
++         "invalid_model": "error"}
++
++
++@dataclass(frozen=True)
++class Host:
++    """What the host resolved for this call."""
++    config_dir: Path
++    state_dir: Path
++    profile: str
++    role: str = "coordinator"
++
++
++class _Reading(cli.Context):
++    @cached_property
++    def journal(self):  # a copy: a query creates none (inventory, 4.2)
++        copy = JournalReading(self.journal_path)
++        if not copy.available:
++            raise ValueError("the journal could not be read")
++        return copy
++
++
++def sawe(runtimes) -> Provider:
++    composition = Composition(runtimes, (), cli.COMMANDS)
++
++    def context(host: Host, **asked) -> _Reading:
++        return _Reading(argparse.Namespace(config_dir=host.config_dir, state_dir=host.state_dir, profile=host.profile,
++                                           authorization=None, config=None, **asked), composition)
++
++    def domains(_, host):
++        return cli._domain(context(host, cmd="domain", domain_cmd="list"))
++
++    def operation(value, host):
++        ctx = context(host, cmd="operation", operation=value["operation"])
++        with closing(ctx.journal):
++            if (ctx.journal.get(value["operation"]) or ctx.journal.by_dispatch(value["operation"])) is None:
++                return Outcome("error", reasons=({"code": "UNKNOWN_OPERATION"},))
++            return cli._show(ctx)
++
++    def plan(value, host):
++        asked = {"goal": None, "max_depth": 8, "max_states": 1000, **value}
++        try:
++            answer = cli._plan(context(host, cmd="plan", pddl=False, ir=False, bindings=False, **asked))
++        except PlanningError:
++            return Outcome("error", reasons=({"code": "PLANNING_NOT_ENABLED"},))
++        return Outcome(PLANS[answer["status"]], answer, tuple(answer["reasons"]))
++
++    def one(name, takes, gives, run, description):
++        return Binding({"id": name, "descriptorVersion": 1, "description": description, "inputType": takes, "outputType": gives,
++                        "effects": {"class": QUERY}}, QUERY, run)
++    return Provider("sawe", TYPES, (
++        one("domain.list@1", "sawe.nothing@1", "sawe.domains@1", domains, "The installed domains."),
++        one("workflow.operation@1", "sawe.operation-name@1", "sawe.operation@1", operation, "One recorded operation, with its events."),
++        one("workflow.plan@1", "sawe.plan-request@1", "sawe.plan@1", plan, "A plan in shadow mode. It authorizes nothing.")))
+diff --git a/prototype/c0/test_c0.py b/prototype/c0/test_c0.py
+new file mode 100644
+index 0000000..8b39699
+--- /dev/null
++++ b/prototype/c0/test_c0.py
+@@ -0,0 +1,478 @@
++"""The six questions of the slice C0 (plan, section 4). Run: pytest prototype/c0"""
++import ast
++import importlib.util
++import io
++import json
++import random
++import shutil
++import subprocess
++import sys
++from pathlib import Path
++
++import jsonschema
++import pytest
++
++HERE = Path(__file__).parent
++ROOT = HERE.parents[1]
++sys.path[:0] = [str(HERE), str(ROOT / "src")]
++
++import sawe_provider  # noqa: E402
++from ctk import cli as shell  # noqa: E402
++from ctk.core import LOCAL, QUERY, SENSITIVE, Binding, Outcome, Provider, RegistryError, Service  # noqa: E402
++from ctk.schema import KEYS, BadSchema, NotData, check_schema, digest, loads, problem, snapshot  # noqa: E402
++from ctk.sdk import Client, compose, step  # noqa: E402
++from documents_provider import documents  # noqa: E402
++from sawe.cli import main as legacy  # noqa: E402
++from text_provider import CLEAN, TEXT, VALUE  # noqa: E402
++
++spec = importlib.util.spec_from_file_location("documents_demo", ROOT / "examples/documents/documents_demo.py")
++demo = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(demo)
++
++
++class Mediation:
++    """False, and controlled by the test. ``asked`` is every decision that was asked for."""
++
++    def __init__(self, hidden=(), against=(), broken=False):
++        self.hidden, self.against, self.broken, self.asked = hidden, tuple(against), broken, []
++
++    def visible(self, context, descriptor):
++        return descriptor["id"] not in self.hidden
++
++    def decide(self, context, descriptor, value):
++        self.asked.append(descriptor["id"])
++        if self.broken:
++            raise RuntimeError("no policy")
++        return self.against
++
++
++def shown(name, effect=QUERY, takes="text.value@1", gives="text.value@1", **more):
++    return {"id": name, "descriptorVersion": 1, "description": name, "inputType": takes, "outputType": gives, "effects": {"class": effect}, **more}
++
++
++def counted(name, effect=QUERY, says=None, neutral=False):
++    calls = []
++
++    def run(value, context):
++        calls.append(value)
++        return value if says is None else says
++    return Provider(name, {}, (Binding(shown(name, effect), effect, run, neutral=neutral),)), calls
++
++
++# C0-T1
++
++def test_the_core_imports_only_the_standard_library():
++    for file in (HERE / "ctk").glob("*.py"):
++        for node in ast.walk(ast.parse(file.read_text())):
++            if isinstance(node, ast.Import):
++                assert all(a.name.split(".")[0] in sys.stdlib_module_names for a in node.names), file
++            if isinstance(node, ast.ImportFrom):
++                assert (node.module or "").split(".")[0] in ({"core", "schema"} if node.level else sys.stdlib_module_names), file
++                if file.name in ("core.py", "schema.py"):
++                    assert not node.level or node.module == "schema", file
++    told = subprocess.run([sys.executable, "-c", "import ctk, ctk.core, sys; print(*(m for m in sys.modules if m.split('.')[0] in ('ctk',"
++                           "'sawe', 'clips', 'jsonschema', 'argparse', 'subprocess', 'socket')))"], cwd=HERE, capture_output=True, text=True)
++    assert told.stdout.split() == ["ctk", "ctk.schema", "ctk.core"], told.stderr
++
++
++# C0-T2: the commits of the prototype say that the core did not change; here, that what is new composes with what was there.
++
++def test_a_second_domain_feeds_the_first(tmp_path):
++    (tmp_path / "report").mkdir()
++    (tmp_path / "report/source.txt").write_text("  e\u0301  ")
++    client = Client(Service([TEXT, documents(tmp_path)], Mediation(), lambda: "somebody"))
++    made = compose(step("read", "documents.read@1"), step("clean", "text.clean@1"), input_type="documents.name@1",
++                   output_type="text.value@1", limits={"maxCalls": 3}).to_definition()
++    assert client.check(made)["result"] == {"valid": True}
++    assert client.run(made, {"document": "report"})["result"] == {"text": "\u00e9"}
++    stopped = client.run(made, {"document": "absent"})
++    assert (stopped["status"], stopped["reasons"]) == ("unknown", [{"code": "DOCUMENT_MISSING", "step": "read"}])
++    assert client.run(made, {"document": "../report"})["status"] == "refused"
++
++
++# C0-T3
++
++class Both:
++    """The same folder seen by the command of today and by the capability."""
++
++    def __init__(self, path, capsys, planning=True):
++        self.path, self.capsys = path / "d", capsys
++        shutil.copytree(ROOT / "examples/documents", self.path)
++        file = self.path / "profiles/documents.json"
++        told = json.loads(file.read_text())
++        if planning:
++            told["config"]["planning"] = "documents.planning@1"
++        file.write_text(json.dumps(told))
++        self.mediation = Mediation()
++        host = sawe_provider.Host(self.path, self.path / "state", "documents")
++        self.service = Service([sawe_provider.sawe([demo.DocumentsHost()])], self.mediation, lambda: host)
++
++    def old(self, *args):
++        code = legacy(["--config-dir", str(self.path), "--state-dir", str(self.path / "state"), *args],
++                      runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
++        return code, json.loads(self.capsys.readouterr().out)
++
++    def new(self, name, **value):
++        return self.service.invoke(name, value)
++
++
++@pytest.fixture
++def both(tmp_path, capsys):
++    return Both(tmp_path, capsys)
++
++
++def test_the_domains_are_the_same(both):
++    assert (0, both.new("domain.list@1")["result"]) == both.old("domain", "list")
++
++
++# (options of the command, input of the capability, status of today, its code, result of the capability): written by hand.
++PLANS = [
++    (("report",), {"target": "report"}, "abstain", 0, "unknown"),
++    (("absent",), {"target": "absent"}, "abstain", 0, "unknown"),
++    (("report", "--max-depth", "1"), {"target": "report", "max_depth": 1}, "search_limit", 0, "unknown"),
++    (("report", "--goal", "nope"), {"target": "report", "goal": "nope"}, "invalid_model", 0, "error"),
++    (("report", "--goal", "validated"), {"target": "report", "goal": "validated"}, "plan_found", 0, "ok"),
++    (("report", "--max-depth", "0"), {"target": "report", "max_depth": 0}, "error", 1, "error"),
++    (("../report",), {"target": "../report"}, "error", 1, "error")]
++
++
++@pytest.mark.parametrize("options, value, status, code, outcome", PLANS)
++def test_a_plan_keeps_its_meaning(both, options, value, status, code, outcome):
++    ended, old = both.old("plan", "--profile", "documents", *options)
++    new = both.new("workflow.plan@1", **value)
++    assert (old["status"], ended, new["status"]) == (status, code, outcome)
++    if code == 0:
++        assert new.get("result", new.get("details")) == old
++        assert new.get("reasons", []) == (old["reasons"])
++    assert not (both.path / "state").exists()
++
++
++def test_a_goal_that_is_met_is_a_result(both):
++    folder = both.path / "library/report"
++    demo.extract(folder, "a")
++    demo.validate(folder, "b")
++    _, old = both.old("plan", "--profile", "documents", "report", "--goal", "validated")
++    assert old["status"] == "goal_satisfied"
++    new = both.new("workflow.plan@1", target="report", goal="validated")
++    assert (new["status"], new["result"]) == ("ok", old)
++
++
++def test_every_status_of_a_plan_has_an_outcome():
++    surface = json.loads((ROOT / "tests/fixtures/public_surface/surface-1.json").read_text())["commands"]["plan"]["answers"][0]
++    page = (ROOT / "docs/specs/sep-0005/inventario.md").read_text()
++    assert set(surface["fields"]["status"]["values"]) == set(sawe_provider.PLANS)
++    for status, outcome in sawe_provider.PLANS.items():
++        assert f"| `plan` | `{status}` | 0 | `{outcome}` |" in page
++
++
++def test_a_profile_without_planning_is_an_error_in_both(tmp_path, capsys):
++    both = Both(tmp_path, capsys, planning=False)
++    assert both.old("plan", "--profile", "documents", "report")[0] == 1
++    assert both.new("workflow.plan@1", target="report")["reasons"] == [{"code": "PLANNING_NOT_ENABLED"}]
++
++
++def test_an_operation_is_shown_as_it_is_recorded(both):
++    code, _ = both.old("next", "--profile", "documents", "report")
++    journal = demo.Journal(both.path / "state/journal.db")
++    host = demo.DocumentsHost()
++    profile = sawe_provider.cli.load_profile(both.path / "profiles/documents.json")
++    from sawe.engine import Action, Capability, Decision, Engine
++
++    class Yes:
++        def evaluate(self, action, facts):
++            return Decision(True, ())
++    capability = host.capability("local", "extract_structure", {"adapter": "local"}, profile=profile, parameters={}, authorization={}, journal=journal)
++    assert isinstance(capability, Capability)
++    made = Engine(Yes(), {"extract_structure": capability}).run(Action("extract_structure", "report", {}), execute=True)
++    name = journal.pending()[0]["operation_id"]
++    code, old = both.old("operation", "show", name)
++    new = both.new("workflow.operation@1", operation=name)
++    assert made["status"] == "submitted" and code == 0 and new["status"] == "ok" and new["result"] == old
++    assert both.new("workflow.operation@1", operation=old["dispatch_id"])["result"] == old
++
++
++def test_an_operation_that_is_not_there(both):
++    code, old = both.old("operation", "show", "nope")
++    assert (code, old["status"]) == (1, "error")
++    shutil.rmtree(both.path / "state")
++    new = both.new("workflow.operation@1", operation="nope")
++    assert (new["status"], new["reasons"]) == ("error", [{"code": "UNKNOWN_OPERATION"}])
++    assert not (both.path / "state").exists()  # the command of today creates the journal
++
++
++# C0-T4
++
++def test_the_builder_and_the_data_are_the_same_composition():
++    made = compose(step("normalize", "text.normalize@1"), step("trim", "text.trim@1"), input_type="text.value@1",
++                   output_type="text.value@1", limits={"maxCalls": 2, "timeoutMs": 2000}).to_definition()
++    assert made == CLEAN and digest(made) == digest(json.loads(json.dumps(CLEAN)))
++    service, given = Service([TEXT]), {"text": "  e\u0301 "}
++    answers = [Client(service).run(made, given), service.invoke("text.clean@1", given)]
++    out = io.StringIO()
++    assert shell.main(["compose.run@1"], service, io.StringIO(json.dumps({"composition": CLEAN, "input": given})), out) == 0
++    assert [a["result"] for a in [*answers, json.loads(out.getvalue())]] == [{"text": "\u00e9"}] * 3
++
++
++def test_a_function_is_no_step():
++    with pytest.raises(TypeError):
++        step("normalize", lambda value: value)
++    for value in ({"f": len}, {1: "a"}, ("a",), {"n": float("nan")}):
++        with pytest.raises(NotData):
++            snapshot(value)
++
++
++def sequence(*names, takes="text.value@1", gives="text.value@1", calls=16):
++    return compose(*(step(f"s{n}", name) for n, name in enumerate(names)), input_type=takes, output_type=gives,
++                   limits={"maxCalls": calls}).to_definition()
++
++
++@pytest.mark.parametrize("effect", [LOCAL, SENSITIVE])
++def test_a_leaf_with_an_effect_is_refused_before_the_first_call(effect):
++    first, calls = counted("a.first@1")
++    second, effects = counted("a.effect@1", effect)
++    client = Client(Service([TEXT, first, second], Mediation(), lambda: "somebody"))
++    made = sequence("a.first@1", "a.effect@1")
++    assert "has no effects" in client.check(made)["result"]["message"]
++    assert client.run(made, {"text": "x"})["status"] == "refused"
++    with pytest.raises(RegistryError, match="no effects"):  # nor inside one that is installed
++        Service([TEXT, first, second, Provider("n", {}, (Binding(shown("a.nested@1"), QUERY, definition=made),))])
++    assert calls == effects == []
++
++
++def test_a_nested_composition_is_looked_at_whole():
++    outer = Provider("outer", {}, (Binding(shown("a.outer@1"), QUERY, definition=sequence("text.clean@1", "text.trim@1", calls=3), neutral=True),))
++    client = Client(Service([TEXT, outer]))
++    assert client.run(sequence("a.outer@1"), {"text": " x "})["result"] == {"text": "x"}
++    assert client.check(sequence("a.outer@1", calls=2))["result"]["valid"] is False
++    with pytest.raises(RegistryError, match="contains itself"):
++        Service([TEXT, Provider("c", {}, (Binding(shown("a.one@1"), QUERY, definition=sequence("a.two@1")),
++                                          Binding(shown("a.two@1"), QUERY, definition=sequence("a.one@1"))))])
++
++
++@pytest.mark.parametrize("change", [
++    {"steps": []}, {"output": "s0"}, {"outputType": "documents.name@1"}, {"inputType": "documents.name@1"}, {"extra": 1}, {"compositionVersion": 2},
++    {"steps": [{"id": "s0", "capability": "text.trim@1", "from": "s1"}, {"id": "s1", "capability": "text.trim@1", "from": "s0"}]},
++    {"steps": [{"id": "s0", "capability": "text.gone@1", "from": "$input"}], "output": "s0"}, {"limits": {}}, {"steps": 3}])
++def test_a_definition_that_does_not_close_is_refused(change):
++    made = {**sequence("text.normalize@1", "text.trim@1"), **change}
++    client = Client(Service([TEXT]))
++    assert client.check(made)["result"]["valid"] is False
++    assert client.run(made, {"text": "x"})["status"] == "refused"
++
++
++def test_checking_runs_nothing():
++    first, calls = counted("a.first@1", neutral=True)
++    client = Client(Service([TEXT, first]))
++    assert client.check(sequence("a.first@1"))["result"] == {"valid": True}
++    assert client.invoke("reflect.validate@1", {"capability": "a.first@1", "input": {"text": "x"}})["result"] == {"valid": True}
++    assert calls == []
++
++
++@pytest.mark.parametrize("status", ["observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error"])
++def test_what_is_not_ok_feeds_nothing(status):
++    whom = {"owner": "o", "id": "1", "observe": "a.look@1"}
++    first, _ = counted("a.first@1", says=Outcome(status, {"text": "x"}, operation=whom), neutral=True)
++    second, calls = counted("a.second@1", neutral=True)
++    answer = Client(Service([TEXT, first, second])).run(sequence("a.first@1", "a.second@1"), {"text": "x"})
++    assert (answer["status"], answer["operation"], calls) == (status, whom, [])
++
++
++# C0-T5
++
++@pytest.mark.parametrize("mediation, context, status, code", [
++    (None, lambda: "somebody", "denied", "MEDIATION_UNAVAILABLE"), (Mediation(broken=True), lambda: "somebody", "denied", "MEDIATION_UNAVAILABLE"),
++    (Mediation(against=["NOT_YOURS"]), lambda: "somebody", "denied", "DENIED"), (Mediation(), None, "refused", "CONTEXT_REQUIRED"),
++    (Mediation(), lambda: None, "refused", "CONTEXT_REQUIRED"), (Mediation(), lambda: 1 / 0, "refused", "CONTEXT_REQUIRED")])
++def test_without_mediation_or_context_nothing_runs(mediation, context, status, code):
++    installed, calls = counted("a.first@1")
++    service = Service([TEXT, installed], mediation, context)
++    out = io.StringIO()
++    shell.main(["a.first@1", '{"text":"x"}'], service, io.StringIO(), out)
++    for answer in (service.invoke("a.first@1", {"text": "x"}), json.loads(out.getvalue())):
++        assert (answer["status"], answer["error"]["code"]) == (status, code)
++    for answer in (Client(service).run(sequence("a.first@1"), {"text": "x"}),):
++        assert answer["status"] in ("denied", "refused")
++    assert calls == []
++    assert service.invoke("text.trim@1", {"text": " x "})["status"] == "ok"  # it is neutral
++
++
++def test_every_leaf_is_judged_again():
++    first, _ = counted("a.first@1")
++    second, calls = counted("a.second@1")
++    mediation = Mediation()
++    service = Service([TEXT, first, second], mediation, lambda: "somebody")
++    assert Client(service).run(sequence("a.first@1", "a.second@1"), {"text": "x"})["status"] == "ok"
++    assert mediation.asked == ["a.first@1", "a.second@1"]
++    mediation.decide = lambda context, descriptor, value: ("NO",) if descriptor["id"] == "a.second@1" else ()
++    assert Client(service).run(sequence("a.first@1", "a.second@1"), {"text": "x"})["status"] == "denied" and len(calls) == 1
++
++
++def test_what_is_hidden_is_told_as_what_is_not_there():
++    first, calls = counted("a.secret@1")
++    service = Service([TEXT, first], Mediation(hidden=["a.secret@1"]), lambda: "somebody")
++    out = io.StringIO()
++    shell.main(["--help"], service, io.StringIO(), out)
++    assert "a.secret@1" not in out.getvalue() + json.dumps(service.invoke("reflect.list@1", {}))
++    for name in ("reflect.describe@1", "reflect.help@1"):
++        assert service.invoke(name, {"capability": "a.secret@1"}) == service.invoke(name, {"capability": "a.gone@1"})
++    hidden, gone = (service.invoke(n, {"text": "x"}) for n in ("a.secret@1", "a.gone@1"))
++    assert hidden["error"] == gone["error"]
++    assert Client(service).run(sequence("a.secret@1"), {"text": "x"})["status"] == "refused" and calls == []
++    told = [Client(service).check(sequence(n))["result"]["message"].replace(n, "X") for n in ("a.secret@1", "a.gone@1")]
++    assert told[0] == told[1]
++    assert "a.secret@1" not in json.dumps(Service([TEXT, first], Mediation()).invoke("reflect.list@1", {}))  # nobody calls
++
++
++def test_an_effect_is_asked_for_and_its_failure_is_uncertain():
++    installed, calls = counted("a.effect@1", LOCAL)
++    service = Service([TEXT, installed], Mediation(), lambda: "somebody")
++    assert service.invoke("a.effect@1", {"text": "x"})["error"]["code"] == "NOT_OBSERVABLE" and calls == []
++    assert service.invoke("a.effect@1", {"text": "x"}, mode="execute")["status"] == "ok"
++    broken, _ = counted("a.broken@1", SENSITIVE, says={"text": 1})
++    assert Service([TEXT, broken], Mediation(), lambda: "x").invoke("a.broken@1", {"text": "x"}, mode="execute")["status"] == "uncertain"
++    broken, _ = counted("a.broken@1", says={"text": 1})
++    assert Service([TEXT, broken], Mediation(), lambda: "x").invoke("a.broken@1", {"text": "x"})["status"] == "error"
++
++
++# C0-T6
++
++GOOD = [{"type": "string", "minLength": 1, "maxLength": 3}, {"type": "integer", "minimum": 0, "maximum": 2}, {"type": "number", "minimum": 0.5},
++        {"enum": ["a", 1, True, None]}, {"const": 1}, {"const": False}, {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 2},
++        {"type": "object", "properties": {"a": {"type": "string"}, "b/~": {"type": "boolean"}}, "required": ["a"], "additionalProperties": False},
++        {"type": "object", "minProperties": 1, "maxProperties": 1}, {"type": "null"}, {"enum": [[1], {"a": 0}]}, VALUE, *sawe_provider.TYPES.values()]
++BAD = [{"type": ["string", "null"]}, {"$ref": "#/a"}, {"anyOf": [{"type": "string"}]}, {"type": "string", "pattern": "a"}, {"type": "string", "default": ""},
++       {"type": "string", "format": "uri"}, {"type": "string", "minimum": 1}, {}, {"type": "text"}, {"type": "array", "items": [{"type": "string"}]},
++       {"type": "object", "additionalProperties": {"type": "string"}}, {"type": "object", "properties": {"a": {"pattern": "x"}}}, True,
++       {"type": "string", "minLength": True}, {"type": "string", "minLength": -1}, {"enum": []}, {"type": "object", "required": ["a", "a"]},
++       {"type": "string", "$schema": "http://json-schema.org/draft-07/schema#"}, {"type": "integer", "exclusiveMinimum": 0}]
++
++
++@pytest.mark.parametrize("schema", BAD)
++def test_what_is_out_of_the_profile_is_refused(schema):
++    with pytest.raises(BadSchema):
++        check_schema(schema)
++
++
++def values(random):
++    leaf = [None, True, False, 0, 1, 2, 3, -1, 1.0, 0.5, 2.5, "", "a", "ab", "abcd", "\U0001f600" * 3]
++
++    def one(depth):
++        kind = random.random()
++        if depth and kind < .25:
++            return [one(depth - 1) for _ in range(random.randrange(4))]
++        if depth and kind < .6:
++            names = ["a", "b/~", "c", "text", "target", "max_depth", "domains", "operation"]
++            return {n: one(depth - 1) for n in random.sample(names, random.randrange(4))}
++        return random.choice(leaf)
++    return one
++
++
++def test_the_reader_says_what_the_oracle_says():
++    made, seen = values(random.Random(5)), {True: 0, False: 0}
++    for schema in GOOD:
++        check_schema(schema)
++        jsonschema.Draft202012Validator.check_schema(schema)
++        oracle = jsonschema.Draft202012Validator(schema)
++        for _ in range(3000):
++            value = made(2)
++            valid = oracle.is_valid(value)
++            assert (problem(value, schema) is None) == valid, (schema, value)
++            seen[valid] += 1
++    assert min(seen.values()) > 1000
++
++
++def test_a_problem_says_where():
++    schema = {"type": "object", "properties": {"a/b": {"type": "array", "items": VALUE}}}
++    assert problem({"a/b": [{"text": "x"}, {}]}, schema)[1:] == ("/a~1b/1", "text")
++
++
++@pytest.mark.parametrize("text", ['{"a":1,"a":2}', "NaN", "[1e999]", "9007199254740993", "", "{", '"\\ud800"', "[" * 40 + "]" * 40,
++                                  "[" * 100_000, json.dumps(["x" * 1024] * 1100), json.dumps([0] * 30_000), "1 2"])
++def test_text_that_is_no_data(text):
++    with pytest.raises(NotData):
++        loads(text)
++
++
++def test_the_profile_is_the_one_of_the_sep():
++    page = (ROOT / "docs/architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md").read_text()
++    rows = page.split("| Categoria | Palavras-chave |")[1].split("\n\n")[0]
++    assert all(f"`{key}`" in rows for key in KEYS) and rows.count("`") // 2 == len(KEYS)
++
++
++# Contracts of another project, copied as data (Acessilia Toolbox, MIT, b44c199): schemas/code-block@1 and schemas/normalized-code@1.
++@pytest.fixture
++def foreign():
++    return json.loads((HERE / "foreign.json").read_text())
++
++
++def test_a_foreign_synchronous_contract_enters_without_the_core_knowing_it(foreign):
++    types = {f"code.{name}": schema for name, schema in foreign["code.normalize@1"]["types"].items()}
++    takes, gives = types
++    for schema in types.values():
++        schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"  # what an adapter has to do: the dialect and the id
++        assert schema.pop("$id")
++
++    def run(value, _):
++        lines = [line.rstrip() for line in value["code"].splitlines()]
++        clean = "\n".join(lines)
++        return {"original": value["code"], "normalized": clean, "language": value.get("language", "text"), "line_count": len(lines),
++                "blank_line_count": lines.count(""), "character_count": len(clean)}
++    service = Service([Provider("code", types, (Binding(shown("code.normalize@1", takes=takes, gives=gives), QUERY, run, neutral=True),))])
++    assert service.invoke("code.normalize@1", foreign["code.normalize@1"]["input"])["result"]["blank_line_count"] == 1
++    assert service.invoke("code.normalize@1", {})["error"]["code"] == "INVALID_INPUT"
++
++
++def test_a_foreign_contract_that_does_not_fit_says_why(foreign):
++    told = foreign["pdf.validate.pdf_ua@1"]
++    with pytest.raises(RegistryError, match="artifact/document@1 is not registered"):  # bytes: there is no type for them
++        Service([TEXT, Provider("pdf", {}, (Binding(shown("pdf.validate.pdf_ua@1", takes=told["input"]), QUERY, lambda v, _: v),))])
++    with pytest.raises(RegistryError, match="not a name"):  # and the bar is not in the grammar
++        Service([Provider("pdf", {told["input"]: VALUE})])
++
++
++def test_submitting_and_looking_need_no_job_in_the_core():
++    done, submitted = {}, []
++
++    def submit(value, _):
++        submitted.append(value)
++        done["op-1"] = "queued"
++        return Outcome("pending", operation={"owner": "store-1", "id": "op-1", "observe": "jobs.look@1"})
++    jobs = Provider("jobs", {"jobs.name@1": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
++                             "jobs.state@1": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]}}, (
++        Binding(shown("jobs.submit@1", SENSITIVE), SENSITIVE, submit),
++        Binding(shown("jobs.look@1", takes="jobs.name@1", gives="jobs.state@1"), QUERY, lambda v, _: {"state": done[v["id"]]}),
++        Binding(shown("jobs.silent@1", SENSITIVE), SENSITIVE, lambda v, _: Outcome("pending"))))
++    service = Service([TEXT, jobs], Mediation(), lambda: "somebody")
++    answer = service.invoke("jobs.submit@1", {"text": "x"}, mode="execute")
++    assert answer["status"] == "pending" and "result" not in answer
++    told = answer["operation"]
++    assert service.invoke(told["observe"], {"id": told["id"]})["result"] == {"state": "queued"}
++    done["op-1"] = "finished"
++    assert service.invoke(told["observe"], {"id": told["id"]})["result"] == {"state": "finished"}
++    assert len(submitted) == 1
++    assert service.invoke("jobs.silent@1", {"text": "x"}, mode="execute")["status"] == "uncertain"  # it does not say whom to ask
++
++
++# The registry
++
++@pytest.mark.parametrize("provider, why", [
++    (Provider("p", {"text.value@1": VALUE}), "registered twice"),
++    (Provider("p", {"a.b@1": {"type": "string", "pattern": "x"}}), "not in the profile"),
++    (Provider("p", {}, (Binding(shown("a.b@1", inputSchema=VALUE), QUERY, len),)), "not of a descriptor"),
++    (Provider("p", {}, (Binding(shown("a.b@1", QUERY), LOCAL, len),)), "class of effect"),
++    (Provider("p", {}, (Binding(shown("a.b@1", takes="a.gone@1"), QUERY, len),)), "not registered"),
++    (Provider("p", {}, (Binding(shown("text.trim@1"), QUERY, len),)), "registered twice"),
++    (Provider("p", {}, (Binding(shown("a.b@01"), QUERY, len),)), "not a name"),
++    (Provider("p", {}, (Binding(shown("a.b@1"), QUERY),)), "one implementation")])
++def test_a_catalog_that_is_ambiguous_is_refused_whole(provider, why):
++    with pytest.raises(RegistryError, match=why):
++        Service([TEXT, provider])
++
++
++def test_the_command_line_takes_one_object():
++    service = Service([TEXT])
++    for argv, given in ((["text.trim@1"], ""), (["text.trim@1", "{}", "{}"], ""), (["text.trim@1", "--mode", "live", "{}"], "")):
++        out = io.StringIO()
++        assert shell.main(argv, service, io.StringIO(given), out) == 1 and json.loads(out.getvalue())["error"]["code"] == "NOT_DATA"
++    out = io.StringIO()
++    assert shell.main(["text.trim@1", "--value", "{}"], service, io.StringIO(), out) == 1 and out.getvalue() == ""
+diff --git a/prototype/c0/text_provider.py b/prototype/c0/text_provider.py
+new file mode 100644
+index 0000000..96d9252
+--- /dev/null
++++ b/prototype/c0/text_provider.py
+@@ -0,0 +1,22 @@
++"""First provider: pure text. It is the example of the SEP (7.2)."""
++import unicodedata
++
++from ctk.core import QUERY, Binding, Provider
++
++VALUE = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}
++CLEAN = {"compositionVersion": 1, "inputType": "text.value@1", "outputType": "text.value@1",
++         "steps": [{"id": "normalize", "capability": "text.normalize@1", "from": "$input"},
++                   {"id": "trim", "capability": "text.trim@1", "from": "normalize"}],
++         "output": "trim", "limits": {"maxCalls": 2, "timeoutMs": 2000}}
++
++
++def told(name, description, **more):
++    return {"id": name, "descriptorVersion": 1, "description": description, "inputType": "text.value@1", "outputType": "text.value@1",
++            "effects": {"class": QUERY}, "examples": [{"text": "  hello  "}], **more}
++
++
++TEXT = Provider("text", {"text.value@1": VALUE}, (
++    Binding(told("text.normalize@1", "Return NFC-normalized text."), QUERY,
++            lambda value, _: {"text": unicodedata.normalize("NFC", value["text"])}, neutral=True),
++    Binding(told("text.trim@1", "Remove the space at both ends."), QUERY, lambda value, _: {"text": value["text"].strip()}, neutral=True),
++    Binding(told("text.clean@1", "Normalize and trim."), QUERY, definition=CLEAN, neutral=True)))
