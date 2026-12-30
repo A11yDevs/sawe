@@ -1,9 +1,9 @@
 # SEP-0005 — Reflective, typed and composable capability architecture
 
-**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and D-SEP5-16 to 19, of the amendment, on 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168). The other nine decisions of §13 stay proposed. On 2026-12-29 the maintainer also made this SEP the main architectural initiative of release 1.3.0 and authorized slice C0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). The other slices wait for evidence and for the maintainer's express authorization. None is a requirement of release 1.2.0.\
-**Date:** 2026-12-28; amendment of 2026-12-29, with the Capability Toolkit (CTK), the ergonomics of CLI and SDK, and providers.\
+**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and D-SEP5-16 to 19, of the amendment, on 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168). On the same day, the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) closed slice C0: it ratified D-SEP5-02, 06 and 13, the part of D-SEP5-04 on single calls and errors, and D-C0-5 to 13 (§13.1). The rest of D-SEP5-04 and the other five decisions of §13 stay proposed. The maintainer also made this SEP the main architectural initiative of release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). C1 was authorized on the same day, and is done: release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) of the CTK, with its proof in SAWE in [#175](https://github.com/A11yDevs/sawe/pull/175). The other slices wait for evidence and for the maintainer's express authorization. None is a requirement of release 1.2.0.\
+**Date:** 2026-12-28; amendment of 2026-12-29, with the Capability Toolkit (CTK), the ergonomics of CLI and SDK, and providers; second amendment of the same day, with the decisions of C0 (§13.1).\
 **Type:** Architecture and interoperability.\
-**Horizon:** Incremental adoption after the relevant SEP-0004 foundations are qualified; the target is release 1.3.0, with the cut of D-SEP5-11 and without a date (§11). This proposal does not block the existing operational pilots.\
+**Horizon:** Incremental adoption after the relevant SEP-0004 foundations are qualified; the target is release 1.3.0, with the cut of D-SEP5-11, as D-C0-11 and D-C0-13 changed it, and without a date (§11). This proposal does not block the existing operational pilots.\
 **Language:** English canonical text; Brazilian Portuguese companion: `sep-0005-reflective-composable-capabilities.pt-br.md`.\
 **Related:** [SEP-0001](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0001-escopo-1.0.0.md), [SEP-0002](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0002-extensibilidade.md), [SEP-0003](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0003-qualificacao-simbolica.md), [SEP-0004](https://github.com/A11yDevs/sawe/blob/main/docs/architecture/sep/sep-0004-transicoes-declarativas.md).
 
@@ -13,7 +13,7 @@ SAWE (Symbolic Agentic Workflow Engine) should expose its public functionality t
 
 This SEP proposes a capability registry, reflection, typed JSON invocation, a composable command-line interface (CLI), a bounded declarative composition model and transport adapters, particularly MCP. A registered composition may itself become a capability. Existing symbolic engines remain authoritative within their own responsibilities. Planning, permission, human authorization, execution, observation and proof remain separate.
 
-The generic part of this (registry, reflection, validation, invocation, composition and the projections for each interface) is proposed as the **Capability Toolkit (CTK)**: a domain-independent toolkit for building, extending and operating interoperable capability toolboxes through reflective, typed and composable computational capabilities. SAWE is the first consumer to qualify, and the Acessilia Toolbox a potential second one. The CTK is a library. It is not a workflow engine, it authorizes nothing, and it does not exist yet.
+The generic part of this (registry, reflection, validation, invocation, composition and the projections for each interface) is the **Capability Toolkit (CTK)**: a domain-independent toolkit for building, extending and operating interoperable capability toolboxes through reflective, typed and composable computational capabilities. SAWE is the first consumer to qualify, and the Acessilia Toolbox a potential second one. The CTK is a library. It is not a workflow engine, and it authorizes nothing. Release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) has the registry, the reflection, the invocation and the first CLI and SDK; composition is of C2.
 
 The long-term direction is an implementation-independent protocol that could also serve the Acessilia Toolbox and other systems. No new universal language, distributed workflow engine or automatic authority escalation is required.
 
@@ -67,7 +67,7 @@ Non-goals: replacing Python, the journal, PDDL, CLIPS, Rego or the EFSM; promisi
 
 A registry, a validator, a help generator and a composer have nothing of SAWE in them. Written inside it, they would be written again by the next toolbox, and two implementations of the same contract would come to differ in what matters most: the types, the outcomes and the refusals. Apart, with a boundary that the imports can be tested against, a new capability brings its contract and its implementation, and not a parser, a help text and one adapter per transport.
 
-This is a hypothesis with a cost. A toolkit made for one consumer can abstract the wrong thing, and a second repository has versions, releases and compatibility of its own. For that reason C0 measures before anything is separated, the gain is counted per added capability and not as lines removed (RC-18), and there is a fallback if the boundary does not hold (§10.1).
+This is a hypothesis with a cost. A toolkit made for one consumer can abstract the wrong thing, and a second repository has versions, releases and compatibility of its own. For that reason C0 measures before anything is separated, the gain is counted per added capability and not as lines removed (RC-18), and there is a way back if the boundary does not hold (§10.1).
 
 ## 3. Concepts and semantic model
 
@@ -136,7 +136,7 @@ This is a logical decomposition, not a mandate for microservices. CLI/MCP are ad
 
 | Owner | Responsibility |
 | --- | --- |
-| CTK (D-SEP5-18; it does not exist yet) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
+| CTK (D-SEP5-18; without composition until C2) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
 | `sawe` | Existing journal/safety invariants, and the mediation that it connects to those ports. If C0 does not support a separate repository, the generic part is for a time an isolated module here, under the same rule of imports (§4.2). No GitHub, Orca or document semantics. |
 | Domain packages (e.g. `sawe_dev`) | Semantic types, public capability definitions, purposes, mappings to planning actions, domain evidence rules. |
 | Integration packages (e.g. `sawe_orca`) | Trusted implementations/adapters, origin and identity of observations, host mediation, transport adapters and effect-specific receipts. |
@@ -147,7 +147,7 @@ Follow the SEP-0002 distinction between installed packages, presets, profiles an
 
 ### 4.1 One CLI and contextual mediation
 
-Humans and agents use the same `sawe`. What each may see and do depends on the context that the host verified, and not on which executable was called. **This replaces D-SEP4-8 as to the mechanism of entry** (D-SEP5-15): the experimental `sawe-role` is removed at the end of slice C3a, without alias, shim or fallback. All the rest of SEP-0004 stays: the class of an action is code and a role that coordinates never reaches a `sensitive` one (D-SEP4-7), the state machine, the policy, the observed identity apart from the declared role, and the authority of a person.
+Humans and agents use the same `sawe`. What each may see and do depends on the context that the host verified, and not on which executable was called. **This replaces D-SEP4-8 as to the mechanism of entry** (D-SEP5-15): the experimental `sawe-role` is removed, without alias, shim or fallback, once there is the isolation that RC-14 asks for. C0 saw that there is none today, so it stays for now (D-C0-11). All the rest of SEP-0004 stays: the class of an action is code and a role that coordinates never reaches a `sensitive` one (D-SEP4-7), the state machine, the policy, the observed identity apart from the declared role, and the authority of a person.
 
 Conceptual contract, whose names are decided after C0:
 
@@ -192,7 +192,7 @@ Example of a context already resolved by the host. It is not a payload that SAWE
 
 **One gate for every path.** The present CLI, the new one, the SDK, batches, reflection, compositions and a future MCP adapter reach the same mediation, and there is no second gate of policy. A legacy command without an equivalent must not be reachable by a delegated agent. The text rules of a host are a complementary defense: they do not see what comes by stdin, and `sawe *` is not to be opened to an agent while some path escapes the gate.
 
-**What it does not protect.** SAWE mediates what passes through it. If agent and person share a user of the operating system and either can forge the evidence, there is no adversarial boundary, and cooperative tests do not make one. In that case the protected mutations stay closed in this path, RC-14 is not met, and `sawe-role` is not removed before what replaces it. Whether isolation, a separate user or mediated execution is needed is decided with the evidence of C0. No daemon, identity service or key infrastructure is required by default.
+**What it does not protect.** SAWE mediates what passes through it. If agent and person share a user of the operating system and either can forge the evidence, there is no adversarial boundary, and cooperative tests do not make one. In that case the protected mutations stay closed in this path, RC-14 is not met, and `sawe-role` is not removed before what replaces it. C0 found this to be the case today: a running agent can be corroborated, and a person cannot be recognized. Isolation is therefore a condition of removing `sawe-role` and of C3b, and which one is still to be decided (D-C0-11, D-C0-13). In the new path, an unknown identity makes no record (D-C0-12). No daemon, identity service or key infrastructure is required by default.
 
 ### 4.2 The CTK and its hexagonal boundary
 
@@ -245,11 +245,11 @@ At runtime a call goes from the client to an input adapter, to the invocation se
 
 ### 5.1 Identity and version
 
-Proposed identifier syntax (ASCII, case-sensitive): `namespace.subnamespace.name@N`, where each segment is `[a-z][a-z0-9-]*`, there are at least two segments, and `N` is a positive integer without leading zeros. The protocol version is separate from the capability version. Examples: `reflect.list@1`, `planning.solve@1`, `dev.review.publish@2`.
+Proposed identifier syntax (ASCII, case-sensitive): `namespace.subnamespace.name@N`, where each segment is `[a-z][a-z0-9_-]*`, there are at least two segments, and `N` is a positive integer without leading zeros. The protocol version is separate from the capability version. Examples: `reflect.list@1`, `planning.solve@1`, `dev.review.publish@2`.
 
 Names describe semantics, not vendors. Exact versions are mandatory for programmatic invocation; no implicit "latest", alias or incompatible upgrade. A version cannot change its observable meaning, mandatory fields, effects or safety boundary incompatibly. Changes requiring new semantics get a new version; compatible implementation changes remain traceable by implementation/configuration digest. Existing SAWE IDs such as planning catalog/purpose IDs are not automatically CLI capabilities; inventory, explicit mapping and compatibility review must precede migration.
 
-**The new ID is an address, not a new identity.** The public ID, the name of the capability inside its domain, the action of the policy and the purpose are different things. Current names such as `publish_review` follow `[a-z][a-z0-9_]*` and are not valid IDs here, nor the reverse. The name takes part in the `operation_key` of the journal and is matched exactly by a grant. Therefore:
+**The new ID is an address, not a new identity.** The public ID, the name of the capability inside its domain, the action of the policy and the purpose are different things. Current names such as `publish_review` follow `[a-z][a-z0-9_]*` and are not valid IDs here, because they have neither a namespace nor a version, nor the reverse. The name takes part in the `operation_key` of the journal and is matched exactly by a grant. Therefore:
 
 - `operation_key`, journal records, grants and historical digests keep the present names, algorithms and serialization. Neither the public ID, the mode, the correlation nor the transport enters the key.
 - In a given domain and host, each public version resolves to exactly one binding: the present capability, the normalizer of target and parameters, the purpose and the action of the policy. Reflection and pure functions have no operation, and do not invent one in the journal.
@@ -269,17 +269,17 @@ Each public capability MUST declare:
 - If applicable: preconditions, expected effects, authorization requirements, evidence/receipt contract and domain bindings; descriptive metadata does not itself enforce them.
 - Trusted implementation binding (native, subprocess, remote adapter or composition) and identity. Private details need not be exposed.
 
-Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The proposed choice (D-SEP5-13) is a small native reader of a closed and versioned profile, without an additional third-party validator in the runtime of the generic infrastructure, be it the separate CTK or the isolated module of the fallback (§10.1):
+Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The choice (D-SEP5-13) is a small native reader of a closed and versioned profile, without an additional third-party validator in the runtime of the generic infrastructure, be it the separate CTK or an isolated module (§10.1):
 
 | Category | Keywords |
 | --- | --- |
 | Dialect and annotation | `$schema` (fixed at 2020-12), `title`, `description` |
-| Types and values | `type` (a single one), `enum`, `const` |
+| Types and values | `type` (a single one, or a list of two of which one is `null`), `enum`, `const` |
 | Objects | `properties`, `required`, `additionalProperties` (boolean), `minProperties`, `maxProperties` |
 | Arrays | `items` (a single schema), `minItems`, `maxItems` |
 | Limits | `minLength`, `maxLength`, `minimum`, `maximum` |
 
-Any other keyword refuses the registration, including `$ref`, the combinators, `pattern`, `format` and `default`. `false`, `0`, `null` and absent are different, and a boolean is not an integer. Size, depth and number of nodes are limited before interpretation, and a number outside the agreed range is refused, not rounded. `jsonschema` stays in development and CI, as an independent oracle. This is not full conformance with JSON Schema, and it is not a general validator: if real types ask for much more, an existing library and the native reader are compared before the profile grows. D-SEP4-4 stays for the state machine.
+Any other keyword refuses the registration, including `$ref`, the combinators, `pattern`, `format` and `default`. `false`, `0`, `null` and absent are different, and a boolean is not an integer. Size, depth and number of nodes are limited before interpretation, and a number outside the agreed range is refused, not rounded. The numbers written in a schema are integers, and a number without a fraction is read as the integer, so that a digest does not depend on how a language writes a fraction (D-C0-7). The values of a type `number` may have a fraction. `jsonschema` stays in development and CI, as an independent oracle. This is not full conformance with JSON Schema, and it is not a general validator: if real types ask for much more, an existing library and the native reader are compared before the profile grows. D-SEP4-4 stays for the state machine.
 
 A type has one owner: its schema is registered once, under its ID, and a descriptor cites the ID, never a copy of the schema. The host computes the digest of the type, and the published, frozen form of the descriptor carries it; a digest that the consumer gives is not trusted. Two schemas for one ID, a digest that does not match and a missing reference refuse the registration. Structure alone is not meaning. A Git commit ID and document-content hash may both be strings but are not interchangeable. Use nominal, versioned type IDs in the registry and validate concrete values against their schemas. For v1 composition, accept identical declared type IDs and digests or an explicitly registered compatibility/migration adapter. Do not attempt full general JSON Schema subtype inference. Explicit projections/bindings are checked and validated at every consuming edge.
 
@@ -354,7 +354,7 @@ One grammar with exact version and a single structured payload:
 
 ```text
 sawe [<host-options>] [--profile NAME] [--mode observe|execute] [--confirm SHA256]
-     <capability-name>@<version> [--value] [<json-object>]
+     <capability-name>@<version> [--value] [--format json|human] [<json-object>]
 sawe [<host-options>] [--profile NAME] --jsonl
 sawe [--help]
 
@@ -433,7 +433,7 @@ Example response (success refers to the call, not proof of external effects):
 
 `path` is a JSON Pointer [R14] to the innermost value that exists; for a missing property it is the object that lacks it (here the root, `""`), and `property` names what is missing. It is relative to the root of the validated value, here the input, with the escapes of RFC 6901. If there was no valid tree to point at, as when the text is not JSON, `path` is absent and the code says so.
 
-The outcome of a call and the state of an operation are two layers. Proposed outcomes, whose final names wait for C0:
+The outcome of a call and the state of an operation are two layers. The outcomes, with the names that C0 kept:
 
 | Outcome | Meaning | May feed the next step |
 | --- | --- | --- |
@@ -470,7 +470,11 @@ The present reasons are kept in typed fields, without external text. The legacy 
 
 An effectful result includes references to the durable operation, attempt, receipt and evidence when available; the existing operation state, effect realization, attribution and satisfaction remain separate. Stable diagnostic codes distinguish syntax/validation, version/type, unavailable provider, policy refusal, authorization missing, stale context, resource limits, implementation failure and ambiguous external effect.
 
-Machine stdout contains only contract data; stderr carries redacted diagnostics. Single-call default returns the response envelope; a specific `--value` mode emits only a successful, validated result and nothing on failure (nonzero exit); restrict this raw mode to pure or observational capabilities. Define new-interface exit categories in the detailed contract without changing legacy exit codes. JSONL exits nonzero on any request or stream failure; per-record envelopes are authoritative, not the process status. No batch invocation is implicitly atomic, and timeout/cancellation does not imply the absence of an effect.
+Machine stdout contains only contract data; stderr carries redacted diagnostics. Single-call default returns the response envelope; a specific `--value` mode emits only a successful, validated result and nothing on failure (nonzero exit); restrict this raw mode to pure or observational capabilities. The exit codes of the new interface are 0 for `ok` and `observed`, 2 for `denied` and `refused`, 3 for `pending` and 1 for the rest; with `--value`, only an `ok` ends with 0. Legacy exit codes do not change.
+
+The envelope is closed and has one form, whoever gave the outcome (D-C0-8): `result` only in `ok`; `error`, with one code, only in `error`; `reasons` in the others; `details`, of a declared type, in what is not `ok`; and `operation`, with owner, ID and the capability that observes it, in `pending`, and in `uncertain` when it is known. A cancellation is an `error` with its own code.
+
+JSONL exits nonzero on any request or stream failure; per-record envelopes are authoritative, not the process status. No batch invocation is implicitly atomic, and timeout/cancellation does not imply the absence of an effect.
 
 ### 6.3 For agents and for people
 
@@ -480,10 +484,10 @@ The CLI is made first for machines and is friendly to people: one semantic inter
 sawe --help
 sawe reflect.help@1 '{"capability":"text.normalize@1"}'
 sawe text.normalize@1 '{"text":"hello"}'
-sawe text.normalize@1 '{"text":"hello"}' --format human
+sawe text.normalize@1 --format human '{"text":"hello"}'
 ```
 
-`--format human` is a candidate, and does not enter the grammar of §6.1 before C0.
+`--format json|human` enters with C1, before the JSON object. It changes only the presentation, and `--value` refuses it.
 
 | Scope | What |
 | --- | --- |
@@ -700,9 +704,9 @@ Two separations are easily confused, and have different evidence:
 
 The first does not prove the second: a small repository with one consumer shows no portability.
 
-**The CTK.** The candidates are the repository `A11yDevs/ctk`, the Python module `ctk` and an optional reference CLI `ctk`. Whether the names are free, the license and the form of distribution are checked in C0, and none of them exists now. CTK, SAWE and Acessilia Toolbox have versions of their own. A consumer depends on an exact, qualified version of an artifact, and an update has its qualification and its rollback: never a floating branch in a release, a mandatory Git submodule or a circular dependency. For SAWE the CTK would be a new runtime dependency, and C0 counts that as a cost; what D-SEP5-13 avoids is a third-party validator. While it is experimental, the protocol lives with its reference implementation.
+**The CTK.** It lives in the repository `A11yDevs/ctk`, created by the maintainer on 2026-12-29, with the Python module `ctk`, the distribution `a11ydevs-ctk` and the MIT license (D-C0-5). Release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) delivers C1, and `tests/test_ctk.py` compares three queries of SAWE through it with the commands of today ([#175](https://github.com/A11yDevs/sawe/pull/175)). CTK, SAWE and Acessilia Toolbox have versions of their own. A consumer depends on an exact, qualified version of an artifact, and an update has its qualification and its rollback: never a floating branch in a release, a mandatory Git submodule or a circular dependency. For SAWE it is a dependency of development only until C3a, and from then on a runtime dependency with exact version and SHA-256 (D-C0-6); what D-SEP5-13 avoids is a third-party validator. While it is experimental, the protocol lives with its reference implementation.
 
-**The fallback.** If C0 shows no stable boundary or no benefit, or if it does not fit the budget, the generic part stays for a time in an isolated module of SAWE, with the same import tests, and no repository is created without a new decision. The completion of this SEP does not depend on the repository.
+**The way back.** The core depends on nothing and has few files. If the separation does not pay, it returns to SAWE as an isolated module, with the same import tests. The completion of this SEP does not depend on the repository.
 
 **Toolboxes.** The portable unit of extension is the provider: a trusted package with manifest, types, capabilities, compositions, bindings and tests. A possible layout, not a ratified format:
 
@@ -731,18 +735,18 @@ No breaking replacement of the 1.0.0 stable public surface. Existing commands re
 | Slice | Deliverable and promotion evidence |
 | --- | --- |
 | C0 | Inventory real main/tag baseline: public commands/options, outputs, effect classes, capabilities, host/policy bindings, planning IDs and dependencies. Map, do not rename by guesswork. Record latency/size baseline. Inventory also where the identity of person and agent comes from in Orca and in the local shell, the threat model, every consumer of `sawe-role` and every path that could escape the gate; propose the smallest ContextProvider. For the CTK: prototype the boundary in isolation, without effects and without creating a repository; compare the real contracts of the Acessilia Toolbox (names, sync and async, job states, idempotency, isolation); check names, license and packaging; measure the baseline of RC-18, and recommend the separate repository or the fallback. |
-| C1 | Minimal registry and nominal types, strict schema validation, reflection list/describe/validate/help; pure fixtures and native CLI/SDK entry. The minimum of §6.3. In the CTK, if the maintainer decided for it, or in the isolated module; a SAWE fixture enters by a port. |
+| C1 | Minimal registry and nominal types, strict schema validation, reflection list/describe/validate/help; pure fixtures and native CLI/SDK entry. The minimum of §6.3. In the CTK; a SAWE fixture enters by a port. |
 | C2 | Sequential native composition, check/run, limits, error propagation, shell data mode; registered pure composite and second-domain fixture. The builder of the SDK, equivalent to the declarative definition, and the second domain as a provider, without a change in the core. |
-| C3a | Migrate queries, local records and the consumers of `sawe-role` to `sawe`, under one gate. Then remove its script, parser and entry point, keeping its functions of mediation in the common core. Only with the evidence of RC-14; if the host cannot give the protection, the removal waits. No new sensitive effect. |
-| C3g | Binding between grant and material effective configuration, under SEP-0002 §5 (E1) or here, with a single authority (D-SEP5-14, RC-13). It is the gate of C3b. |
-| C3b | One individual sensitive operation, after C3a and C3g, in a controlled test host with reconciliation gates. No real work effects by default. |
+| C3a | In two parts (D-C0-11). First, in the 1.3.0: queries and local records in `sawe`, under one gate, with records only for a corroborated agent. Then, with the isolation and the evidence of RC-14: migrate the consumers of `sawe-role` and remove its script, parser and entry point, keeping its functions of mediation in the common core. No new sensitive effect. |
+| C3g | Binding between grant and material effective configuration, under SEP-0002 §5 (E1) or here, with a single authority (D-SEP5-14, RC-13). It is the gate of C3b, and it goes ahead without it, because it also protects the grants of today. |
+| C3b | After the 1.3.0, with the isolation (D-C0-13). One individual sensitive operation, after C3a and C3g, in a controlled test host with reconciliation gates. No real work effects by default. |
 | C4 | Only with an identified consumer. Generic MCP adapter against a pinned revision, schema/name/outcome mappings and cross-transport conformance; demonstrate no bypass. |
 | C5 | Explicit symbolic catalog projections and plan-to-composition validation in shadow first; guided step remains human-confirmed and authorized. Extend operators only with actual consumers and qualification. |
 | C6 | Cross-project prototype with Acessilia Toolbox or another independent provider, with its real contracts, conformance suite and decision on protocol extraction. It is the proof of portability, and a fixture does not stand for it. |
 
-The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a, C3g and C3b, by D-SEP5-11) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case. Do not delay the existing pilots on this initiative.
+The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a whole, C3g and C3b, by D-SEP5-11) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case. Do not delay the existing pilots on this initiative.
 
-**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. The target of release 1.3.0, decided by the maintainer on 2026-12-29, is the cut above. It has no date, and no pilot or other release waits for it. Only C0 is authorized. C4, C5 and C6 are not conditions of the 1.3.0. If C0 shows that a separate CTK does not fit, the architect brings the alternative, and does not change the ratified cut. Creating the repository and authorizing each next slice are separate decisions.
+**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. The target of release 1.3.0 is C1, C2, the first part of C3a and C3g (D-C0-11, D-C0-13). It has no date, and no pilot or other release waits for it. The release does not complete this SEP: the rest of C3a and C3b wait for the isolation. C4, C5 and C6 are conditions of neither. C0 and C1 are done, and authorizing each next slice is a decision of its own.
 
 | ID | Proposed acceptance criterion |
 | --- | --- |
@@ -756,14 +760,14 @@ The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a, C3g a
 | RC-08 | A second domain adds descriptors/implementations without modifications to generic CLI/composer; architecture/import tests verify dependencies. |
 | RC-09 | CLI and SDK conformance vectors yield equivalent decisions and results for the same frozen context, or an explicit transport limitation; no adapter bypass. The mapping to MCP is documented with vectors; the same ones run against the adapter when C4 is promoted. |
 | RC-10 | Independent expected-value tests, schema-negative fixtures, mutations and, where relevant, TLC model plus implementation transition/interleaving checks. Model limits/failures are inconclusive, never proof. |
-| RC-11 | Measure cold/warm latency, CPU/memory, payload bytes, schema discovery size, startup costs and CI duration against baseline; agree budgets before implementation promotion. No claimed performance gain without evidence. |
+| RC-11 | Measure cold/warm latency, CPU/memory, payload bytes, schema discovery size, startup costs and CI duration against baseline; the budgets of C0 are adopted (D-C0-10), and each slice is measured against them before it is promoted. No claimed performance gain without evidence. |
 | RC-12 | Rollback keeps the original journal/evidence meaning. Dry-run/observe default and human-controlled sensitive actions survive migration; any incompatible extension requires a ratified decision. |
 | RC-13 | A grant given under one material effective configuration is refused under another, both exact and scoped, with no attempt and no external call, also when the change comes after the preflight. A change that is not material does not invalidate it. A grant without the binding is refused in the new path, and old grants and journal stay as they are. |
-| RC-14 | One CLI, with verified context. Two legitimate contexts see different views of one catalog. An absent, forged, expired or foreign context, a self-declared role, and a changed scope, profile, directory, grant or provider give no authority and cause zero effects. No path escapes the gate: legacy CLI, SDK, stdin, batch, reflection or composition. The chosen boundary has an integration test in the real host. At the end of C3a neither `sawe-role` nor a substitute of it exists. |
+| RC-14 | One CLI, with verified context. Two legitimate contexts see different views of one catalog. An absent, forged, expired or foreign context, a self-declared role, and a changed scope, profile, directory, grant or provider give no authority and cause zero effects. No path escapes the gate: legacy CLI, SDK, stdin, batch, reflection or composition. The chosen boundary has an integration test in the real host. At the end of C3a neither `sawe-role` nor a substitute of it exists. It is met only with isolation, after the 1.3.0 (D-C0-11). |
 | RC-15 | One contract for people and agents. A capability newly registered appears in help and reflection, with the same meaning and visibility, valid examples and a coherent diagnosis, and without a parser of its own. A presentation changes neither outcome, exit code nor authority, and does not pollute JSON, JSONL or value pipes. Complements RC-02 and RC-09. |
 | RC-16 | One composition in SDK and data. The builder gives the same definition as the declarative form, and going and coming back keeps types, IDs, limits and digest. CLI and SDK give equivalent results and refusals for one frozen context. A leaf that is not `query`, direct or nested, is refused in preflight. Building and checking execute nothing. Complements RC-04 and RC-05. |
 | RC-17 | Independent core and trusted providers. A provider of a second domain enters without a change in core, CLI or composer. Tests of imports find no engine, SAWE, Toolbox or transport in the core. A conflict, a missing binding and a provider that is not enabled are refused; nothing from a manifest or payload is imported or executed. Without mediation there is no privileged fallback. Complements RC-08 and RC-14. |
-| RC-18 | Cost of extension, measured. In comparable cases, before and after: the fixed infrastructure, and per capability the Python, descriptors, documentation, tests and time, with domain logic counted apart; generic places changed, with zero as the objective in the supported scope; latency, dependencies and CI. An increase is reported as well. No guard or test is removed to save lines, and no saving is claimed without the measure. Complements RC-11. |
+| RC-18 | Cost of extension, measured. In comparable cases, before and after: the fixed infrastructure, and per capability the Python, descriptors, documentation, tests and time, with domain logic counted apart; generic places changed, with zero as the objective in the supported scope; latency, dependencies and CI. An increase is reported as well. No guard or test is removed to save lines, and no saving is claimed without the measure. The goal is one contract per command and zero generic places; the cost in lines is reported, without a goal (D-C0-10). Complements RC-11. |
 
 **Mutations the future suites must catch,** each in its own suite and never in a real pilot: a schema duplicated in a descriptor; a protected capability shown by help; a refusal that the human format shows as success; a call made by the builder or by `check`; a graph checked only at its root; a provider imported from a payload; a concrete dependency in the core; the mediation removed; an absent context taken for the maintainer. These criteria are for the slices that deliver them, and accepting this text does not mean that any of them is met.
 
@@ -800,33 +804,49 @@ An eventual open protocol (working name **Reflective Composable Capability Proto
 
 The decisions below record architectural direction, not implementation progress. They come in two groups, and the last item says what the amendment does not decide:
 
-- **Ratified:** as direction only, by the maintainer: six (01, 03, 07, 08, 11 and 15) in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and four (16, 17, 18 and 19) in that of [#168](https://github.com/A11yDevs/sawe/pull/168). Neither merge authorized a slice. C0 was authorized apart, on 2026-12-29; the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
-- **Proposed after C0:** they depend on the inventory and on a specification in `docs/specs/sep-0005/`. The merges did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
+- **Ratified:** as direction only, by the maintainer: six (01, 03, 07, 08, 11 and 15) in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and four (16, 17, 18 and 19) in that of [#168](https://github.com/A11yDevs/sawe/pull/168). Three more (02, 06 and 13), and the part of 04 on single calls and errors, were ratified in that of [#173](https://github.com/A11yDevs/sawe/pull/173), with the decisions of §13.1. None of the merges authorized a slice. C0 and C1 were authorized apart, on 2026-12-29, and are done; the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
+- **Proposed after C0:** they wait for the slice that uses them, with its specification in `docs/specs/sep-0005/`. The merges did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
 - **Limits of the four of the amendment:** none of them creates the CTK, authorizes a slice, or decides names, formats, options or APIs.
 
 | ID | Decision | Status |
 | --- | --- | --- |
 | D-SEP5-01 | Adopt a transport-independent, capability-first public invocation boundary, with one CLI for humans and agents; retain ordinary functions internally. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
-| D-SEP5-02 | Exact versioned dotted IDs, strict JSON contracts plus nominal semantic types; JSONC only for trusted definitions. | Proposed after C0 |
+| D-SEP5-02 | Exact versioned dotted IDs, strict JSON contracts plus nominal semantic types; JSONC only for trusted definitions. | Ratified by the maintainer, 2026-12-29, in the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) |
 | D-SEP5-03 | Reflection is mandatory and visibility-aware; help derives from the registry. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
-| D-SEP5-04 | JSON single calls, framed JSONL batch mode, validated value pipes for non-mutating calls, structured errors. | Proposed after C0 |
+| D-SEP5-04 | JSON single calls, framed JSONL batch mode, validated value pipes for non-mutating calls, structured errors. The part on single calls and errors was ratified by D-C0-9; batch and pipes are of C2. | Proposed after C0 |
 | D-SEP5-05 | Start with bounded sequences and registered compositions, without effects in v1; promote later operators only upon use and qualification. | Proposed after C0 |
-| D-SEP5-06 | Explicit effect classes, defined in code with one source, and per-leaf mediation; no new authorization, unsafe retry or journal authority. | Proposed after C0 |
+| D-SEP5-06 | Explicit effect classes, defined in code with one source, and per-leaf mediation; no new authorization, unsafe retry or journal authority. | Ratified by the maintainer, 2026-12-29, in the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) |
 | D-SEP5-07 | Preserve action → capability → purpose and engine responsibilities; projections are validated mappings, not automatic equivalence. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-08 | Legacy public surface remains compatible; migrations require parity and rollback. `operation_key`, journal and grants keep their present identities. The removal of the experimental `sawe-role` is a deliberate exception. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-09 | Implement MCP as a thin adapter, pin its revision; no mandatory transport dependency or service deployment. | Proposed after C0 |
 | D-SEP5-10 | Aim for a shared protocol with Acessilia Toolbox after compatibility inventory and second implementation, proven in C6; avoid premature extraction. Separating the generic code at the start (D-SEP5-18) is another matter: it publishes no protocol, makes no commitment of interoperability and proves no portability. | Proposed after C0 |
-| D-SEP5-11 | C0, C1, C2, C3a, C3g and C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
+| D-SEP5-11 | C0, C1, C2, C3a, C3g and C3b are the completion cut; C4–C6 are separately promoted by a concrete case; no release/pilot blocking or Z3 requirement. The cut completes the SEP, and no longer the 1.3.0 (D-C0-11, D-C0-13). | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-12 | Scientific evaluation and possible open RFC/MCP proposal follow evidence and community review; no novelty claim now. | Proposed after C0 |
-| D-SEP5-13 | Native runtime validator over a closed and versioned subset of JSON Schema, without an additional dependency on a third-party validator in the runtime of the generic infrastructure; `jsonschema` only in development and CI, as the oracle of parity. Whether SAWE comes to depend on the CTK has a qualification and a decision of its own (§10.1). | Proposed after C0 |
+| D-SEP5-13 | Native runtime validator over a closed and versioned subset of JSON Schema, without an additional dependency on a third-party validator in the runtime of the generic infrastructure; `jsonschema` only in development and CI, as the oracle of parity. Whether SAWE comes to depend on the CTK has a qualification and a decision of its own (§10.1). | Ratified by the maintainer, 2026-12-29, in the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) |
 | D-SEP5-14 | A new sensitive path requires a grant bound to the material effective configuration, exact or scoped; C3g comes before C3b. | Proposed after C0 |
-| D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
+| D-SEP5-15 | Replace D-SEP4-8 as to the mechanism of entry: one CLI `sawe`, mediation by verified context and one executor; `sawe-role` is removed at the end of C3a, without shim, under RC-14. D-SEP4-7 and the other guards stay. C3a was divided, and the removal is of its second part (D-C0-11). | Ratified by the maintainer, 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-16 | One contract, registry and invocation service from which the interfaces for people and programs derive; the CLI is machine-first and human-friendly, one per toolbox. It fixes no syntax of formats, generated flags or completion, and asks for no TUI. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
 | D-SEP5-17 | Functional and reflective SDK, whose compositions use the same declarative, serializable representation as the other interfaces. Public composition in v1, whatever the interface, admits only `query` leaves, nested ones included. It fixes no concrete API, syntax, later operator or transport mechanism, and admits neither arbitrary code nor composition with effects. The concrete sequences and operators stay in D-SEP5-05, which this one does not ratify. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
 | D-SEP5-18 | The CTK as a generic and portable toolkit, preferably in a repository of its own, after the evidence of C0 and an express decision; a toolbox is a logical instance, and SAWE the first consumer. It creates no repository or package, fixes no version, and declares neither compatibility with the Toolbox nor an RFC. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
 | D-SEP5-19 | Hexagonal and functional boundary: dependency inversion, ports and adapters, registry, trusted providers and Composition Root. The core depends on no consumer or implementation, and the host keeps the authority. It imposes no hierarchy of classes, injection framework or new security system. | Ratified by the maintainer, 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168) |
 
-Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; canonicalization and the limits of the schema subset; the projection of the configuration that a grant covers, and the final codes of the envelopes; whether and how a composition may have effects after v1; what evidence of identity Orca and the local shell can give, and with what isolation; what happens with D-SEP4-9, which lets a coordinator of unknown identity make local records, and which the rule of §4.1 would narrow: it stays in force until the maintainer decides, with the evidence of C0; which host, second domain and controlled effect to qualify; baseline budgets and release order; whether the boundary of the CTK holds and pays for a repository, with what names, license, packaging and policy of versions; the format of the manifest, the allocation of namespaces and the syntax of the human format; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
+### 13.1 The decisions of C0
+
+Ratified by the maintainer on 2026-12-29, in the merge of [#173](https://github.com/A11yDevs/sawe/pull/173). The evidence and the reasons are in the [opinion of C0](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/parecer-c0.md), in Portuguese.
+
+| ID | Decision | What it changes here |
+| --- | --- | --- |
+| D-C0-5 | The CTK is born in a repository of its own, with the module `ctk`, the distribution `a11ydevs-ctk` and the MIT license. | §10.1 |
+| D-C0-6 | Until C3a, the CTK is a dependency of development only of SAWE; from then on, an exact version with SHA-256. | §10.1 |
+| D-C0-7 | IDs take `_`. The profile takes `type` with two names, if one is `null`, and only integers in the numbers of a schema. Nothing else enters version 1 of the profile. | §5.1, §5.2, D-SEP5-13 |
+| D-C0-8 | One closed form of the envelope, and the exit codes of the new interface. | §6.2 |
+| D-C0-9 | Ratify D-SEP5-02, 06 and 13, and the part of D-SEP5-04 on single calls and errors. | §13 |
+| D-C0-10 | Adopt the budgets of the [measures](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/medidas-e-distribuicao.md). The goal is one contract per command and zero generic places; lines are reported, without a goal. | RC-11, RC-18 |
+| D-C0-11 | C3a is divided. The common gate, the queries and the records of corroborated agents enter the 1.3.0; the removal of `sawe-role` and the whole of RC-14 wait for the isolation. | §4.1, §11, D-SEP5-11, D-SEP5-15, RC-14 |
+| D-C0-12 | D-SEP4-9 stays in `sawe-role`. In the new path, an unknown identity makes no record. | §4.1, SEP-0004 |
+| D-C0-13 | C3b leaves the 1.3.0 and waits for the isolation. C3g goes on. | §11, D-SEP5-11 |
+
+Open questions for the architect: the projection of the configuration that a grant covers; whether and how a composition may have effects after v1; what isolation to use, and at what cost; which host, second domain and controlled effect to qualify; whether the profile of schemas grows for the contracts of the Toolbox, of which 26 of 72 fit with an adapter; the format of the manifest, the allocation of namespaces and the syntax of the human format; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
 
 ## 14. References
 
