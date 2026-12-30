@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3a, primeira parte — O gate comum da `sawe`
 
 **Data:** 30/12/2026. **Destinatários:** mantenedor (revisão e ratificação) e, depois dela, o agente Developer.
-**Estado:** ratificada pelo mantenedor em 30/12/2026, no merge da [#178](https://github.com/A11yDevs/sawe/pull/178), com as D-C3A-1 a 15. O texto abaixo é o que foi ratificado, e ainda fala da proposta. Foi revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor e, depois, com as precisões R178-F01 a F03 (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
+**Estado:** ratificada pelo mantenedor em 30/12/2026, no merge da [#178](https://github.com/A11yDevs/sawe/pull/178), com as D-C3A-1 a 15. O texto dos §§ 1 a 15 é o que foi ratificado, e ainda fala da proposta; o que foi feito e lido depois está no §16. Foi revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor e, depois, com as precisões R178-F01 a F03 (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
 **Base:** `main@03e81d3`, com o CTK 0.2.0 só nos testes. **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §4.1, §6.1 e §13.3; [inventário](inventario.md); [contexto e ameaça](contexto-e-ameaca.md); D-C0-6, 11 e 12. **Anexo:** as [fichas das 18 capacidades](contratos-c3a-1.md).
 
 ## 1. O que a fatia entrega
@@ -691,3 +691,51 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | R178-F01 | Incorporada | §§ 5.3, 7.1 e 7.4; C3A-24; mutação 18 | O escopo é conferido antes do handler, com zero chamadas, avaliações e escritas. A projeção é só para consultas |
 | R178-F02 | Incorporada | §7.4; D-C3A-12; C3A-13, 26; mutações 20 e 21 | `error` só sem mudança nenhuma. `prepared` nunca se perde, e um registro alheio não é atribuído ao pedido |
 | R178-F03 | Incorporada | §7.5; C3A-16; mutação 23 | Nenhum diagnóstico manda rodar o que grava |
+
+## 16. Depois da ratificação
+
+| Lote do §11 | Estado |
+| --- | --- |
+| CTK | [ctk #5](https://github.com/A11yDevs/ctk/pull/5), na release [0.3.0](https://github.com/A11yDevs/ctk/releases/tag/v0.3.0) |
+| 1 | [#179](https://github.com/A11yDevs/sawe/pull/179): `sawe.mediation`, sem mudar comportamento |
+| Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
+| 2 | Código, testes e a [descrição](../../architecture/current.md#capacidades-por-nome), em revisão |
+| 3 e piloto | Não começaram. O piloto depende da autorização do mantenedor |
+
+**O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
+
+| Pergunta | Resposta |
+| --- | --- |
+| A última mensagem da sessão tem a chamada em andamento? | Sim, uma só, com os argumentos exatos do processo. A mensagem diz o agente |
+| Quanto a leitura demora? | Cinco leituras: 0,51, 0,14, 0,35, 0,13 e 0,13 s |
+| Que pastas o processo herda? | A raiz da worktree e o `HOME` de sempre, sem nenhuma `XDG_*` |
+| Que variáveis? | `OPENCODE_SESSION_ID`, `ORCA_AGENT_SESSION_ID` e `ORCA_STRUCTURED_SESSION`, entre outras. `ORCA_TERMINAL_HANDLE`, que um terminal do Orca tem, não |
+| A `sawe` está no `PATH` do agente? | **Não.** A receita do lote 3 precisa resolver isso |
+
+**Limites:** foi uma leitura, em uma máquina e em uma versão de cada programa. Um worker aberto em um terminal não foi lido, e fica para o piloto. A leitura diz que a corroboração funciona ali, e não que ela prove identidade (§3).
+
+A leitura também não anotou o tipo da parte que tem a chamada. O código exige `tool` (R180-03), como nas sessões simuladas dos testes. Se o OpenCode real usar outro, ninguém é reconhecido, e o piloto mostra isso no primeiro comando.
+
+**Escolhas do lote 2 que o texto ratificado não fixava:**
+
+- `workflow.context@1` não aceita `dispatch`, embora `sawe context` aceite: a resposta distinguiria um despacho de outro perfil de um que não existe.
+- A linha de erro de `workflow.register@1` não traz a classe da exceção, pela mesma razão.
+- `workflow.context@1` não consulta o executor nem o Orca sobre uma operação de outro perfil, embora `sawe context` consulte: o domínio só recebe o ID, o estado e a capacidade dela (R180-01 e 02).
+- Só a `sawe` instalada responde aos nomes. `sawe.cli.main`, que outros hosts usam, não mudou; um host que os queira chama `sawe.capabilities.main`.
+- `workflow.propose@1` precisa de um runtime que guia. O da `sawe` instalada não guia, e por isso ela não oferece esse nome.
+
+**O tempo, em simulação,** com o domínio documental, 20 execuções por caso, em um contêiner Linux com 4 núcleos e Python 3.13. É o comando inteiro, em ms, como mediana (p95), sem o tempo de ler a sessão, que é simulada. "Antes" é a `main` sem este lote.
+
+| Caso | `sawe` antes | `sawe` depois | `sawe-role` antes | `sawe-role` depois | Pelo nome | Leituras da sessão | Avaliações da política |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Consulta do journal (`status`) | 129 (153) | 124 (168) | 166 (183) | 161 (189) | 172 (197) | 1 | 1 |
+| Registro (`operation track`) | 138 (164) | 129 (164) | 159 (183) | 156 (184) | 170 (199) | 1 | 1 |
+| Plano, com `--ir` | 147 (174) | 151 (170) | 160 (174) | 161 (179) | 168 (202) | 1 | 1 |
+| Contexto | 147 (164) | 141 (170) | 164 (178) | 168 (183) | 174 (198) | 1 | 1 |
+| Plano e a sua verificação, em composição | | | | | 184 (208) | 1 | 1 |
+| Os mesmos, em dois comandos | | | | | 340 (380) | 1 | 1 |
+| `reflect.list@1`, sem perfil | | | | | 147 (180) | 0 | 0 |
+
+A comparação é com o `sawe-role`, que também avalia a política. Nesta rodada, feita depois das correções da revisão, o nome custou de 4% a 7% a mais. Em uma rodada anterior, com a máquina mais rápida, custou de 9% a 15% a mais (11 a 18 ms), e **passou o limite de 10% do §13 em dois dos quatro casos.** Cerca de 8 ms são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto.
+
+**Falta medir, no piloto (§13.1):** o caso que lê o GitHub, e o ContextProvider com o OpenCode real, reconhecido, não reconhecido e parado.

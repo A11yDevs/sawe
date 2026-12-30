@@ -1,5 +1,5 @@
 """The CTK serves three queries of SAWE as the commands of today answer them (SEP-0005, slice C1, 7), and composes them
-(C2, 8). Nothing in ``src`` uses it."""
+(C2, 8). This is a prototype; what is installed is in ``sawe.capabilities``."""
 from __future__ import annotations
 
 import ast
@@ -80,10 +80,10 @@ def both(tmp_path, capsys):
     return Both(tmp_path, capsys)
 
 
-def test_the_ctk_is_exactly_one_version_and_only_for_development():
+def test_the_ctk_is_exactly_one_version():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    assert not [d for d in project["dependencies"] if "ctk" in d]
-    pinned, = [d for d in project["optional-dependencies"]["dev"] if "ctk" in d]
+    assert not [d for d in project["optional-dependencies"]["dev"] if "ctk" in d]
+    pinned, = [d for d in project["dependencies"] if "ctk" in d]
     found = re.fullmatch(r"a11ydevs-ctk @ https://github\.com/A11yDevs/ctk/releases/download/v(.+)/a11ydevs_ctk-\1-py3-none-any\.whl#sha256=[0-9a-f]{64}", pinned)
     assert found and version("a11ydevs-ctk") == found[1]
 
@@ -94,11 +94,11 @@ def _imports_ctk(text):
     return any(name.partition(".")[0] == "ctk" for name in names)
 
 
-def test_nothing_that_runs_imports_the_ctk():
+def test_only_the_entry_by_name_imports_the_ctk():
     assert all(map(_imports_ctk, ("import os, ctk", "import ctk.cli as c", "def f():\n    from ctk.sdk import Client")))
     assert not any(map(_imports_ctk, ("import ctk_queries", "from .ctk import a", "'import ctk'")))
     files = [*(ROOT / "src").rglob("*.py"), *(ROOT / "examples").rglob("*.py")]
-    assert files and not [f for f in files if _imports_ctk(f.read_text(encoding="utf-8"))]
+    assert [f.relative_to(ROOT).as_posix() for f in files if _imports_ctk(f.read_text(encoding="utf-8"))] == ["src/sawe/capabilities.py"]
 
 
 def test_the_domains_are_the_same(both):

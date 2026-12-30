@@ -741,7 +741,7 @@ O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma 
 <a id="entrada-do-papel"></a>
 ## Entrada de um papel que coordena (SEP-0004, lotes E3a e E3b)
 
-`sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. O comando instalado é **`sawe-role`** ([#120](https://github.com/A11yDevs/sawe/issues/120)), **experimental** até o piloto: usa as mesmas pastas de configuração e de estado do `sawe`, e nenhuma opção as muda. A CLI `sawe` não mudou.
+`sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. O comando instalado é **`sawe-role`** ([#120](https://github.com/A11yDevs/sawe/issues/120)), **experimental** até o piloto: usa as mesmas pastas de configuração e de estado do `sawe`, e nenhuma opção as muda. Os comandos da `sawe` não mudaram.
 
 O que é pedido é julgado em `sawe.mediation`, que não depende desta entrada: `sawe.role` só lê os argumentos e responde. A `sawe-role` é transitória e não recebe ação, opção ou nome novo ([SEP-0005, C3a](../specs/sep-0005/especificacao-c3a-1.md), D-C3A-4).
 
@@ -794,6 +794,28 @@ O que é pedido é julgado em `sawe.mediation`, que não depende desta entrada: 
 | Perfil, política ou pacote alterados por quem tem acesso à máquina | **Fora** |
 | Mudança da política, ou do que foi observado fora do journal, entre o julgamento e a gravação local | Intervalo declarado |
 | Mudança externa entre a última conferência e um envio | Intervalo declarado, que já existia |
+
+<a id="capacidades-por-nome"></a>
+### As mesmas ações por nome, na `sawe` (SEP-0005, C3a, lote 2)
+
+**Experimental.** A `sawe` instalada aceita, no lugar de um comando, um nome com versão e um JSON:
+
+```bash
+sawe --profile demo workflow.plan@1 '{"target":"EXAMPLE/REPO#1"}'
+sawe --profile demo --mode execute workflow.track@1 '{"operation":"op_1"}'
+sawe reflect.list@1 '{}'
+```
+
+São 18 nomes, um para cada consulta e cada registro local da tabela acima, menos os `worker permissions` ([fichas](../specs/sep-0005/contratos-c3a-1.md)), e `host.whoami@1`. Não há nome para uma ação sensível. O código está em `sawe.capabilities`, sobre o [CTK](https://github.com/A11yDevs/ctk) 0.3.0, e só é importado para um nome: um comando não precisa do CTK.
+
+- **Quem pede:** `sawe_orca.caller` lê a última mensagem da sessão que `OPENCODE_SESSION_ID` nomeia, no máximo uma vez por processo, e espera até 10 s. O agente só é reconhecido se ela tem, em andamento, exatamente este comando, com o JSON no argumento, e se um só papel do perfil o nomeia em `profiles`. `host.whoami@1` diz o papel, ou por que não houve um.
+- **Sem reconhecimento,** também para uma pessoa, só respondem `reflect.*`, `compose.*`, `host.whoami@1` e `planning.verify@1`. Tudo o mais, visto ou não, é `UNKNOWN_CAPABILITY`. Uma pessoa usa os comandos.
+- **Quem julga** é `sawe.mediation`, com o mesmo `Gate` e a mesma `role.rego`. O que o CTK mostra ou deixa passar não autoriza nada.
+- **Escopo:** alvo, operação, despacho, perfil e domínio são conferidos antes da política e do handler. O que é de outro perfil responde como o que não existe. De outro perfil só se diz quantas operações pendentes há e, de uma que disputa o mesmo alvo, o ID, o estado e a capacidade.
+- **Registro:** pede `--mode execute`, e não entra em uma composição. Se falha, o journal é lido de novo: só há `error` se nada mudou; senão é `uncertain`, com o que se sabe. Nada é repetido.
+- **Saída de erro:** uma frase fixa por código. O texto de uma exceção não sai.
+
+**Isto é mediação, e não isolamento.** Vale contra um engano ou uma variável trocada. Um agente que rode um comando comum, o Python direto ou outro programa passa ao largo, e o RC-14 continua aberto ([especificação, §3](../specs/sep-0005/especificacao-c3a-1.md#3-mediação-não-é-isolamento)). As regras do host ainda não conhecem estes nomes: são o lote 3.
 
 <a id="regras-do-papel"></a>
 **As regras do papel no OpenCode (experimental).** `worker permissions apply --role PAPEL --agent opencode --worktree W`, no host piloto, escreve em `.opencode/opencode.json` as regras do conjunto do papel. `show` e `check` também aceitam `--role`, no lugar de `--purpose`. Nada é autorizado nem gravado no journal.
@@ -873,6 +895,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Transições declaradas (SEP-0004, E2-01 a E2-12) | `tests/test_machine.py`, `tests/test_follow.py`, `tests/fixtures/machines/machine.schema.json`, `tests/test_packaging.py`, `tests/wheel_surface.py` |
 | Entrada de um papel que coordena (SEP-0004, E3A-01 a E3A-22) | `tests/test_mediation.py`, `tests/test_role.py`, `tests/test_role_software.py`, `tests/test_mediation_formal.py`, `tests/formal/Mediation.tla`, `role_test.rego` de cada domínio; job `formal` do workflow `CI` |
 | O papel no perfil, `sawe-role` e as regras do host (SEP-0004, E3B-01 a E3B-18) | `tests/test_role_profile.py`, `role_test.rego` do domínio piloto, `tests/test_public_surface.py`, `tests/wheel_surface.py`. Dos cenários do §6.6 da SEP: o 10 em `test_q3a_04_wherever_it_expires_nothing_is_started_after_it` e `…nothing_is_sent_after_it` (`tests/test_boundaries.py`); o 13 em `test_a_crash_leaves_an_uncertain_operation_that_is_not_repeated` (`tests/test_documents.py`) e `test_uncertainty_keeps_the_worktree_across_a_restart` (`tests/test_exclusivity.py`); o 15 em `test_e3b_17_scenario_15_an_effect_is_not_asked_through_the_entry` |
+| As ações por nome (SEP-0005, C3A-01 a 29, menos as do `sawe-role` congelado e as das regras do host) | `tests/test_capabilities.py`, `tests/test_capabilities_software.py`, `tests/test_ctk.py`, `tests/wheel_surface.py` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |
 | Aquisição, admissibilidade e matriz | `tests/test_acquisition.py`, `tests/test_acquisition_matrix.py` |

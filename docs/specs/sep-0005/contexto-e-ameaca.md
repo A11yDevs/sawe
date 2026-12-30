@@ -35,7 +35,7 @@ Como cada leitura foi feita:
 - **Orca:** em um terminal novo, criado por um agente externo com o comando do próprio Orca, e fechado depois.
 - **OpenCode:** em uma sessão nova de `opencode run`, com o agente padrão. A primeira tentativa errou o argumento e não leu nada; vale a segunda.
 - **Terminal comum, fora do Orca:** não foi lido. A conclusão 2 não depende dele: se um terminal aberto por um agente já parece o de uma pessoa, o que um terminal comum mostra também não prova quem o usa.
-- **OpenCode aberto pelo Orca:** não foi lido, e é como os workers do SAWE rodam. Falta saber se as variáveis do Orca chegam ao comando do agente (§8).
+- **OpenCode aberto pelo Orca:** não foi lido nesta fatia. Foi lido depois, em 30/12/2026, para a C3a (§8).
 
 ## 3. O que cada evidência vale
 
@@ -125,7 +125,7 @@ A escolha entre A, B e C é do mantenedor, e só é necessária antes da C3a. El
 ## 8. Limites
 
 - Foi uma máquina, um dia e uma versão de cada programa.
-- **Falta ler um agente do OpenCode aberto pelo Orca**, que é o caso dos workers. O roteiro serve sem mudança. Isso pode acrescentar evidência, mas não muda as conclusões 2 e 3.
+- **Um agente do OpenCode aberto pelo Orca foi lido em 30/12/2026,** uma vez, com a autorização do mantenedor. O que a leitura mostrou, e o que não mostrou, está na [especificação da C3a, §16](especificacao-c3a-1.md#16-depois-da-ratificação). Ela não muda as conclusões 2 e 3.
 - Não foi testado quanto tempo a corroboração leva, nem o que ela diz quando há várias chamadas ao mesmo tempo. É trabalho da C3a.
 - O custo da saída B é uma estimativa por leitura, sem experimento.
 - Agentes que não são do OpenCode não foram estudados. Para eles, a resposta é `unknown`.

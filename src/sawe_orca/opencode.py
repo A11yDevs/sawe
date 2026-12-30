@@ -71,12 +71,27 @@ class OpenCode:
         """The agent of the last message that this session generates: the one whose command is running now. None if it has no name.
 
         ``session export`` leaves out the message that has not ended, which is that one: it would tell who acted before."""
+        last = self._last(directory, session).get("agent")
+        return last if isinstance(last, str) and last else None
+
+    def _last(self, directory: str, session: str) -> Mapping[str, Any]:
+        """The last message that this session generates, empty if there is none."""
         data = self._json(["api", "get", f"/api/session/{quote(session, safe='')}/message?type=assistant&order=desc&limit=1"], directory)
         messages = data.get("data") if isinstance(data, Mapping) else None
         if not isinstance(messages, list) or not all(isinstance(m, Mapping) and m.get("type") == "assistant" for m in messages):
             raise RuntimeEvidenceError("invalid session messages from opencode", ours=True)
-        last = messages[0].get("agent") if messages else None
-        return last if isinstance(last, str) and last else None
+        return messages[0] if messages else {}
+
+    def running(self, directory: str, session: str) -> tuple[str, list[str]]:
+        """The agent of that message, and the commands that it has running now, as they were written."""
+        last = self._last(directory, session)
+        agent, content = last.get("agent"), last.get("content")
+        if not isinstance(agent, str) or not agent or not isinstance(content, list):
+            raise RuntimeEvidenceError("a message of opencode is in a form that is not known", ours=True)
+        states = [part["state"] for part in content
+                  if isinstance(part, Mapping) and part.get("type") == "tool" and isinstance(part.get("state"), Mapping)]
+        given = [state.get("input") for state in states if state.get("status") == "running"]
+        return agent, [one["command"] for one in given if isinstance(one, Mapping) and isinstance(one.get("command"), str)]
 
     def rules(self, directory: str, profile: str) -> list[Any]:
         """The rules that ``profile`` has now in this directory, in the order OpenCode reads them."""

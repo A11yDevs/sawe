@@ -612,6 +612,10 @@ class DocumentsHost:
 
     # What came out of it.
 
+    def role_target(self, profile, target: str) -> None:
+        """A document of the library of this profile, or ``ValueError``."""
+        self._folder(profile, target)
+
     role_machine, role_options = TRACK, {}  # what a role is judged by (``sawe.mediation.Mediated``)
 
     def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
