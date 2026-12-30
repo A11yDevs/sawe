@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em curso: SEP-0005, para a 1.3.0
 
-Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0 e a C1 terminaram, e a C2 foi autorizada em 29/12/2026: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova com três consultas do SAWE em [test_ctk.py](../../tests/test_ctk.py). As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
+Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
 
 | Arquivo | O que é |
 | --- | --- |

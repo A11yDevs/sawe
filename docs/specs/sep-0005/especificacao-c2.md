@@ -1,6 +1,6 @@
 # SEP-0005, fatia C2 — Composição de consultas
 
-**Data:** 29/12/2026. **Estado:** fatia autorizada pelo mantenedor em 29/12/2026, com a D-SEP5-05 e os pipes da D-SEP5-04 (SEP, §13.2). Os detalhes do §2 estão propostos.
+**Data:** 29/12/2026. **Estado:** concluída com a release [0.2.0](https://github.com/A11yDevs/ctk/releases/tag/v0.2.0) do CTK e a prova no SAWE, na [#177](https://github.com/A11yDevs/sawe/pull/177). O mantenedor autorizou a fatia em 29/12/2026, com a D-SEP5-05 e os pipes da D-SEP5-04 (SEP, §13.2).
 **Base:** CTK 0.1.0 e a [especificação da C1](especificacao-c1.md), que continua a valer. **Código:** repositório [ctk](https://github.com/A11yDevs/ctk), versão 0.2.0.
 
 ## 1. O que a fatia entrega
@@ -9,15 +9,15 @@ Uma sequência de consultas, declarada como dado, conferida inteira antes do pri
 
 | PR | Conteúdo | Critérios |
 | --- | --- | --- |
-| CTK | Composição, builder, composição instalada, segundo domínio, pipes documentados e testados | RC-04, 05, 08, 16 e 18 |
-| SAWE, esta | A SEP, esta especificação e os achados da revisão da #175 | — |
-| SAWE, depois da 0.2.0 | A versão nova e uma composição com consultas do SAWE, só em testes (§8) | RC-05 e 08 |
+| CTK, [#4](https://github.com/A11yDevs/ctk/pull/4) | Composição, builder, composição instalada, segundo domínio, pipes documentados e testados | RC-04, 05, 08, 16 e 18 |
+| SAWE, [#176](https://github.com/A11yDevs/sawe/pull/176) | A SEP, esta especificação e os achados da revisão da #175 | — |
+| SAWE, [#177](https://github.com/A11yDevs/sawe/pull/177) | A versão nova e uma composição com consultas do SAWE, só em testes (§8) | RC-05 e 08 |
 
 **Dois mecanismos separados.** Encadear no shell com `--value` já existia na 0.1.0: passa um valor sem o nome do tipo, e cada comando só confere a forma do que recebe. A composição do CTK confere os tipos nominais de todos os passos antes de rodar. A C2 documenta e testa os dois, sem tratar um como o outro.
 
-## 2. Decisões propostas
+## 2. Decisões
 
-O merge desta PR as ratifica.
+Ratificadas pelo mantenedor no merge da [#176](https://github.com/A11yDevs/sawe/pull/176).
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |
@@ -103,9 +103,21 @@ Quando o passo termina com o limite de tempo já atingido:
 | C2-21 | Um segundo domínio entra como provider e compõe com o primeiro, sem mudança no núcleo, na CLI ou no compositor |
 | C2-22 | Um pipe com `--value` leva valores entre consultas. Uma falha não escreve valor e chega ao fim com `pipefail`. Um teste mostra um par que o pipe aceita, pela forma, e a composição recusa, pelo tipo |
 
-## 8. A prova no SAWE, depois da 0.2.0
+## 8. A prova no SAWE
 
-Uma PR com a versão e o SHA-256 exatos do CTK, só de desenvolvimento, e uma composição registrada com consultas do SAWE. Nada em `src/` importa o `ctk`.
+A versão e o SHA-256 exatos do CTK 0.2.0, só de desenvolvimento, e uma composição registrada com consultas do SAWE. Nada em `src/` importa o `ctk`.
+
+`workflow.replan@1` vai de uma operação registrada ao plano, em shadow, da sua unidade de trabalho:
+
+| Passo | Capacidade | O que faz |
+| --- | --- | --- |
+| `operation` | `workflow.operation@1` | Lê a operação, como o `operation show` |
+| `unit` | `workflow.unit-of@1` | Tira dela a unidade a planejar. É um passo porque a composição não projeta campos (C2-02). Uma operação de outro perfil, ou sem perfil, é `blocked` |
+| `plan` | `workflow.plan@1` | Planeja, como o `plan`, com o objetivo do catálogo |
+
+Os [testes](../../../tests/test_ctk.py) comparam a resposta com a dos dois comandos de hoje. Mostram também o passo que parou cada caso (operação desconhecida, outro perfil, sem plano, negado pela mediação), que `check` recusa ligar a operação direto ao plano, e que esconder um passo esconde a composição.
+
+O tempo que uma pessoa ou um agente leva para escrever uma capacidade nova, que a [C0](medidas-e-distribuicao.md) pediu à C2, não foi medido.
 
 ## 9. Mutações
 
