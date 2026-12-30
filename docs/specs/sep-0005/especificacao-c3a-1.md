@@ -700,8 +700,8 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | 1 | [#179](https://github.com/A11yDevs/sawe/pull/179): `sawe.mediation`, sem mudar comportamento |
 | Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
 | 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#capacidades-por-nome) |
-| 3 | As regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md), em revisão |
-| Piloto | Não começou. Depende da autorização do mantenedor |
+| 3 | [#181](https://github.com/A11yDevs/sawe/pull/181): as regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md) |
+| Piloto | O [roteiro](piloto-c3a-1.md) está pronto. Não começou, e depende da autorização do mantenedor |
 
 **O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
 
