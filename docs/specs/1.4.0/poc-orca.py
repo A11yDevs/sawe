@@ -18,12 +18,14 @@ O relatório só tem sim e não, contagens, códigos e versões: nenhum caminho,
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +132,18 @@ def asked(folder: Path, name: str, value: dict[str, Any]) -> dict[str, Any]:
 
 
 def yes(question: str) -> bool:
-    return input(f"{question} [sim/não] ").strip().lower() == "sim"
+    """Só vale o que for digitado depois da pergunta: uma linha em branco colada junto do comando não é resposta."""
+    while True:
+        with contextlib.suppress(termios.error, OSError, ValueError):  # não é um terminal
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+        try:
+            said = input(f"{question} [sim/não] ").strip().lower()
+        except EOFError:
+            print("\nSem um terminal para responder.")
+            return False
+        if said in ("sim", "s", "não", "nao", "n"):
+            return said in ("sim", "s")
+        print("Responda sim ou não.")
 
 
 def test(folder: Path) -> dict[str, Any]:
