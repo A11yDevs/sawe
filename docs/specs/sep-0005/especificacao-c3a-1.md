@@ -730,4 +730,4 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | Plano, com `--ir` | 110 e 111 | 125 e 123 | 137 | +10% |
 | Contexto | 107 e 108 | 120 e 122 | 133 | +11% |
 
-`reflect.list@1`, sem perfil: 119 ms. A comparação é com o `sawe-role`, que também avalia a política. **O limite de 10% do §13 foi passado em dois dos quatro casos.** São de 11 a 18 ms a mais, dos quais cerca de 8 são o tempo de importar o CTK. O caso que lê o GitHub e as medidas com o OpenCode real ficam para o piloto (§13.1).
+`reflect.list@1`, sem perfil: 119 ms. A comparação é com o `sawe-role`, que também avalia a política. **O limite de 10% do §13 foi passado em dois dos quatro casos.** São de 11 a 18 ms a mais, dos quais cerca de 8 são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto. O caso que lê o GitHub e as medidas com o OpenCode real ficam para o piloto (§13.1).
