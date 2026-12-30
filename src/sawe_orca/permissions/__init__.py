@@ -141,7 +141,8 @@ def of_role(config: Mapping[str, Any], profile: str, role: str, given: Mapping[s
     if agent not in ADAPTERS:
         raise ValueError(f"SAWE has no permission adapter for {agent}")
     folders = list(dict.fromkeys(os.path.abspath(p) for p in closed))
-    return {**found, "profile": given["profiles"][0], "role": {"name": role, "profile": profile, "closed": folders}}, [
+    return {**found, "profile": given["profiles"][0], "role": {"name": role, "profile": profile, "closed": folders,
+                                                                      "actions": list(given["actions"])}}, [
         n for n in FOR_A_ROLE if n not in ADAPTERS[agent]["role"]]
 
 

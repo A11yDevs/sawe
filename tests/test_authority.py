@@ -25,6 +25,7 @@ from test_reliability import GitHub, github_runner
 INTEGRATION = Path(__file__).parents[1] / 'integration'
 RULES = json.loads((INTEGRATION / 'opencode/coordinator-sawe.json').read_text())
 PROFILES = ('acessilia-observe', 'acessilia-toolbox-observe')
+# The commands that the file opened until C3a, and none of them now but the help.
 MAY = ('--help', 'status', 'doctor', 'reconcile', 'next o/r#1 --profile p --compact', 'check o/r#1 --profile p',
        'domain list', 'profile show p', 'operation register o/r#1 --profile p --dispatch ctx_1 --purpose correction',
        'operation track ctx_1 --profile p', 'operation associate ctx_1 --profile p --pr 1', 'operation show ctx_1')
@@ -43,7 +44,9 @@ def effect(command):
 
 
 def test_the_coordinator_observes_and_records_and_nothing_else():
-    assert {c: effect(f'sawe {c}') for c in MAY} == dict.fromkeys(MAY, ALLOWED)
+    """By name, and with no command (SEP-0005, C3a part 1; the rest is in test_coordinator_rules.py)."""
+    assert effect("sawe --profile PROFILE workflow.status@1 '{}'") == effect("sawe --profile PROFILE --mode execute workflow.next@1 '{}'") == ALLOWED
+    assert {c: effect(f'sawe {c}') for c in MAY} == {**dict.fromkeys(MAY, DENIED), '--help': ALLOWED}
     assert {c: effect(f'sawe {c}') for c in MAY_NOT} == dict.fromkeys(MAY_NOT, DENIED)
     for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'python -m sawe_orca.grants settle op_1 --profile p --output g.json',
                   'python -m sawe_orca.grants publish op_1 --profile p --body-file t.md --output g.json', 'env sawe status', 'uv tool run sawe status'):

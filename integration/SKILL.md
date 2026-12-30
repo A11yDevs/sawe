@@ -8,6 +8,20 @@ SAWE is in shadow mode: it informs, the workflow decides. It never authorizes an
 
 If the rules of your session came from the profile (`sawe` alone is refused), ask everything below as `sawe-role --role ROLE --profile PROFILE COMMAND ...`, with the role and the profile that the maintainer gave you, and without another `--profile`: `sawe-role --role coordinator --profile PROFILE next OWNER/REPO#PR --compact`. What you asked is in `result`; `reasons` says why it was refused. `HUMAN_ONLY` is for the maintainer: pass on the command, do not look for another way. With `NOT_ADMITTED`, `STATE_UNKNOWN` or `CHANGED_MEANWHILE` nothing is wrong with the command: what is known does not allow the record now. `ANOTHER_AGENT` means that you are not the agent of that role: stop and tell the maintainer. `sawe reconcile` takes one operation there.
 
+If your rules open the names with a version (`sawe status` is refused, and `sawe --profile PROFILE host.whoami@1 '{}'` answers), ask everything below by name. Write the command alone, with the profile first and the JSON as its last argument: no pipe, no redirection, no variable and nothing before `sawe`. Otherwise nobody is recognized.
+
+| Command below | By name |
+| --- | --- |
+| `sawe context T --profile P --compact` | `sawe --profile P workflow.context@1 '{"target":"T","compact":true}'` |
+| `sawe next T --profile P --compact` | `sawe --profile P --mode execute workflow.next@1 '{"target":"T","compact":true}'` |
+| `sawe operation register T … --dispatch D --purpose U --finding K` | `sawe --profile P --mode execute workflow.register@1 '{"target":"T","dispatch":"D","purpose":"U","finding":["K"]}'` |
+| `sawe operation track O` | `sawe --profile P --mode execute workflow.track@1 '{"operation":"O"}'` |
+| `sawe operation associate O --pr N` | `sawe --profile P --mode execute workflow.associate@1 '{"operation":"O","pr":N}'` |
+| `sawe operation show O`, `sawe status`, `sawe doctor` | `workflow.operation@1 '{"operation":"O"}'`, `workflow.status@1 '{}'`, `host.doctor@1 '{}'` |
+| `sawe check T`, `sawe reconcile` | `workflow.check@1 '{"target":"T"}'`, `--mode execute workflow.reconcile@1 '{"operation":"O"}'` |
+
+`sawe --profile P reflect.list@1 '{}'` lists what you may ask, and `reflect.describe@1` tells the types of one. The answer is in `result` or, when it is no success, in `details`. `UNKNOWN_CAPABILITY`: ask `host.whoami@1`; if `recognized` is false, stop and tell the maintainer its `why`. With `uncertain`, **do not repeat the command**: something may have been recorded. Observe the operation with `workflow.operation@1`. This mediates what you ask; it is not a sandbox, and going round it with another program is not allowed to you.
+
 ## Resuming a work
 
 When a session starts, or you lost track of a PR or an issue, run `sawe context OWNER/REPO#N --profile PROFILE --compact` once, instead of reading the PR and listing workers. It writes nothing and authorizes nothing. At each later moment of the lifecycle `sawe next` is enough.

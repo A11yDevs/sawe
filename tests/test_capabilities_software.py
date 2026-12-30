@@ -142,6 +142,49 @@ def test_a_context_neither_tells_nor_asks_about_what_another_profile_does(desk, 
     assert json.dumps(told).count(theirs["operation_id"]) == 1 and dispatch not in json.dumps(told)
 
 
+@needs_opa
+def test_who_recorded_the_work_first_is_not_told_if_it_is_another_profile(desk):
+    profiles = desk.path / "profiles"
+    (profiles / "first.json").write_text(json.dumps({**json.loads((profiles / "p.json").read_text()), "name": "first"}))
+    desk.run("next", TARGET, "--profile", "first")
+    (profiles / "first.json").unlink()  # the journal still names it
+    assert '"first"' in json.dumps(desk.run("context", TARGET, "--profile", "p")) + desk.dump().replace("'", '"')
+    for name in ("workflow.context@1", "workflow.next@1"):
+        assert '"first"' not in json.dumps(desk.named(name, {"target": TARGET})[1]), name
+
+
+def about(operation, value, at=()):
+    """Everything that is told next to the id of an operation, wherever it is, and under it."""
+    if isinstance(value, dict):
+        if operation in value.values():
+            yield at, set(value)
+        for k, v in value.items():
+            if k == operation:
+                yield at, {"under its id"}
+            yield from about(operation, v, (*at, k))
+    elif isinstance(value, list):
+        for v in value:
+            yield from about(operation, v, at)
+
+
+@needs_opa
+@pytest.mark.parametrize("compact", [False, True])
+def test_every_answer_on_a_shared_work_tells_of_another_only_what_is_allowed(desk, compact):
+    desk.register(desk.host.dispatch(1, "reviewer"), "technical_review")
+    profiles = desk.path / "profiles"
+    (profiles / "q.json").write_text(json.dumps({**json.loads((profiles / "p.json").read_text()), "name": "q"}))
+    dispatch = desk.host.dispatch(2, "reviewer")
+    theirs = desk.run("operation", "register", TARGET, "--profile", "q", "--dispatch", dispatch, "--purpose", "technical_review")["operation_id"]
+    whole = [keys for _, keys in about(theirs, desk.run("next", TARGET, "--profile", "p", *(["--compact"] if compact else [])))]
+    assert any(keys - {"operation_id", "id", "state", "capability"} for keys in whole)  # a person is told more
+    for name in ("workflow.next@1", "workflow.context@1"):
+        answer = desk.named(name, {"target": TARGET, "compact": compact})[1]
+        assert answer["status"] == "ok"
+        for at, keys in about(theirs, answer):
+            assert keys <= {"operation_id", "id", "state", "recorded_state", "capability", "code", "operation"}, (name, at, keys)
+        assert dispatch not in json.dumps(answer)
+
+
 def test_the_worktree_of_another_is_hidden_as_it_is_shown():
     row = {"expectation": json.dumps({"execution": {"worktree": "w::x", "task": "t", "run": "r"}}), "resource": "x", "origin": "external"}
     assert {"w::x", "t", "r", OrcaRuntime.record(row)["worktree"]} <= set(OrcaRuntime.role_hidden(row))
