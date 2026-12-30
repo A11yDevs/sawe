@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em curso: SEP-0005, para a 1.3.0
 
-Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). Só a C0 está autorizada. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
+Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0 terminou, e a C1 foi autorizada em 29/12/2026: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova com três consultas do SAWE em [test_ctk.py](../../tests/test_ctk.py). As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -15,7 +15,7 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [prototipo-c0.md](sep-0005/prototipo-c0.md) | C0, P5: o protótipo descartável da fronteira do CTK, as seis perguntas, o que não coube no perfil de schema e o que a C1 precisa resolver; com o [patch](sep-0005/prototipo-c0.patch) |
 | [medidas-e-distribuicao.md](sep-0005/medidas-e-distribuicao.md) | C0, P6 e P7: custo de exposição, desempenho, orçamentos propostos, nomes, licença e a comparação entre repositório separado e módulo |
 | [parecer-c0.md](sep-0005/parecer-c0.md) | C0, P8: a recomendação, as decisões D-C0-5 a D-C0-13 propostas e o que falta conferir |
-| [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs; aguarda decisão e autorização. [Prompt](sep-0005/prompt-c1.md) |
+| [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs no repositório do CTK. [Prompt](sep-0005/prompt-c1.md) |
 
 ## Concluída: SEP-0003
 
