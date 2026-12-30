@@ -74,12 +74,18 @@ Hoje, uma operação registrada cujo agente terminou sem entregar segura todas a
 
 A regra é derivada só de evidência, sem comando, grant ou despacho novo. O mantenedor a aprovou em 30/12/2026, com quatro condições:
 
-1. **Sem bloqueio circular.** Uma tentativa sem prova segura a recomendação, e nunca o registro ou o acompanhamento de outra tentativa. É registrando e provando a outra que o trabalho se solta.
-2. **Evidência qualificada, atual e suficiente.** A outra operação é posterior e está concluída, com o objetivo provado e a entrega confirmada como dela, sobre a revisão que valia quando foi julgada. Ela prova todos os efeitos pedidos à primeira. Alvo e finalidade iguais não bastam: o domínio confirma que o pedido é o mesmo, como os achados a corrigir. Sem resposta do domínio, não supera.
+1. **Sem bloqueio circular.** A falta de prova de uma tentativa segura a recomendação, e nunca o registro ou o acompanhamento de outra tentativa. É registrando e provando a outra que o trabalho se solta.
+2. **Evidência qualificada, atual e suficiente.** A outra operação é distinta, produziu o efeito depois, e está concluída, com o objetivo provado e a entrega confirmada como dela, sobre a revisão que valia quando foi julgada. Ela prova todos os efeitos pedidos à primeira. Alvo e finalidade iguais não bastam: o domínio confirma que o pedido é o mesmo, como os achados a corrigir. Sem resposta do domínio, não supera. **Depois** se prova pela evidência da execução e do efeito, e não pela ordem de registro no journal: um trabalho antigo registrado mais tarde não é posterior. Ordem desconhecida não supera.
 3. **Nada é reescrito.** A primeira continua inconclusiva no journal, com a lacuna dela. O contexto a mostra e diz qual operação a superou.
 4. **Fim desconhecido protege.** Se não se sabe que o executor terminou, se a operação está em curso ou `uncertain`, se algo não foi lido, ou se há uma chamada que pode ter tido efeito e ninguém identificou, ela continua segurando.
 
-O fim é julgado pela mesma função que hoje admite encerrar uma operação (`managed.admitted`), sem a parte da autorização; a prova, pelo que `track` já registra. Uma revisão nova, depois, não traz a primeira de volta: o que falta provar na revisão nova é dito pelo estado do trabalho, e não por uma tentativa antiga.
+**O que a superação solta, e o que não solta.** Ela solta só uma retenção: a falta de prova daquele objetivo. A operação superada continua em todos os outros cálculos. Um requisito metodológico que ela deixou violado ou desconhecido, como a skill, o runtime ou o modelo pedidos, segura as mesmas transições de antes. Ele se resolve por regra e evidência próprias: a política declarativa do domínio diz qual evidência basta para aquele requisito, e sem essa declaração ele segura. `superseded_by` não é decisão de conformidade, e a violação antiga continua visível.
+
+Isso não conserva a autorização operacional. As checagens de grant e de permissão de worker deixam de ser requisito quando saem do produto (D-SEP6-01 e 02), também para as operações antigas que as têm gravadas.
+
+**Revisão nova e contradição são coisas diferentes.** Uma revisão nova do artefato não traz a primeira tentativa de volta: o que falta provar nela é dito pelo estado do trabalho. Se a evidência usada deixa de valer, porque a publicação foi editada, retirada ou contestada, a superação deixa de valer com ela, a retenção volta e o contexto diz por quê. Por isso a relação é calculada a cada leitura, e nunca gravada.
+
+O fim é julgado pela mesma função que hoje admite encerrar uma operação (`managed.admitted`), sem a parte da autorização; a prova, pelo que `track` já registra. Consultas, plano em shadow, CLIPS e guardas usam a mesma resposta.
 
 ## 7. Decisões
 
@@ -90,11 +96,11 @@ O fim é julgado pela mesma função que hoje admite encerrar uma operação (`m
 | D-SEP6-03 | Contrato nominal genérico, com consumidor declarado no perfil. O uso ordinário não exige OpenCode nem Orca. O nome do consumidor é escopo, e não identidade. | Proposta |
 | D-SEP6-04 | Consultas e registros ordinários são oferecidos; operações sensíveis ficam fechadas; nenhum efeito externo é acrescentado. | Proposta |
 | D-SEP6-05 | Romper a compatibilidade da superfície 1.x e retirar o legado, sem alias, shim, implementação dupla ou downgrade. **O número continua 1.4.0, como exceção de protótipo ao SemVer**, dita nas notas da release. A promessa da D-SP-3 termina na 1.3.0, e a próxima promessa de estabilidade pede decisão própria. | Proposta |
-| D-SEP6-06 | Quebrar a interface não autoriza apagar dados. O formato do journal não muda. As pendências reais são tratadas com a 1.3.0 antes do corte, e nenhuma autorização antiga vale no caminho novo. | Proposta |
+| D-SEP6-06 | Quebrar a interface não autoriza apagar dados. O formato do journal não muda. As pendências reais são tratadas com a 1.3.0 antes do corte, e nenhuma autorização antiga vale no caminho novo. **Um journal novo não apaga um impedimento antigo:** ele só serve a trabalhos e recursos comprovadamente independentes do que ficou incerto. Sem saber a abrangência de uma pendência, a adoção do escopo afetado é adiada ([corte](../../specs/1.4.0/plano.md#6-o-corte-na-sua-máquina)). | Proposta |
 | D-SEP6-07 | Plugin do Orca em repositório próprio, só de leitura, cliente do contrato público. O SAWE não depende dele. A prova da API vem antes do compromisso com o painel; se ela falhar, a 1.4.0 segue sem plugin. | Proposta |
 | D-SEP6-08 | Qualificar com um caso real iniciado por uma issue, em relato descritivo. Sem comparação A/B/C, ganho percentual ou afirmação causal. | Proposta |
 | D-SEP6-09 | MCP (C4), operação sensível por nome (C3b), C5, C6, eventos e escrita no plugin ficam para depois da 1.4.0. | Proposta |
-| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. | Aprovada em 30/12/2026; vale com o merge |
+| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. Solta só a falta de prova do objetivo; a conformidade independente continua julgada pela sua regra. | Aprovada em 30/12/2026; vale com o merge |
 
 ## 8. Conclusão
 

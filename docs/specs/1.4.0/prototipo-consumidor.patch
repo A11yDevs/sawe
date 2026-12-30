@@ -1,3 +1,10 @@
+Protótipo descartável, sobre 4e05609. Não é implementação qualificada nem base para a E1-a ou a E1-b.
+Limitações que as especificações proíbem:
+- a superação ordena por created_at, que é quando se registrou, e não quando se executou;
+- a operação superada sai de todos os cálculos, também dos de conformidade (held);
+- não grava quem pediu, e uma recusa de register pode deixar um journal vazio;
+- cria o consumidor ao lado do papel, com os nomes antigos de ação.
+
 diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
 index 84d104d..058a26a 100644
 --- a/examples/documents/documents_demo.py

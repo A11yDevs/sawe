@@ -4,7 +4,7 @@
 
 ## O caso
 
-Uma issue aberta do Acessília Core ou da Toolbox, que já seria feita de qualquer forma, pequena o bastante para uma PR, com critérios de aceitação escritos e **ainda sem PR**. Você escolhe. Nenhum achado é provocado, e nada é mesclado para cumprir o roteiro.
+Uma issue aberta do Acessília Core ou da Toolbox, que já seria feita de qualquer forma, pequena o bastante para uma PR, com critérios de aceitação escritos e **ainda sem PR**. Nem ela nem o worktree dela podem estar no alcance de uma pendência incerta do journal antigo. Você escolhe. Nenhum achado é provocado, e nada é mesclado para cumprir o roteiro.
 
 ## O percurso
 

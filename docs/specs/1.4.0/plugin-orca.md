@@ -39,7 +39,7 @@ Leia o relatório antes de colá-lo: ele só tem sim e não, contagens, códigos
 
 Duas exigências novas para o painel:
 
-- **P-1.** O caminho da `sawe` é uma preferência do plugin. Sem ele, ou se o programa não for achado, o painel diz isso e como resolver, e nunca mostra um estado vazio. O primeiro passo da E2 é provar `host.whoami@1` pelo worker, com a `sawe` instalada.
+- **P-1.** O caminho da `sawe` é uma preferência do plugin. Sem ele, ou se o programa não for achado, o painel diz isso e como resolver, e nunca mostra um estado vazio. O primeiro passo da E2 é provar, pelo worker e com a `sawe` instalada, `host.whoami@1` com o consumidor `panel` reconhecido e uma `workflow.context@1` real, conferindo o resultado e os erros tipados, e não só que o processo iniciou.
 - **P-2.** As cores vêm das variáveis do Orca (`--orca-foreground`, `--orca-background` e as outras) e acompanham a troca de tema. Texto e foco legíveis no claro e no escuro, com contraste de pelo menos 4,5:1; nenhum estado dito só pela cor.
 
 O script já usa as cores do Orca desde então, e essa correção não foi vista em um Orca.
