@@ -10,6 +10,7 @@ change. Bindings are mandatory for real operations.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -26,7 +27,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sawe import context as contexts
 from sawe import planning, planning_basis, planning_binding, stateful_observation
-from sawe.authorization import check_binding, valid_at
+from sawe.authorization import AuthorizationError, check_binding, valid_at
+from sawe.effective import check_configuration
 from sawe.coordination import Problem, held
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
@@ -38,6 +40,7 @@ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN,
 from sawe.mediation import Prepared
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
+import sawe_dev
 from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
 from sawe_dev import context as projected
 from sawe_dev import planning as planned
@@ -218,11 +221,39 @@ def recovery_material(operation: Mapping[str, Any], record: Mapping[str, Any]) -
             "agent": record["runtime"]["launched"], "model": record["model"]["launched"]}
 
 
+# What of a profile cannot change what a grant lets be done, and why. Anything else is material, known here or not (C3g).
+IMMATERIAL = {
+    "planning": "it only tells what is planned: a guided step is confirmed by its proposal, and the grant is of its parameters",
+    "transitions": "they only recommend the next step", "lifecycle": "it only recommends the next step",
+    "variants": "they only recommend the next step", "human_stages": "they only recommend the next step",
+    "required_checks": "they are facts of the PR, and no guard of a dispatch or of a publication asks them"}
+
+
+def _changed(authorization: Mapping[str, Any], profile: ProjectProfile) -> str | None:
+    try:
+        check_configuration(authorization, profile.configuration)
+    except AuthorizationError as exc:
+        return str(exc)
+    return None
+
+
 class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
     domain = DOMAIN
     attestations = ATTESTATIONS
+    code = {"sawe_dev": Path(sawe_dev.__file__).parent, "sawe_orca": Path(__file__).parent}  # with ``sawe``, what does it (C3g)
+
+    @staticmethod
+    def material(config: Mapping[str, Any]) -> dict[str, Any]:
+        """What of a profile a grant is given under. A role that coordinates is left out: nothing is dispatched to it."""
+        found = {k: v for k, v in config.items() if k not in IMMATERIAL}
+        operations = found.get("operations")
+        if isinstance(operations, Mapping) and isinstance(operations.get("roles"), Mapping):
+            found["operations"] = {**operations, "roles": {name: role for name, role in operations["roles"].items()
+                                                           if not (isinstance(role, Mapping) and "actions" in role)}}
+        return found
+
     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
     supports_bindings = True
 
@@ -322,6 +353,7 @@ class OrcaRuntime:
         material = {k: effective[k] for k in _MATERIAL if k in effective}
         check_binding(authorization, profile=profile.name, target=_target(effective), capability=name,
                       material=material, operational=_OPERATIONAL)
+        check_configuration(authorization, profile.configuration)
         limit = profile.config.get("worker_limit", self.worker_limit)
         if type(limit) is not int or limit <= 0:
             raise ValueError("worker_limit must be a positive integer")
@@ -351,7 +383,8 @@ class OrcaRuntime:
         capacity = self._authorize(name, profile, authorization, effective)
         config = validate_config({**effective, **authorization})
         return OrcaDomain(config, journal, self.orca, self.github,
-                          worker_limit=capacity, profile=profile.name, model_readers=self.model_readers).capability(name)
+                          worker_limit=capacity, profile=profile.name, model_readers=self.model_readers,
+                          still=functools.partial(_changed, authorization, profile)).capability(name)
 
     def purposed(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
                  parameters: Mapping[str, Any], journal: Journal, *, repository: str) -> Capability:
@@ -1065,6 +1098,7 @@ class OrcaRuntime:
             return None
         try:
             check_binding(authorization, profile=profile.name, target=operation["target"], capability=capability, material=material)
+            check_configuration(authorization, profile.configuration)
         except ValueError:
             return None
         return {"status": "covered", "id": identity, "expires_at": authorization["expires_at"], "capability": capability}

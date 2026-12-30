@@ -18,6 +18,7 @@ from urllib.parse import quote
 from sawe import coordination
 from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
 from sawe.coordination import Problem, kept
+from sawe.effective import check_configuration
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.work_unit import ResourceRef
@@ -93,8 +94,9 @@ def _unread(what: str, exc: Exception) -> Problem:
 class OrcaDomain:
     def __init__(self, config, journal: Journal, orca: Orca | None = None,
                  github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None,
-                 model_readers: Mapping[str, Any] | None = None):
+                 model_readers: Mapping[str, Any] | None = None, still: Any = None):
         self.cfg, self.journal = config, journal
+        self._still = still or (lambda: None)  # why the grant is no longer good, besides its time
         self.model_readers, self.notes = model_readers or {}, []
         self.orca, self.github = orca or Orca(), github or GitHub()
         self.worker_limit, self.profile = worker_limit, profile
@@ -139,9 +141,11 @@ class OrcaDomain:
         terminal, model = preflight.terminal(self.orca, cfg["task_id"]), self._model()
         facts["terminal_of_run"], facts["model_listed"] = terminal.refusal is None, model.refusal is None
         self.notes = preflight.told("observation", terminal, model)
+        if changed := self._still():
+            self.notes.append({"stage": "observation", "text": changed})
         expires = datetime.fromisoformat(cfg["expires_at"])
         facts["authorized"] = (cfg.get("approved") is True and action.target == self.target
-                               and datetime.now(timezone.utc) < expires)
+                               and datetime.now(timezone.utc) < expires and changed is None)
         existing = self.journal.by_key(operation_key(cfg, action.name, action.parameters))
         facts["unused"] = existing is None
         facts["no_duplicate"] = existing is None or existing["state"] in ("failed", "not_committed", "abandoned")
@@ -188,6 +192,8 @@ class OrcaDomain:
             problems.append(_unread("worktree not identified", exc))
         if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
             problems.append("authorization expired")
+        if why := self._still():
+            problems.append(why)
         return problems
 
     def execute(self, action: Action) -> dict:
@@ -211,10 +217,12 @@ class OrcaDomain:
                 capability=action.name, target=action.target, parameters=action.parameters,
                 recheck=lambda: self._recheck(action, resource),
                 start=lambda _: preflight.start(
-                    self.orca, lambda: datetime.now(timezone.utc) < datetime.fromisoformat(cfg["expires_at"]), task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+                    self.orca, lambda: datetime.now(timezone.utc) < datetime.fromisoformat(cfg["expires_at"]),
+                    unchanged=lambda: not self._still(), task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
                 identify=lambda receipt: receipt.get("dispatchId"),
                 profile=self.profile, resource=resource, executor=EXECUTOR,
-                expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
+                expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]},
+                             **({"authority": {"configuration": cfg["configuration"]}} if "configuration" in cfg else {})},
                 unit=(DOMAIN, unit["unit_id"]), authority_id=cfg.get("authority_id"),
                 capacity_limit=self.worker_limit, observed_dispatch_ids=observed, precall=precall)
 
@@ -426,10 +434,19 @@ class PurposedDispatch:
             return False, "authorization without an authority_id"
         return True, None
 
+    def _unchanged(self) -> bool:
+        """Whether the configuration is still the one of the grant, asked right before the worker is started."""
+        try:
+            check_configuration(self.authorization, self.profile.configuration)
+        except AuthorizationError:
+            return False
+        return True
+
     def _authorized_exact(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
         try:
             check_binding(self.authorization, profile=self.profile.name, target=target, capability=self.name,
                           material=self._material(kind, number), operational=PURPOSED_OPERATIONAL)
+            check_configuration(self.authorization, self.profile.configuration)
         except AuthorizationError as exc:
             return False, str(exc)
         return self._valid()
@@ -443,6 +460,7 @@ class PurposedDispatch:
                                  scope={"repository": self.repository, "pr": number, "head": self.frozen["head"],
                                         "base": self.frozen["base"]},
                                  operational=PURPOSED_OPERATIONAL)
+            check_configuration(self.authorization, self.profile.configuration)
         except AuthorizationError as exc:
             return False, str(exc)
         valid, why = self._valid()
@@ -542,6 +560,10 @@ class PurposedDispatch:
         facts["authorized"] = admissible and self._authorized_exact(kind, number, action.target)[0]
         if self.name in SCOPED:
             facts["authorized_scoped"] = admissible and self._authorized_scoped(kind, number, action.target)[0]
+        try:
+            check_configuration(self.authorization, self.profile.configuration)
+        except AuthorizationError as exc:
+            self.notes.append({"stage": "observation", "text": str(exc)})
         if self.name == "dispatch_developer":
             facts["issue_open"] = open_ and at_frozen
         else:
@@ -697,7 +719,8 @@ class PurposedDispatch:
             "configuration": {"at": reserved, "running": False, "permissions": {}},
             "authority": {"status": "covered", "id": self.authorization.get("authority_id"),
                           "expires_at": self.authorization.get("expires_at"), "bound_to": kind,
-                          **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
+                          **({"grant_mode": "scoped"} if mode == "scoped" else {}),
+                          **({"configuration": self.authorization["configuration"]} if "configuration" in self.authorization else {})}}
         if self.supersedes is not None:
             preliminary["supersedes"] = self.supersedes
         if self.permissions is not None or self.uncovered is not None:
@@ -717,7 +740,7 @@ class PurposedDispatch:
             return coordination.submit(
                 self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
                 recheck=lambda: self._recheck(action, kind, number, worktree),
-                start=lambda _: preflight.start(self.orca, lambda: self._valid()[0], task=given["task_id"],
+                start=lambda _: preflight.start(self.orca, lambda: self._valid()[0], unchanged=self._unchanged, task=given["task_id"],
                                                 worktree=given["worktree"], agent=given["agent"], model=given["model"]),
                 identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
                 profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),

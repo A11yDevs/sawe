@@ -1029,6 +1029,14 @@
     "--config-dir"
    ]
   },
+  "python -m sawe_orca.grants configuration": {
+   "positionals": [],
+   "options": [
+    "--profile",
+    "--capability",
+    "--config-dir"
+   ]
+  },
   "python -m sawe_orca.grants publish": {
    "positionals": [
     "operation"

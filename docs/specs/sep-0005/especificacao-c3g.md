@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3g — A autorização ligada à configuração em vigor
 
 **Data:** 30/12/2026. **Destinatários:** mantenedor (revisão e ratificação) e, depois dela, quem implementar.
-**Estado:** proposta. O mantenedor autorizou a C3g em 30/12/2026. O merge desta especificação ratifica as D-C3G-1 a 9 e a D-SEP5-14, que elas detalham, salvo as que ele separar. **Nada em `src/` muda antes disso.**
+**Estado:** ratificada. O mantenedor autorizou a C3g em 30/12/2026, e o merge da [#184](https://github.com/A11yDevs/sawe/pull/184), no mesmo dia, ratificou as D-C3G-1 a 9 e a D-SEP5-14, que elas detalham. O que veio depois está no [§11](#11-depois-da-ratificação).
 Revisada no mesmo dia com os achados R184-01 a 04 (§10).
 **Base:** `main@fd2e050`. **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §9, D-SEP5-14 e RC-13; [SEP-0002](../../architecture/sep/sep-0002-extensibilidade.md), §5; D-C0-13. **Anexo:** o [protótipo](prototipo-c3g.patch), descartável.
 
@@ -169,3 +169,21 @@ Da [PR 184](https://github.com/A11yDevs/sawe/pull/184), sobre `4a975176`. O prot
 | R184-02 | Incorporada | A releitura segue as regras da primeira (D-C3G-6). Os dois despachos e a exportação documental têm os mesmos três pontos (D-C3G-7, C3G-01 e 07) |
 | R184-03 | Incorporada, menos um ponto | O contrato do comando está no §3, e o campo é mostrado antes de `AUTHORIZE` (C3G-12). **O ponto que não procede:** o `operation close` sem outra opção também exige uma autorização, com `abandon_operation`, e continua no §6 |
 | R184-04 | Corrigida no protótipo | C3G-13 |
+
+## 11. Depois da ratificação
+
+A implementação partiu do protótipo. O que mudou em relação a ele:
+
+- **O código carregado é identificado quando o perfil é resolvido.** O protótipo lia o código do disco nas duas comparações, e não veria uma atualização do SAWE com o processo já em curso, como um passo guiado à espera de confirmação (D-C3G-6). O preço são cerca de 5 ms em cada comando que resolve um perfil, também sem o campo. Entre o processo carregar um módulo e resolver o perfil ainda há um instante que não é visto.
+- **Qualquer falha ao reler é uma recusa,** inclusive um arquivo que deixou de ser texto.
+- **Uma observação que falha não deixa a recusa da anterior** (C3G-13).
+
+**As mutações do §7** foram todas achadas pelos testes, com outras que deixam de fazer uma das conferências repetidas.
+
+### Texto para as notas da 1.3.0
+
+A PR da release leva isto, junto do aviso sobre a cópia antiga do `coordinator-sawe.json`:
+
+> **A autorização vale para a configuração em que foi dada.** `grants review` e `grants publish` gravam, em `configuration`, quatro digests: a ligação das capacidades, a política, o código instalado e o que importa do perfil. Se um deles mudar antes do envio, inclusive por uma atualização do SAWE, nada é enviado, a recusa diz qual mudou, e é preciso autorizar de novo. Para uma autorização feita à mão, `python -m sawe_orca.grants configuration` (experimental) mostra o campo. Uma autorização sem ele continua aceita.
+>
+> O campo não é uma assinatura: quem escreve o arquivo pode tirá-lo. Ele não cobre o que o host monta em código, o conteúdo do validador externo, o Orca, o `gh`, o OPA e os agentes, nem o intervalo entre a última conferência e o envio. A 1.2.0 o ignora: antes de voltar a ela, apague as autorizações abertas.

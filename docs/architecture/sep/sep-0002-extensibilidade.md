@@ -99,7 +99,7 @@ Esse tema é distinto da jornada guiada da SEP-0001, que é um passo por vez sob
 
 | Etapa | Evidência de promoção |
 | --- | --- |
-| E1 — Contratos | Interface mínima de componentes registrados, parâmetros tipados e vínculo material com a autorização; composição inválida recusada; o segundo domínio continua sem mudar o núcleo. |
+| E1 — Contratos | Interface mínima de componentes registrados, parâmetros tipados e vínculo material com a autorização; composição inválida recusada; o segundo domínio continua sem mudar o núcleo. O vínculo material é o da SEP-0005, C3g (D-C3G-1). |
 | E2 — Presets locais | Dois presets independentes, configuração efetiva inspecionável, digests separados e migração de perfil e autorização qualificada. |
 | E3 — Distribuições externas | Descoberta, compatibilidade, confiança e isolamento, teste da wheel e rollback, com caso real. |
 

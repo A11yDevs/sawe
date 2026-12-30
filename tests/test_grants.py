@@ -255,6 +255,8 @@ def test_B05_what_a_human_types_once_dispatches_and_publishes_the_review(yard, d
         assert seen in shown, seen
     grant = json.loads(desk.output.read_text())
     assert re.fullmatch('review-[0-9a-f]{32}', out['authority_id'])
+    assert all(value in shown for value in grant['configuration'].values())
+    assert set(grant.pop('configuration')) == {'schema', 'bindings', 'policy', 'implementation', 'profile'}  # C3g
     assert grant == {  # R110-03: all of it, so that it authorizes nothing that was not shown
         'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p', 'target': TARGET,
         'grant_mode': 'scoped', 'capabilities': ['dispatch_reviewer', 'publish_review'], 'purposes': ['technical_review'],

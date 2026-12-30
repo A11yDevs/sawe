@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Collection, Iterable, Mapping, Protocol, Sequence
 
 from .domain import Domain
+from .effective import Configuration
 from .engine import Capability
 from .journal import Journal, JournalReading
 from .layout import ConfigLayout
@@ -170,4 +172,5 @@ class Composition:
         profile = load_profile(path)
         definition = resolve_domain(profile, domains_dir)
         runtime = self.select(definition)
-        return load_profile(path, getattr(runtime, "attestations", ())), definition, runtime
+        profile = load_profile(path, getattr(runtime, "attestations", ()))
+        return replace(profile, configuration=Configuration(profile, definition, domains_dir, runtime, self.select)), definition, runtime

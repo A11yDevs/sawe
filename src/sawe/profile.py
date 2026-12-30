@@ -7,7 +7,7 @@ with different configuration.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -26,6 +26,8 @@ class ProjectProfile:
     file: Path
     domain: str
     config: Mapping[str, Any]
+    # What it was resolved to, for the grants that name it (``sawe.effective``); None if nobody resolved it.
+    configuration: Any = field(default=None, compare=False, repr=False)
 
 
 def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile:
