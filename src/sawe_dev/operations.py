@@ -53,8 +53,6 @@ def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
     role = rules["roles"].get(spec.get("role"))
     if not isinstance(role, Mapping) or not isinstance(role.get("capability"), str) or not _names(role.get("profiles")):
         raise ValueError(f"purpose {name} needs a role with a capability and profiles")
-    if "actions" in role:
-        raise ValueError(f"purpose {name}: {spec['role']} coordinates, and nothing is dispatched to it")
     requires = role.get("requires", [])
     if not isinstance(requires, list) or not all(
             isinstance(r, Mapping) and set(r) == {"action", "resource"}

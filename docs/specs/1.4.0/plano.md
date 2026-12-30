@@ -39,7 +39,7 @@ Impacto geral: quem usa a 1.3.0 precisa trocar perfil, política, `domain.json`,
 
 | O que sai | Onde está | Quem depende | O que fica no lugar |
 | --- | --- | --- | --- |
-| `sawe-role` e o reconhecimento de sessão do OpenCode | `role.py`, `role_cli.py`, `caller.py`, entrada no `pyproject.toml`, `coordinator-sawe.json`, [papel-por-nome](../../architecture/papel-por-nome.md) | Regras do agente que coordena; a skill | Consumidor declarado no perfil |
+| `sawe-role` e o reconhecimento de sessão do OpenCode | `role.py`, `role_cli.py`, `caller.py`, entrada no `pyproject.toml`, `coordinator-sawe.json`, [papel-por-nome](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md) | Regras do agente que coordena; a skill | Consumidor declarado no perfil |
 | Despacho: `sawe dispatch`, `worker dispatch`, `step --live` | `dispatch_pilot.py`, `preflight.py`, executores do `adapter.py`, `guided.py` | A #103; os roteiros em `sep-0004/*.py` | O coordenador despacha pela plataforma e chama `workflow.register@1` |
 | Permissões de worker | `permissions/`, com o hook | Worktrees com regras geradas | Regras da plataforma |
 | Publicação de parecer | `publishing.py`, `review_transport.py`, `review_pilot.py` | Roteiros de parecer | O agente publica, e o SAWE verifica |

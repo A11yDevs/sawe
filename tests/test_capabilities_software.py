@@ -1,30 +1,26 @@
 """``sawe NAME@VERSION`` over the domain of software (SEP-0005, C3a part 1, lot 2): what this domain adds to the types, its targets,
-and the three that record. GitHub, Orca and OpenCode are simulated; no worker is started."""
+and the three that record. GitHub and Orca are simulated; no worker is started."""
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
 
 import pytest
 
 from acp_fixtures import PR, REPO
 from orca_fixtures import shown
-from sawe import capabilities
-from sawe.capabilities import CARDS, NAMES
-from sawe.mediation import ACTIONS, LOCAL, SENSITIVE
+from sawe.capabilities import CARDS
 from sawe.profile import load_profile
-from sawe_orca.dispatch_pilot import DispatchPilotExtension
 from sawe_orca.orca import Orca
 from sawe_orca.runtime import OrcaRuntime
+from test_consumers import EVERY, codes
+from test_consumers_software import Table_
 from test_documents import needs_opa
 from test_managed import ISSUE, TARGET
-from test_role_software import ROLE, Table_
 
 
 class Asked(Table_):
-    """The same desk, asked by the names. The host says the agent of the role, unless ``said`` is something else."""
-    said: tuple = ("coordinator", None)
+    """The same desk, whose Orca also says what a worktree has now."""
 
     def transports(self):
         """Its Orca also says what a worktree has now, which ``context`` asks for. ``asked``: everything that it was asked."""
@@ -36,17 +32,8 @@ class Asked(Table_):
             return json.dumps(shown(args)) if args[1:3] == ["worktree", "show"] else real(args)
         return {**found, "orca": Orca(runner=orca)}
 
-    def named(self, name, value, *, runtime=None, execute=None):
-        self.allowed([a for a in ACTIONS if ACTIONS[a].kind != SENSITIVE])
-        folder = self.path / "domains/d/policies"
-        folder.mkdir(exist_ok=True)
-        shutil.copy(ROLE, folder)
-        execute = ACTIONS[NAMES[name]].kind == LOCAL if execute is None and name in NAMES else execute
-        code = capabilities.main(["--profile", "p", *(["--mode", "execute"] if execute else []), name, json.dumps(value)],
-                                 runtimes=[runtime or self.composed()], extensions=[DispatchPilotExtension()], who=lambda *_: self.said,
-                                 config_dir=self.path, state_dir=self.path / "state")
-        out, self.err = self.capsys.readouterr()
-        return code, json.loads(out)
+    def named(self, name, value, **more):
+        return self.call(name, value, **more)
 
 
 @pytest.fixture
@@ -54,16 +41,12 @@ def desk(tmp_path, capsys):
     return Asked(tmp_path, capsys)
 
 
-def codes(answer):
-    return [one["code"] for one in (*answer.get("reasons", ()), *([answer["error"]] if "error" in answer else ()))]
-
-
 def test_the_target_of_another_repository_is_refused_before_anything_is_read(desk):
     profile = load_profile(desk.path / "profiles/p.json")
-    assert OrcaRuntime.role_target(profile, TARGET) == (REPO, PR)
+    assert OrcaRuntime.own_target(profile, TARGET) == (REPO, PR)
     for target in ("other/repo#1", "no target"):
         with pytest.raises(ValueError):
-            OrcaRuntime.role_target(profile, target)
+            OrcaRuntime.own_target(profile, target)
     runtime = OrcaRuntime(orca=object(), github=object())  # any reading would fail with another class
     for name in ("workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.check@1", "workflow.register@1"):
         more = {"dispatch": "d", "purpose": "implementation"} if name == "workflow.register@1" else {}
@@ -76,8 +59,8 @@ def test_this_domain_serves_all_of_them_with_its_own_fields_and_a_small_catalog(
     code, answer = desk.named("reflect.list@1", {})
     assert code == 0 and len(json.dumps(answer).encode()) <= 4096
     ids = {c["id"] for c in answer["result"]["capabilities"]}
-    assert set(NAMES) - ids == {"workflow.propose@1"}  # which is of the runtime that guides, and not of this one
-    of = {n: desk.named("reflect.describe@1", {"capability": n})[1]["result"]["capability"] for n in ids if n in NAMES}
+    assert set(EVERY) - ids == {"workflow.propose@1"}  # which is of the runtime that guides, and not of this one
+    of = {n: desk.named("reflect.describe@1", {"capability": n})[1]["result"]["capability"] for n in ids if n in EVERY}
     for name, shown in of.items():
         assert shown["inputType"].startswith("software-development.") == CARDS[name].extended, name
         assert shown["examples"], name
@@ -187,8 +170,8 @@ def test_every_answer_on_a_shared_work_tells_of_another_only_what_is_allowed(des
 
 def test_the_worktree_of_another_is_hidden_as_it_is_shown():
     row = {"expectation": json.dumps({"execution": {"worktree": "w::x", "task": "t", "run": "r"}}), "resource": "x", "origin": "external"}
-    assert {"w::x", "t", "r", OrcaRuntime.record(row)["worktree"]} <= set(OrcaRuntime.role_hidden(row))
-    assert not any(OrcaRuntime.role_hidden({"expectation": None}))
+    assert {"w::x", "t", "r", OrcaRuntime.record(row)["worktree"]} <= set(OrcaRuntime.hidden(row))
+    assert not any(OrcaRuntime.hidden({"expectation": None}))
 
 
 @needs_opa
@@ -223,9 +206,7 @@ def test_what_is_read_is_what_the_commands_say_without_what_is_of_another(desk):
 
 
 def test_a_sensitive_one_or_a_worker_is_no_capability(desk):
-    for said in (("coordinator", None), ("reviewer", None), (None, "NO_SESSION")):
-        desk.said = said
+    for more in ({}, {"consumer": "developer"}, {"consumer": None}):
         for name in ("workflow.dispatch@1", "worker.preflight@1", "worker.permissions.show@1", "workflow.close@1"):
-            assert codes(desk.named(name, {})[1]) == ["UNKNOWN_CAPABILITY"]
-    desk.said = ("reviewer", None)
-    assert desk.named("host.whoami@1", {})[1]["result"]["why"] == "NO_ROLE"
+            assert codes(desk.named(name, {}, **more)[1]) == ["UNKNOWN_CAPABILITY"]
+    assert desk.named("host.whoami@1", {}, consumer="developer")[1]["result"]["why"] == "UNKNOWN_CONSUMER"  # a role is no consumer

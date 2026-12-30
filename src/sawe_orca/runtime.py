@@ -70,7 +70,7 @@ from .pi import Pi
 from .reconciliation import ENDED
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
-# What may follow an operation: what ``step`` offers for it, and what a role that coordinates may record of it.
+# What may follow an operation: what ``step`` offers for it, and what may be recorded of it by name.
 FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = recovery_module.ABANDON
@@ -246,12 +246,11 @@ class OrcaRuntime:
 
     @staticmethod
     def material(config: Mapping[str, Any]) -> dict[str, Any]:
-        """What of a profile a grant is given under. A role that coordinates is left out: nothing is dispatched to it."""
+        """What of a profile a grant is given under. Its consumers are left out: they ask and record, and no grant is of theirs."""
         found = {k: v for k, v in config.items() if k not in IMMATERIAL}
         operations = found.get("operations")
-        if isinstance(operations, Mapping) and isinstance(operations.get("roles"), Mapping):
-            found["operations"] = {**operations, "roles": {name: role for name, role in operations["roles"].items()
-                                                           if not (isinstance(role, Mapping) and "actions" in role)}}
+        if isinstance(operations, Mapping):
+            found["operations"] = {k: v for k, v in operations.items() if k != "consumers"}
         return found
 
     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
@@ -517,7 +516,7 @@ class OrcaRuntime:
         """
         spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
-        repository, number = self.role_target(profile, target)
+        repository, number = self.own_target(profile, target)
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
         known = journal.by_dispatch(dispatch, EXECUTOR)
@@ -1272,7 +1271,7 @@ class OrcaRuntime:
         ``bindings`` (S-2a) checks what this runtime installed, before anything is read.
         """
         data = planning.enabled(profile.config, planned.OFFERED)  # before anything is read
-        repository, pr = self.role_target(profile, target)
+        repository, pr = self.own_target(profile, target)
         checked = None
         if bindings:
             try:
@@ -1323,7 +1322,7 @@ class OrcaRuntime:
         ``next`` is calculated as ``sawe next`` does, over a reading of the journal:
         nothing is followed, recorded or associated here.
         """
-        repository, number = self.role_target(profile, target)
+        repository, number = self.own_target(profile, target)
         self.github.asked = contexts.Span()
         found = self._targeted(journal, profile, repository, number)
         identifier, pr, read = found["unit"], found["pr"], found["read"]
@@ -1532,35 +1531,33 @@ class OrcaRuntime:
         return reconcile_operations(journal, self.orca, dry_run=dry_run, operation=operation, revision=revision)
 
     @staticmethod
-    def role_target(profile: ProjectProfile, target: str) -> tuple[str, int]:
+    def own_target(profile: ProjectProfile, target: str) -> tuple[str, int]:
         """The repository and the number of a target of this profile. Any other is a ``ValueError``, before anything is read."""
         repository, number = units.parse(target)
         if repository != profile.config.get("repository"):
             raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
         return repository, number
 
-    # What this domain adds to what a capability takes, by its action (``sawe.capabilities``). A dispatch is not looked up by
+    # What this domain adds to what a capability takes (``sawe.capabilities``). A dispatch is not looked up by
     # ``workflow.context@1``: the answer would tell apart one of another profile from one that nobody registered.
-    role_inputs = {
-        "operation register": {"properties": {"finding": {"type": "array", "items": {"type": "string"}}, "head": {"type": "string"},
-                                              "base": {"type": "string"}}},
-        "operation associate": {"properties": {"pr": {"type": "integer", "minimum": 1}}, "required": ["pr"], "example": {"pr": 2}},
-        "check": {"properties": {"issue": {"type": "integer", "minimum": 1}, **{
+    inputs = {
+        "workflow.register@1": {"properties": {"finding": {"type": "array", "items": {"type": "string"}}, "head": {"type": "string"},
+                                                "base": {"type": "string"}}},
+        "workflow.associate@1": {"properties": {"pr": {"type": "integer", "minimum": 1}}, "required": ["pr"], "example": {"pr": 2}},
+        "workflow.check@1": {"properties": {"issue": {"type": "integer", "minimum": 1}, **{
             name: {"type": "string"} for name in ("task", "worktree", "agent", "model")}}}}
 
     @staticmethod
-    def role_hidden(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    def hidden(row: Mapping[str, Any]) -> tuple[Any, ...]:
         """What an operation has that only its own profile may be told."""
         execution = json.loads(row["expectation"] or "{}").get("execution") or {}
         worktree = execution.get("worktree")
         return (worktree, worktree and f"id:{worktree}", execution.get("task"), execution.get("run"))  # and as ``record`` shows it
 
-    # What a role that coordinates is judged by (``sawe.mediation.Mediated``).
-    role_machine = FOLLOW
-    role_options = {"operation register": ("--finding", "--head", "--base"), "operation associate": ("--pr",),
-                    "context": ("--dispatch",), "check": ("--issue", "--task", "--worktree", "--agent", "--model")}
+    # What a record asked for by name is judged by (``sawe.mediation.Mediated``).
+    record_machine = FOLLOW
 
-    def role_facts(self, journal: Journal, profile: ProjectProfile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
+    def record_facts(self, journal: Journal, profile: ProjectProfile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
         return self.followed_by(journal, record["operation_id"], record["state"], event)[0]
 
     def followed_by(self, journal: Journal, operation: str, state: str, event: str | None = None,

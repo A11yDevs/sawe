@@ -19,7 +19,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
 from sawe.authorization import parameters_digest
 from sawe.journal import JournalReading
@@ -49,15 +49,9 @@ GROUPS = {"inspect": "read the worktree, and read with git and GitHub",
           "publish": "push the current branch, open a PR and comment on it"}
 # The agents a set can be applied to: where, and the groups its adapter has.
 AGY, OPENCODE = "antigravity", "opencode"
-# What the rules of a role that coordinates need of an agent, and ``role``: which of it its adapter can say (D-E3B-8).
-FOR_A_ROLE = {"refuse": "refuse a command or a file without asking",
-              "command": "allow a command by how it starts, and refuse it by what it has",
-              "subagents": "refuse to start another agent",
-              "no_operation": "hold for an agent that serves no operation"}
 ADAPTERS: dict[str, dict[str, Any]] = {
-    AGY: {"file": ".agents/hooks.json", "groups": ("inspect", "test", "setup", "deliver"), "role": ()},  # its hook answers of an operation
-    OPENCODE: {"file": ".opencode/opencode.json", "groups": tuple(GROUPS), "role": tuple(FOR_A_ROLE),
-               "document": rules.document}}
+    AGY: {"file": ".agents/hooks.json", "groups": ("inspect", "test", "setup", "deliver")},
+    OPENCODE: {"file": ".opencode/opencode.json", "groups": tuple(GROUPS), "document": rules.document}}
 _SLOTS = ("intended", "submitted", "uncertain")  # its worker may still be there
 _PROTECTED = ("main", "master", "develop")  # and the bases of the PRs: nothing is pushed to them (D-03)
 
@@ -120,30 +114,6 @@ def of(config: Mapping[str, Any], purpose: str, agent: str) -> tuple[dict[str, A
     if missing := sorted(set(found["set"].get("groups", ())) - set(ADAPTERS[agent]["groups"])):
         raise ValueError(f"invalid permission set {found['ref']['name']}: {agent} has no group {', '.join(missing)}")
     return (_for_opencode(config, purpose, found) if agent == OPENCODE else found), None
-
-
-def of_role(config: Mapping[str, Any], profile: str, role: str, given: Mapping[str, Any], agent: str,
-            closed: Sequence[Path]) -> tuple[dict[str, Any] | None, list[str]]:
-    """(the set of a role that coordinates, what this agent cannot be held to of what its rules need). None if it has no set.
-
-    ``given``: the role as the profile declares it. ``closed``: the folders of SAWE. It authorizes nothing: what a role asks,
-    its entry judges."""
-    operations = config["operations"]
-    found = _named(operations, given, f"role {role}")
-    if found is None:
-        return None, []
-    if used := sorted(n for n, p in (operations.get("purposes") or {}).items() if isinstance(p, Mapping) and p.get("role") == role):
-        raise ValueError(f"role {role} coordinates, and nothing is dispatched to it: purpose {', '.join(used)}")
-    if problem := rules.problem(found["set"]) or rules.problem_of_role(found["set"], role, profile):
-        raise ValueError(f"invalid permission set {found['ref']['name']}: {problem}")
-    if "profiles" not in given:
-        raise ValueError(f"role {role} needs profiles, with the agent that the rules are of")
-    if agent not in ADAPTERS:
-        raise ValueError(f"SAWE has no permission adapter for {agent}")
-    folders = list(dict.fromkeys(os.path.abspath(p) for p in closed))
-    return {**found, "profile": given["profiles"][0], "role": {"name": role, "profile": profile, "closed": folders,
-                                                                      "actions": list(given["actions"])}}, [
-        n for n in FOR_A_ROLE if n not in ADAPTERS[agent]["role"]]
 
 
 def _for_opencode(config: Mapping[str, Any], purpose: str, found: dict[str, Any]) -> dict[str, Any]:
@@ -373,19 +343,8 @@ def _ruled_here(journal: JournalReading, directory: Path) -> list[tuple[dict[str
     return found
 
 
-def serving(directory: str | Path, state_dir: Path) -> str | None:
-    """Why a role does not get its rules in this worktree: they are of a worker that may still be there (E3B-14)."""
-    with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:
-        if not journal.available:
-            return f"the journal cannot be read, so nobody knows whose rules are in this worktree: {journal.detail}"
-        open_ = [row["operation_id"] for row, _ in _ruled_here(journal, Path(directory)) if row["state"] in _SLOTS]
-    return f"this worktree has the rules of {', '.join(open_)}, which did not end" if open_ else None
-
-
-def left_behind(directory: str | Path, state_dir: Path, now: float, owner: tuple[str, str] | None = None) -> str | None:
-    """That the rules of OpenCode outlived what they were authorized for (D-05): nothing else ends them. None if they did not.
-
-    ``owner``: (domain, profile) of the only operations to name; None for any."""
+def left_behind(directory: str | Path, state_dir: Path, now: float) -> str | None:
+    """That the rules of OpenCode outlived what they were authorized for (D-05): nothing else ends them. None if they did not."""
     path = Path(directory) / ADAPTERS[OPENCODE]["file"]
     if not _is_ours(path, OPENCODE):
         return None
@@ -400,15 +359,12 @@ def left_behind(directory: str | Path, state_dir: Path, now: float, owner: tuple
         row = max((row for row, _ in found), key=lambda r: r["updated_at"])
         if path.stat().st_mtime > row["updated_at"]:
             return None
-        return f"what the rules in {path} were for ended: remove them" if owner not in (None, (row["domain"], row["profile"])) else (
-            f"{row['operation_id']} ended ({row['state']}) and its rules are still in {path}: remove them")
+        return f"{row['operation_id']} ended ({row['state']}) and its rules are still in {path}: remove them"
     row, given = running[-1]
     hours = given.get("hours", MAX_HOURS)
     if now < row["created_at"] + 3600 * hours:
         return None
-    return f"the hours of the rules in {path} are over, and they do not end by themselves" if owner not in (
-        None, (row["domain"], row["profile"])) else (
-        f"the {hours} h of {row['operation_id']} are over and its rules are still in use in {path}: they do not end by themselves")
+    return f"the {hours} h of {row['operation_id']} are over and its rules are still in use in {path}: they do not end by themselves"
 
 
 # --- what was asked -----------------------------------------------------------------------------
@@ -450,19 +406,16 @@ def in_force(given: Mapping[str, Any], session: Session | None) -> tuple[bool | 
     return True, None
 
 
-def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None = None,
-                        owner: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def refused_by_opencode(state_dir: Path, opencode: Any, operation: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(what OpenCode refused to each operation it served, the operations of which nobody knows it, with why).
 
     It is read now, of the sessions of OpenCode, and copied nowhere (D-120-11). ``rejected`` is all that OpenCode says: not
-    whether a rule or a person refused it. ``owner``: (domain, profile) of the only operations to look at; None for all."""
+    whether a rule or a person refused it."""
     found, unread = [], []
     with closing(JournalReading(Path(state_dir) / "journal.db")) as journal:
         if not journal.available:
             return [], [{"operation": operation, "why": f"the journal cannot be read: {journal.detail}"}]
         for row in journal.every():
-            if owner is not None and (row["domain"], row["profile"]) != owner:
-                continue  # not even its session is read
             expected = json.loads(row["expectation"] or "{}")
             execution = expected.get("execution") or {}
             runtime = execution.get("runtime") or {}

@@ -1,7 +1,7 @@
 """E3A-18 (SEP-0004): TLC checks ``formal/Mediation.tla``, the model of one request of a role while others act.
 
 It is asked as ``test_kernel_formal.py`` says, by the same variables. Without ``SAWE_REQUIRE_TLC=1`` it is skipped, and nothing is
-proven. That the code of ``sawe.role`` does what the model says is for ``test_role.py``: nothing here runs it."""
+proven. That the code of ``sawe.mediation`` does what the model says is for ``test_consumers.py``: nothing here runs it."""
 from __future__ import annotations
 
 import re

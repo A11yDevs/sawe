@@ -587,14 +587,9 @@ def test_the_experimental_commands_are_told_and_exist():
     host = _parser(Composition([pilot_runtime(REPO)], [DispatchPilotExtension()], cli.COMMANDS), None)
     for name in dispatch_pilot.PERMISSIONS:  # #107: with the options of every command, which are told apart from these
         parsers[f"worker permissions {name}"] = _subparser(_subparser(_subparser(host, "worker"), "permissions"), name)
-    entry = TABLE["experimental"]["sawe-role"]  # it has no parser of its own: these two and then the command (SEP-0004, E3b)
-    assert entry == {"positionals": ["command"], "options": ["--role", "--profile"]}
-    assert all(f"`{x}`" in told for x in ("sawe-role", *entry["options"], *entry["positionals"]))
     common = {"-h", "--help", "--config-dir", "--state-dir", "--authorization", "--config"}
-    assert set(TABLE["experimental"]) == {"sawe-role", *parsers} and not set(parsers) & set(TABLE["commands"])
+    assert set(TABLE["experimental"]) == set(parsers) and not set(parsers) & set(TABLE["commands"])
     for name, spec in TABLE["experimental"].items():
-        if name == "sawe-role":
-            continue
         apart = common if name.startswith("worker ") else {"-h", "--help"}
         assert _option_strings(parsers[name]) - apart == set(spec["options"])
         assert [a.dest for a in parsers[name]._actions if not a.option_strings] == spec["positionals"]

@@ -11,7 +11,7 @@
 2. **A classe de hoje é do comando, e a do descritor é do ID.** Em quatro comandos (`step`, `reconcile`, `dispatch` e `operation recover`) a forma muda o que é feito. Dar um ID a cada forma mantém uma só classe por ID (§2.3).
 3. **"Só observar" ainda cria estado.** Pela CLI de uma pessoa, `status`, `operation show`, `check` e `dispatch` sem `--live` abrem o journal de uso, e o criam se não existe. Pelo `sawe-role`, as mesmas consultas leem uma cópia (§4.2).
 4. **Não há hoje um gate comum.** `close` e `recover` conferem um grant, mas não passam por política Rego nenhuma. `register`, `track`, `associate`, `next` e `reconcile` de uma pessoa também não. A C3a cria esse caminho, e não só troca o parser (§4.1).
-5. **Há um segundo caminho para um agente que coordena** (o que segue é de antes da C3a, que [trocou as regras](../../architecture/papel-por-nome.md)). As regras de `integration/opencode/coordinator-sawe.json` liberam a `sawe` direta, inclusive os registros, sem papel, máquina nem `role.rego`. Remover o `sawe-role` sem tratar esse arquivo deixaria o caminho aberto (§4.3).
+5. **Há um segundo caminho para um agente que coordena** (o que segue é de antes da C3a, que [trocou as regras](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md)). As regras de `integration/opencode/coordinator-sawe.json` liberam a `sawe` direta, inclusive os registros, sem papel, máquina nem `role.rego`. Remover o `sawe-role` sem tratar esse arquivo deixaria o caminho aberto (§4.3).
 6. **A incerteza de um efeito não está na resposta, e sim em outro lugar.** Num despacho, ela é um atributo da exceção; numa publicação, um campo do recibo, com `status: submitted`; e há um caso em que só o journal sabe (§3.2). O binding novo precisa ler o estado da operação, e não o `status`.
 
 ## 2. Comandos, capacidades e classes
@@ -150,10 +150,12 @@ A segunda e a sexta linhas são as que um mapeamento só pelo `status` erraria. 
 
 | Razão atual | Resultado |
 | --- | --- |
-| `UNKNOWN_ACTION`, `UNKNOWN_OPERATION` | `error` |
+| `UNKNOWN_ACTION`, `UNKNOWN_OPERATION` e, desde a 1.4.0, `UNKNOWN_CAPABILITY` | `error` |
 | `HUMAN_ONLY`, `NOT_OF_ROLE`, `ANOTHER_AGENT`, `NOT_MEDIATED`, `NOT_ADMITTED` | `refused` |
 | `STATE_UNKNOWN`, `CHANGED_MEANWHILE` | `unknown` |
 | `POLICY_UNAVAILABLE`, e as razões de `role.rego` | `denied` |
+
+Na 1.4.0 o `sawe-role` saiu ([D-CG-8](../1.4.0/especificacao-consumidor.md)), e com ele `UNKNOWN_ACTION`, `HUMAN_ONLY`, `NOT_OF_ROLE` e `ANOTHER_AGENT`: no lugar dos quatro, `UNKNOWN_CAPABILITY`. A política é `consumer.rego`.
 
 `POLICY_UNAVAILABLE` fica com `denied` por coerência com `Engine`, que hoje nega com `OBSERVATION_OR_POLICY_UNAVAILABLE`. Com `prepared: true`, algo foi gravado antes da recusa, e a resposta nova tem de continuar a dizer isso.
 

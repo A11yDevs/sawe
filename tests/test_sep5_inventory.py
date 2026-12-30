@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from sawe import cli, role
+from sawe import cli
+from sawe.consumers import CAPABILITIES, SENSITIVE
 from sawe_orca.dispatch_pilot import GuidedRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
 COMMANDS = json.loads((ROOT / "tests/fixtures/public_surface/surface-1.json").read_text(encoding="utf-8"))["commands"]
 NOT_DONE = {"operation close": ("abstain", "refused"), "operation recover": ("abstain", "refused", "not_recoverable")}  # the surface says ``*``
+CLASSES = {of.command: of.kind for of in CAPABILITIES.values()}
 OUTCOMES = {"ok", "observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error"}
 
 
@@ -36,8 +38,7 @@ def wrong(page: str = PAGE) -> list[str]:
         if spec is None or option and f"--{option}" not in spec["options"]:
             found.append(f"not of the surface: {form}")
             continue
-        asked = role.ACTIONS.get(form) or role.ACTIONS[command]
-        if today != (role.SENSITIVE if option == "live" else asked.kind):
+        if today != (SENSITIVE if option == "live" else CLASSES.get(form) or CLASSES[command]):
             found.append(f"another class: {form}")
         if own != today and form != "dispatch":  # without --live it is ``check``
             found.append(f"the class of the ID is not the one of today: {form}")
@@ -46,7 +47,7 @@ def wrong(page: str = PAGE) -> list[str]:
         if not re.fullmatch(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+@[1-9][0-9]*", identity):
             found.append(f"not an ID: {identity}")
     of_table = {form for form, *_ in told}
-    found += [f"left out: {name}" for name in (*COMMANDS, *role.ACTIONS) if name not in of_table]
+    found += [f"left out: {name}" for name in (*COMMANDS, *CLASSES) if name not in of_table]
     return found
 
 
@@ -100,9 +101,9 @@ def test_every_answer_has_an_outcome_and_none_that_fails_today_is_ok():
         assert code == 0 or outcome != "ok", answer
 
 
-def test_every_refusal_of_a_role_has_an_outcome():
+def test_every_refusal_of_the_mediation_has_an_outcome():
+    """Those of the entry of a role, which 1.4.0 took out, stay there as what they were."""
     section = PAGE.split("### 3.3 ")[1].split("\n## ")[0]
-    text = "".join((ROOT / "src/sawe" / file).read_text(encoding="utf-8") for file in ("role.py", "mediation.py"))
-    of_code = set(re.findall(r'refused\("([A-Z_]+)"', text)) | {"STATE_UNKNOWN", "NOT_ADMITTED"}
-    assert {"HUMAN_ONLY", "ANOTHER_AGENT", "CHANGED_MEANWHILE", "NOT_MEDIATED", "POLICY_UNAVAILABLE", "UNKNOWN_OPERATION"} <= of_code  # read where they are
+    of_code = set(re.findall(r'refused\("([A-Z_]+)"', (ROOT / "src/sawe/mediation.py").read_text(encoding="utf-8"))) | {"STATE_UNKNOWN", "NOT_ADMITTED"}
+    assert {"UNKNOWN_CAPABILITY", "CHANGED_MEANWHILE", "NOT_MEDIATED", "POLICY_UNAVAILABLE", "UNKNOWN_OPERATION"} <= of_code  # read where they are
     assert of_code <= set(re.findall(r"`([A-Z_]+)`", section))

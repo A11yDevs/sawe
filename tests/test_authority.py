@@ -1,8 +1,4 @@
-"""What the Coordinator may run, and what stops a live dispatch when a permission does not (spec 0.2.1, 2.2 and 3).
-
-The rules are matched here as the runtime does, on the text of one command. How it
-splits a compound command is its own: that was tried in OpenCode itself, isolated.
-"""
+"""What stops a live dispatch when a permission does not (spec 0.2.1, 2.2 and 3)."""
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,42 +14,11 @@ from sawe.profile import load_profile
 from sawe_dev.operations import compliance_rules, purpose
 from sawe_orca.orca import Orca
 from sawe_orca.runtime import OrcaRuntime
-from sawe_orca.transcript import ALLOWED, DENIED, evaluate
 from test_documents import needs_opa
 from test_reliability import GitHub, github_runner
 
 INTEGRATION = Path(__file__).parents[1] / 'integration'
-RULES = json.loads((INTEGRATION / 'opencode/coordinator-sawe.json').read_text())
 PROFILES = ('acessilia-observe', 'acessilia-toolbox-observe')
-# The commands that the file opened until C3a, and none of them now but the help.
-MAY = ('--help', 'status', 'doctor', 'reconcile', 'next o/r#1 --profile p --compact', 'check o/r#1 --profile p',
-       'domain list', 'profile show p', 'operation register o/r#1 --profile p --dispatch ctx_1 --purpose correction',
-       'operation track ctx_1 --profile p', 'operation associate ctx_1 --profile p --pr 1', 'operation show ctx_1')
-MAY_NOT = ('dispatch o/r#1 --profile p', 'dispatch o/r#1 --profile p --live', 'dispatch o/r#1 --liv',
-           'dispatch o/r#1 --li""ve', 'dispatch', 'operation close ctx_1 --profile p --reason r', 'operation recover op_1 --profile p --not-started --reason r',
-           'operation close op_1 --profile p --undelivered d1 --reason r',
-           'operation close op_1 --profile p --unanswered call_1 --reason r', 'operation abandon ctx_1',
-           'operation', '--config-dir /x dispatch o/r#1 --live', '--authorization a.json check o/r#1',
-           'check o/r#1 --authorization a.json', 'check o/r#1 --config a.json', 'next o/r#1 --config-dir /x',
-           'operation register o/r#1 --state-dir /x', 'next o/r#1 > pilot.json', 'document export r --live', 'other one')
-
-
-def effect(command):
-    everything = {'action': '*', 'resource': '*', 'effect': 'deny'}  # the Coordinator starts from here
-    return next(iter(evaluate([everything, *RULES], [{'action': 'shell', 'resource': command}]).values()))
-
-
-def test_the_coordinator_observes_and_records_and_nothing_else():
-    """By name, and with no command (SEP-0005, C3a part 1; the rest is in test_coordinator_rules.py)."""
-    assert effect("sawe --profile PROFILE workflow.status@1 '{}'") == effect("sawe --profile PROFILE --mode execute workflow.next@1 '{}'") == ALLOWED
-    assert {c: effect(f'sawe {c}') for c in MAY} == {**dict.fromkeys(MAY, DENIED), '--help': ALLOWED}
-    assert {c: effect(f'sawe {c}') for c in MAY_NOT} == dict.fromkeys(MAY_NOT, DENIED)
-    for other in ('/x/bin/sawe status', 'python -m sawe_orca.cli status', 'python -m sawe_orca.grants settle op_1 --profile p --output g.json',
-                  'python -m sawe_orca.grants publish op_1 --profile p --body-file t.md --output g.json', 'env sawe status', 'uv tool run sawe status'):
-        assert effect(other) == DENIED
-    assert not {'sawe *', 'sawe operation *', '*'} & {r['resource'] for r in RULES if r['effect'] == 'allow'}
-
-
 @pytest.mark.parametrize('name', PROFILES)
 def test_versioned_profiles_follow_every_purpose(name):
     config = load_profile(INTEGRATION / f'profiles/{name}.json').config

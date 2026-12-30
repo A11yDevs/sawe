@@ -7,6 +7,7 @@ Needs ``opa`` in PATH; uses no Orca, ``gh``, network or XDG state.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -99,20 +100,15 @@ for command in ("operation register", "operation track", "operation show", "oper
     target = "a/b#1" if command == "operation register" else "op_absent"
     run(command, target, *more.get(command, ("--profile", "p")), code=1, error=True)
 
-# The entry of a role is installed too, beside ``sawe`` (SEP-0004, E3B-03).
-for words, code, told in ((("dispatch", "a/b#1"), 2, {"status": "refused", "reasons": ["HUMAN_ONLY"]}),
-                          (("worker", "permissions", "apply"), 2, {"status": "refused", "reasons": ["HUMAN_ONLY"]}),
-                          (("status", "--state-dir", "x"), 1, {"status": "error", "type": "UsageError"}),
-                          (("status",), 1, {"status": "error", "action": "status"})):
-    done = subprocess.run([str(pathlib.Path(sys.executable).parent / "sawe-role"), "--role", "coordinator", "--profile", "absent", *words],
-                          capture_output=True, text=True, env=ENV, cwd=work)
-    if done.returncode != code or not told.items() <= json.loads(done.stdout or "{}").items():
-        bad.append(("sawe-role", words, done.returncode, done.stdout, done.stderr[-200:]))
+# The entry of a role left in 1.4.0 (D-CG-8), and what recognized a session with it.
+if (pathlib.Path(sys.executable).parent / "sawe-role").exists() or any(
+        importlib.util.find_spec(name) for name in ("sawe.role", "sawe_orca.role_cli", "sawe_orca.caller")):
+    bad.append(("sawe-role", "it is still installed"))
 
 # The names with a version, over the CTK that the wheel brings (SEP-0005, C3a part 1). They are experimental, and not in the table.
 assert "@" not in "".join(TABLE["commands"])
 for words, code, told in ((("reflect.list@1", "{}"), 0, "ok"), (("host.whoami@1", "{}"), 0, "ok"), (("workflow.status@1", "{}"), 1, "error"),
-                          (("--profile", "absent", "--mode", "execute", "workflow.track@1", '{"operation": "x"}'), 1, "error")):
+                          (("--profile", "absent", "--consumer", "c", "--mode", "execute", "workflow.track@1", '{"operation": "x"}'), 1, "error")):
     done = subprocess.run([*SAWE, *words], capture_output=True, text=True, env=ENV, cwd=work, stdin=subprocess.DEVNULL)
     if done.returncode != code or json.loads(done.stdout or "{}").get("status") != told:
         bad.append(("by name", words, done.returncode, done.stdout, done.stderr[-200:]))

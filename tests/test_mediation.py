@@ -1,26 +1,30 @@
-"""The mediation apart from the entry of ``sawe-role`` (SEP-0005, C3a part 1, lot 1): what judges, and how many times it asks.
+"""The mediation of what is asked by name (SEP-0005, C3a part 1, lot 1; SEP-0006, D-CG-5 and 8): what judges, and how many times it asks.
 
-What it decides is in ``test_role.py``, which did not change when it was taken out of ``sawe.role``."""
+What it decides is in ``test_consumers.py``."""
 from __future__ import annotations
 
-import ast
+import argparse
+import importlib
 import json
+import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from sawe import mediation, role
+from sawe import cli, consumers, mediation
+from sawe.composition import Composition
 from sawe.engine import Decision
 from sawe.journal import StaleError
 from sawe.machine import ADMITTED, REFUSED, UNKNOWN
-from sawe.mediation import ACTIONS, SENSITIVE, Gate, Prepared, Seen
+from sawe.mediation import Gate, Prepared, Seen
 from sawe_orca.runtime import OrcaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
-TRACK = "operation track"
+TRACK = "workflow.track@1"
 
 
 # 7.1: how many times the policy is asked, and what was asked for is run
@@ -74,7 +78,8 @@ def test_the_policy_is_asked_again_only_of_what_was_read_again(what, said, prepa
 
 
 @pytest.mark.parametrize("given, action, allowed, said, asked", [
-    ({}, "no such", (TRACK,), "UNKNOWN_ACTION", 0), ({}, "dispatch", ("dispatch",), "HUMAN_ONLY", 0), ({}, TRACK, (), "NOT_OF_ROLE", 0),
+    ({}, "no such", (TRACK,), "UNKNOWN_CAPABILITY", 0), ({}, "workflow.dispatch@1", ("workflow.dispatch@1",), "UNKNOWN_CAPABILITY", 0),
+    ({}, TRACK, (), "UNKNOWN_CAPABILITY", 0),
     ({"machine": REFUSED}, TRACK, (TRACK,), "NOT_ADMITTED", 0), ({"machine": UNKNOWN}, TRACK, (TRACK,), "STATE_UNKNOWN", 0),
     ({"allows": False}, TRACK, (TRACK,), "NO", 1)])
 def test_a_refusal_runs_nothing(given, action, allowed, said, asked):
@@ -88,90 +93,47 @@ def test_a_refusal_after_a_record_that_came_first_says_so():
     assert host.ask() == {"status": "refused", "reasons": ["NO"], "prepared": True} and host.ran == 1
 
 
-# C3A-18: nothing but its own command needs the entry
-
-def test_the_mediation_and_the_domains_work_without_the_entry():
-    code = ("import sys; sys.modules['sawe.role'] = sys.modules['sawe_orca.role_cli'] = None; sys.path.insert(0, 'examples/documents'); "
-            "import sawe.mediation, sawe_orca.cli, sawe_orca.runtime, sawe_orca.dispatch_pilot, documents_demo; "
-            "from sawe.mediation import declared; print(sorted(declared({'operations': {'roles': {'a': {'actions': ['status']}}}})))")
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
-    assert (done.returncode, done.stdout) == (0, "['a']\n"), done.stderr
-
+# D-CG-8: the entry of a role is gone, and nobody asks a session who it is
 
 def test_the_mediation_knows_no_entry_and_no_host():
-    text = (ROOT / "src/sawe/mediation.py").read_text(encoding="utf-8").lower()
-    assert not [w for w in ("sawe_dev", "sawe_orca", "opencode", "orca", "argparse", "sawe-role") if w in text]
+    for name in ("mediation", "consumers"):
+        text = (ROOT / f"src/sawe/{name}.py").read_text(encoding="utf-8").lower()
+        assert not [w for w in ("sawe_dev", "sawe_orca", "opencode", "orca", "argparse", "sawe-role") if w in text]
 
 
-def imported(text, package):
-    """Every module that a text imports, wherever it does, by its whole name; and what it takes from each."""
-    found = set()
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.Import):
-            found |= {one.name for one in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            source = ".".join(filter(None, (package if node.level else None, node.module)))
-            found |= {source, *(f"{source}.{one.name}" for one in node.names)}
-    return found
+def test_cg_11_nothing_reads_a_session_to_know_who_asks():
+    found = {file.relative_to(ROOT).as_posix(): file.read_text(encoding="utf-8") for file in (ROOT / "src").rglob("*.py")}
+    assert not [name for name in found if name.endswith(("/role.py", "/role_cli.py", "/caller.py"))]
+    for word in ("OPENCODE_SESSION", "sawe-role", "role_cli", "NOT_THIS_COMMAND", "SEVERAL_ROLES", "corroborated", "ANOTHER_AGENT"):
+        assert not [name for name, text in found.items() if word in text], word
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts == {"sawe": "sawe_orca.cli:main"}
 
 
-@pytest.mark.parametrize("text", ["import sawe.role", "import sawe.role as r", "from sawe.role import main", "from sawe import cli, role", "from . import role",
-                                  "from .role import main", "def f():\n    from .role import main"])
-def test_every_way_to_import_the_entry_is_seen(text):
-    assert "sawe.role" in imported(text, "sawe")
+def test_the_host_of_the_package_works_without_a_session_and_says_the_same_with_one():
+    code = "import sys; from sawe_orca.cli import main; sys.exit(main(['--consumer', 'c', 'host.whoami@1', '{}']))"
+    told = [subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, **more}).stdout
+            for more in ({}, {"OPENCODE_SESSION_ID": "ses_1"})]
+    assert told[0] == told[1] and json.loads(told[0])["result"] == {
+        "recognized": False, "why": "NO_PROFILE", "consumer": None, "profile": None, "assurance": "unknown"}
 
 
-def test_only_its_own_command_imports_the_entry():
-    files = [(package, file) for package in ("sawe", "sawe_dev", "sawe_orca") for file in (ROOT / "src" / package).rglob("*.py")]
-    found = {file.name for package, file in files if imported(file.read_text(encoding="utf-8"), package) & {"sawe.role", "sawe_orca.role_cli"}}
-    assert found == {"role_cli.py"}
+@pytest.mark.parametrize("name", ["sawe.role", "sawe_orca.role_cli", "sawe_orca.caller"])
+def test_the_modules_of_the_entry_are_not_there(name):
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(name)
 
 
-def test_what_was_taken_from_the_entry_is_still_there_and_is_the_same():
-    for name in ("ACTIONS", "ANOTHER", "DECISION", "EXPECTED", "FORBIDDEN", "LIMITS", "LOCAL", "NOT_OFFERED", "POLICY", "QUERY", "SENSITIVE",
-                 "Asked", "Gate", "Mediated", "Prepared", "Seen", "declared", "offered", "refused"):
-        assert getattr(role, name) is getattr(mediation, name), name
+# The commands that take a name, as they were in 1.3.0
 
-
-# C3A-17: what the entry of 1.2.0 takes, written here and not read from the code. It gains nothing more (D-C3A-4)
-
-LIMITS = ["--goal", "--max-depth", "--max-states"]
-FROZEN = {
-    "status": ("query", []), "doctor": ("query", []), "model verify": ("query", []),
-    "domain list": ("query", []), "domain show": ("query", []), "profile list": ("query", []), "profile show": ("query", []),
-    "check": ("query", ["--capability"]), "context": ("query", ["--compact"]),
-    "plan": ("query", [*LIMITS, "--pddl", "--ir", "--bindings"]), "step": ("query", LIMITS),
-    "operation show": ("query", []), "reconcile --dry-run": ("query", []),
-    "next": ("local", ["--compact"]), "operation register": ("local", ["--dispatch", "--purpose"]),
-    "operation track": ("local", []), "operation associate": ("local", []), "reconcile": ("local", []),
-    "dispatch": ("sensitive", []), "operation close": ("sensitive", []), "operation recover": ("sensitive", [])}
-OF_SOFTWARE = {"operation register": ["--finding", "--head", "--base"], "operation associate": ["--pr"], "context": ["--dispatch"],
-               "check": ["--issue", "--task", "--worktree", "--agent", "--model"]}
-
-
-PROFILE, OPERATION = {"check", "context", "plan", "step", "next", "operation register", "operation track", "operation associate"}, {
-    "operation show", "reconcile --dry-run", "operation track", "operation associate", "reconcile"}  # it takes one; it is about one
-PERSON = {"dispatch": "sawe dispatch TARGET --profile NAME --live", "operation close": "sawe operation close OPERATION --profile NAME --reason TEXT",
-          "operation recover": "sawe operation recover OPERATION --profile NAME"}
-
-
-def test_the_entry_takes_what_it_took():
-    assert {name: (asked.kind, list(asked.options)) for name, asked in ACTIONS.items()} == FROZEN
-    assert {name for name, asked in ACTIONS.items() if asked.profile} == PROFILE
-    assert {name for name, asked in ACTIONS.items() if asked.operation} == OPERATION
-    assert {name: asked.person for name, asked in ACTIONS.items() if asked.person is not None} == PERSON
-    assert not [name for name, asked in ACTIONS.items() if asked.of]
-    assert mediation.FORBIDDEN == ("--live", "--confirm", "--authorization", "--config", "--config-dir", "--state-dir")
-    assert mediation.NOT_OFFERED == ("demo",)
-    assert {name: list(options) for name, options in OrcaRuntime.role_options.items()} == OF_SOFTWARE
-
-
-@pytest.mark.parametrize("name", ["workflow.status@1", "workflow.track@1", "reflect.list@1", "status@1"])
-def test_the_entry_takes_no_new_name(name, tmp_path, capsys):
-    code = role.main(["--role", "r", "--profile", "p", name, "{}"], runtimes=[OrcaRuntime(orca=object(), github=object())],
-                     config_dir=tmp_path, state_dir=tmp_path)
-    assert (code, json.loads(capsys.readouterr().out)["reasons"]) == (2, ["UNKNOWN_ACTION"]) and not list(tmp_path.iterdir())
-
-
-def test_every_sensitive_action_is_for_a_person():
-    assert all(ACTIONS[name].person for name in ACTIONS if ACTIONS[name].kind == SENSITIVE)
+def test_each_capability_is_of_a_command_that_is_there():
+    parser = cli._parser(Composition([OrcaRuntime()], [], cli.COMMANDS), None)
+    [commands] = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    for name, of in consumers.CAPABILITIES.items():
+        first, _, second = of.command.partition(" --")[0].partition(" ")
+        found = commands.choices[first]
+        if second:
+            [inner] = [a for a in found._actions if isinstance(a, argparse._SubParsersAction)]
+            found = inner.choices[second]
+        assert found is not None, name
+    assert not [name for name in vars(mediation) if "role" in name.lower()]

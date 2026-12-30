@@ -139,6 +139,27 @@
       "1.0"
     ],
     "operations": {
+      "consumers": {
+        "coordinator": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "workflow.next@1",
+            "workflow.register@1",
+            "workflow.associate@1",
+            "workflow.track@1",
+            "workflow.reconcile@1"
+          ]
+        },
+        "panel": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1"
+          ]
+        }
+      },
       "roles": {
         "developer": {
           "capability": "dispatch_developer",

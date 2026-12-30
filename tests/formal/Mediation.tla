@@ -1,7 +1,7 @@
 ----------------------------- MODULE Mediation -----------------------------
-(* SEP-0004 section 4 and E3a: one request of a role. It observes, judges and records, while others record, the policy changes
-   and the world does too. Written by hand from the specification, and not from `role.py`: the tests of `sawe.role` are what tie
-   the code to it. `Out` has the guards that are taken out. What is asked may need another record first (`Prepare`): it is made on
+(* SEP-0004 section 4 and E3a: one request by name. It observes, judges and records, while others record, the policy changes
+   and the world does too. Written by hand from the specification, and not from `mediation.py`: the tests of `sawe.mediation` are
+   what tie the code to it. `Out` has the guards that are taken out. What is asked may need another record first (`Prepare`): it is made on
    what was judged, and all is judged again. The policy and the world are not under the revision, and the two Gap say so: each
    may change between the judgement and the record. *)
 EXTENDS Naturals, FiniteSets, TLC

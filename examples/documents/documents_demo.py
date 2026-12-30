@@ -66,7 +66,7 @@ TRANSITIONS = (
 )
 # Which open operations are told to be tracked, in the answer of a guided step.
 FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
-# Whether a role that coordinates may record what an execution did. It looks at the document, and ``step`` does not ask it.
+# Whether what an execution did may be recorded when it is asked for by name. It looks at the document, and ``step`` does not ask it.
 TRACK = Machine.load(Path(__file__).parent / "machines" / "track.jsonc")
 # The version of each tool, for ``plan --bindings`` (S-2b). The observer of its executions says its own (``binding``).
 IMPLEMENTATIONS = {("local", name): f"documents.{name}@1" for name in PRODUCES}
@@ -624,13 +624,13 @@ class DocumentsHost:
 
     # What came out of it.
 
-    def role_target(self, profile, target: str) -> None:
+    def own_target(self, profile, target: str) -> None:
         """A document of the library of this profile, or ``ValueError``."""
         self._folder(profile, target)
 
-    role_machine, role_options = TRACK, {}  # what a role is judged by (``sawe.mediation.Mediated``)
+    record_machine = TRACK  # what a record asked for by name is judged by (``sawe.mediation.Mediated``)
 
-    def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
+    def record_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
         """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
         folder = self._folder(profile, record["target"])
         last = (journal.attempts(record["operation_id"]) or [{"attempt_id": ""}])[-1]["attempt_id"]
