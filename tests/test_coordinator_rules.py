@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from ctk.schema import problem
 
-from sawe import capabilities
+from sawe import capabilities, context
 from sawe.mediation import ACTIONS, LOCAL, NAMES, SENSITIVE
 from sawe_orca import caller
 from sawe_orca.opencode import OpenCode
@@ -35,6 +35,12 @@ QUERIES = [n for n in NAMES if n not in LOCALS]
 
 def base(effect):
     return {"action": "*", "resource": "*", "effect": effect}
+
+
+@pytest.fixture(autouse=True)
+def one_moment(monkeypatch):
+    """``Desk.ask`` compares two answers, which may be of two seconds."""
+    monkeypatch.setattr(context, "moment", lambda at: "now")
 
 
 @pytest.fixture(params=[(which, other) for which in ("file", "role") for other in ("ask", "deny")], ids="-".join)
