@@ -34,7 +34,7 @@ Leia o relatório antes de colá-lo: ele só tem sim e não, contagens, códigos
 | Workspace em foco, achado na lista, com caminho | Sim; os 15 workspaces têm caminho. Nenhum em outra máquina, logo o caso remoto **não foi testado** |
 | Resposta e erro tipados, programa ausente, demora cortada | Sim, os quatro, no worker e no painel |
 | Painel aberto pela CLI e atualizado a pedido | Sim |
-| `sawe` chamada pelo worker | **Não encontrada.** O worker não achou o programa no `PATH` dele. A prova não distingue se a `sawe` não está instalada ou se só está fora desse `PATH`. A chamada real continua sem prova |
+| `sawe` chamada pelo worker | **Não encontrada.** O worker não achou o programa no `PATH` dele. Ela também não está no `PATH` do terminal do mantenedor: a falta não é do Orca. Pode estar só em um ambiente virtual. A chamada real continua sem prova |
 | Leitura no tema escuro | **Falhou.** O texto não aparecia; só foi lido ao ser selecionado. O defeito é do painel de teste, que não usava as cores do Orca |
 
 Duas exigências novas para o painel:
