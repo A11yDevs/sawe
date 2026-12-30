@@ -730,7 +730,7 @@ A leitura também não anotou o tipo da parte que tem a chamada. O código exige
 - A [receita](../../architecture/papel-por-nome.md) tem um passo a mais que o §8.4: pôr a `sawe` no `PATH` do agente, porque a leitura mostrou que ela pode não estar.
 - As linhas de corte (`>`, `;` e as outras) valem para `sawe` seguida de espaço ou do próprio sinal, para não mudar a linha do `sawe-role`.
 - A tabela de nomes passou a `sawe.mediation`, ao lado de `ACTIONS`, para que as regras a leiam sem importar o CTK.
-- As notas da release ainda não existem. A de 1.3.0 precisa dizer que a SAWE não encontra nem troca uma cópia antiga das regras.
+- As [notas da 1.3.0](../../releases/1.3.0.md) dizem que a SAWE não encontra nem troca uma cópia antiga das regras.
 
 **O que os testes de regressão do §8.3 acharam no lote 2,** corrigido no lote 3: `workflow.next@1` com `compact` mostrava a finalidade e a situação de uma operação de outro perfil, sob o ID dela; e o resultado de uma conferência chamada `profile` era omitido.
 
