@@ -72,7 +72,14 @@ Por isso nada que dependa de autoridade humana é oferecido na 1.4.0. Reabrir um
 
 Hoje, uma operação registrada cujo agente terminou sem entregar segura todas as recomendações daquele trabalho, até uma pessoa encerrá-la com `operation close` e uma autorização. Sem esse comando, o trabalho ficaria preso para sempre, mesmo depois de outro agente provar o mesmo objetivo. Isso foi reproduzido no exemplo documental, e a regra abaixo, testada nele, o resolve.
 
-A proposta é uma regra derivada só de evidência, e não um novo comando: uma operação deixa de segurar o trabalho quando **o executor dela sabidamente terminou** e **outra operação posterior, do mesmo trabalho, finalidade e alvo, tem o objetivo provado**. Nada é encerrado nem reescrito: a primeira continua aberta no journal, com a lacuna dela, e a resposta diz qual a superou. Com qualquer dúvida sobre o fim dela, ela continua segurando.
+A regra é derivada só de evidência, sem comando, grant ou despacho novo. O mantenedor a aprovou em 30/12/2026, com quatro condições:
+
+1. **Sem bloqueio circular.** Uma tentativa sem prova segura a recomendação, e nunca o registro ou o acompanhamento de outra tentativa. É registrando e provando a outra que o trabalho se solta.
+2. **Evidência qualificada, atual e suficiente.** A outra operação é posterior e está concluída, com o objetivo provado e a entrega confirmada como dela, sobre a revisão que valia quando foi julgada. Ela prova todos os efeitos pedidos à primeira. Alvo e finalidade iguais não bastam: o domínio confirma que o pedido é o mesmo, como os achados a corrigir. Sem resposta do domínio, não supera.
+3. **Nada é reescrito.** A primeira continua inconclusiva no journal, com a lacuna dela. O contexto a mostra e diz qual operação a superou.
+4. **Fim desconhecido protege.** Se não se sabe que o executor terminou, se a operação está em curso ou `uncertain`, se algo não foi lido, ou se há uma chamada que pode ter tido efeito e ninguém identificou, ela continua segurando.
+
+O fim é julgado pela mesma função que hoje admite encerrar uma operação (`managed.admitted`), sem a parte da autorização; a prova, pelo que `track` já registra. Uma revisão nova, depois, não traz a primeira de volta: o que falta provar na revisão nova é dito pelo estado do trabalho, e não por uma tentativa antiga.
 
 ## 7. Decisões
 
@@ -87,7 +94,7 @@ A proposta é uma regra derivada só de evidência, e não um novo comando: uma 
 | D-SEP6-07 | Plugin do Orca em repositório próprio, só de leitura, cliente do contrato público. O SAWE não depende dele. A prova da API vem antes do compromisso com o painel; se ela falhar, a 1.4.0 segue sem plugin. | Proposta |
 | D-SEP6-08 | Qualificar com um caso real iniciado por uma issue, em relato descritivo. Sem comparação A/B/C, ganho percentual ou afirmação causal. | Proposta |
 | D-SEP6-09 | MCP (C4), operação sensível por nome (C3b), C5, C6, eventos e escrita no plugin ficam para depois da 1.4.0. | Proposta |
-| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, sem comando nem autoridade nova. | Proposta |
+| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. | Aprovada em 30/12/2026; vale com o merge |
 
 ## 8. Conclusão
 

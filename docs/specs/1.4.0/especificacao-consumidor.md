@@ -37,6 +37,7 @@ Os contratos por nome são experimentais, e a mudança de `host.whoami@1` segue 
 | CG-10 | No domínio de software, `register`, `associate`, `track` e `reconcile` funcionam sem `OPENCODE_SESSION_ID`, com Orca e GitHub simulados. Com a variável, a resposta é a mesma |
 | CG-11 | `sawe-role` não está na wheel, e nada em `src/` lê a sessão para saber quem pede. A leitura das transcrições, que serve à observação dos workers, fica |
 | CG-12 | A skill e o README ensinam `--consumer`, dizem que o nome não prova identidade e trazem um perfil de exemplo com `coordinator` e `panel`, este só de consulta |
+| CG-13 | Uma tentativa anterior sem prova, ou de fim desconhecido, não impede registrar nem acompanhar outra do mesmo trabalho |
 
 ## 4. Oráculo
 

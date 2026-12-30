@@ -10,7 +10,7 @@
 1. **Só um agente do OpenCode é reconhecido.** Qualquer outro cliente recebe `UNKNOWN_CAPABILITY`. É o que mais limita o uso, e a mudança é pequena.
 2. **O exemplo sem Orca não registra trabalho feito por fora.** Ele só acompanha o que o próprio SAWE executou. Sem despacho, precisa de `register`.
 3. **As razões se perdem no caminho.** Por nome, `workflow.context@1` chega sem o `why` de lacunas, fontes e achados, que a skill e o painel precisam mostrar.
-4. **Uma operação que terminou sem prova prende o trabalho.** Hoje só `operation close` a solta. Sem ele, é preciso a regra da D-SEP6-10.
+4. **Uma operação que terminou sem prova prende o trabalho.** Hoje só `operation close` a solta. Sem ele, vale a regra da D-SEP6-10, já aprovada, com quatro condições (§4.1).
 
 Um achado confirma o corte: no domínio de software, `workflow.check@1` só responde com uma autorização de despacho, que a interface por nome nunca recebe. Ele já nasceu sem uso.
 
@@ -26,7 +26,8 @@ Protótipos descartáveis, com OPA real e com Orca e GitHub simulados. Nenhum ef
 | O executor diz que terminou, mas não há o artefato? | Não conclui: `worker_completed`, objetivo `unmet` |
 | O mesmo no domínio de software? | `register`, `associate`, `reconcile` e `track` passaram com consumidor declarado |
 | A observação sobrevive sem os módulos operacionais? | Sim. Sem eles saem 5.065 de 19.968 linhas de `src/` (25%). Dos 101 módulos de teste, 48 ainda carregam: 2.254 testes passaram, 18 falharam e 4 deram erro. Na maior parte, são os do `operation close`, que sai |
-| A superação por evidência solta o trabalho? | Sim, no exemplo documental. No domínio de software, falta fazer |
+| Uma tentativa sem prova impede registrar e acompanhar a seguinte? | Não. No exemplo documental, a segunda foi registrada, acompanhada e provada com a primeira aberta. No domínio de software, a leitura do código diz o mesmo; o teste é da E1-b |
+| A superação por evidência solta o trabalho, e só quando deve? | Sim, no exemplo documental: um caso supera e 18 variações, com um fato mudado por vez, não superam. A primeira ficou como estava no journal. No domínio de software, falta fazer |
 
 O [protótipo do consumidor](prototipo-consumidor.patch) aplica sobre a base. O do corte não foi guardado aqui: serve só para a medida. A suíte inteira não foi rodada sobre nenhum dos dois.
 
@@ -61,13 +62,26 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | --- | --- | --- | --- |
 | E0 | SEP-0006, emenda, este plano, prova da API do Orca | — | Você mescla |
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
-| E1-b | Superação por evidência, no kernel e nos dois domínios | E1-a, D-SEP6-10 | Tabela de decisão, com o fim desconhecido segurando sempre |
+| E1-b | Superação por evidência, no kernel e nos dois domínios | E1-a | A tabela do §4.1 nos dois domínios |
 | E1-c | Corte da execução: despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | Painel do Orca, em outro repositório | E1-a e a prova aprovada | [Plano do plugin](plugin-orca.md) |
 | E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d | R6-06 e R6-07 |
 
 E2 não bloqueia nenhuma outra. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
+
+### 4.1 O recorte da E1-b
+
+Uma função pura no kernel, usada pelos dois domínios onde hoje se calcula `operation_outcome_unproven`. Ela reaproveita `managed.admitted`, para o fim da primeira, e a observação que `track` já grava, para a prova da outra. Nada novo no journal, nenhum comando. O protótipo está no [mesmo anexo](prototipo-consumidor.patch).
+
+| Condição do mantenedor | Oráculo |
+| --- | --- |
+| 1. Sem bloqueio circular | Com uma tentativa sem prova, `workflow.register@1` e `workflow.track@1` da seguinte respondem `ok`, nos dois domínios. Com a primeira de fim desconhecido também, mas ela continua segurando |
+| 2. Evidência suficiente | Supera só com tudo junto: posterior, `committed`, `proven`, entrega confirmada, a revisão entregue igual à que valia, mesmo perfil, unidade, alvo e finalidade, todos os efeitos pedidos à primeira, e o domínio diz que o pedido a cobre. Em software, os achados da correção contêm os da primeira. Cada item, retirado ou desconhecido, derruba a superação |
+| 3. Sem reescrita | Linhas e eventos da primeira idênticos antes e depois. `workflow.context@1` a mostra com `superseded_by` |
+| 4. Fim desconhecido | `submitted`, `intended`, `uncertain`, worker `unknown` ou `running`, fonte não lida, chamada não identificada ou resposta de outra coisa: nunca supera |
+
+A regra precisa valer também para o `held` da conformidade, a base do plano em shadow e os fatos do CLIPS, com a mesma resposta em todos. O journal é lido uma vez a mais só quando há uma tentativa sem prova, para não mudar as ordens que os testes do kernel enumeram. TLC só se `Kernel.tla` ou `Mediation.tla` mudar, e a proposta não os muda.
 
 ## 5. Critérios de saída
 

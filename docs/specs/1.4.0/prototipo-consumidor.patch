@@ -1,5 +1,5 @@
 diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
-index 84d104d..4a35c6b 100644
+index 84d104d..058a26a 100644
 --- a/examples/documents/documents_demo.py
 +++ b/examples/documents/documents_demo.py
 @@ -29,7 +29,7 @@ from sawe.effective import check_configuration
@@ -7,21 +7,21 @@ index 84d104d..4a35c6b 100644
  from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
  from sawe.contracts import evaluate as judge
 -from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit
-+from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit, superseded
++from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit, superseded, unresolved
  from sawe.engine import Action, Capability
  from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
  from sawe import planning, planning_basis, planning_binding, stateful_observation
-@@ -313,7 +313,8 @@ class DocumentsHost:
- 
+@@ -314,6 +314,9 @@ class DocumentsHost:
      def _evaluated(self, journal: Journal, profile, target: str, but: str | None = None):
          """``but`` is the operation being attempted: it does not conflict with itself."""
--        records = [r for r in self._records(journal, target) if r["operation_id"] != but]
-+        settled = journal.settled([target])
-+        records = [r for r in self._records(journal, target) if r["operation_id"] != but and superseded(r, settled) is None]
+         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
++        if any(unresolved(r) for r in records):  # a purpose asks here for the same of the same document
++            settled = journal.settled([target])
++            records = [r for r in records if superseded(r, settled, lambda later, asked: True) is None]
          facts = {**document_facts(self._folder(profile, target)), **pending_facts(records)}
          holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
          return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=holds), records
-@@ -622,6 +623,25 @@ class DocumentsHost:
+@@ -622,6 +625,25 @@ class DocumentsHost:
                         start=lambda attempt_id: self._start(record["capability"], folder, attempt_id, profile, authorization or {}),
                         identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
  
@@ -47,7 +47,7 @@ index 84d104d..4a35c6b 100644
      # What came out of it.
  
      def role_target(self, profile, target: str) -> None:
-@@ -633,7 +653,7 @@ class DocumentsHost:
+@@ -633,7 +655,7 @@ class DocumentsHost:
      def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
          """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
          folder = self._folder(profile, record["target"])
@@ -56,7 +56,7 @@ index 84d104d..4a35c6b 100644
          there, log, _ = _artifact(folder / "executions", last)
          now, then = _revision(folder / "source.txt"), json.loads(record["expectation"])["snapshot"]["source"]
          return {"log": None if not there else "finished" if log.get("outcome") else "open",
-@@ -669,7 +689,7 @@ class DocumentsHost:
+@@ -669,7 +691,7 @@ class DocumentsHost:
          if record["state"] not in ACTIVE:
              return self._shown(record)
          folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
@@ -243,23 +243,43 @@ index 170d3a9..0796788 100644
      return False
  
 diff --git a/src/sawe/coordination.py b/src/sawe/coordination.py
-index 69c00c5..1803fa3 100644
+index 69c00c5..82c9fd6 100644
 --- a/src/sawe/coordination.py
 +++ b/src/sawe/coordination.py
-@@ -170,6 +170,18 @@ def unresolved(record: Mapping[str, Any]) -> bool:
+@@ -13,7 +13,7 @@ from contextlib import suppress
+ from typing import Any, Callable, Iterable, Mapping, Sequence
+ 
+ from .journal import SLOT_STATES, Journal, JournalError, OperationExistsError, ResourceBusyError
+-from .managed import PROVEN, UNKNOWN, unaccepted
++from .managed import PROVEN, UNKNOWN, admitted, unaccepted
+ 
+ 
+ class NotStarted(RuntimeError):
+@@ -170,6 +170,29 @@ def unresolved(record: Mapping[str, Any]) -> bool:
                  and (seen.get("objective") or {}).get("status") == PROVEN)
  
  
-+def superseded(record: Mapping[str, Any], settled: Sequence[Mapping[str, Any]], same: Sequence[str] = ("domain", "unit_id", "target", "capability")) -> str | None:
-+    """The later operation that proved what this one, which is known to have ended, did not. ``same``: what makes both the same work.
++def superseded(record: Mapping[str, Any], settled: Sequence[Mapping[str, Any]],
++               covers: Callable[[Mapping[str, Any], Mapping[str, Any]], bool]) -> str | None:
++    """The later operation that proved all that this one, known to have ended without its proof, was asked for. It writes nothing.
 +
-+    It closes nothing. Whatever is not known of the end of this one leaves it as it is."""
++    That this one ended, and that nothing of it is unread or unidentified, is judged as for giving one up (``managed.admitted``).
++    ``covers(later, earlier)``: the domain says, of both expectations, whether the later was asked for all that the earlier was."""
 +    seen = json.loads(record["observation"] or "{}")
-+    if record["state"] != "worker_completed" or (seen.get("worker") or {}).get("status") != "ended":
++    if not unresolved(record) or admitted("abandon", record["state"], seen)[0] != "abandoned":
 +        return None
-+    return next((r["operation_id"] for r in settled if r["state"] == "committed" and r["created_at"] > record["created_at"]
-+                 and all(r[k] == record[k] for k in same)
-+                 and (json.loads(r["observation"] or "{}").get("objective") or {}).get("status") == PROVEN), None)
++    asked = json.loads(record["expectation"] or "{}")
++
++    def proves(other: Mapping[str, Any]) -> bool:
++        told = json.loads(other["observation"] or "{}")
++        objective, at = told.get("objective") or {}, told.get("snapshots") or {}
++        return (other["state"] == "committed" and other["created_at"] > record["created_at"]
++                and all(other[k] is not None and other[k] == record[k] for k in ("domain", "unit_id", "profile", "target", "capability"))
++                and objective.get("status") == PROVEN and (told.get("delivery") or {}).get("status") == "confirmed"
++                and bool(asked.get("effects")) and all((objective.get("effects") or {}).get(e) is True for e in asked["effects"])
++                and bool(at.get("delivered")) and at["delivered"] == at.get("current")
++                and covers(json.loads(other["expectation"] or "{}"), asked) is True)
++    return next((r["operation_id"] for r in settled if proves(r)), None)
 +
 +
  def pending_facts(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
