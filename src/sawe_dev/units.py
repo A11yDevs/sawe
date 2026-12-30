@@ -97,6 +97,14 @@ def observe(journal: Journal, repository: str, *, issue: int | None = None, pr: 
     return record(journal, item.id)  # type: ignore[return-value]
 
 
+def seen(journal: Journal, identifier: str, profile: str, pr: int | None) -> bool:
+    """Whether the unit is kept already as one of ``profile``, and with that PR, if it has one."""
+    stored = journal.unit(DOMAIN, identifier)
+    return stored is not None and stored["profile"] == profile and (pr is None or any(
+        ref.kind == PULL_REQUEST and ref.identifier == str(pr)
+        for ref in (stored["subject"], *(r["ref"] for r in journal.references(DOMAIN, identifier)))))
+
+
 def associate(journal: Journal, operation_id: str, identifier: str, pr: int, basis: str,
               revision: int | None = None) -> dict[str, Any]:
     """Give an issue's unit its PR. A stronger basis replaces a weaker one, never the opposite.

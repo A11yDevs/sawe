@@ -168,6 +168,14 @@ class OperationExistsError(JournalError):
         self.state = state
 
 
+class RecordedOtherwise(JournalError):
+    """The execution is recorded, and not as it is being asked now. Nothing was changed."""
+
+    def __init__(self, message: str, *, operation_id: str):
+        super().__init__(message)
+        self.operation_id = operation_id
+
+
 class StaleError(JournalError):
     """What a decision was made on changed before it was recorded: observe again, and decide again."""
 
@@ -1273,7 +1281,15 @@ class JournalReading(Journal):
         try:
             # A broken link is not the absence of a journal.
             self.exists = self.path.is_symlink() or self.path.exists()
-            self._copy = self._read() if self.exists else self._empty()
+            for attempt in range(5):
+                self._copy = self._read() if self.exists else self._empty()
+                if _format(self._copy) != _EMPTY:
+                    break
+                # The file is there and has nothing yet: somebody may be making it right now. One that stays so is no journal.
+                sqlite3.Connection.close(self._copy)
+                time.sleep(0.05 * (attempt + 1))
+            else:
+                raise FormatError(f"not a journal of format {VERSION}")
         except (sqlite3.Error, OSError, FormatError) as exc:
             self.exists, self.detail, self._copy = True, f"{type(exc).__name__}: {exc}", self._empty()
         self._copy.row_factory = sqlite3.Row
@@ -1309,7 +1325,7 @@ class JournalReading(Journal):
                 source.execute("select count(*) from sqlite_master").fetchone()  # the moment that is read
                 source.backup(copy)
                 source.execute("commit")
-            if _format(copy) != _expected():
+            if _format(copy) not in (_expected(), _EMPTY):
                 raise FormatError(f"not a journal of format {VERSION}")
         except BaseException:
             sqlite3.Connection.close(copy)

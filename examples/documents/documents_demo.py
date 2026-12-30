@@ -31,7 +31,7 @@ from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requi
 from sawe.contracts import evaluate as judge
 from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
-from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
+from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.machine import ADMITTED, Machine
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
@@ -622,6 +622,55 @@ class DocumentsHost:
                        start=lambda attempt_id: self._start(record["capability"], folder, attempt_id, profile, authorization or {}),
                        identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
 
+    def register(self, journal: Journal, profile, target: str, execution: str, purpose: str, *,
+                 authorization: Mapping[str, Any] | None = None, mediated: bool = False) -> dict[str, Any]:
+        """Record an execution of a tool that somebody else already made. Its receipt proves that there was one, and nothing else.
+
+        ``purpose`` is what it was for, in the names of the capabilities. Nothing is written before all that can refuse it was looked at.
+        ``mediated``: if the work has to be recorded first, that is all that is done, and is told with ``Prepared``.
+        """
+        folder = self._folder(profile, target)
+        if purpose not in PRODUCES:
+            raise ValueError(f"unknown purpose: {purpose}")
+        known = journal.by_dispatch(execution, EXECUTOR) or next(  # one of an operation of SAWE that was cut off has no receipt there yet
+            (r for r in journal.every() if r["domain"] == DOMAIN and any(a["attempt_id"] == execution for a in journal.attempts(r["operation_id"]))), None)
+        if known is None:
+            start = self._told_by(folder, execution, purpose)
+            unit = journal.unit(DOMAIN, target)
+            if not mediated or unit is None or unit["profile"] != profile.name:
+                journal.register_unit(self._unit(target, profile))
+                if mediated:
+                    raise Prepared
+            known, created = journal.adopt(
+                operation_key=f"external:{execution}", capability=purpose, target=target, dispatch_id=execution, profile=profile.name, executor=EXECUTOR,
+                unit=(DOMAIN, target), resource=ResourceRef(NAMESPACE, "document", target), expectation=self._expected(purpose, target, profile, start))
+            if created:
+                return {"created": True, "target": target, **self._shown(known)}
+        if (known["origin"], known["capability"], known["target"], known["profile"]) != ("external", purpose, target, profile.name):
+            raise RecordedOtherwise(f"{execution} is already recorded as {known['operation_id']} with other values", operation_id=known["operation_id"])
+        return {"created": False, "target": target, **self._shown(known)}
+
+    @staticmethod
+    def _told_by(folder: Path, execution: str, purpose: str) -> dict[str, str | None]:
+        """The revisions that an execution was about, or ``ValueError`` if nothing proves that there was one, for this purpose."""
+        if not execution or Path(execution).name != execution or execution.startswith("."):
+            raise ValueError("an execution is named by its record")
+        there, log, _ = _artifact(folder / "executions", execution)
+        if not there:
+            raise ValueError("there is no receipt of that execution")
+        name, content = PRODUCES[purpose][0], {}
+        if "wrote" in log and log["wrote"].get("artifact") != name:
+            raise ValueError("its receipt is of something else")
+        found, kept, _ = _artifact(folder, name)
+        if found and kept.get("producer") == execution:
+            content = kept
+            if name == "structure" and ("corrects" in content) != (purpose == "correct_structure"):
+                raise ValueError("what it made is of another purpose")
+        if content.get("of"):  # what it made says of what
+            return {"source": None, "structure": None, **content["of"]}
+        # One that ended and whose work is not there now may have been about another structure: only the source is taken from now.
+        return {**_revisions(folder), **({"structure": None} if log.get("outcome") else {})}
+
     # What came out of it.
 
     def own_target(self, profile, target: str) -> None:
@@ -631,10 +680,15 @@ class DocumentsHost:
     reasons = frozenset({"the document is not there", "no operation is open", "hash_mismatch", "another_text", "structure_not_available"})
     record_machine = TRACK  # what a record asked for by name is judged by (``sawe.mediation.Mediated``)
 
+    @staticmethod
+    def _last(journal: Journal, record: Mapping[str, Any]) -> dict[str, Any]:
+        """The execution that is looked at: the last attempt, or the one that somebody else made and was registered."""
+        return (journal.attempts(record["operation_id"]) or [{"attempt_id": record["dispatch_id"] or "", "state": None}])[-1]
+
     def record_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
         """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
         folder = self._folder(profile, record["target"])
-        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": ""}])[-1]["attempt_id"]
+        last = self._last(journal, record)["attempt_id"]
         there, log, _ = _artifact(folder / "executions", last)
         now, then = _revision(folder / "source.txt"), json.loads(record["expectation"])["snapshot"]["source"]
         return {"log": None if not there else "finished" if log.get("outcome") else "open",
@@ -670,7 +724,7 @@ class DocumentsHost:
         if record["state"] not in ACTIVE:
             return self._shown(record)
         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
-        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": "", "state": None}])[-1]
+        last = self._last(journal, record)
         logged, log, _ = _artifact(folder / "executions", last["attempt_id"])
         ended = True if log.get("outcome") else None
         if ended and record["state"] == "intended" and last["state"] == "started":

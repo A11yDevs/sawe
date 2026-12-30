@@ -196,7 +196,7 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
             seen += 1
             assert binding.neutral is (name == "planning.verify@1") and binding.effect == CAPABILITIES[name].kind
             assert provider.types.get(binding.descriptor["inputType"]) or name == "planning.verify@1"
-    assert seen == 14
+    assert seen == 15
     assert "documents-demo.workflow.check.input@1" in capabilities._mediated(desk.serve()).types
 
 
@@ -279,11 +279,13 @@ def asked_for(desk, operation):
               "workflow.plan@1": {"target": "report", "ir": True}, **dict.fromkeys(("workflow.operation@1", TRACK), {"operation": operation}),
               **dict.fromkeys(("workflow.context@1", "workflow.next@1", "workflow.propose@1"), {"target": "report"})}
     served = {b.descriptor["id"] for b in capabilities._mediated(desk.serve()).bindings}
+    values["workflow.register@1"] = {"target": "report", "dispatch": "e1", "purpose": "extract_structure"}
     return {n: values.get(n, {}) for n in sorted(served)}
 
 
 def test_c3a_10_everything_that_is_not_neutral_goes_once_by_the_gate(desk):
     operation = desk.submitted()
+    desk.host._run("extract_structure", desk.document, "e1")  # somebody else ran it
     everything = asked_for(desk, operation)
     assert {"workflow.track@1", "workflow.next@1", "workflow.propose@1", "workflow.plan@1"} <= set(everything)
     assert "workflow.associate@1" not in everything and "workflow.reconcile@1" not in everything  # this domain has none
@@ -513,7 +515,8 @@ def test_c3a_13_what_was_recorded_before_is_never_lost(desk, monkeypatch, case):
         desk.policy.evaluate = lambda *a: evaluate(*a) if not times else Decision(False, ("NOT_NOW",))
     answer = desk.ask("workflow.track@1", {"operation": operation}, host=Host_(desk.tools))
     told = (answer["status"], codes(answer), answer.get("details"))
-    assert told == {"it ends": ("ok", [], None), "it is refused": ("denied", ["NOT_NOW"], {"prepared": True}),
+    first = {"prepared": True, "operation": {"owner": "sawe", "id": operation, "observe": "workflow.operation@1"}}
+    assert told == {"it ends": ("ok", [], None), "it is refused": ("denied", ["NOT_NOW"], first),
                     "it fails": ("uncertain", ["AFTER_RECORD"], {"prepared": True}), "it fails between": ("uncertain", ["AFTER_RECORD"], {"prepared": True}),
                     "it fails after": ("uncertain", ["AFTER_RECORD"], {"prepared": True, "recorded": "seen"}),
                     "another records": ("uncertain", ["AFTER_RECORD"], {"prepared": True, "recorded": "unknown"})}[case]
@@ -543,7 +546,7 @@ class Registers(demo.DocumentsHost):
     """A domain that also records a dispatch, as the one of software does."""
     fails = None
 
-    def register(self, journal, profile, target, dispatch, purpose, *, authorization):
+    def register(self, journal, profile, target, dispatch, purpose, *, authorization, mediated):
         if self.fails == "before":
             boom()
         if self.fails in ("another", "elsewhere"):
@@ -703,7 +706,8 @@ def test_a_runtime_without_what_a_capability_needs_does_not_have_it(desk):
     every = served()
     assert every - served(own_target=None) == {n for n in every if "target" in CARDS[n].takes["properties"]}
     assert every - served(supports_guided=False) == {"workflow.propose@1"} and every - served(record_machine=None) == {"workflow.track@1"}
-    assert served(register=lambda *_: None) - every == {"workflow.register@1"}
+    # One that cannot say that the work had to be recorded first is not asked by name.
+    assert every - served(register=lambda *_: None) == every - served(register=None) == {"workflow.register@1"}
 
 
 def test_an_answer_that_is_not_of_its_type_is_no_result(desk):

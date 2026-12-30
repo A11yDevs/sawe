@@ -113,6 +113,26 @@ for words, code, told in ((("reflect.list@1", "{}"), 0, "ok"), (("host.whoami@1"
     if done.returncode != code or json.loads(done.stdout or "{}").get("status") != told:
         bad.append(("by name", words, done.returncode, done.stdout, done.stderr[-200:]))
 
+# And the whole path by name in the example, for a client that has only a command line and JSON (SEP-0006, CG-09).
+shutil.copytree(sys.argv[2], work / "named", ignore=shutil.ignore_patterns("__pycache__"))
+SERVER = """import sys
+from pathlib import Path
+room = Path({room!r})
+sys.path.insert(0, str(room))
+sys.modules["sawe_orca"] = sys.modules["sawe_dev"] = None
+from documents_demo import DocumentsHost
+from sawe import capabilities
+if sys.argv[1] == "tool":
+    DocumentsHost()._run(sys.argv[2], room / "library/report", sys.argv[3])
+else:
+    sys.exit(capabilities.main(sys.argv[1:], runtimes=[DocumentsHost()], config_dir=room, state_dir=room / "state"))
+""".format(room=str(work / "named"))
+NAMED = [sys.executable, "-I", "-c", SERVER]
+done = subprocess.run([sys.executable, "-I", str(HERE / "consumer_client.py"), json.dumps(NAMED), json.dumps([*NAMED, "tool"])],
+                      capture_output=True, text=True, env=ENV, cwd=work)
+if done.returncode:
+    bad.append(("a client of the example", done.returncode, done.stderr[-300:]))
+
 # A host of the minimal contract: main(runtimes=, extensions=), over the wheel kernel.
 P = ("report", "--profile", "documents")
 run("domain show", "documents-demo", host=DOCS)

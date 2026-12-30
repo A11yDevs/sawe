@@ -10,6 +10,7 @@ A host imports this module only for a name with a version (``sawe.cli.named``): 
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import sys
 from contextlib import closing
@@ -26,7 +27,7 @@ from . import cli, consumers, context, mediation, planning, planning_ir
 from .composition import Composition, Runtime
 from .consumers import CAPABILITIES, LOCAL, QUERY
 from .domain import Domain
-from .journal import JournalError, JournalReading, StaleError, attributed
+from .journal import JournalError, JournalReading, RecordedOtherwise, StaleError, attributed
 from .layout import ConfigLayout, default_state_root
 from .mediation import Prepared, Seen
 from .profile import ProfileError, ProjectProfile
@@ -112,7 +113,8 @@ CARDS: Mapping[str, Card] = {
         "observation.objective.status": S}, OPERATION),
     "workflow.associate@1": Card("Record what came out of one.", OF, {}, OPERATION, extended=True),
     "workflow.reconcile@1": Card("Record what its executor says.", OF, {"observations": A}, OPERATION)}
-TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["seen", "unknown"]}, state=S_OR_NULL, unmet=A, missing=A),
+TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["seen", "unknown"]}, state=S_OR_NULL, unmet=A, missing=A,
+                          operation=_closed("owner id observe", owner=S, id=S, observe=S)),
          "host.whoami.input@1": EMPTY, "host.whoami.output@1": _closed(
              "recognized why consumer profile assurance", recognized=B, why=S_OR_NULL, consumer=S_OR_NULL, profile=S_OR_NULL,
              assurance={"enum": ["declared", "unknown"]})}
@@ -283,10 +285,16 @@ def _context(ctx: cli.Context) -> Mapping[str, Any]:
     return context.compact(result) if ctx.args.compact else result
 
 
+def _register(ctx: cli.Context) -> Mapping[str, Any]:
+    """As its command, but in two steps, each judged: the work, if it has to be recorded first, and then the execution."""
+    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register",
+                   authorization=ctx.authorization, mediated=True)
+
+
 HANDLERS: Mapping[str, Callable[[cli.Context], Any]] = {
     "domain list": cli._domain, "domain show": cli._domain, "profile list": cli._profile, "profile show": cli._profile,
     "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor, "check": cli._perform,
-    "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": cli._register}
+    "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": _register}
 # What the runtime has to have. One that lacks it does not have the capability.
 NEEDS = {"context": ("context",), "plan": ("plan",), "step": ("plan", "guided_parameters"), "next": ("next", "compact"),
          "check": ("capability",), "operation register": ("register",), "operation track": ("track", "record_facts"),
@@ -300,6 +308,7 @@ def _serves(runtime: Any, name: str, card: Card) -> bool:
             and ("target" not in card.takes["properties"] or callable(getattr(runtime, "own_target", None)))
             and (event not in ("track", "associate", "reconcile") or machine is not None and event in machine.events)
             and (event != "preview" or machine is not None and "reconcile" in machine.events)
+            and (action != "operation register" or "mediated" in inspect.signature(runtime.register).parameters)
             and (action != "step" or getattr(runtime, "supports_guided", False) is True is getattr(runtime, "supports_bindings", False))
             and (action != "reconcile --dry-run" or getattr(runtime, "supports_dry_run", False) is True))
 
@@ -367,13 +376,15 @@ class _Judged:
             said = mediation.answer(ctx, self._name, caller.consumer, caller.allows,
                                     **({} if watch is None else {"doing": watch.doing}))
             if said["status"] != "done":
-                return _refused(said, self._kind)
+                return _refused(said, self._kind, args.operation)
             told = json.loads(cli._json(self._told(ctx, said["result"])))
             if watch is not None and (wrong := problem(snapshot(told), self._gives)):
                 raise ValueError(f"not of its type, at {wrong.path}")
             return OUTCOMES.get(self._action, lambda told: told)(told)
         except _Outside as exc:
             return _error(exc.args[0])
+        except RecordedOtherwise as exc:
+            return watch.otherwise(exc.operation_id)  # type: ignore[union-attr]
         except FAILURES as exc:
             # A dispatch that is of another profile and one that is not there have to end the same, also in what is said of it.
             if self._action != "operation register":
@@ -515,11 +526,17 @@ REFUSALS = {**dict.fromkeys(("UNKNOWN_CAPABILITY", "UNKNOWN_OPERATION", "NOT_FOU
             **dict.fromkeys(("NOT_ADMITTED", "NOT_MEDIATED"), "refused"), **dict.fromkeys(("STATE_UNKNOWN", "CHANGED_MEANWHILE"), "unknown")}
 
 
-def _refused(said: Mapping[str, Any], kind: str) -> Outcome:
+def _observe(operation: str) -> dict[str, str]:
+    return {"owner": "sawe", "id": operation, "observe": OBSERVE}
+
+
+def _refused(said: Mapping[str, Any], kind: str, operation: str | None = None) -> Outcome:
     """A refusal of the gate keeps what it is, also after a record that came first. What the gate did not say itself is of the policy."""
     reasons = [str(code) for code in said["reasons"]]
     status = REFUSALS.get(reasons[0], "denied") if len(reasons) == 1 else "denied"
     details = {k: said[k] for k in ("prepared", "state", "unmet", "missing") if k in said} if kind == LOCAL else {}
+    if "prepared" in details and operation is not None:
+        details["operation"] = _observe(operation)
     return Outcome(status, reasons=tuple({"code": code} for code in reasons), **({"details": details} if details else {}))
 
 
@@ -600,6 +617,15 @@ class _Watch:
                 self._before = self._now()
             raise
 
+    def otherwise(self, operation: str) -> Outcome:
+        """The execution is recorded in another way, and it was looked at before anything of it was written."""
+        with closing(mediation._read(self._path)) as copy:
+            row = copy.get(operation)
+        if row is None or (row["domain"], row["profile"]) != self._mine:  # somebody else has it since: as one that is not there
+            return self.after()
+        return Outcome("refused", reasons=({"code": OTHERWISE},), details={
+            **({"prepared": True} if self._prepared else {}), "operation": _observe(operation)})
+
     def after(self) -> Outcome:
         """What can be said of a record that failed. An error only if nothing at all changed."""
         made: dict[str, Any] = {"prepared": True} if self._prepared else {}
@@ -615,12 +641,12 @@ class _Watch:
         if not made:
             return _error("REQUEST_FAILED")
         return Outcome("uncertain", reasons=({"code": "AFTER_RECORD"},), details=made, **(
-            {} if named is None else {"operation": {"owner": "sawe", "id": named, "observe": OBSERVE}}))
+            {} if named is None else {"operation": _observe(named)}))
 
 
 # --- the command line ---
 
-LOOK = "Observe it again before asking for it"
+LOOK, OTHERWISE = "Observe it again before asking for it", "RECORDED_OTHERWISE"
 # One fixed line for each code, with what to do next. Nothing that records is ever told to be run.
 ADVICE = {
     "UNKNOWN_CAPABILITY": "See host.whoami@1 and reflect.list@1. A person can use the commands of sawe --help",
@@ -629,6 +655,8 @@ ADVICE = {
     "NOT_ADMITTED": LOOK, "STATE_UNKNOWN": LOOK, "CHANGED_MEANWHILE": LOOK, "REQUEST_FAILED": LOOK,
     **dict.fromkeys(("AFTER_RECORD", "IMPLEMENTATION_FAILED"), f"Do not repeat it: it may have been recorded. Observe the operation with {OBSERVE}"
                     " or, if the consumer has it, see workflow.reconcile.preview@1"),
+    OTHERWISE: "That execution is already recorded with another purpose, target or findings, and nothing changed. Observe it with"
+               f" {OBSERVE}",
     "NO_PROFILE": "Give --profile NAME before the name", "NO_CONSUMER": "Give --consumer NAME before the name, one that the profile declares",
     "PROFILE_UNREADABLE": "The profile or its domain could not be read. See sawe doctor",
     "ROLE_ACTIONS": "In the profile, move roles.NAME.actions to operations.consumers.NAME.capabilities, by names as workflow.context@1",

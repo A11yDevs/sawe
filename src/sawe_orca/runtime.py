@@ -31,7 +31,7 @@ from sawe.authorization import AuthorizationError, check_binding, valid_at
 from sawe.effective import check_configuration
 from sawe.coordination import Problem, held
 from sawe.engine import Capability
-from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
+from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
 from sawe.machine import Machine
 from sawe.profile import ProjectProfile
@@ -510,10 +510,11 @@ class OrcaRuntime:
 
     def register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, *,
                  findings: Sequence[str] = (), snapshot: Mapping[str, Any] | None = None,
-                 authorization: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
+                 authorization: Mapping[str, Any] | None = None, mediated: bool = False) -> Mapping[str, Any]:
         """Record a dispatch that already happened, with what it is expected to achieve.
 
-        ``target`` is a PR, or the issue of a Work Unit that has none yet.
+        ``target`` is a PR, or the issue of a Work Unit that has none yet. Nothing is written before all that can refuse it was looked at.
+        ``mediated``: if its Work Unit has to be recorded first, that is all that is done, and is told with ``Prepared``.
         """
         spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
@@ -529,7 +530,7 @@ class OrcaRuntime:
         started_at, running = moment(worker["started_at"]), {False: True, True: False}.get(is_over(worker["liveness"]))
         if started_at is None:
             raise OrcaError(f"invalid dispatch date for {dispatch}")
-        issue = pr = result = None
+        issue = pr = result = read = link = None
         if self.github.is_pull_request(repository, number):
             pr = number
         else:
@@ -537,9 +538,11 @@ class OrcaRuntime:
             identifier = units.unit_id(repository, issue=issue)
             pr = (units.record(journal, identifier) or {}).get("pr")
         if pr is not None:
-            result = self.next(journal, profile, pr, repository=repository)
+            read = self.read(profile, pr, repository)
+            link = self._link(journal, profile, repository, pr, read.pull)
+            result = self._state(journal, profile, pr, read, link)[0]
             identifier = result["work_unit"]
-            issue = issue or (units.record(journal, identifier) or {}).get("issue")
+            issue = issue or link["issue"]
         unknown = sorted(set(findings) - {i["key"] for i in result["findings"]["items"]} if result else findings)
         if unknown:
             raise ValueError(f"findings not stated in {target}: {', '.join(unknown)}")
@@ -566,8 +569,14 @@ class OrcaRuntime:
             expectation["contract"] = contracted_effects.contract(
                 purpose, work_unit=identifier, target=target, profile=profile.name, repository=repository,
                 pr=pr if pr == number else None, snapshot=start, operation=key, execution=f"{EXECUTOR}:{dispatch}")
-        if result is None:
-            units.observe(journal, repository, issue=issue, profile=profile.name)
+        if not mediated or not units.seen(journal, identifier, profile.name, pr):
+            if link is None:
+                units.observe(journal, repository, issue=issue, profile=profile.name)
+            else:
+                units.observe(journal, repository, issue=link["issue"], pr=pr, profile=profile.name, basis=link["observed"],
+                              url=read.pull.get("url"))
+            if mediated:
+                raise Prepared
         record, created = journal.adopt(
             operation_key=key, capability=spec["capability"], target=target,
             dispatch_id=dispatch, profile=profile.name, executor=EXECUTOR, unit=(DOMAIN, identifier),
@@ -589,8 +598,8 @@ class OrcaRuntime:
                     "authority": (before.get("authority") or {}).get("id")}
         different = [k for k, v in asked.items() if v != recorded[k] and not (k in ("snapshot", "authority") and not v)]
         if different or record["origin"] != "external":
-            raise JournalError(f"dispatch already recorded as {record['operation_id']} with other values:"
-                               f" {', '.join(different) or 'origin'}")
+            raise RecordedOtherwise(f"dispatch already recorded as {record['operation_id']} with other values:"
+                                    f" {', '.join(different) or 'origin'}", operation_id=record["operation_id"])
         return {"created": False, **self._described(record)}
 
     def _permissions(self, execution: Mapping[str, Any], profiles: Sequence[str],

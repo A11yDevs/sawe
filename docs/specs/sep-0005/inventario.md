@@ -153,6 +153,7 @@ A segunda e a sexta linhas são as que um mapeamento só pelo `status` erraria. 
 | `UNKNOWN_ACTION`, `UNKNOWN_OPERATION` e, desde a 1.4.0, `UNKNOWN_CAPABILITY` | `error` |
 | `HUMAN_ONLY`, `NOT_OF_ROLE`, `ANOTHER_AGENT`, `NOT_MEDIATED`, `NOT_ADMITTED` | `refused` |
 | `STATE_UNKNOWN`, `CHANGED_MEANWHILE` | `unknown` |
+| `RECORDED_OTHERWISE` (1.4.0): a execução já está registrada de outro modo | `refused` |
 | `POLICY_UNAVAILABLE`, e as razões de `role.rego` | `denied` |
 
 Na 1.4.0 o `sawe-role` saiu ([D-CG-8](../1.4.0/especificacao-consumidor.md)), e com ele `UNKNOWN_ACTION`, `HUMAN_ONLY`, `NOT_OF_ROLE` e `ANOTHER_AGENT`: no lugar dos quatro, `UNKNOWN_CAPABILITY`. A política é `consumer.rego`.

@@ -37,7 +37,11 @@ class Mediated(Protocol):
 
     For each event of ``record_machine`` (``track``, ``associate``, ``reconcile``) the method of that name takes ``revision``, and
     ``reconcile`` also ``operation``. With a revision nothing is tried again there: any other is ``StaleError``, and a record that
-    has to come first is made on it and told with ``Prepared``."""
+    has to come first is made on it and told with ``Prepared``.
+
+    A runtime whose ``register`` takes ``mediated`` may be asked for it by name. Then all that can refuse is looked at before anything
+    is written; if the work has to be recorded first, that is all that is done, and is told with ``Prepared``; and an execution that is
+    recorded in another way is ``RecordedOtherwise``. There is no revision of what is not recorded yet."""
     record_machine: Machine
 
     def record_facts(self, journal: Journal, profile: ProjectProfile, record: Mapping[str, Any], event: str) -> Mapping[str, Any]:
