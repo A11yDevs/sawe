@@ -174,11 +174,22 @@ Da [PR 184](https://github.com/A11yDevs/sawe/pull/184), sobre `4a975176`. O prot
 
 A implementação partiu do protótipo. O que mudou em relação a ele:
 
-- **O código carregado é identificado quando o perfil é resolvido.** O protótipo lia o código do disco nas duas comparações, e não veria uma atualização do SAWE com o processo já em curso, como um passo guiado à espera de confirmação (D-C3G-6). O preço são cerca de 5 ms em cada comando que resolve um perfil, também sem o campo. Entre o processo carregar um módulo e resolver o perfil ainda há um instante que não é visto.
+- **A política e o código carregados são guardados no começo do comando.** O protótipo os lia do disco nas duas comparações, e aceitaria uma autorização da configuração nova em um processo que carregou a antiga (linha 7 do §6). Eles são lidos logo que o perfil é resolvido, e só se a autorização tiver o campo: sem ele, nada é lido a mais. Entre o processo carregar um módulo e resolver o perfil ainda há um instante que não é visto.
 - **Qualquer falha ao reler é uma recusa,** inclusive um arquivo que deixou de ser texto.
 - **Uma observação que falha não deixa a recusa da anterior** (C3G-13).
 
 **As mutações do §7** foram todas achadas pelos testes, com outras que deixam de fazer uma das conferências repetidas.
+
+### A revisão da implementação
+
+Da [PR 185](https://github.com/A11yDevs/sawe/pull/185), sobre `23f6a27b`. Os quatro achados procedem, e foram corrigidos com testes.
+
+| ID | O que ficou |
+| --- | --- |
+| R185-01 | `grants configuration`, `review` e `publish` resolvem o perfil uma vez, e recusam um de um domínio que os hosts do Orca não atendem |
+| R185-02 | A política carregada é guardada, como o código |
+| R185-03 | O código só é lido quando a autorização tem o campo. Volta a valer o "sem o campo, nada" do §8 |
+| R185-04 | O teste da recuperação passa por `OrcaRuntime.recover` |
 
 ### Texto para as notas da 1.3.0
 

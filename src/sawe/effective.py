@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -56,26 +57,32 @@ class Configuration:
     domains_dir: Path
     runtime: Any
     select: Callable[[Domain], Any] | None = None  # which runtime serves a domain, where there is more than one to ask
-    # The code as it was when this was made: a process goes on with what it loaded. None if it could not be told.
-    loaded: str | None = field(init=False, compare=False)
 
-    def __post_init__(self) -> None:
+    @cached_property
+    def _loaded(self) -> tuple[str, str]:
+        return self._files(self.domain)
+
+    def hold(self) -> None:
+        """Keep the policy and the code as they are now, as what this process goes on with; once, however often it is asked.
+
+        It reads all of the code, so it is only asked where a grant names its configuration. What cannot be read now is
+        read again, and refused, when the grant is checked."""
         try:
-            found = self._code()
-        except (OSError, AttributeError):
-            found = None  # no matter, unless a grant names its configuration
-        object.__setattr__(self, "loaded", found)
+            self._loaded
+        except (OSError, AttributeError, TypeError):
+            pass
 
-    def _code(self) -> str:
-        return implementation({"sawe": Path(__file__).parent, **self.runtime.code})
+    def _files(self, domain: Domain) -> tuple[str, str]:
+        """The digests of the policy and of the code, as they are on the disk now."""
+        return (hashlib.sha256(domain.policy.file.read_bytes()).hexdigest(),
+                implementation({"sawe": Path(__file__).parent, **self.runtime.code}))
 
-    def _parts(self, profile: ProjectProfile, domain: Domain, code: str | None, capabilities: Iterable[str]) -> dict[str, Any]:
-        if code is None:
-            raise FileNotFoundError("the code of the domain")
+    def _parts(self, profile: ProjectProfile, domain: Domain, files: tuple[str, str], capabilities: Iterable[str]) -> dict[str, Any]:
+        policy, code = files
         material = getattr(self.runtime, "material", dict)
         return {"schema": SCHEMA,
                 "bindings": _digest([domain.name, {name: domain.capabilities.get(name) for name in capabilities}]),
-                "policy": _digest([domain.policy.query, hashlib.sha256(domain.policy.file.read_bytes()).hexdigest()]),
+                "policy": _digest([domain.policy.query, policy]),
                 "implementation": code,
                 "profile": _digest(material(profile.config))}
 
@@ -90,7 +97,7 @@ class Configuration:
     def told(self, capabilities: Iterable[str]) -> dict[str, Any]:
         """What a grant of these capabilities says of the configuration it is given under. One that the domain does not declare
         is told as such: declaring it later is a change."""
-        return self._parts(self.profile, self.domain, self.loaded, _names(list(capabilities)))
+        return self._parts(self.profile, self.domain, self._loaded, _names(list(capabilities)))
 
     def check(self, authorization: Mapping[str, Any]) -> None:
         """Refuse a grant given under another configuration: than the one that was loaded, which is what is done, or than
@@ -100,7 +107,8 @@ class Configuration:
             raise AuthorizationError("authorization names a configuration in a form that is not known here")
         names = _names(authorization.get("capabilities"))
         try:
-            found = (self.told(names), self._parts(*self._again(), self._code(), names))
+            profile, domain = self._again()
+            found = (self.told(names), self._parts(profile, domain, self._files(domain), names))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # ``ValueError``: what is no profile, domain or text
             raise AuthorizationError(f"the configuration could not be read: {type(exc).__name__}") from None
         if different := [part for part in PARTS if any(given[part] != one[part] for one in found)]:

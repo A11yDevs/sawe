@@ -2,6 +2,7 @@
 import ast
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ from sawe.engine import Action
 from sawe.journal import Journal, JournalError
 from sawe_orca import grants
 from sawe_orca.adapter import OrcaDomain, PurposedDispatch
+from sawe_orca.github import GitHub
+from sawe_orca.orca import Orca
 from sawe_orca.publishing import Publishing
 from sawe_orca.runtime import IMMATERIAL, OrcaRuntime
 from orca_fixtures import of_run
@@ -24,6 +27,8 @@ from test_grants import desk, one_review, unflushed, yard  # noqa: F401
 from test_grants_publish import TEXT, Ready
 from test_managed import ISSUE, PR, REPO, Desk
 from test_not_started import Refuses
+from test_recovery import Fake, full, observed, uncertain
+from test_recovery import grant as recovery_grant
 from test_orca import cfg, clients  # noqa: F401
 
 ALLOW = 'package sawe.pilot\nimport rego.v1\ndecision := {"allow": true, "reasons": []}\n'
@@ -476,7 +481,7 @@ def test_what_is_loaded_is_the_code_of_then(yard, tmp_path):
 def test_the_code_is_of_the_three_packages(yard, monkeypatch):
     asked = []
     monkeypatch.setattr(effective, 'implementation', lambda code: asked.append(code) or 'x')
-    now(yard)
+    now(yard).hold()
     assert {name: place.name for name, place in asked[0].items()} == {n: n for n in ('sawe', 'sawe_dev', 'sawe_orca')}
     assert all((place / '__init__.py').is_file() for place in asked[0].values())
 
@@ -584,13 +589,60 @@ def test_an_attempt_is_settled_only_under_it_and_grants_settle_does_not_write_it
 
 
 @pytest.mark.parametrize('good', [True, False])
-def test_a_receipt_is_recovered_only_under_it(yard, good):
-    profile = Composition([yard.runtime()]).resolve(cli.ConfigLayout(yard.path).profile('p'), cli.ConfigLayout(yard.path).domains_dir)[0]
-    of = profile.configuration.told(['recover_receipt'])
-    grant = {'approved': True, 'authority_id': 'h', 'expires_at': '2999-01-01T00:00:00Z', 'profile': 'p', 'target': 'o/r#1',
-             'capabilities': ['recover_receipt'], 'parameters_digest': parameters_digest({}),
-             'configuration': of if good else {**of, 'bindings': 'another'}}
-    assert (OrcaRuntime._exact(profile, {'target': 'o/r#1'}, grant, 'recover_receipt', {}) is not None) is good
+def test_a_receipt_is_recovered_only_under_it(yard, tmp_path, good):
+    """R185-04: through ``OrcaRuntime.recover``, which writes the receipt or does not."""
+    journal, fake = Journal(tmp_path / 'other.db'), Fake(d9=full('d9'))
+    op, record = uncertain(journal), observed(fake, 'd9')
+    yard.with_config(repository='demo/repo')
+    configuration = now(yard)
+    profile = replace(configuration.profile, configuration=configuration)
+    of = configuration.told(['recover_receipt'])
+    grant = recovery_grant(journal, op, record, configuration=of if good else {**of, 'policy': 'another'})
+    runtime = OrcaRuntime(orca=Orca(runner=fake), github=GitHub(runner=lambda args: pytest.fail('GitHub was asked')))
+    answer = runtime.recover(journal, profile, journal.get(op), 'd9', 'it is mine', grant)
+    assert journal.get(op)['state'] == ('submitted' if good else 'uncertain'), answer
+    assert good or answer['code'] == 'authorization_required'
+
+
+# The review of the implementation (R185) -------------------------------------------------------------------------------
+
+def test_the_command_refuses_a_profile_of_another_domain(tmp_path, capsys):
+    """R185-01"""
+    from test_documents import Library
+    library = Library(tmp_path, capsys)
+    code = grants.main(['configuration', '--profile', 'documents', '--capability', 'export_document', '--config-dir', str(library.path)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and 'is not served here' in out['message'] and 'configuration' not in out, out
+
+
+def test_a_policy_that_is_replaced_is_not_the_one_that_was_loaded(yard):
+    """R185-02: neither the grant of the old one nor the grant of the new one is good for who loaded the old one."""
+    names, held = ['dispatch_reviewer'], now(yard)
+    held.hold()
+    of_old = {'configuration': held.told(names), 'capabilities': names}
+    held.check(of_old)
+    policy(yard)
+    assert held.told(names) == of_old['configuration']
+    of_new = {'configuration': now(yard).told(names), 'capabilities': names}
+    now(yard).check(of_new)
+    for grant in (of_old, of_new):
+        with pytest.raises(AuthorizationError, match='another configuration: policy$'):
+            held.check(grant)
+
+
+@needs_opa
+@pytest.mark.parametrize('names', [True, False])
+def test_the_code_is_only_read_for_a_grant_that_names_its_configuration(yard, monkeypatch, names):
+    """R185-03: it is held when the profile is resolved, before anything else is read, and never without the field."""
+    yard.authorize(**({'configuration': now(yard).told(['dispatch_reviewer'])} if names else {}))
+    asked, real, resolved = [], effective.implementation, Composition.resolve
+    monkeypatch.setattr(effective, 'implementation', lambda code: asked.append('code') or real(code))
+    monkeypatch.setattr(Composition, 'resolve', lambda *a: (resolved(*a), asked.append('resolved'))[0])
+    transports = yard.transports()['github'].runner
+    monkeypatch.setattr(yard, 'gh', lambda args: asked.append('github') or transports(args))
+    assert yard.dispatch(*argv())[0] == 0
+    assert asked[:3] == ['resolved', 'code', 'github'] if names else 'code' not in asked, asked
+    assert 'github' in asked
 
 
 @pytest.mark.parametrize('when', [None, 'before', 'observation', 'recheck', 'start'])
