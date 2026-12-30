@@ -21,11 +21,11 @@ O merge desta PR as ratifica.
 
 | ID | Decisão | Por quê |
 | --- | --- | --- |
-| D-C2-1 | O envelope ganha `step`, uma lista de IDs do passo de fora ao de dentro, só em uma composição que não terminou `ok` | Sem ele, não se sabe quem recusou. Nenhuma implementação pode dá-lo |
+| D-C2-1 | O envelope ganha `step`, uma lista de IDs do passo de fora ao de dentro, só em uma composição que não terminou `ok`, e sempre que a causa é de um passo. Um erro da composição inteira não o tem: a definição de outra forma, a entrada inválida e as linhas 6 a 8 do §4 | Sem ele, não se sabe quem recusou. Nenhuma implementação pode dá-lo |
 | D-C2-2 | Uma composição instalada só é visível para quem vê todos os passos dela | Senão ela revelaria, ou daria, o que está escondido. Era a questão aberta no protótipo da C0 |
 | D-C2-3 | `maxCalls` conta as chamadas de todos os níveis, inclusive as das composições aninhadas, até 64; cada definição tem até 16 passos | Um só limite segura o trabalho e a profundidade |
 | D-C2-4 | Um passo que não é o último e só observou dá `blocked` | `observed` termina com código 0, e o resto não foi feito |
-| D-C2-5 | O tempo é visto depois de cada passo, e o limite atingido dá `unknown`, com `TIME_LIMIT`. Cada passo recebe o tempo que resta | O núcleo não interrompe ninguém (C1-21) |
+| D-C2-5 | O tempo é visto depois de cada passo. Com o limite atingido, um `ok` vira `unknown`, com `TIME_LIMIT`; qualquer outra resposta do passo prevalece (§5). Cada passo recebe o tempo que resta | O núcleo não interrompe ninguém (C1-21), e trocar um `pending` ou um `uncertain` por `unknown` perderia a operação |
 | D-C2-6 | `compose.run@1` não pode ser um passo | Os passos dele viriam de um valor, e ninguém os teria conferido |
 
 ## 3. A definição
@@ -53,7 +53,7 @@ O primeiro passo errado decide, na ordem das linhas 1 a 5; depois, as linhas 6 a
 
 | ID | Requisito |
 | --- | --- |
-| C2-04 | `check` responde `valid: false`, com código, mensagem e passo, e `run` responde `refused` com o mesmo. Nada roda, e a mediação não decide nada |
+| C2-04 | `check` responde `valid: false`, com código, mensagem e, nas linhas 1 a 5, `step`, o ID do passo. `run` responde `refused` com o mesmo código e mensagem, e com o `step` do envelope, uma lista, nos mesmos casos. Nada roda, e a mediação não decide nada |
 | C2-05 | Uma capacidade escondida e uma que não existe dão respostas iguais |
 | C2-06 | `check` não autoriza: `run` confere tudo de novo |
 
@@ -67,12 +67,19 @@ O primeiro passo errado decide, na ordem das linhas 1 a 5; depois, as linhas 6 a
 | `observed`, em outro | `blocked`, com `NO_RESULT` antes das razões do passo |
 | Qualquer outro | O mesmo, com as razões, os `details` e a `operation` do passo |
 
+Quando o passo termina com o limite de tempo já atingido:
+
+| O passo respondeu | A composição responde |
+| --- | --- |
+| `ok`, em qualquer passo | `unknown`, com `TIME_LIMIT`. O resultado não é entregue |
+| Qualquer outro, inclusive `observed` | O mesmo da tabela de cima, como se estivesse no prazo |
+
 | ID | Requisito |
 | --- | --- |
 | C2-07 | O `resultType` é o da definição. É a única capacidade cujo resultado não é do tipo do seu descritor |
 | C2-08 | A entrada é conferida depois da definição e antes do primeiro passo, com `path` a partir de `/input` |
 | C2-09 | O contexto é pedido uma vez por chamada. Cada passo é uma chamada inteira, com visibilidade, mediação e tipos |
-| C2-10 | O que não é `ok` não alimenta nada, e a resposta diz o passo |
+| C2-10 | O que não é `ok` não alimenta nada. Quando a resposta vem de um passo, inclusive por tempo, ela tem `step` |
 | C2-11 | Vale o menor entre o tempo da definição, o do descritor e o que resta da composição de fora |
 | C2-12 | Valores intermediários são cópias |
 
