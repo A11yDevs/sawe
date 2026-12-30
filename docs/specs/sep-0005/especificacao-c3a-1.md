@@ -701,7 +701,7 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
 | 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#capacidades-por-nome) |
 | 3 | [#181](https://github.com/A11yDevs/sawe/pull/181): as regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md) |
-| Piloto | O [roteiro](piloto-c3a-1.md) está pronto. Não começou, e depende da autorização do mantenedor |
+| Piloto | Feito em 30/12/2026, uma vez, pelo [roteiro](piloto-c3a-1.md) e com a autorização do mantenedor. **As 13 conferências passaram.** Falta a decisão sobre o limite de 10% |
 
 **O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
 
@@ -713,9 +713,9 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | Que variáveis? | `OPENCODE_SESSION_ID`, `ORCA_AGENT_SESSION_ID` e `ORCA_STRUCTURED_SESSION`, entre outras. `ORCA_TERMINAL_HANDLE`, que um terminal do Orca tem, não |
 | A `sawe` está no `PATH` do agente? | **Não.** A receita do lote 3 precisa resolver isso |
 
-**Limites:** foi uma leitura, em uma máquina e em uma versão de cada programa. Um worker aberto em um terminal não foi lido, e fica para o piloto. A leitura diz que a corroboração funciona ali, e não que ela prove identidade (§3).
+**Limites:** foi uma leitura, em uma máquina e em uma versão de cada programa. Um worker aberto em um terminal não foi lido. A leitura diz que a corroboração funciona ali, e não que ela prove identidade (§3).
 
-A leitura também não anotou o tipo da parte que tem a chamada. O código exige `tool` (R180-03), como nas sessões simuladas dos testes. Se o OpenCode real usar outro, ninguém é reconhecido, e o piloto mostra isso no primeiro comando.
+A leitura também não anotou o tipo da parte que tem a chamada. O código exige `tool` (R180-03), como nas sessões simuladas dos testes. O piloto o confirmou.
 
 **Escolhas do lote 2 que o texto ratificado não fixava:**
 
@@ -748,4 +748,28 @@ A leitura também não anotou o tipo da parte que tem a chamada. O código exige
 
 A comparação é com o `sawe-role`, que também avalia a política. Nesta rodada, feita depois das correções da revisão, o nome custou de 4% a 7% a mais. Em uma rodada anterior, com a máquina mais rápida, custou de 9% a 15% a mais (11 a 18 ms), e **passou o limite de 10% do §13 em dois dos quatro casos.** Cerca de 8 ms são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto.
 
-**Falta medir, no piloto (§13.1):** o caso que lê o GitHub, e o ContextProvider com o OpenCode real, reconhecido, não reconhecido e parado.
+**O que o piloto mostrou,** com o OpenCode 2.6.7 em um terminal, no macOS, com Python 3.13, OPA 1.23.2 e a SAWE de `166e14d`, sobre a #181, só lida:
+
+- O agente com papel foi reconhecido e consultou. O sem papel (`NO_ROLE`) e o terminal (`NO_SESSION`) não foram, e tiveram `UNKNOWN_CAPABILITY`. O tipo da parte que tem a chamada é, portanto, `tool` (R180-03).
+- O OpenCode mostrou as regras novas como as últimas em uso, e negou, sem perguntar, os três comandos que tinha de negar: um registro sem `--mode execute`, `sawe status` e um nome com `| cat`. Nenhum chegou à `sawe`. A mensagem dele não diz qual regra negou.
+- As duas conversas foram feitas com `opencode run --agent`, e não na tela interativa, sem `--auto`.
+
+O comando inteiro, em ms, 20 execuções por caso, como mediana (p95):
+
+| Caso | De hoje, no terminal | Pelo nome, no agente | Pelo nome, sem uma leitura da sessão | Diferença sem a leitura |
+| --- | --- | --- | --- | --- |
+| `status` | 1368 (1550) | 1170 (1649) | 1042 | −24% |
+| `context`, que lê o GitHub | 2694 (3101) | 2770 (3371) | 2642 | −2% |
+| `plan`, que lê o GitHub | 4646 (4880) | 5027 (5413) | 4899 | +5% |
+| `next`, que lê o GitHub e grava | 2526 (2724) | 2627 (2804) | 2499 | −1% |
+| `operation track`, na recusa | 301 (389) | 376 (409) | 248 | −18% |
+| `host.whoami@1`, reconhecido | | 336 (423) | | |
+| `host.whoami@1`, não reconhecido | 248 (289), sem sessão | 364 (408) | | |
+
+A leitura da sessão, sozinha, custou 128 (145), em 40 leituras, todas respondidas. Nenhum caso chegou perto dos 10 s.
+
+**Como ler estes números:** a coluna sem a leitura é a mediana menos 128 ms, e não uma medida. O nome faz mais trabalho que o comando, e por isso uma diferença negativa é variação da máquina e da rede, e não ganho. Os dois lados rodaram em momentos diferentes. Aqui nenhum caso passou de 10%, mas a medida não distingue uma diferença pequena. Contando a leitura, que o agente espera, um comando curto como `track` fica 25% mais lento, ou 75 ms.
+
+**Não foi medido no host real:** o OpenCode parado, a composição de dois passos, a `sawe-role`, um registro com sucesso em uma operação de verdade e um worker do Orca.
+
+**`plan` muda o código de saída.** Para a mesma PR sem transição possível, `sawe plan` responde `abstain` com 0, e `workflow.plan@1` responde `unknown` com 1. Quem lê o código de saída vê a diferença.
