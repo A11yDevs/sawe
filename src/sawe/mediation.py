@@ -246,8 +246,10 @@ def _recorded(ctx: cli.Context, action: str, record: Mapping[str, Any], seen: Se
 
 
 def answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
-            agent: Callable[[Mapping[str, Any]], str | None], actions: Mapping[str, Asked]) -> dict[str, Any]:
-    """``allows``: the role as the profile declares it."""
+            agent: Callable[[Mapping[str, Any]], str | None], actions: Mapping[str, Asked],
+            doing: Callable[[Callable[[Seen | None], Any], Seen | None], Any] = lambda act, seen: act(seen)) -> dict[str, Any]:
+    """``allows``: the role as the profile declares it. ``doing`` runs what the gate let through, each time that it does: an entry
+    that has to know what a failure left looks at the journal there."""
     asked, args = actions[action], ctx.args
     profile, domain, runtime = ctx._resolved
     record = None
@@ -267,9 +269,9 @@ def answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
     if action.startswith("reconcile") and (machine is None or "reconcile" not in machine.events):
         return refused("NOT_MEDIATED")  # neither can it be asked of one operation
     if record is not None and action == "reconcile --dry-run":
-        return gate.ask(action, target, lambda _: _reconciled(ctx, record["operation_id"]))
+        return gate.ask(action, target, lambda seen: doing(lambda _: _reconciled(ctx, record["operation_id"]), seen))
     if record is None or asked.kind == QUERY:
-        return gate.ask(action, target, lambda _: args.handler(ctx))
+        return gate.ask(action, target, lambda seen: doing(lambda _: args.handler(ctx), seen))
     event = _event(action)
     if machine is None or event not in machine.events:
         return refused("NOT_MEDIATED")
@@ -278,4 +280,5 @@ def answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
         with closing(_read(ctx.journal_path)) as copy:
             now, revision = copy.current(record["operation_id"])
             return Seen(now["state"], revision, runtime.role_facts(copy, profile, now, event))  # type: ignore[attr-defined]
-    return gate.ask(action, target, lambda seen: _recorded(ctx, action, record, seen), machine=machine, observe=observe)
+    return gate.ask(action, target, lambda seen: doing(lambda at: _recorded(ctx, action, record, at), seen),  # type: ignore[arg-type]
+                    machine=machine, observe=observe)

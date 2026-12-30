@@ -484,9 +484,7 @@ class OrcaRuntime:
         """
         spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
-        repository, number = units.parse(target)
-        if repository != profile.config.get("repository"):
-            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        repository, number = self.role_target(profile, target)
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
                  "snapshot": dict(snapshot) if snapshot else None, "authority": authorization.get("authority_id")}
         known = journal.by_dispatch(dispatch, EXECUTOR)
@@ -1240,9 +1238,7 @@ class OrcaRuntime:
         ``bindings`` (S-2a) checks what this runtime installed, before anything is read.
         """
         data = planning.enabled(profile.config, planned.OFFERED)  # before anything is read
-        repository, pr = units.parse(target)
-        if repository != profile.config.get("repository"):
-            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        repository, pr = self.role_target(profile, target)
         checked = None
         if bindings:
             try:
@@ -1293,9 +1289,7 @@ class OrcaRuntime:
         ``next`` is calculated as ``sawe next`` does, over a reading of the journal:
         nothing is followed, recorded or associated here.
         """
-        repository, number = units.parse(target)
-        if repository != profile.config.get("repository"):
-            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        repository, number = self.role_target(profile, target)
         self.github.asked = contexts.Span()
         found = self._targeted(journal, profile, repository, number)
         identifier, pr, read = found["unit"], found["pr"], found["read"]
@@ -1502,6 +1496,29 @@ class OrcaRuntime:
                   revision: int | None = None) -> list[Mapping[str, Any]]:
         """Of every pending operation, or only of ``operation``, at the ``revision`` that was judged (``sawe.mediation``)."""
         return reconcile_operations(journal, self.orca, dry_run=dry_run, operation=operation, revision=revision)
+
+    @staticmethod
+    def role_target(profile: ProjectProfile, target: str) -> tuple[str, int]:
+        """The repository and the number of a target of this profile. Any other is a ``ValueError``, before anything is read."""
+        repository, number = units.parse(target)
+        if repository != profile.config.get("repository"):
+            raise ValueError(f"target repository {repository} does not match profile {profile.config.get('repository')}")
+        return repository, number
+
+    # What this domain adds to what a capability takes, by its action (``sawe.capabilities``). A dispatch is not looked up by
+    # ``workflow.context@1``: the answer would tell apart one of another profile from one that nobody registered.
+    role_inputs = {
+        "operation register": {"properties": {"finding": {"type": "array", "items": {"type": "string"}}, "head": {"type": "string"},
+                                              "base": {"type": "string"}}},
+        "operation associate": {"properties": {"pr": {"type": "integer", "minimum": 1}}, "required": ["pr"], "example": {"pr": 2}},
+        "check": {"properties": {"issue": {"type": "integer", "minimum": 1}, **{
+            name: {"type": "string"} for name in ("task", "worktree", "agent", "model")}}}}
+
+    @staticmethod
+    def role_hidden(row: Mapping[str, Any]) -> tuple[Any, ...]:
+        """What an operation has that only its own profile may be told."""
+        execution = json.loads(row["expectation"] or "{}").get("execution") or {}
+        return tuple(execution.get(key) for key in ("worktree", "task", "run"))
 
     # What a role that coordinates is judged by (``sawe.mediation.Mediated``).
     role_machine = FOLLOW

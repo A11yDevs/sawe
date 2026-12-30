@@ -1216,6 +1216,12 @@ class JournalReading(Journal):
     def available(self) -> bool:
         return self.detail is None
 
+    def marks(self) -> tuple[tuple[Any, ...], ...]:
+        """What is not the same after anything at all is recorded, whoever did it. It says that, and not what it was."""
+        return (*(tuple(self._copy.execute(f"select count(*), total(updated_at), max(updated_at) from {table}").fetchone())
+                  for table in ("operations", "attempts", "units", "unit_references")),
+                tuple(self._copy.execute("select count(*), max(id) from events").fetchone()))
+
     @staticmethod
     def _empty() -> sqlite3.Connection:
         copy = sqlite3.connect(":memory:", isolation_level=None, factory=_Kept)

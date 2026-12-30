@@ -109,6 +109,14 @@ for words, code, told in ((("dispatch", "a/b#1"), 2, {"status": "refused", "reas
     if done.returncode != code or not told.items() <= json.loads(done.stdout or "{}").items():
         bad.append(("sawe-role", words, done.returncode, done.stdout, done.stderr[-200:]))
 
+# The names with a version, over the CTK that the wheel brings (SEP-0005, C3a part 1). They are experimental, and not in the table.
+assert "@" not in "".join(TABLE["commands"])
+for words, code, told in ((("reflect.list@1", "{}"), 0, "ok"), (("host.whoami@1", "{}"), 0, "ok"), (("workflow.status@1", "{}"), 1, "error"),
+                          (("--profile", "absent", "--mode", "execute", "workflow.track@1", '{"operation": "x"}'), 1, "error")):
+    done = subprocess.run([*SAWE, *words], capture_output=True, text=True, env=ENV, cwd=work, stdin=subprocess.DEVNULL)
+    if done.returncode != code or json.loads(done.stdout or "{}").get("status") != told:
+        bad.append(("by name", words, done.returncode, done.stdout, done.stderr[-200:]))
+
 # A host of the minimal contract: main(runtimes=, extensions=), over the wheel kernel.
 P = ("report", "--profile", "documents")
 run("domain show", "documents-demo", host=DOCS)

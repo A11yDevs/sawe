@@ -14,7 +14,7 @@ import sys
 from contextlib import closing
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Iterable, Mapping, NoReturn
+from typing import Any, Iterable, Mapping, NoReturn, Sequence
 
 from . import context, guided, planning, planning_binding, planning_ir
 from .composition import Composition, CompositionError, Extension, Runtime
@@ -650,6 +650,17 @@ def code(args: argparse.Namespace, result: Any) -> int:
     if args.cmd == "model" and result.get("status") != "verified":
         return 1
     return 0
+
+
+def named(argv: Sequence[str]) -> bool:
+    """Whether the word in the place of the command is a name with a version, as ``workflow.plan@1``: no command has ``@``."""
+    words = iter(argv)
+    for word in words:
+        if not word.startswith("-"):
+            return "@" in word
+        if word in ("--profile", "--mode", "--config-dir", "--state-dir", "--authorization", "--config"):
+            next(words, None)
+    return False
 
 
 def main(argv: Iterable[str] | None = None, *, runtimes: Iterable[Runtime] = (),
