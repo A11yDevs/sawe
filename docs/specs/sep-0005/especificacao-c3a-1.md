@@ -472,7 +472,8 @@ echo '{"action":{"name":"role.status","target":""},"facts":{"role":"coordinator"
 | --- | --- |
 | `sawe --profile P host.whoami@1 '{}'` | `recognized: true`, com o papel |
 | `sawe --profile P workflow.status@1 '{}'` | `ok`. `POLICY_UNAVAILABLE` manda voltar ao passo 3 |
-| `sawe --profile P workflow.track@1 '{"operation":"…"}'` | `refused`, `EXECUTE_REQUIRED` |
+| `sawe --profile P --mode execute workflow.track@1 '{"operation":"nao-existe"}'` | `error`, `UNKNOWN_OPERATION`, sem gravar |
+| O mesmo, sem `--mode execute` | Negado pelo OpenCode, porque a regra só abre a forma completa |
 | `sawe status` | Negado pelo OpenCode |
 
 **7. Voltar,** se preciso: a wheel **e** as regras, juntas. As novas não abrem nada na versão antiga, e as antigas reabrem o desvio na nova. O papel e a política podem ficar: a 1.2.0 já os aceita. O journal tem o mesmo formato. Só o que a pessoa acrescentou nos passos 2 e 3 é retirado, à mão, e nunca restaurando por cima uma cópia que perderia ajustes posteriores.
