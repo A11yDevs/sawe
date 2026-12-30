@@ -102,5 +102,7 @@ def test_every_answer_has_an_outcome_and_none_that_fails_today_is_ok():
 
 def test_every_refusal_of_a_role_has_an_outcome():
     section = PAGE.split("### 3.3 ")[1].split("\n## ")[0]
-    of_code = set(re.findall(r'refused\("([A-Z_]+)"', (ROOT / "src/sawe/role.py").read_text(encoding="utf-8"))) | {"STATE_UNKNOWN", "NOT_ADMITTED"}
+    text = "".join((ROOT / "src/sawe" / file).read_text(encoding="utf-8") for file in ("role.py", "mediation.py"))
+    of_code = set(re.findall(r'refused\("([A-Z_]+)"', text)) | {"STATE_UNKNOWN", "NOT_ADMITTED"}
+    assert {"HUMAN_ONLY", "ANOTHER_AGENT", "CHANGED_MEANWHILE", "NOT_MEDIATED", "POLICY_UNAVAILABLE", "UNKNOWN_OPERATION"} <= of_code  # read where they are
     assert of_code <= set(re.findall(r"`([A-Z_]+)`", section))

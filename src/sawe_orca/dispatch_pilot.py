@@ -21,10 +21,10 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from sawe import cli, guided, role
+from sawe import cli, guided, mediation
 from sawe.layout import ConfigLayout, default_state_root
 from sawe.machine import ADMITTED
-from sawe.role import QUERY, SENSITIVE, Asked
+from sawe.mediation import QUERY, SENSITIVE, Asked
 from sawe_dev import DOMAIN
 from sawe_dev.operations import purpose as purpose_of
 
@@ -150,7 +150,7 @@ class DispatchPilotExtension:
     def _of_role(ctx: cli.Context) -> tuple[dict[str, Any] | None, list[str]]:
         """The set of a role that coordinates, and what this agent cannot be held to of it (D-E3B-8)."""
         config, name = ctx.profile.config, ctx.args.role
-        roles = role.declared(config, role.offered(ctx.composition.extensions))
+        roles = mediation.declared(config, mediation.offered(ctx.composition.extensions))
         if name not in roles:
             raise ValueError(f"no role of the profile that coordinates: {name}")
         return permissions.of_role(config, ctx.profile.name, name, roles[name], ctx.args.agent,

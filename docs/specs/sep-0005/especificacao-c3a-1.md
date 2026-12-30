@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3a, primeira parte — O gate comum da `sawe`
 
 **Data:** 30/12/2026. **Destinatários:** mantenedor (revisão e ratificação) e, depois dela, o agente Developer.
-**Estado:** proposta, revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor e, depois, com as precisões R178-F01 a F03 (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
+**Estado:** ratificada pelo mantenedor em 30/12/2026, no merge da [#178](https://github.com/A11yDevs/sawe/pull/178), com as D-C3A-1 a 15. O texto abaixo é o que foi ratificado, e ainda fala da proposta. Foi revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor e, depois, com as precisões R178-F01 a F03 (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
 **Base:** `main@03e81d3`, com o CTK 0.2.0 só nos testes. **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §4.1, §6.1 e §13.3; [inventário](inventario.md); [contexto e ameaça](contexto-e-ameaca.md); D-C0-6, 11 e 12. **Anexo:** as [fichas das 18 capacidades](contratos-c3a-1.md).
 
 ## 1. O que a fatia entrega

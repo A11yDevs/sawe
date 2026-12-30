@@ -743,6 +743,8 @@ O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma 
 
 `sawe.role.main` é uma segunda entrada, para um agente que coordena: `--role PAPEL --profile NOME COMANDO ...`. O comando instalado é **`sawe-role`** ([#120](https://github.com/A11yDevs/sawe/issues/120)), **experimental** até o piloto: usa as mesmas pastas de configuração e de estado do `sawe`, e nenhuma opção as muda. A CLI `sawe` não mudou.
 
+O que é pedido é julgado em `sawe.mediation`, que não depende desta entrada: `sawe.role` só lê os argumentos e responde. A `sawe-role` é transitória e não recebe ação, opção ou nome novo ([SEP-0005, C3a](../specs/sep-0005/especificacao-c3a-1.md), D-C3A-4).
+
 **O papel é declarado no perfil.** A lista `actions` só restringe, e um papel sem ela não coordena:
 
 ```json
@@ -774,7 +776,7 @@ O JSON Schema em `tests/fixtures/machines/machine.schema.json` descreve a mesma 
 
 - **Revisão:** se algo foi gravado depois do julgamento, tudo é observado e julgado de novo, uma vez. Na segunda, a resposta é `CHANGED_MEANWHILE`. Quando `track` precisa gravar antes o recibo ou a PR que a operação criou, ele grava só isso, e o pedido é julgado de novo. Se então for recusado, `prepared: true` diz que algo ficou gravado.
 - **Política:** `policies/role.rego`, no domínio, com a decisão em `data.sawe.role.decision`. Não é a que decide os efeitos. Sem o arquivo, tudo que chega a ela é recusado. Cada domínio tem a sua, no mesmo pacote Rego, e por isso `opa check` e `opa test` rodam um domínio por vez.
-- **Máquina:** o runtime a diz em `role_machine`, com os fatos em `role_facts` e as opções do domínio em `role_options` (`sawe.role.Mediated`). Um runtime sem isso continua válido: as consultas funcionam, menos `reconcile --dry-run`, e o registro de uma operação responde `NOT_MEDIATED`.
+- **Máquina:** o runtime a diz em `role_machine`, com os fatos em `role_facts` e as opções do domínio em `role_options` (`sawe.mediation.Mediated`). Um runtime sem isso continua válido: as consultas funcionam, menos `reconcile --dry-run`, e o registro de uma operação responde `NOT_MEDIATED`.
 - **Perfil:** `status`, `operation show`, `reconcile` e os registros só alcançam as operações do domínio e do perfil do pedido. `status` diz em `pending_elsewhere` quantas pendentes ficaram de fora. As contagens do journal e a lista de workers continuam globais, e `check`, `context`, `plan` e `step` continuam a considerar toda operação, de qualquer perfil, como na CLI.
 - **Quem age:** o host pode dizer que o agente observado é o esperado, outro, ou desconhecido. Outro não registra nada. Desconhecido registra, e a resposta diz `agent: unknown`. `sawe-role` lê a sessão que `OPENCODE_SESSION_ID` nomeia, só num registro, e espera até 10 s: decide o agente da última mensagem gerada, também a que ainda não terminou, comparado com `profiles`. Ela vem de `opencode api get`, porque `opencode session export` omite a mensagem em andamento. Sem a variável, sem `profiles` ou sem conseguir ler, é desconhecido. É observação, e não prova: um processo pode mudar a variável. Nem o texto da sessão nem o nome lido saem dali.
 - **Extensões:** uma extensão dá classe aos seus comandos em `role_actions`, só como consulta ou sensível. Um comando sem classe é `UNKNOWN_ACTION`.
@@ -869,7 +871,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Fronteiras com o Orca e com o GitHub, e recorte do F03 (SEP-0003, Q3A-01 a Q3A-12) | `tests/boundary_points.py`, `tests/test_boundaries.py`, `tests/test_boundaries_tables.py` |
 | Tabelas do exemplo documental (SEP-0003, Q3B-01 a Q3B-03) | `tests/test_documents_table.py` |
 | Transições declaradas (SEP-0004, E2-01 a E2-12) | `tests/test_machine.py`, `tests/test_follow.py`, `tests/fixtures/machines/machine.schema.json`, `tests/test_packaging.py`, `tests/wheel_surface.py` |
-| Entrada de um papel que coordena (SEP-0004, E3A-01 a E3A-22) | `tests/test_role.py`, `tests/test_role_software.py`, `tests/test_mediation_formal.py`, `tests/formal/Mediation.tla`, `role_test.rego` de cada domínio; job `formal` do workflow `CI` |
+| Entrada de um papel que coordena (SEP-0004, E3A-01 a E3A-22) | `tests/test_mediation.py`, `tests/test_role.py`, `tests/test_role_software.py`, `tests/test_mediation_formal.py`, `tests/formal/Mediation.tla`, `role_test.rego` de cada domínio; job `formal` do workflow `CI` |
 | O papel no perfil, `sawe-role` e as regras do host (SEP-0004, E3B-01 a E3B-18) | `tests/test_role_profile.py`, `role_test.rego` do domínio piloto, `tests/test_public_surface.py`, `tests/wheel_surface.py`. Dos cenários do §6.6 da SEP: o 10 em `test_q3a_04_wherever_it_expires_nothing_is_started_after_it` e `…nothing_is_sent_after_it` (`tests/test_boundaries.py`); o 13 em `test_a_crash_leaves_an_uncertain_operation_that_is_not_repeated` (`tests/test_documents.py`) e `test_uncertainty_keeps_the_worktree_across_a_restart` (`tests/test_exclusivity.py`); o 15 em `test_e3b_17_scenario_15_an_effect_is_not_asked_through_the_entry` |
 | Contexto (F10 C01–C28) | `tests/test_context.py` |
 | Contratos e avaliação | `tests/test_contracts.py`, `tests/test_effect_verification.py` (pacotes, reexportações, terceiro domínio) |

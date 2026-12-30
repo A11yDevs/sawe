@@ -34,7 +34,7 @@ from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleErr
 from sawe import planning, planning_basis, planning_binding, stateful_observation
 from sawe.machine import ADMITTED, Machine
 from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
-from sawe.role import Prepared
+from sawe.mediation import Prepared
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
 from sawe.transitions import evaluate, propose
@@ -612,7 +612,7 @@ class DocumentsHost:
 
     # What came out of it.
 
-    role_machine, role_options = TRACK, {}  # what a role is judged by (``sawe.role.Mediated``)
+    role_machine, role_options = TRACK, {}  # what a role is judged by (``sawe.mediation.Mediated``)
 
     def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
         """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
@@ -630,7 +630,7 @@ class DocumentsHost:
         recorded of it now, and recorded only if that is still it: if it changed meanwhile, it is observed once more,
         and then left to whoever asks again (``StaleError``).
 
-        ``revision``: the one that somebody judged (``sawe.role``). Then it is recorded on that one or not at all, and if a
+        ``revision``: the one that somebody judged (``sawe.mediation``). Then it is recorded on that one or not at all, and if a
         receipt had to be recorded first, that is all that is done, and is told with ``Prepared``.
         """
         if revision is not None:
