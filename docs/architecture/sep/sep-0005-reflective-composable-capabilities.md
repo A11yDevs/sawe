@@ -756,7 +756,7 @@ No breaking replacement of the 1.0.0 stable public surface. Existing commands re
 
 The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a whole, C3g and C3b, by D-SEP5-11) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case. Do not delay the existing pilots on this initiative.
 
-**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. Release 1.3.0 brought C1, C2, the first part of C3a and C3g (D-C0-11, D-C0-13). The release does not complete this SEP: the rest of C3a and C3b wait for the isolation. C4, C5 and C6 are conditions of neither. They are done, and authorizing each next slice is a decision of its own.
+**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. Release 1.3.0 brought C1, C2, the first part of C3a and C3g (D-C0-11, D-C0-13). The release does not complete this SEP: the rest of C3a and C3b wait for the isolation. C4, C5 and C6 are conditions of neither. Authorizing each next slice is a decision of its own.
 
 | ID | Proposed acceptance criterion |
 | --- | --- |

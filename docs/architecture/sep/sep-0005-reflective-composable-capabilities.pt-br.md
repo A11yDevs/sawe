@@ -756,7 +756,7 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 
 A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a inteira, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
 
-**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. A release 1.3.0 trouxe a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. Elas estão concluídas, e autorizar cada fatia seguinte é uma decisão à parte.
+**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. A release 1.3.0 trouxe a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. Autorizar cada fatia seguinte é uma decisão à parte.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
