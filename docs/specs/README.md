@@ -2,9 +2,9 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
-## Com o código em `main`: 1.3.0 (SEP-0005)
+## Publicada: 1.3.0 (SEP-0005)
 
-As [notas](../releases/1.3.0.md) dizem o que foi demonstrado e o que não foi. Falta qualificar a wheel do commit integrado e publicar.
+As [notas](../releases/1.3.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.3.0) saiu em 30/12/2026, com a wheel `e48319f2…312f5118a`, do commit `8d95060`: CI, formal e Compatibility verdes nele, e a wheel baixada dela tem esse SHA-256.
 
 Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). A primeira parte da C3a foi autorizada em 30/12/2026 e está concluída ([andamento](sep-0005/especificacao-c3a-1.md#16-depois-da-ratificação)). A C3g foi autorizada no mesmo dia, a sua especificação foi ratificada no merge da [#184](https://github.com/A11yDevs/sawe/pull/184), e ela está concluída na [#185](https://github.com/A11yDevs/sawe/pull/185) ([andamento](sep-0005/especificacao-c3g.md#11-depois-da-ratificação)). As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
 
