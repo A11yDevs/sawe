@@ -1,7 +1,7 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). No mesmo dia, o merge da [#173](https://github.com/A11yDevs/sawe/pull/173) concluiu a fatia C0: ratificou as D-SEP5-02, 06 e 13, e as D-C0-5 a 13 (§13.1). As outras seis decisões do §13 continuam propostas. O mantenedor também fez desta SEP a principal iniciativa arquitetural da release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). Ele autorizou a C1 no mesmo dia. As demais fatias aguardam evidência e autorização expressa do mantenedor. Nenhuma é requisito da release 1.2.0.\
-**Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers; segunda emenda do mesmo dia, com as decisões da C0 (§13.1).\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). No mesmo dia, o merge da [#173](https://github.com/A11yDevs/sawe/pull/173) concluiu a fatia C0: ratificou as D-SEP5-02, 06 e 13, e as D-C0-5 a 13 (§13.1). Ao autorizar a fatia C2, ainda em 29/12/2026, o mantenedor ratificou a D-SEP5-05 e os pipes de valores da D-SEP5-04, e adiou o lote dela (§13.2). As outras quatro decisões do §13 continuam propostas. O mantenedor também fez desta SEP a principal iniciativa arquitetural da release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). Ele autorizou a C1 e a C2 no mesmo dia. As demais fatias aguardam evidência e autorização expressa do mantenedor. Nenhuma é requisito da release 1.2.0.\
+**Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers; segunda emenda do mesmo dia, com as decisões da C0 (§13.1); terceira emenda, com as que abrem a C2 (§13.2).\
 **Tipo:** Arquitetura e interoperabilidade.\
 **Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; o alvo é a release 1.3.0, com o recorte da D-SEP5-11, como as D-C0-11 e D-C0-13 o mudaram, e sem data (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
 **Idioma:** Tradução brasileira do texto canônico em inglês: `sep-0005-reflective-composable-capabilities.md`.\
@@ -384,7 +384,7 @@ sawe --jsonl < requests.jsonl
 - **Confirmação.** `--confirm` leva o digest da proposta exata onde o fluxo atual o exige, e é recusado onde não se aplica. Nunca cria um grant.
 - **Opções do host.** `--config-dir`, seu alias `--config`, `--state-dir` e `--authorization` mantêm o sentido onde o contexto as admite. Para um agente delegado, o host fixa diretórios, perfil e grant: uma opção diferente do que foi fixado é recusada.
 - **Payload.** Um campo como `mode`, `role` ou `authorization` nele não configura nada. Duas origens de payload, um seletor repetido e modos em conflito são recusados, e o valor mais permissivo nunca é escolhido em silêncio.
-- **Lote.** Na v1 `--jsonl` só aceita `query`, em observe. Host, perfil e principal são fixos no fluxo; um registro só tem `protocol`, `id`, `capability` e `input`, e não sobrescreve nenhum deles. A autoridade é conferida de novo a cada registro.
+- **Lote.** Adiado (§13.2): não há `--jsonl` enquanto não forem identificados casos concretos de uso. O que esta SEP diz dele é um ponto de partida para essa decisão. Como proposto, `--jsonl` só aceita `query`, em observe. Host, perfil e principal são fixos no fluxo; um registro só tem `protocol`, `id`, `capability` e `input`, e não sobrescreve nenhum deles. A autoridade é conferida de novo a cada registro.
 - **Legado.** `--live` e as outras opções atuais mantêm exatamente o seu sentido nos comandos atuais.
 
 Exemplo proposto de um passo guiado, não implementado nem para ser executado. O primeiro só observa. O segundo pede o efeito, e precisa de um grant válido e da confirmação, por uma pessoa, dessa mesma proposta:
@@ -399,6 +399,8 @@ sawe --profile demo --authorization grant.json --mode execute --confirm "$PROPOS
 O SDK e os outros transportes levam o mesmo contexto solicitado, separado da entrada. Um remoto usa o contexto do seu servidor, e não caminhos dados pelo cliente.
 
 ### 6.2 Enquadramento para máquinas e erros
+
+**O lote descrito aqui é uma evolução futura, e nenhuma fatia o entrega** (§13.2). O envelope e os resultados são de toda chamada.
 
 O perfil nativo de lote utiliza JSON Lines em UTF-8: um objeto por linha, sem linhas vazias ou BOM, limites de bytes/profundidade/registros, uma resposta por requisição aceita, ID de correlação explícito e versão exata, inicialmente processamento sequencial em ordem. Um ID de requisição correlaciona a chamada, não é um token de idempotência. IDs de requisição duplicados em um fluxo são rejeitados; em reconexões, requisições com efeitos devem utilizar a semântica durável existente de operação/tentativa/chamada, não depender da deduplicação do fluxo. Enquadramento inválido produz diagnóstico estruturado quando há correlação possível, ou falha do fluxo quando não há, sem executar o registro inválido. Por padrão interrompe em um registro malsucedido; uma política opcional de continuidade limita-se a chamadas sem mutação.
 
@@ -472,7 +474,7 @@ Um resultado com efeitos inclui referências a operação durável, tentativa, r
 
 O stdout para máquinas contém exclusivamente dados contratuais; stderr transporta diagnósticos com dados sensíveis suprimidos. Chamadas individuais retornam por padrão o envelope da resposta; um modo específico `--value` emite somente um resultado bem-sucedido e validado, nada emitindo em falha (código de saída não zero); restringir esse modo de valor bruto a capacidades puras ou observacionais. Os códigos de saída da interface nova são 0 para `ok` e `observed`, 2 para `denied` e `refused`, 3 para `pending` e 1 para o resto; com `--value`, só um `ok` termina com 0. Os códigos legados não mudam.
 
-O envelope é fechado e tem uma só forma, venha de quem vier o resultado (D-C0-8): `result` só em `ok`; `error`, com um código, só em `error`; `reasons` nos outros; `details`, de um tipo declarado, no que não é `ok`; e `operation`, com dono, ID e a capacidade que a observa, em `pending`, e em `uncertain` quando é conhecida. Um cancelamento é um `error` com código próprio.
+O envelope é fechado e tem uma só forma, venha de quem vier o resultado (D-C0-8): `result` só em `ok`; `error`, com um código, só em `error`; `reasons` nos outros; `details`, de um tipo declarado, no que não é `ok`; e `operation`, com dono, ID e a capacidade que a observa, em `pending`, e em `uncertain` quando é conhecida. Um cancelamento é um `error` com código próprio. A resposta de uma composição que não terminou `ok` tem também `step`, o caminho até o passo que a deu.
 
  JSONL termina com código não zero em qualquer falha de requisição ou fluxo; os envelopes de cada registro são a referência, não o status de processo. Nenhuma invocação em lote é implicitamente atômica, e timeout/cancelamento não implica ausência de efeito.
 
@@ -505,7 +507,15 @@ sawe text.normalize@1 --format human '{"text":"hello"}'
 
 ### 7.1 Pipelines externos e grafos internos tipados
 
-Pipelines Unix externos permitem reuso simples; o compositor interno limitado permite validação do grafo inteiro e execução controlada.
+Pipelines Unix externos permitem reuso simples; o compositor interno limitado permite validação do grafo inteiro e execução controlada. São dois mecanismos, e nenhum faz as vezes do outro (§13.2):
+
+| | Composição pelo shell, com `--value` | Composição tipada pelo CTK |
+| --- | --- | --- |
+| O que passa adiante | Um valor JSON puro, sem o nome do seu tipo | Um valor de um tipo nominal declarado |
+| Conferência | Cada comando confere a forma do que lê, quando lê | A sequência inteira, por tipos nominais, antes do primeiro passo |
+| Unidade | Uma chamada por comando, cada uma com o seu contexto | Uma chamada, com um só contexto e uma mediação para cada passo |
+| Limites | Os de cada comando | De chamadas e de tempo, para o todo |
+| Identidade | Nenhuma: é texto de um shell | Dado com digest, que pode ser revisado e instalado |
 
 ```bash
 set -o pipefail
@@ -605,7 +615,7 @@ Algumas leituras têm efeitos colaterais operacionais (logs, caches, registros a
 
 ### 7.4 Composição construída em um programa
 
-O SDK é um adaptador fino do mesmo serviço de invocação: descobrir, descrever, validar e invocar na C1, construir composições na C2 (D-SEP5-17). O builder descreve e não executa. O que sai dele é a definição do §7.1, como dado. Exemplo conceitual, com nomes a decidir:
+O SDK é um adaptador fino do mesmo serviço de invocação: descobrir, descrever, validar e invocar na C1, construir composições na C2 (D-SEP5-17). O builder descreve e não executa. O que sai dele é a definição do §7.1, como dado. Exemplo:
 
 ```python
 from ctk import compose, step
@@ -746,7 +756,7 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 
 A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a inteira, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
 
-**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. O alvo da release 1.3.0 é a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). Ele não tem data, e nenhum piloto ou outra release espera por ele. A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. A C0 está concluída, a C1 está autorizada, e autorizar cada fatia seguinte é uma decisão à parte.
+**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. O alvo da release 1.3.0 é a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). Ele não tem data, e nenhum piloto ou outra release espera por ele. A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. A C0 e a C1 estão concluídas, a C2 está autorizada, e autorizar cada fatia seguinte é uma decisão à parte.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
@@ -813,8 +823,8 @@ As decisões abaixo registram direção arquitetural, não progresso de implemen
 | D-SEP5-01 | Adotar fronteira pública de invocação independente de transporte, centrada em capacidades, com uma só CLI para humanos e agentes; manter funções comuns internamente. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-02 | IDs pontuados com versão exata, contratos JSON estritos e tipos semânticos nominais; JSONC apenas para definições confiáveis. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#173](https://github.com/A11yDevs/sawe/pull/173) |
 | D-SEP5-03 | Reflexão obrigatória e sujeita a visibilidade; ajuda derivada do registro. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
-| D-SEP5-04 | Chamadas JSON individuais, lote enquadrado JSONL, pipes de valores validados para chamadas sem mutação, erros estruturados. A parte sobre chamadas individuais e erros foi ratificada pela D-C0-9; lote e pipes são da C2. | Proposta para depois da C0 |
-| D-SEP5-05 | Iniciar por sequências limitadas e composições registradas, sem efeitos na v1; promover operadores posteriores apenas mediante uso e qualificação. | Proposta para depois da C0 |
+| D-SEP5-04 | Chamadas JSON individuais, lote enquadrado JSONL, pipes de valores validados para chamadas sem mutação, erros estruturados. A parte sobre chamadas individuais e erros foi ratificada pela D-C0-9, e a dos pipes de valores com a autorização da C2. O lote está adiado, e espera casos concretos de uso (§13.2). | Ratificada em parte pelo mantenedor, 29/12/2026, com a autorização da C2 |
+| D-SEP5-05 | Iniciar por sequências limitadas e composições registradas, sem efeitos na v1; promover operadores posteriores apenas mediante uso e qualificação. | Ratificada pelo mantenedor, 29/12/2026, com a autorização da C2 |
 | D-SEP5-06 | Classes explícitas de efeitos, definidas em código com uma só fonte, e mediação por folha; sem nova autorização, repetição insegura ou autoridade sobre o journal. | Ratificada pelo mantenedor, 29/12/2026, no merge da [#173](https://github.com/A11yDevs/sawe/pull/173) |
 | D-SEP5-07 | Preservar ação → capacidade → propósito e responsabilidades dos motores; projeções são mapeamentos validados, não equivalência automática. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
 | D-SEP5-08 | Superfície pública legada permanece compatível; migrações exigem paridade e rollback. `operation_key`, journal e grants mantêm as identidades atuais. A remoção do `sawe-role`, experimental, é exceção deliberada. | Ratificada pelo mantenedor, 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160) |
@@ -845,6 +855,16 @@ Ratificadas pelo mantenedor em 29/12/2026, no merge da [#173](https://github.com
 | D-C0-11 | A C3a se divide. O gate comum, as consultas e os registros de agentes corroborados entram na 1.3.0; a remoção do `sawe-role` e o RC-14 inteiro esperam o isolamento. | §4.1, §11, D-SEP5-11, D-SEP5-15, RC-14 |
 | D-C0-12 | A D-SEP4-9 fica no `sawe-role`. No caminho novo, uma identidade desconhecida não faz registro algum. | §4.1, SEP-0004 |
 | D-C0-13 | A C3b sai da 1.3.0 e espera o isolamento. A C3g segue. | §11, D-SEP5-11 |
+
+### 13.2 As decisões que abrem a C2
+
+Tomadas pelo mantenedor em 29/12/2026, no projeto, ao autorizar a fatia C2. A [especificação da C2](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/especificacao-c2.md) tem os detalhes propostos (D-C2-1 a 6).
+
+- **Ratificada: D-SEP5-05.** A composição na v1 é uma sequência limitada de consultas, conferida antes de rodar, e um host pode instalar uma como capacidade.
+- **Ratificados: os pipes de valores da D-SEP5-04.** Consultas são encadeadas no shell com `--value`.
+- **Adiado: o lote JSONL da D-SEP5-04.** Ele é preservado como evolução futura. Retomá-lo pede um caso concreto de uso que nem uma chamada individual, nem um pipe, nem uma composição atenda, e uma decisão própria.
+- **Mantidas separadas:** a composição pelo shell e a composição tipada pelo CTK (§7.1).
+- **Autorizada: a C2, e só ela.** As fatias seguintes ainda aguardam autorização expressa.
 
 Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; a projeção da configuração coberta por um grant; se e como uma composição pode ter efeitos depois da v1; que isolamento usar, e a que custo; qual host, segundo domínio e efeito controlado a qualificar; se o perfil de schemas cresce para os contratos da Toolbox, de que 26 dos 72 cabem com um adaptador; o formato do manifesto, a alocação de namespaces e a sintaxe do formato humano; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
 

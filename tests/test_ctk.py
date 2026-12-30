@@ -1,6 +1,7 @@
 """The CTK serves three queries of SAWE as the commands of today answer them (SEP-0005, slice C1, 7). Nothing in ``src`` uses it."""
 from __future__ import annotations
 
+import ast
 import importlib.util
 import io
 import json
@@ -64,8 +65,9 @@ class Both:
     def new(self, name, **value):
         """By the client and by the command line, which answer the same."""
         answer, out = Client(self.service).invoke(name, value), io.StringIO()
-        command(self.service, [name, json.dumps(value)], stdin=io.StringIO(), stdout=out)
+        code = command(self.service, [name, json.dumps(value)], stdin=io.StringIO(), stdout=out)
         assert json.loads(out.getvalue()) == answer
+        assert code == {"ok": 0, "denied": 2}.get(answer["status"], 1)
         return answer
 
 
@@ -82,9 +84,17 @@ def test_the_ctk_is_exactly_one_version_and_only_for_development():
     assert found and version("a11ydevs-ctk") == found[1]
 
 
+def _imports_ctk(text):
+    names = [name for node in ast.walk(ast.parse(text)) for name in (
+        [one.name for one in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])]
+    return any(name.partition(".")[0] == "ctk" for name in names)
+
+
 def test_nothing_that_runs_imports_the_ctk():
+    assert all(map(_imports_ctk, ("import os, ctk", "import ctk.cli as c", "def f():\n    from ctk.sdk import Client")))
+    assert not any(map(_imports_ctk, ("import ctk_queries", "from .ctk import a", "'import ctk'")))
     files = [*(ROOT / "src").rglob("*.py"), *(ROOT / "examples").rglob("*.py")]
-    assert files and not [f for f in files if re.search(r"^\s*(?:import|from)\s+ctk\b", f.read_text(encoding="utf-8"), re.M)]
+    assert files and not [f for f in files if _imports_ctk(f.read_text(encoding="utf-8"))]
 
 
 def test_the_domains_are_the_same(both):
@@ -106,7 +116,9 @@ def test_a_plan_keeps_its_meaning(both, options, value, was, code, status):
     assert (old["status"], ended, new["status"]) == (was, code, status)
     if status == "ok":
         assert new["result"] == old
-    elif code == 0:
+    elif code:  # the depth is of the type of the input; the target is refused by the domain
+        assert new["error"]["code"] == ("INVALID_INPUT" if "max_depth" in value else "IMPLEMENTATION_FAILED")
+    else:
         assert (new["details"], new["detailsType"]) == (old, "sawe.no-plan@1")
         assert new["error"] == {"code": "INVALID_MODEL"} if status == "error" else [r["code"] for r in new["reasons"]] == [r["code"] for r in old["reasons"]]
     assert not (both.path / "state").exists()
@@ -149,6 +161,24 @@ def test_an_operation_is_shown_as_it_is_recorded(both):
     for asked in (name, old["dispatch_id"]):
         new = both.new("workflow.operation@1", operation=asked)
         assert (new["status"], new["result"]) == ("ok", old)  # the state of the operation is not the one of the reading
+
+
+def test_an_operation_that_was_only_reserved_has_nulls(both):
+    row, _ = Journal(both.path / "state/journal.db").reserve(operation_key="k", capability="extract_structure", target="report",
+                                                                  unit=("documents-demo", "report"))
+    code, old = both.old("operation", "show", row["operation_id"])
+    new = both.new("workflow.operation@1", operation=row["operation_id"])
+    assert (code, old["state"], old["dispatch_id"], old["profile"]) == (0, "intended", None, None)
+    assert (new["status"], new["result"]) == ("ok", old)
+
+
+def test_a_journal_that_cannot_be_read_is_closed_and_is_an_error(both, monkeypatch):
+    (both.path / "state").mkdir()
+    (both.path / "state/journal.db").write_bytes(b"not a journal")
+    closed, close = [], ctk_queries.JournalReading.close
+    monkeypatch.setattr(ctk_queries.JournalReading, "close", lambda self: (closed.append(1), close(self)))
+    assert both.new("workflow.operation@1", operation="a")["error"]["code"] == "IMPLEMENTATION_FAILED"
+    assert len(closed) == 2  # by the client and by the command line
 
 
 def test_an_operation_that_is_not_there_is_an_error_and_a_query_creates_no_journal(both):
