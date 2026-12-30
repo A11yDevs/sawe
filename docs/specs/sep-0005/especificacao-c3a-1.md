@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3a, primeira parte — O gate comum da `sawe`
 
 **Data:** 30/12/2026. **Destinatários:** mantenedor (revisão e ratificação) e, depois dela, o agente Developer.
-**Estado:** proposta, revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
+**Estado:** proposta, revisada no mesmo dia com as recomendações R178-01 a 09 do mantenedor e, depois, com as precisões R178-F01 a F03 (§15). Ele autorizou a primeira parte da C3a em 30/12/2026, com cinco ressalvas (§2), e pediu só a especificação. **Nada é implementado antes do merge que a ratifica.**
 **Base:** `main@03e81d3`, com o CTK 0.2.0 só nos testes. **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §4.1, §6.1 e §13.3; [inventário](inventario.md); [contexto e ameaça](contexto-e-ameaca.md); D-C0-6, 11 e 12. **Anexo:** as [fichas das 18 capacidades](contratos-c3a-1.md).
 
 ## 1. O que a fatia entrega
@@ -78,7 +78,7 @@ Três situações, que não se confundem:
 | **D-C3A-9** | O CTK 0.3.0 passa a poder invocar uma capacidade `local`, se o host a oferecer e quem chama pedir a execução (§7.3). `sensitive` continua sem invocação | O 0.2.0 só invoca consultas. A mudança é genérica |
 | **D-C3A-10** | Os nomes novos entram como **experimentais** na superfície pública. Uma mudança incompatível pede um `@N` novo, ou uma ruptura escrita nas notas da release com a decisão do mantenedor | O piloto pode mudar tipos e respostas, mas não em silêncio |
 | **D-C3A-11** | O caminho novo só fala do perfil reconhecido e do domínio dele (§5.3), mesmo onde o `sawe-role` e a `sawe` de hoje mostram mais | Escolher um perfil não é provar um vínculo com os outros |
-| **D-C3A-12** | Depois que um registro local começou, uma falha é `uncertain`, e nunca `error`, salvo se uma leitura mostrar que nada foi gravado (§7.4) | Hoje o CTK responderia `error`, e quem lê isso repete |
+| **D-C3A-12** | Uma falha inesperada de um registro local só é `error` se uma leitura mostrar que nada mudou, nem por um registro prévio. Em qualquer outro caso é `uncertain`. Uma recusa do `Gate` mantém o seu resultado, com `prepared` se for o caso (§7.4) | Hoje o CTK responderia `error`, e quem lê isso repete |
 | **D-C3A-13** | A base suportada das regras do host é a que **nega** o que não está escrito (§8.1). Com qualquer outra, a instalação é tratada como não protegida | Uma regra só vê o texto do comando |
 | **D-C3A-14** | A saída pública de erro traz um código e uma frase fixa, e nunca o texto de uma exceção (§7.5) | Esse texto pode ter caminho, sessão ou credencial |
 | **D-C3A-15** | A entrada tem uma só gramática (§6.1). `--mode execute` é intenção, e não autorização; `--value` não vale com ela | Um registro não deve alimentar um pipe |
@@ -139,9 +139,21 @@ O adaptador do SAWE monta um valor imutável, uma vez por processo, e o CTK só 
 - **Em uma composição,** a identidade é lida uma vez. Cada passo confere a sua visibilidade, a sua mediação e o `Gate`, com o mesmo contexto. Se o papel ou a política mudarem no meio, o passo seguinte pode ser recusado. Nada amplia o que o contexto deu no início.
 - **Validade:** a da chamada. O contexto não é guardado, não é passado a outro processo e não se renova. Evidência que se contradiz, como duas chamadas iguais em andamento, é `unknown`.
 
-### 5.3 O que cada capacidade pode mostrar
+### 5.3 O que cada capacidade pode alcançar e mostrar
 
-Os comandos de hoje mostram a instalação inteira, e o `sawe-role` mostra parte dela. **No caminho novo, o que é de outro perfil é igual ao que não existe.** A redução é feita sobre a resposta do handler, na ligação de cada capacidade, e os comandos atuais não mudam.
+Os comandos de hoje mostram a instalação inteira, e o `sawe-role` mostra parte dela. **No caminho novo, o que é de outro perfil é igual ao que não existe.** Isso pede duas verificações, na ligação comum de cada capacidade (§7.1), e uma não substitui a outra:
+
+1. **Antes do handler, o escopo.** O nome, a operação ou o alvo pedido tem de ser do contexto da chamada. Se não for, a resposta é a recusa da tabela, com **zero chamadas ao handler, zero avaliações da política e zero escritas no journal**. Um agente reconhecido, uma ação visível ou um sim de `decide` não tornam admissível o que está fora.
+2. **Depois de uma consulta autorizada, a projeção.** A resposta é reduzida ao que a tabela permite. Só uma consulta sem efeitos pode ler a instalação inteira e ser reduzida depois: `status`, `doctor` e as duas listas. Um registro nunca depende da projeção para ficar no seu escopo.
+
+| O que o pedido nomeia | Como o escopo é conferido, antes do handler |
+| --- | --- |
+| Perfil ou domínio | Comparado com o do contexto, sem abrir o arquivo do outro |
+| Operação | Como `_answer` já faz hoje: lida em uma cópia do journal e comparada com o perfil e o domínio |
+| Alvo, e um recurso em um campo do domínio | Pela guarda que o runtime já tem. Hoje ela está **dentro** dos handlers, como a do repositório em `register` e `next`. O lote 2 a separa em uma função do runtime, que só vê o perfil e o texto do pedido, e o handler e a ligação usam a mesma |
+| Despacho, em `workflow.register@1` | Se o journal já o tem em outro perfil, é recusado com `REQUEST_FAILED`, o mesmo de um despacho que não existe |
+
+Um runtime que não oferece a função do alvo não registra as capacidades que recebem um: a falta fecha, e não abre. Não é uma segunda autoridade: quem decide papel, estado e política continua a ser o `Gate`. Os comandos atuais não mudam.
 
 | Capacidade | Alcance | Fica fora |
 | --- | --- | --- |
@@ -248,8 +260,9 @@ A mediação sai de `sawe/role.py` para um módulo próprio do núcleo: `ACTIONS
 | 2. `visible(contexto, descritor)` | SAWE, chamado pelo CTK | A ação do nome está em `actions` do papel reconhecido? É uma projeção: não abre journal, não chama OPA, não executa | A capacidade existe para esta chamada |
 | 3. Tipos, classe oferecida e intenção | CTK | A chamada está bem formada? | Pode perguntar à mediação |
 | 4. `decide(contexto, descritor, valor)` | SAWE, chamado pelo CTK | O contexto é o desta chamada, com perfil, domínio e papel resolvidos? A classe do descritor é a de `ACTIONS`? | **Que o `Gate` pode ser consultado.** Não autoriza o handler |
-| 5. `Gate.ask` | SAWE, dentro da ligação | Papel, operação, máquina, política e revisão | O handler roda, sobre a revisão julgada |
-| 6. Envelope | CTK | O resultado é do seu tipo? | — |
+| 5. Escopo | SAWE, dentro da ligação | O que o pedido nomeia é do contexto (§5.3)? | O `Gate` é consultado |
+| 6. `Gate.ask` | SAWE, dentro da ligação | Papel, operação, máquina, política e revisão | O handler roda, sobre a revisão julgada |
+| 7. Envelope | CTK | O resultado é do seu tipo? Antes, a ligação já reduziu a resposta de uma consulta (§5.3) | — |
 
 - **`decide` não repete o `Gate`.** Não olha máquina, operação nem política. Um não dele é `denied`, com `CONTEXT_INSUFFICIENT`.
 - **Sem contexto, sem mediação, com falha ou com resposta que não se entende, a recusa é a do CTK,** que não muda: a capacidade não é visível, ou `MEDIATION_UNAVAILABLE`. O CTK não fica mais permissivo para nenhum host.
@@ -258,7 +271,7 @@ A mediação sai de `sawe/role.py` para um módulo próprio do núcleo: `ACTIONS
 
 | O que acontece em um pedido | Avaliações da política |
 | --- | --- |
-| Não é visível, entrada errada, sem intenção, operação desconhecida, a máquina não admite | 0 |
+| Não é visível, entrada errada, sem intenção, fora do escopo, operação desconhecida, a máquina não admite | 0 |
 | O caso comum | 1 |
 | A revisão mudou uma vez, ou foi preciso gravar algo antes (`Prepared`) | 2 |
 | As duas coisas | 3, o máximo |
@@ -316,20 +329,30 @@ A tabela da [C1, §4](especificacao-c1.md#4-invocação), na versão da 0.3.0. A
 
 Hoje uma exceção ou uma resposta fora do tipo dá `error`, o que serve a uma consulta e engana em um registro: quem lê supõe que nada aconteceu e repete. No caminho novo, a ligação trata a falha antes que ela chegue ao CTK:
 
-1. antes de gravar, guarda o que o registro pode mudar: a revisão da operação, a operação que já exista para aquele despacho, e a unidade do alvo;
-2. confere, com o tipo de saída, a própria resposta;
-3. se o handler falhou ou a resposta não serve, **não chama nada de novo**: lê o journal outra vez e compara.
+1. antes de cada execução do handler, guarda o que ela pode mudar: a revisão julgada da operação, a operação que já exista para aquele despacho, ou a unidade do alvo;
+2. anota se um registro prévio foi feito (`Prepared`);
+3. confere, com o tipo de saída, a própria resposta;
+4. se o handler falhou ou a resposta não serve, **não chama nada de novo**: lê o journal outra vez e compara.
 
-| O que a leitura mostra | Resposta |
-| --- | --- |
-| Nada mudou desde o julgamento | `error`, `REQUEST_FAILED`. Se um registro prévio foi feito, `details` traz `prepared: true` |
-| Há registro novo | `uncertain`, `AFTER_RECORD`, com `operation` e `details.recorded: "seen"` |
-| Não dá para ler, ou não se sabe | `uncertain`, `AFTER_RECORD`, com `operation` só se ela já era conhecida e `details.recorded: "unknown"` |
+**Uma recusa do `Gate` não é uma falha.** Mantém o seu resultado e, se houve registro prévio, traz `prepared: true`. A tabela é para a falha inesperada, e a primeira linha que se aplica decide:
 
-- **`operation`** é `{"owner": "sawe", "id": …, "observe": "workflow.operation@1"}`. O ID vem do pedido ou do journal, e nunca é inventado. Se o papel não vê `workflow.operation@1`, o nome continua certo e quem o usa é uma pessoa.
-- **`seen` não diz de quem é o registro novo.** Pode ser de outro processo no mesmo instante. Por isso a resposta é `uncertain`, e não `ok`.
+| O que se sabe | Resposta | `operation` | `details` |
+| --- | --- | --- | --- |
+| Não dá para ler o journal | `uncertain`, `AFTER_RECORD` | A que o pedido nomeou, se nomeou | `recorded: "unknown"` |
+| Há registro novo **na operação do pedido** | `uncertain`, `AFTER_RECORD` | Essa | `recorded: "seen"` |
+| Algo mudou, mas nada o liga ao pedido | `uncertain`, `AFTER_RECORD` | A que o pedido nomeou, se nomeou; nunca a que apareceu | `recorded: "unknown"` |
+| Houve registro prévio, e nada mudou depois dele | `uncertain`, `AFTER_RECORD` | Essa | Só `prepared: true`, sem `recorded` |
+| Nada mudou, e não houve registro prévio | `error`, `REQUEST_FAILED` | — | — |
+
+Nas três primeiras, `prepared: true` também vai, se houve registro prévio.
+
+- **A operação do pedido** é a que ele nomeou, em `track`, `associate` e `reconcile`; e, em `register`, a que passou a existir com o mesmo despacho, perfil, domínio e alvo. `workflow.next@1` não tem operação: nele, uma unidade mudada é a terceira linha.
+- **Aparecer no mesmo alvo ou no mesmo intervalo não liga nada.** Uma operação achada assim não vai à resposta, nem o seu ID, e menos ainda se for de outro perfil.
+- **`operation`** é `{"owner": "sawe", "id": …, "observe": "workflow.operation@1"}`, e só com um ID que passou pelo escopo do §5.3. Nunca é inventado. Se o papel não vê `workflow.operation@1`, quem observa é uma pessoa.
+- **`seen` não diz quem gravou.** Outro processo pode ter gravado na mesma operação no mesmo instante. Por isso a resposta é `uncertain`, e não `ok`.
+- **`error` não diz que repetir é seguro.** Diz só que a leitura não achou mudança. Antes de pedir de novo, observa-se de novo.
 - **As novas tentativas do `Gate`** não são repetição depois de uma falha: `StaleError` prova que nada foi gravado, e `Prepared`, que só o registro prévio foi.
-- **O que o SAWE já garante continua dele:** a transação, a revisão e a `operation_key`. Esta fatia não promete que repetir um registro qualquer seja inofensivo.
+- **O que o SAWE já garante continua dele:** a transação, a revisão e a `operation_key`. Esta fatia não acrescenta transação, idempotência nem recuperação.
 
 **O oráculo da execução local,** com autorização, validação e execução contadas à parte:
 
@@ -337,12 +360,17 @@ Hoje uma exceção ou uma resposta fora do tipo dá `error`, o que serve a uma c
 | --- | --- | --- | --- |
 | Não visível, entrada inválida, classe não oferecida ou sem intenção | 0 | Igual | Linhas 1 a 5 do §7.3 |
 | Mediação ausente, em falha, ou negando; `Gate` recusando | 0 | Igual | §7 |
+| Alvo, operação, despacho ou nome fora do escopo, com tudo o mais certo | 0 | Igual | `NOT_FOUND`, `UNKNOWN_OPERATION` ou `REQUEST_FAILED`, como no §5.3 |
 | Consulta, neutra ou não, reflexão ou composição | 1 por folha | Igual; se não existe, não é criado | `ok` ou o seu resultado |
 | A revisão mudou uma vez | Até 2 | Um só registro, na revisão nova | `ok` |
 | A revisão mudou duas vezes | 2, sem gravar | Sem registro deste pedido | `unknown`, `CHANGED_MEANWHILE` |
 | Registro prévio, e depois uma recusa | 1 | Só o prévio | A recusa, com `prepared: true` |
+| Falhou antes de gravar, e a leitura mostra tudo igual | 1 | Igual | `error`, `REQUEST_FAILED` |
+| Registro prévio, e depois uma falha inesperada, sem outra mudança | 1 ou 2 | Só o prévio | `uncertain`, `prepared: true`, sem `recorded` |
 | Gravou, e depois houve exceção ou resposta fora do tipo | 1 | O registro | `uncertain`, `seen`, com a operação |
-| Não se sabe se gravou | 1 | Ilegível | `uncertain`, `unknown` |
+| Falhou, e outro processo registrou no mesmo alvo outra operação | 1 | Só o do outro | `uncertain`, `unknown`, sem o ID da outra |
+| Falhou, e o despacho apareceu registrado em outro perfil | 1 | Só o do outro | O mesmo, sem dizer de quem é |
+| Não se sabe se gravou | 1 | Ilegível | `uncertain`, `unknown`, com a operação só se o pedido a nomeou |
 | Um registro em composição avulsa, instalada ou aninhada, com `--mode execute` | 0, em todos os passos | Igual | `refused`, `HAS_EFFECT`; instalada, o catálogo é recusado |
 
 ### 7.5 O que a saída de erro pode dizer
@@ -355,10 +383,13 @@ A saída padrão só tem o envelope ou o valor. A de erro tem, no máximo, uma l
 | Configuração | `POLICY_UNAVAILABLE`; os `why` de `host.whoami@1` | Conferir a política ou o papel, pela receita do §8.4 |
 | Contrato | `UNKNOWN_CAPABILITY`, `INVALID_INPUT`, `EXECUTE_REQUIRED` | Ver `host.whoami@1`, `reflect.describe@1` ou `--mode execute` |
 | Situação | `NOT_ADMITTED`, `STATE_UNKNOWN`, `CHANGED_MEANWHILE`, `REQUEST_FAILED` | Observar de novo antes de pedir |
-| Recuperação | `AFTER_RECORD`, `IMPLEMENTATION_FAILED` em um registro | **Não repetir.** Ver a operação ou reconciliar |
+| Recuperação | `AFTER_RECORD`, `IMPLEMENTATION_FAILED` em um registro | **Não repetir.** Observar a operação com `workflow.operation@1` ou, se o papel puder, a prévia com `workflow.reconcile.preview@1` |
 
 - **O texto de uma exceção não sai,** nem o da causa dela: pode ter credencial, sessão, caminho ou dado de outro perfil. Sai o nome da classe, se for do SAWE ou do Python. A pilha não sai.
-- **Não há canal novo.** O port `diagnose` do CTK fica ligado a uma função que só guarda a classe. Quem opera a máquina e precisa do texto usa o comando atual equivalente, que o mostra como hoje. Um registro detalhado em arquivo seria outra decisão.
+- **Não há canal novo.** O port `diagnose` do CTK fica ligado a uma função que só guarda a classe. Um registro detalhado em arquivo seria outra decisão.
+- **O texto completo de uma consulta que falhou** pode ser visto por quem opera a máquina, com o comando atual equivalente. Vale só para o que `ACTIONS` classifica como `query`.
+- **Depois da falha de um registro, o comando atual equivalente não é um diagnóstico.** `sawe next`, `operation register`, `operation track`, `operation associate` e `reconcile` gravam, e rodá-los para ver o erro seria repetir. Quem opera parte do que só lê: `sawe operation show`, `sawe context` e `sawe reconcile --dry-run`. O texto da exceção pode se perder, e isso é aceito.
+- **Reconciliar gravando, ou pedir de novo,** é uma decisão de recuperação, tomada depois de observar e pelos mecanismos de hoje. Nenhuma frase fixa a sugere.
 - **O caso não visível** tem a frase única do §7.2, e a causa não é dita.
 
 ## 8. A migração do `coordinator-sawe.json`
@@ -504,10 +535,10 @@ O que a conferência local prova e o que não prova:
 | C3A-10 | Toda capacidade não neutra é construída por uma só função, que chama o `Gate`; outra faz o catálogo ser recusado. Um teste percorre o catálogo e conta, à parte, as chamadas de `decide`, as avaliações da política, dentro dos limites do §7.1, e as execuções do handler |
 | C3A-11 | Sem `role.rego`, com ela em erro ou com resposta inconsistente, nenhuma capacidade não neutra responde, e nada é gravado |
 | C3A-12 | O ContextProvider ou a mediação ausentes, em falha, lentos ou com resposta inválida não dão acesso: só o que é neutro responde, e nenhum handler roda |
-| C3A-13 | Um registro só grava na revisão julgada. Se algo ficou gravado antes de uma recusa (`prepared`), a resposta diz |
+| C3A-13 | Um registro só grava na revisão julgada. Se algo ficou gravado antes (`prepared`), a resposta diz, tanto em uma recusa do `Gate`, com o resultado dela, como em uma falha inesperada, com `uncertain` |
 | C3A-14 | As respostas seguem a tabela do §7 e a do [inventário, §3.1](inventario.md). O que hoje termina com erro nunca vira `ok` |
 | C3A-15 | Os tipos de saída exigem os campos da superfície pública, com o tipo de cada um, e deixam o resto aberto, porque os domínios acrescentam campos hoje. Os de entrada são fechados, e nenhum tem campo de contexto ou de autoridade. A única entrada aberta é a de `planning.verify@1`, que é uma saída |
-| C3A-16 | O texto de uma exceção não vai ao envelope, à saída de erro nem ao journal (§7.5). Um teste põe valores marcados em uma credencial, uma sessão, um caminho e um dado de outro perfil, em cada ponto que pode falhar, e os procura nas três |
+| C3A-16 | O texto de uma exceção não vai ao envelope, à saída de erro nem ao journal (§7.5). Um teste põe valores marcados em uma credencial, uma sessão, um caminho e um dado de outro perfil, em cada ponto que pode falhar, e os procura nas três. Outro percorre as frases fixas: nenhuma manda rodar uma ação `local` ou `sensitive`, e as de `AFTER_RECORD` e `IMPLEMENTATION_FAILED` em um registro dizem para não repetir |
 | C3A-17 | O `sawe-role` tem as mesmas ações, opções, respostas e códigos da 1.2.0, por uma cópia congelada no teste |
 | C3A-18 | O caminho novo funciona com `sawe.role` e `sawe_orca.role_cli` impossíveis de importar |
 | C3A-19 | As regras do §8.1 e as da D-C3A-8 saem de uma só função, e o arquivo do pacote é igual ao que ela gera |
@@ -515,9 +546,9 @@ O que a conferência local prova e o que não prova:
 | C3A-21 | O domínio documental usa o caminho novo sem mudança em `sawe` |
 | C3A-22 | `current.md`, `public-surface.md`, `README.md`, `integration/SKILL.md` e as notas trazem a distinção do §3, a restrição do §5.1 e a receita do §8.4 |
 | C3A-23 | O contexto é um valor imutável, resolvido uma vez por processo com o perfil, o domínio, a política e as pastas (§5.2). Uma composição de vários passos lê a sessão uma vez |
-| C3A-24 | O §5.3 é um teste, com dois perfis, dois domínios e um agente que só está em um: cada capacidade, com cada campo que nomeia algo, sobre o que é de outro e sobre o que não existe. As duas respostas são iguais, salvo o que quem chama escreveu. As duas exceções também são testadas, com o que mostram e só isso |
+| C3A-24 | O §5.3 é um teste, com dois perfis, dois domínios e um agente que só está em um: cada capacidade, com cada campo que nomeia algo, sobre o que é de outro e sobre o que não existe. As duas respostas são iguais, salvo o que quem chama escreveu. As duas exceções também são testadas, com o que mostram e só isso. Em cada pedido fora do escopo o teste conta zero chamadas ao handler, zero avaliações da política e zero escritas, também em `next`, `register`, `track`, `associate` e `reconcile` com `--mode execute` |
 | C3A-25 | `decide` não lê journal nem chama OPA. `visible` positivo com `Gate` recusando não executa nada |
-| C3A-26 | Os §§ 7.3 e 7.4 são testes, com uma linha por caso e com falhas postas antes de gravar, depois de gravar e na leitura seguinte |
+| C3A-26 | Os §§ 7.3 e 7.4 são testes, com uma linha por caso e com falhas postas antes de gravar, entre o registro prévio e o pedido, depois de gravar e na leitura seguinte. Em cada ponto, um segundo ator grava na mesma operação, em outra do mesmo alvo e em outro perfil |
 | C3A-27 | O §6.1 é um teste, com uma linha por escrita. A CLI e o SDK dão o mesmo envelope para os mesmos valores. `--format human` não chama o serviço outra vez |
 | C3A-28 | As [fichas](contratos-c3a-1.md) são o oráculo dos descritores: classe, tipos, campos obrigatórios, exemplo e resultados. Os exemplos valem contra os tipos, e a entrada de um domínio é recusada em outro |
 | C3A-29 | `planning.verify@1` roda sem perfil, journal, rede nem arquivo, e uma referência dentro do valor não é seguida. `workflow.plan@1` seguida dela é a composição do teste de tipos |
@@ -588,12 +619,12 @@ Cada uma precisa ser achada por um teste.
 15. Retirar cada linha de negação das regras; escrever `*` no lugar do perfil ou do nome.
 16. Mostrar o nome do agente que pede ou a sua sessão.
 17. Tomar o sim de `decide` por autorização, ou fazê-lo consultar a política.
-18. Distinguir um perfil, um domínio ou uma operação de outro perfil do que não existe; mostrar uma contagem global.
+18. Distinguir um perfil, um domínio ou uma operação de outro perfil do que não existe; mostrar uma contagem global; conferir o escopo só na resposta, ou dentro do handler; registrar uma capacidade com alvo de um runtime que não oferece a guarda.
 19. Ler a sessão a cada passo de uma composição, ou reconhecer com o JSON na entrada padrão.
-20. Responder `error` ou `ok` a um registro que falhou depois de gravar; chamar o handler de novo; inventar o ID da operação; dizer que nada foi gravado sem ter lido.
-21. Perder o `prepared` de uma recusa.
+20. Responder `error` ou `ok` a um registro que falhou depois de gravar; chamar o handler de novo; inventar o ID da operação; atribuir ao pedido uma operação que só apareceu no mesmo alvo ou intervalo; dizer que nada foi gravado sem ter lido.
+21. Perder o `prepared` de uma recusa ou de uma falha; responder `error` a uma falha depois de um registro prévio; trocar por `uncertain` uma recusa do `Gate`.
 22. Deixar passar um registro em uma composição com `--mode execute`.
-23. Escrever o texto de uma exceção na saída de erro.
+23. Escrever o texto de uma exceção na saída de erro; mandar, em uma frase, rodar uma ação que grava.
 24. Aceitar `--value` com `--mode execute`, ou escrever na saída padrão um `observed` com `--value`.
 25. Seguir uma referência em `planning.verify@1`, ou abrir a entrada de outra capacidade.
 26. Aceitar um curinga no nome do perfil, ou não acusar uma regra antiga depois das novas.
@@ -650,5 +681,13 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | R178-05 | Incorporada | §6.1; D-C3A-15; C3A-05, 27; mutação 24 | Uma gramática. `--value` não vale com `--mode execute` |
 | R178-06 | Incorporada | [Fichas](contratos-c3a-1.md); §6; D-C3A-10; C3A-15, 28, 29; mutação 25 | Uma ficha por ID, e a regra de evolução |
 | R178-07 | Incorporada; as medidas reais ficam no piloto | §13.1 | Mediana e p95 do comando inteiro, sem meta inventada |
-| R178-08 | Alternativa, em um ponto | §7.5; D-C3A-14; C3A-04, 16; mutação 23 | Frases fixas. **Em vez de** um canal de diagnóstico para a pilha, o texto completo fica no comando atual, porque um canal novo seria um arquivo novo com dados sensíveis |
+| R178-08 | Alternativa, em um ponto | §7.5; D-C3A-14; C3A-04, 16; mutação 23 | Frases fixas. **Em vez de** um canal de diagnóstico para a pilha, o texto completo de uma consulta fica no comando atual, e o de um registro não é buscado repetindo-o, porque um canal novo seria um arquivo novo com dados sensíveis |
 | R178-09 | Incorporada; ferramenta de instalação fora | §§ 1 e 8.4; C3A-22, 31 | Uma receita só, sem cópia cega de política |
+
+**As três precisões finais,** sobre `2b2f1f0`. Também são critérios, e não testes feitos:
+
+| ID | Estado | Onde | O que se garante |
+| --- | --- | --- | --- |
+| R178-F01 | Incorporada | §§ 5.3, 7.1 e 7.4; C3A-24; mutação 18 | O escopo é conferido antes do handler, com zero chamadas, avaliações e escritas. A projeção é só para consultas |
+| R178-F02 | Incorporada | §7.4; D-C3A-12; C3A-13, 26; mutações 20 e 21 | `error` só sem mudança nenhuma. `prepared` nunca se perde, e um registro alheio não é atribuído ao pedido |
+| R178-F03 | Incorporada | §7.5; C3A-16; mutação 23 | Nenhum diagnóstico manda rodar o que grava |
