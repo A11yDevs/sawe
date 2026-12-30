@@ -64,7 +64,7 @@ O primeiro passo errado decide, na ordem das linhas 1 a 5; depois, as linhas 6 a
 | `ok`, e há outro passo | Continua, com o resultado |
 | `ok`, no último | `ok`, com o resultado e o tipo da definição |
 | `observed`, no último | `observed` |
-| `observed`, em outro | `blocked`, com `NO_RESULT` |
+| `observed`, em outro | `blocked`, com `NO_RESULT` antes das razões do passo |
 | Qualquer outro | O mesmo, com as razões, os `details` e a `operation` do passo |
 
 | ID | Requisito |
@@ -80,7 +80,7 @@ O primeiro passo errado decide, na ordem das linhas 1 a 5; depois, as linhas 6 a
 
 | ID | Requisito |
 | --- | --- |
-| C2-13 | `Binding` tem uma função ou uma definição, e nunca as duas. Quem chama não vê diferença; `describe` e a ajuda mostram os passos |
+| C2-13 | `Binding` tem uma função ou uma definição, e nunca as duas. Quem chama não vê diferença; `describe` e a ajuda mostram os passos, e o digest do catálogo muda com a definição |
 | C2-14 | Uma recusa de dentro diz o caminho inteiro, e as chamadas contam em todos os níveis |
 | C2-15 | A visibilidade é a da D-C2-2, na invocação, na reflexão e em `check`. O motivo só vai ao diagnóstico do host |
 | C2-16 | O catálogo é recusado inteiro por ciclo, passo ausente ou com efeito, tipos diferentes dos do descritor, ou excesso de chamadas |
@@ -91,8 +91,8 @@ O primeiro passo errado decide, na ordem das linhas 1 a 5; depois, as linhas 6 a
 
 | ID | Requisito |
 | --- | --- |
-| C2-19 | `compose` e `step` dão a mesma definição, com o mesmo digest, que uma pessoa escreve. Construir não consulta nada |
-| C2-20 | Uma função no lugar de um nome é recusada, e não convertida. A mesma definição, avulsa ou instalada, dá o mesmo resultado |
+| C2-19 | `compose` e `step` dão a mesma definição, com o mesmo digest, que uma pessoa escreve. Construir não consulta o registro |
+| C2-20 | Uma função no lugar de um nome, e uma definição de outra forma, são recusadas já ao construir. O que foi construído não muda. A mesma definição, avulsa ou instalada, dá o mesmo resultado |
 | C2-21 | Um segundo domínio entra como provider e compõe com o primeiro, sem mudança no núcleo, na CLI ou no compositor |
 | C2-22 | Um pipe com `--value` leva valores entre consultas. Uma falha não escreve valor e chega ao fim com `pipefail`. Um teste mostra um par que o pipe aceita, pela forma, e a composição recusa, pelo tipo |
 
