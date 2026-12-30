@@ -1,5 +1,7 @@
 # Piloto da C3a, primeira parte
 
+**Feito em 30/12/2026.** O resultado está no [§16 da especificação](especificacao-c3a-1.md#16-depois-da-ratificação). O texto abaixo é o roteiro como foi autorizado; repetir pede outra autorização.
+
 **Só começa com a autorização do mantenedor, e é ele quem roda.** O piloto diz se o agente do OpenCode real é reconhecido, se as regras novas valem ali e quanto tempo os nomes custam (§§ 11 e 13.1 da [especificação](especificacao-c3a-1.md)).
 
 ## O que ele toca

@@ -1,6 +1,6 @@
 # Um agente que coordena, pelos nomes da `sawe`
 
-Receita para dar a um agente do OpenCode as consultas e os registros locais da `sawe`, pelos [nomes com versão](current.md#capacidades-por-nome), no lugar dos comandos. Vale para quem usava a versão anterior de [`coordinator-sawe.json`](../../integration/opencode/coordinator-sawe.json), que abria os comandos. **Experimental:** nada aqui foi provado ainda com o OpenCode ou o Orca reais.
+Receita para dar a um agente do OpenCode as consultas e os registros locais da `sawe`, pelos [nomes com versão](current.md#capacidades-por-nome), no lugar dos comandos. Vale para quem usava a versão anterior de [`coordinator-sawe.json`](../../integration/opencode/coordinator-sawe.json), que abria os comandos. **Experimental:** as regras e o reconhecimento foram provados uma vez com o OpenCode real, no [piloto](../specs/sep-0005/especificacao-c3a-1.md#16-depois-da-ratificação) de 30/12/2026.
 
 **Cada passo é feito por uma pessoa.** Nenhum comando do SAWE escreve no perfil, na política ou nas regras sem ela pedir.
 
@@ -92,6 +92,8 @@ Se `recognized` é falso, `why` diz o que falta: `NO_PROFILE`, falta `--profile`
 | Qualquer agente com as regras registra | Só o reconhecido, na máquina e na política |
 | `sawe model verify ARQUIVO` não é liberado | `planning.verify@1`, com o valor |
 
-## O que só o piloto prova
+## O que foi provado, e onde
 
-Que o OpenCode real casa e ordena as regras assim, na versão instalada; o que `opencode debug agents` mostra de verdade; e se uma sessão já aberta passa a usar as regras novas. Aqui só se provou o arquivo, a ordem e a última regra que casa, por um avaliador escrito a partir da documentação do OpenCode, e que a entrada recusa mesmo sem regra nenhuma.
+- **No OpenCode real,** 2.6.7, no macOS, uma vez, com base que nega: `opencode debug agents` mostra as regras como as últimas, o agente com papel é reconhecido, e três comandos fora das regras foram negados sem pergunta.
+- **Só nos testes,** por um avaliador escrito a partir da documentação do OpenCode: as outras linhas de corte e as bases `ask` e `allow`.
+- **Não provado:** se uma sessão já aberta passa a usar as regras novas, outra versão do OpenCode e um worker do Orca. Por isso, abra uma sessão nova depois de trocar as regras.
