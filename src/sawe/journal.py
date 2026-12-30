@@ -49,7 +49,7 @@ _TRANSITIONS = {
 }
 
 # Why it is known that a call was not sent (``record_call``). In these words, and no other.
-UNSENT = frozenset({"authorization_expired", "no_credential", "refused_before_sending"})
+UNSENT = frozenset({"authorization_expired", "configuration_changed", "no_credential", "refused_before_sending"})
 
 _SCHEMA = (
     """create table operations (

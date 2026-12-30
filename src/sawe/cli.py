@@ -69,6 +69,12 @@ class Context:
         extension = getattr(self.args, "extension", None)
         if extension is not None and extension.domain not in (None, found[2].domain):
             raise ProfileError(f"{extension.namespace} is for {extension.domain}; profile {name} is of {found[2].domain}")
+        try:
+            named = "configuration" in self.authorization
+        except (OSError, ValueError):  # it is said to who asks for the authorization
+            named = False
+        if named:  # before anything else is read: a grant given meanwhile is not of what this process loaded (C3g)
+            found[0].configuration.hold()
         return found
 
     @property

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
+from sawe.effective import check_configuration
 from sawe.engine import Action, Capability
 from sawe.journal import Journal, JournalError
 from sawe.profile import ProjectProfile
@@ -170,6 +171,8 @@ class Publishing:
     def __init__(self, runtime: Any, publisher: Any, profile: ProjectProfile, authorization: Mapping[str, Any], journal: Journal):
         self.runtime, self.publisher, self.profile = runtime, publisher, profile
         self.authorization, self.journal = authorization, journal
+        self._last: str | None = None  # why the publisher was told not to send
+        self._notes: list[dict[str, str]] = []  # what a refusal for the configuration says
         self.validation: Any = None  # of the last reading of the PR: whether there was who judged the report
 
     def judged(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
@@ -178,11 +181,16 @@ class Publishing:
         return self._examined(action)
 
     def capability(self) -> Capability:
-        return Capability(self._observe, self._execute)
+        return Capability(self._observe, self._execute, lambda: self._notes)
 
     def _observe(self, action: Action) -> dict[str, Any]:
         """The facts, and whether the connection a call would need can be made now. One already made needs none."""
+        self._notes = []  # of this one only
         facts = self._examined(action)[0]
+        try:
+            check_configuration(self.authorization, self.profile.configuration)
+        except AuthorizationError as exc:
+            self._notes = [{"stage": "observation", "text": str(exc)}]
         if not facts["already_called"]:
             try:
                 if (ready := self._ready()) is not None:
@@ -211,10 +219,12 @@ class Publishing:
         asked = material(operation, expectation, body)
         intent = {**{k: v for k, v in asked.items() if k not in ("operation", "execution")}, "kind": REVIEW,
                   "report": None, "report_type": leaf["with"]["report"], "publisher": self.publisher.name,
-                  "authority": self.authorization.get("authority_id")}
+                  "authority": self.authorization.get("authority_id"),
+                  **({"configuration": self.authorization["configuration"]} if "configuration" in self.authorization else {})}
         scoped = self.authorization.get("grant_mode") == "scoped"  # what is said of why not is of the grant given
         try:
             check_binding(self.authorization, profile=self.profile.name, target=action.target, capability=CAPABILITY, material=asked)
+            check_configuration(self.authorization, self.profile.configuration)
             authorized = valid_at(self.authorization, time.time()) and bool(intent["authority"])
         except AuthorizationError as exc:
             authorized = False
@@ -226,6 +236,7 @@ class Publishing:
                                  scope={"repository": binding["repository"], "pr": binding["pr"],
                                         "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
                                  operational=SCOPED_OPERATIONAL)
+            check_configuration(self.authorization, self.profile.configuration)
             if "purposes" in self.authorization:  # it publishes only what it dispatched itself, for one of them (B-02, #106)
                 if why := purposes_refusal(self.authorization, expectation.get("purpose")):
                     raise AuthorizationError(why)
@@ -293,8 +304,8 @@ class Publishing:
                 if lacking:
                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
-                if not self._still():  # connecting may have taken what was left of it (R124-03)
-                    raise JournalError("not published, and nothing was reserved or sent: the authorization expired")
+                if why := self._stopped():  # connecting may have taken what was left of it (R124-03)
+                    raise JournalError(f"not published, and nothing was reserved or sent: the {why.replace('_', ' ')}")
                 call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"],
                                                      effect=leaf["id"], intent=intent)
             if not mine:
@@ -303,14 +314,14 @@ class Publishing:
                                        if call["intent"].get(k) != intent[k]):
                     raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
                 return _told(call)
-            if not self._still():  # so may recording the call, which waits for whoever is writing (R124-13)
-                raise self._unsent(operation, call, "authorization_expired")
+            if why := self._stopped():  # so may recording the call, which waits for whoever is writing (R124-13)
+                raise self._unsent(operation, call, why)
             try:
                 answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body,
                                                 **({"ready": ready} if ready is not None else {}),
-                                                **({"proceed": self._still} if getattr(self.publisher, "guarded", False) else {}))
+                                                **({"proceed": self._proceed} if getattr(self.publisher, "guarded", False) else {}))
             except TransportRefused as exc:  # the only one that says that nothing was sent
-                raise self._unsent(operation, call, "authorization_expired" if isinstance(exc, NotAllowed) else "no_credential"
+                raise self._unsent(operation, call, (self._last or "authorization_expired") if isinstance(exc, NotAllowed) else "no_credential"
                                    if exc.diagnostic == "no usable credential" else "refused_before_sending") from None
             except Exception as exc:  # it may have been published: what is recorded is that nobody knows
                 return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
@@ -321,6 +332,23 @@ class Publishing:
 
     def _still(self) -> bool:
         return valid_at(self.authorization, time.time())
+
+    def _proceed(self) -> bool:
+        """Asked by the publisher right before it sends; why it did not is kept for what is recorded."""
+        self._last = self._stopped()
+        return self._last is None
+
+    def _stopped(self) -> str | None:
+        """Why the call may not be sent any more: what is asked again up to the moment it is."""
+        if not self._still():
+            return "authorization_expired"
+        if "configuration" not in self.authorization:
+            return None
+        try:
+            check_configuration(self.authorization, self.profile.configuration)
+        except AuthorizationError:
+            return "configuration_changed"
+        return None
 
     def _unsent(self, operation: Mapping[str, Any], call: Mapping[str, Any], why: str) -> JournalError:
         """Record that the call was not sent, which is no doubt, and the error that says it. Nothing is tried again here:

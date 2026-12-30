@@ -255,6 +255,18 @@ O mesmo arquivo serve ao `dispatch_pilot` e ao `review_pilot`, e **tem de ser ma
 - **Validador.** É o do perfil (`acp_validator`). Um host com o seu o passa a `grants.main(..., validator=…)`. Sem nenhum, ou se ele falha, a recusa diz isso.
 - **Limites.** Não prova quem escreveu o texto: prova que é um relatório válido, do tipo e das revisões do contrato, e que uma pessoa o teve diante de si. Digitar `AUTHORIZE` não é barreira contra um processo do mesmo usuário. O host do operador precisa receber o arquivo novo. Se o Orca não responde mais pelo worker, o parecer não é publicável. Não foi usado com Orca e GitHub reais.
 
+<a id="configuracao-da-autorizacao"></a>
+**A autorização e a configuração em vigor (em `main`, ainda sem versão, [SEP-0005, C3g](../specs/sep-0005/especificacao-c3g.md)), testada em fixtures.** Uma autorização pode trazer `configuration`, com quatro digests: `bindings` (como o domínio liga cada capacidade dela), `policy` (a consulta e o arquivo da política), `implementation` (o conteúdo do código instalado) e `profile` (a `config` do perfil, menos o que é imaterial). Se o campo está lá, ela só vale sob aquela configuração. Sem ele, tudo decide como antes.
+
+- **Quem escreve.** `grants review` e `grants publish`, sempre, e mostram o campo inteiro antes de `AUTHORIZE`. `grants settle` não. Para uma autorização feita à mão, `python -m sawe_orca.grants configuration --profile P --capability C [--capability C2] [--config-dir PASTA]` (experimental) mostra o que copiar para ela; não escreve, não chama rede nem abre o journal.
+- **Com o que é comparado.** Com o que o processo carregou, que é o que ele vai usar, e com o que está no disco naquele momento. Os dois têm de bater, e o que não pode ser lido é recusado.
+- **Quando.** Na observação, na última conferência e logo antes do envio, nos despachos, na publicação e na exportação do exemplo documental. Também em `operation register`, `recover` e `close`, se a autorização tiver o campo. A recusa diz quais das quatro partes mudaram, sem caminho nem conteúdo. Uma troca no último ponto fica gravada como `configuration_changed`, com nada enviado, e o trabalho pode ser pedido de novo com outra autorização.
+- **O que não importa no software.** `transitions`, `lifecycle`, `variants`, `human_stages`, `required_checks`, `planning` e um papel com `actions` em `operations.roles` (`sawe_orca.runtime.IMMATERIAL`, com as razões). Qualquer outra chave importa, inclusive uma desconhecida.
+- **Atualizar o SAWE recusa as autorizações abertas** que têm o campo. É preciso autorizar de novo.
+- **Outro domínio** diz em `code`, no runtime, onde está o seu código e, em `material`, se quiser, o que do perfil não importa. Um runtime sem `code` não serve a uma autorização com o campo.
+- **Limites.** Não é uma assinatura: quem escreve o arquivo pode escrever ou tirar o campo. Ele não cobre o que um host monta em código, como o publicador, um validador próprio e o teto de workers; o conteúdo do validador externo, de que só o caminho está no perfil; o Orca, o `gh`, o OPA, o OpenCode e o agente; as versões do CTK e do CLIPS; `role.rego`; nem o intervalo entre a última conferência e o envio.
+- **Volta.** A `1.2.0` ignora o campo: antes de voltar a ela, apague as autorizações abertas.
+
 <a id="permissoes-por-finalidade"></a>
 **Permissões por finalidade ([#107](https://github.com/A11yDevs/sawe/issues/107), C-01 a C-12), fora da `v1.0.0`, testadas em fixtures.** O perfil pode dizer o que o agente de cada finalidade faz sem perguntar. Os conjuntos ficam em `operations.permission_sets`, e uma finalidade nomeia um deles em `permissions`. O `sim` do despacho autoriza o conjunto; o resto é recusado com motivo (`other: "deny"`) ou perguntado (`other: "ask"`). Têm adaptador o agy (`antigravity`) e o OpenCode (`opencode`, [abaixo](#permissoes-no-opencode)); a tabela do hook e o registro de pedidos são só do agy. Sem `permissions` na finalidade, nada muda: mesmos digests, mesma chave, mesma decisão.
 
@@ -907,6 +919,7 @@ Os comandos de `AGENTS.md` são o critério de entrega: `python -m pytest -q`, `
 | Superfície pública da 1.0.0 (V1-01, SP-01..SP-15 e wheel) | `tests/test_public_surface.py`, `tests/fixtures/public_surface/surface-1.json`, `tests/wheel_surface.py` |
 | Uma autorização por parecer (#106, B-01 a B-08) | `tests/test_grants.py` |
 | Autorizar de novo um parecer pronto (SEP-0004, E4-01 a E4-16) | `tests/test_grants_publish.py`; E4-15 em `tests/test_role_profile.py` e `tests/test_authority.py`; E4-16 em `tests/test_compatibility.py` (CP-20) |
+| A autorização e a configuração em vigor (SEP-0005, C3G-01 a 13) | `tests/test_effective_configuration.py`; o que as telas mostram, em `tests/test_grants.py` e `tests/test_grants_publish.py` |
 | Ciclo guiado com conjuntos de permissões (RC-Q01 a RC-Q03 da 1.2.0) | `tests/test_guided_permissions.py` |
 | Roteiros dos pilotos da 1.2.0, com tudo simulado (RC-Q04 a RC-Q06) | `tests/test_pilot_script.py`, `tests/test_pilot_review_script.py`, `tests/test_pilot_guided_script.py` |
 | Permissões por finalidade (#107, C-01 a C-12) | `tests/test_permissions.py`, `tests/test_permission_judge.py` |

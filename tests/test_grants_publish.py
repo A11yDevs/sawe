@@ -111,6 +111,8 @@ def test_e4_02_e4_13_the_grant_is_all_and_only_what_was_shown(ready):
     code, out, shown = ready.ask('AUTHORIZE\n', '--hours', '2')
     grant, operation = json.loads(ready.output.read_text()), ready.operation(ready.dispatch_id)
     asked = publishing.material(operation, json.loads(operation['expectation']), TEXT)
+    assert all(value in shown for value in grant['configuration'].values())
+    assert set(grant.pop('configuration')) == {'schema', 'bindings', 'policy', 'implementation', 'profile'}  # C3g
     assert grant == {'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p',
                      'target': TARGET, 'capabilities': ['publish_review'], 'parameters_digest': parameters_digest(asked)}
     assert re.fullmatch('publish-[0-9a-f]{32}', grant['authority_id'])

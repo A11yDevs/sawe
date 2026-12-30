@@ -43,16 +43,19 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
 from sawe.authorization import parameters_digest
+from sawe.composition import Composition
+from sawe.domain import Domain
+from sawe.effective import PARTS
 from sawe.engine import Action
 from sawe.journal import JournalReading
 from sawe.layout import ConfigLayout, default_state_root
-from sawe.profile import ProjectProfile, load_profile, resolve_domain
+from sawe.profile import ProjectProfile, load_profile
 from sawe_dev import DOMAIN
 from sawe_dev import effects as contracted_effects
 from sawe_dev.operations import purpose as purpose_of
 
 from . import permissions, preflight, publishing, recovery, review_transport, unanswered
-from .adapter import ATTESTATIONS, EXECUTOR, SCOPED
+from .adapter import ATTESTATIONS, EXECUTOR, FACTS, SCOPED
 from .github import GitHub, GitHubError
 from .orca import Orca, shown_text
 from .publishing import ADAPTER as PUBLISHER
@@ -101,6 +104,11 @@ def parser() -> argparse.ArgumentParser:
     publish.add_argument("--profile", required=True)
     publish.add_argument("--body-file", type=Path, required=True, help="the review, UTF-8: the file that will be published")
     publish.add_argument("--state-dir", type=Path, default=default_state_root())
+    configuration = commands.add_parser("configuration", allow_abbrev=False,
+                                        help="show what a grant written by hand says of the configuration it is given under")
+    configuration.add_argument("--profile", required=True)
+    configuration.add_argument("--capability", action="append", required=True, help="each one of the grant (repeatable)")
+    configuration.add_argument("--config-dir", type=Path, default=ConfigLayout().root)
     for command in (review, publish, settle):
         command.add_argument("--output", type=Path, required=True, help="the authorization file to create; it must not exist")
         command.add_argument("--hours", type=int, default=DEFAULT_HOURS,
@@ -127,10 +135,9 @@ def _purpose(profile: ProjectProfile, name: str) -> dict[str, Any]:
     return spec
 
 
-def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str | None = None) -> None:
+def _declared(domain: Domain, capability: str | None = None) -> None:
     """Refused if the domain does not declare what the grant is for, to publish and maybe to dispatch, each with the adapter that serves it: they
     would fail once it was typed (B-09)."""
-    domain = resolve_domain(profile, layout.domains_dir)
     needed, found = {**({capability: EXECUTOR} if capability else {}), PUBLISH: PUBLISHER}, domain.capabilities
     wrong = {name: {"adapter": adapter} for name, adapter in needed.items() if name not in found or found[name]["adapter"] != adapter}
     if wrong:
@@ -140,8 +147,34 @@ def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str | N
                       f" {domain.directory / 'domain.json'}: {json.dumps(wrong)[1:-1]}")
 
 
+def _under(configuration: Mapping[str, Any]) -> str:
+    """The configuration as it is shown: all of what is written of it."""
+    return "\n".join(f"  {name + ':':<16}{configuration[name]}" for name in ("schema", *PARTS))
+
+
+def _shown_configuration(args: argparse.Namespace) -> dict[str, Any]:
+    """The ``configuration`` of a grant that is written by hand (D-C3G-9). It writes nothing and asks nobody."""
+    layout = ConfigLayout(args.config_dir.expanduser())
+    profile, domain = _resolved(args, layout)
+    known = {*domain.capabilities, recovery.RECOVER, recovery.SETTLE, recovery.ABANDON}
+    if unknown := sorted(set(args.capability) - known):
+        raise Refused(f"no capability of the domain of the profile: {', '.join(unknown)}")
+    return {"configuration": profile.configuration.told(args.capability)}
+
+
+def _resolved(args: argparse.Namespace, layout: ConfigLayout) -> tuple[ProjectProfile, Domain]:
+    """The profile and its domain, only if it is one that the hosts of Orca serve: of another, what is told of the code
+    would be of what does not serve it (R185-01). What they are told of is what there is now."""
+    served = OrcaRuntime(runtimes={}, capabilities=dict.fromkeys(
+        [*((EXECUTOR, name) for name in FACTS), (publishing.ADAPTER, PUBLISH)]))
+    profile, domain, _ = Composition([served]).resolve(layout.profile(args.profile), layout.domains_dir)
+    profile.configuration.hold()
+    return profile, domain
+
+
 def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
-                 agent: str, model: str, expires_at: datetime, permission_set: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                 agent: str, model: str, expires_at: datetime, permission_set: Mapping[str, Any] | None = None,
+                 configuration: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The grant of one review of a PR at its revisions, with an ``authority_id`` that no other grant has.
 
     ``permission_set``: what its agent may do, if the profile gives the purpose a set and the agent has an adapter."""
@@ -150,7 +183,8 @@ def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository
             "capabilities": [spec["capability"], PUBLISH], "purposes": [spec["purpose"]],
             "scope_digest": parameters_digest({"repository": repository, "pr": pr, "head": head, "base": base}),
             "allowed_agents": [agent], "allowed_models": [model],
-            **({"permissions": [permission_set["ref"]]} if permission_set is not None else {}), **dict.fromkeys(ATTESTATIONS, True)}
+            **({"permissions": [permission_set["ref"]]} if permission_set is not None else {}),
+            **({"configuration": dict(configuration)} if configuration is not None else {}), **dict.fromkeys(ATTESTATIONS, True)}
 
 
 def _discard_pending(terminal: TextIO) -> None:
@@ -223,11 +257,11 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
     agent, model = _shown("--agent", args.agent), _shown("--model", args.model)
     output = _output(args)
     layout = ConfigLayout(args.config_dir.expanduser())
-    profile = load_profile(layout.profile(args.profile), ATTESTATIONS)
+    profile, domain = _resolved(args, layout)
     _shown("profile name", profile.name)
     spec = _purpose(profile, args.purpose)
     _shown("purpose", spec["purpose"])
-    _declared(profile, layout, spec["capability"])
+    _declared(domain, spec["capability"])
     allowed, uncovered = permissions.of(profile.config, spec["purpose"], agent)
     repository, number = profile.config.get("repository"), int(found[2])
     if not isinstance(repository, str) or repository.casefold() != found[1].casefold():
@@ -245,7 +279,8 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
     _reached(reach)
     expires_at = _until(args.hours)
     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
-                         expires_at=expires_at, permission_set=allowed)
+                         expires_at=expires_at, permission_set=allowed,
+                         configuration=profile.configuration.told((spec["capability"], PUBLISH)))
     if allowed is not None:
         may = "The agent may do this without asking, and nothing else:\n\n" if allowed["set"]["other"] == "deny" else (
             "The agent may do this without asking, and has to ask for anything else:\n\n")
@@ -263,6 +298,9 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen: 
             ({listed.note or f'it is in the list of models of {agent}'})
   valid:    {args.hours} h, until {grant['expires_at']}
   file:     {str(output)!r}
+
+It is only valid under the configuration there is now. If any of this changes, it covers nothing:
+{_under(grant['configuration'])}
 
 {may}It also covers an explicit new attempt of the same review (--supersedes). With it you state that:
 {chr(10).join(f'  - {sentence};' for sentence in _ATTESTED.values())}
@@ -287,9 +325,9 @@ def _publish(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: Tex
     _askable(args, terminal, screen)
     body, output = publishing.read_body(args.body_file.expanduser()), _output(args)  # read once: it is what is shown and bound
     layout = ConfigLayout(args.config_dir.expanduser())
-    profile = load_profile(layout.profile(args.profile), ATTESTATIONS)
+    profile, domain = _resolved(args, layout)
     _shown("profile name", profile.name)
-    _declared(profile, layout)
+    _declared(domain)
     with closing(JournalReading(args.state_dir.expanduser() / "journal.db")) as journal:  # a copy: nothing is written in it
         if not journal.exists or not journal.available:
             raise Refused(f"the journal could not be read: {journal.detail or 'there is none'}")
@@ -305,7 +343,7 @@ def _publish(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: Tex
         asked, expires_at = publishing.material(row, expectation, body), _until(args.hours)
         grant = {"approved": True, "authority_id": f"publish-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
                  "profile": profile.name, "target": row["target"], "capabilities": [PUBLISH],
-                 "parameters_digest": parameters_digest(asked)}
+                 "parameters_digest": parameters_digest(asked), "configuration": profile.configuration.told((PUBLISH,))}
         # Judged with the grant itself, by what judges it again when it is published. The publisher has nothing to send with.
         judge = publishing.Publishing(runtime, publishing.ReviewPublisher(_nothing_is_sent, profile.config.get("repository")),
                                       profile, grant, journal)
@@ -336,6 +374,8 @@ One authorization to publish the text above as a comment, by one operation, and 
   file:      {str(output)!r}
 
 If the text, the HEAD or the base changes, nothing is published. It dispatches nothing.
+It is only valid under the configuration there is now. If any of this changes, it covers nothing:
+{_under(grant['configuration'])}
 """, file=screen, flush=True)
     _typed(terminal, screen)
     _write_new(output, grant)
@@ -435,7 +475,9 @@ def main(argv: Sequence[str] | None = None, *, github: GitHub | None = None,
     """``validator``: of a host that has its own, for ``publish``; without it, it is the one of the profile."""
     try:
         args = parser().parse_args(argv)
-        if args.command == "settle":
+        if args.command == "configuration":
+            told = _shown_configuration(args)
+        elif args.command == "settle":
             told = _settle(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr)
         elif args.command == "publish":
             told = _publish(args, orca or Orca(), github or GitHub(), sys.stdin, sys.stderr, reach or review_transport.connect, validator)

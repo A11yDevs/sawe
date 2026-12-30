@@ -72,14 +72,16 @@ def model(readers: Mapping[str, Any], agent: str, name: str, directory: str | No
     return Checked(Problem(text, f"{name} is not in the list of models of {agent}")) if agent in _WHOLE else Checked(note=f"{text}. {agent} may take it all the same")
 
 
-def start(orca: Orca, valid: Callable[[], bool], **asked: Any) -> dict[str, Any]:
-    """``worker-start``, once, if the authorization is ``valid`` still: what was read before it may have taken minutes.
+_STOPPED = {"authorization_expired": "the authorization expired", "configuration_changed": "the configuration changed"}
+
+
+def start(orca: Orca, valid: Callable[[], bool], *, unchanged: Callable[[], bool] = lambda: True, **asked: Any) -> dict[str, Any]:
+    """``worker-start``, once, if the authorization is ``valid`` still and of a configuration that is ``unchanged``: what was read before it may have taken minutes.
 
     ``NotStarted`` if it is not, or if Orca, as it refused this very command, said that nothing changed (D-120-7). Any
     other failure is raised as it came."""
-    if not valid():
-        raise NotStarted("the authorization expired before the start, and Orca was not asked",
-                         {"source": "sawe", "reason": "authorization_expired"}, recorded="authorization_expired")
+    if (why := "authorization_expired" if not valid() else "configuration_changed" if not unchanged() else None) is not None:
+        raise NotStarted(f"{_STOPPED[why]} before the start, and Orca was not asked", {"source": "sawe", "reason": why}, recorded=why)
     try:
         return orca.worker_start(**asked)
     except OrcaError as exc:

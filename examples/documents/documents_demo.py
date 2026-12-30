@@ -25,10 +25,11 @@ from typing import Any, Callable, Mapping
 
 from sawe import context as contexts
 from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
+from sawe.effective import check_configuration
 from sawe.cli import main
 from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
 from sawe.contracts import evaluate as judge
-from sawe.coordination import attempt, held, operation_key, pending_facts, submit
+from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
@@ -272,6 +273,7 @@ class DocumentsHost:
     """Composition of this domain with local files. ``tools`` is the explicit registry of what can run."""
 
     domain = DOMAIN
+    code = {"documents_demo": Path(__file__)}  # what a grant that names its configuration is of (C3g)
     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
     supports_bindings = True
     # ``step`` proposes and, with human confirmation, dispatches the first planned action (G-1).
@@ -532,6 +534,7 @@ class DocumentsHost:
         try:
             check_binding(authorization, profile=profile.name, target=target, capability=capability,
                           material=self._material(self._folder(profile, target), target))
+            check_configuration(authorization, profile.configuration)
         except AuthorizationError:
             return False
         return valid_at(authorization, time.time())
@@ -554,7 +557,7 @@ class DocumentsHost:
             key = operation_key(name, target, {"domain": DOMAIN, **start})
             return submit(journal, key=key, capability=name, target=target, parameters={"snapshot": start},
                           recheck=lambda: self._recheck(journal, profile, journal.by_key(key), authorization),
-                          start=lambda attempt_id: self._run(name, folder, attempt_id),
+                          start=lambda attempt_id: self._start(name, folder, attempt_id, profile, authorization),
                           identify=lambda receipt: receipt.get("execution"), profile=profile.name, executor=EXECUTOR,
                           resource=ResourceRef(NAMESPACE, "document", target), unit=(DOMAIN, target),
                           authority_id=authorization.get("authority_id") if name == "export_document" else None,
@@ -587,6 +590,15 @@ class DocumentsHost:
             ("preconditions not proven", not facts["eligible"]),
             ("not authorized", name == "export_document" and not facts["authorized"])) if wrong]
 
+    def _start(self, name: str, folder: Path, attempt_id: str, profile, authorization: Mapping[str, Any]) -> dict[str, Any]:
+        """The executor, unless the configuration of the grant changed since the last check: only what needs a grant asks it."""
+        if name == "export_document":
+            try:
+                check_configuration(authorization, profile.configuration)
+            except AuthorizationError as exc:
+                raise NotStarted(str(exc), {"source": "sawe", "reason": "configuration_changed"}, recorded="configuration_changed") from None
+        return self._run(name, folder, attempt_id)
+
     def _run(self, name: str, folder: Path, attempt_id: str) -> dict[str, Any]:
         """The executor: it keeps its own record of each execution, and claims an outcome."""
         log = folder / "executions" / f"{attempt_id}.json"
@@ -607,7 +619,7 @@ class DocumentsHost:
         record = journal.reopen(operation_id, reason)
         folder = self._folder(profile, record["target"])
         return attempt(journal, operation_id, recheck=lambda: self._recheck(journal, profile, record, authorization or {}),
-                       start=lambda attempt_id: self._run(record["capability"], folder, attempt_id),
+                       start=lambda attempt_id: self._start(record["capability"], folder, attempt_id, profile, authorization or {}),
                        identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
 
     # What came out of it.
