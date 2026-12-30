@@ -701,7 +701,7 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
 | 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#capacidades-por-nome) |
 | 3 | [#181](https://github.com/A11yDevs/sawe/pull/181): as regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md) |
-| Piloto | Feito em 30/12/2026, uma vez, pelo [roteiro](piloto-c3a-1.md) e com a autorização do mantenedor. **As 13 conferências passaram.** Falta a decisão sobre o limite de 10% |
+| Piloto | Feito em 30/12/2026, uma vez, pelo [roteiro](piloto-c3a-1.md) e com a autorização do mantenedor. **As 13 conferências passaram,** e o mantenedor aceitou o tempo medido |
 
 **O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
 
@@ -746,7 +746,7 @@ A leitura também não anotou o tipo da parte que tem a chamada. O código exige
 | Os mesmos, em dois comandos | | | | | 340 (380) | 1 | 1 |
 | `reflect.list@1`, sem perfil | | | | | 147 (180) | 0 | 0 |
 
-A comparação é com o `sawe-role`, que também avalia a política. Nesta rodada, feita depois das correções da revisão, o nome custou de 4% a 7% a mais. Em uma rodada anterior, com a máquina mais rápida, custou de 9% a 15% a mais (11 a 18 ms), e **passou o limite de 10% do §13 em dois dos quatro casos.** Cerca de 8 ms são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto.
+A comparação é com o `sawe-role`, que também avalia a política. Nesta rodada, feita depois das correções da revisão, o nome custou de 4% a 7% a mais. Em uma rodada anterior, com a máquina mais rápida, custou de 9% a 15% a mais (11 a 18 ms), e **passou o limite de 10% do §13 em dois dos quatro casos.** Cerca de 8 ms são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, até a medida do piloto.
 
 **O que o piloto mostrou,** com o OpenCode 2.6.7 em um terminal, no macOS, com Python 3.13, OPA 1.23.2 e a SAWE de `166e14d`, sobre a #181, só lida:
 
@@ -769,6 +769,8 @@ O comando inteiro, em ms, 20 execuções por caso, como mediana (p95):
 A leitura da sessão, sozinha, custou 128 (145), em 40 leituras, todas respondidas. Nenhum caso chegou perto dos 10 s.
 
 **Como ler estes números:** a coluna sem a leitura é a mediana menos 128 ms, e não uma medida. O nome faz mais trabalho que o comando, e por isso uma diferença negativa é variação da máquina e da rede, e não ganho. Os dois lados rodaram em momentos diferentes. Aqui nenhum caso passou de 10%, mas a medida não distingue uma diferença pequena. Contando a leitura, que o agente espera, um comando curto como `track` fica 25% mais lento, ou 75 ms.
+
+**O mantenedor aceitou este tempo em 30/12/2026,** e a pendência está encerrada. O limite de 10% do §13, sem contar a leitura da sessão, continua a valer para mudanças futuras.
 
 **Não foi medido no host real:** o OpenCode parado, a composição de dois passos, a `sawe-role`, um registro com sucesso em uma operação de verdade e um worker do Orca.
 
