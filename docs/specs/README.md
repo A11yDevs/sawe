@@ -18,6 +18,7 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs no repositório do CTK. [Prompt](sep-0005/prompt-c1.md) |
 | [especificacao-c2.md](sep-0005/especificacao-c2.md) | C2: composição de consultas, como dado e por um builder; o que a distingue dos pipes do shell; e o lote JSONL adiado |
 | [especificacao-c3a-1.md](sep-0005/especificacao-c3a-1.md) | C3a, primeira parte, proposta: o gate comum da `sawe`, quem é reconhecido, os nomes, o `sawe-role` congelado e a migração do `coordinator-sawe.json` |
+| [contratos-c3a-1.md](sep-0005/contratos-c3a-1.md) | C3a, primeira parte, proposta: a ficha de cada uma das 18 capacidades e como um contrato experimental muda |
 
 ## Concluída: SEP-0003
 

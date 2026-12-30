@@ -868,11 +868,11 @@ Tomadas pelo mantenedor em 29/12/2026, no projeto, ao autorizar a fatia C2. A [e
 
 ### 13.3 As decisões que abrem a primeira parte da C3a
 
-Tomadas pelo mantenedor em 30/12/2026, no projeto, ao autorizar a primeira parte da C3a. A [especificação dela](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/especificacao-c3a-1.md) tem os detalhes (D-C3A-1 a 10), que o merge da sua PR ratifica. A implementação espera esse merge.
+Tomadas pelo mantenedor em 30/12/2026, no projeto, ao autorizar a primeira parte da C3a. A [especificação dela](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/especificacao-c3a-1.md) tem os detalhes (D-C3A-1 a 15), que o merge da sua PR ratifica. A implementação espera esse merge.
 
 - **Quem não é reconhecido** só tem ajuda, descoberta e consultas neutras. Para uma pessoa, a restrição é transitória, até haver um mecanismo confiável que estabeleça o contexto humano. Os comandos atuais não mudam.
 - **O `sawe-role`** fica só como mecanismo transitório, sem expansão funcional, e a sua remoção futura é preservada.
-- **Os nomes das ações no perfil** não mudam. A tradução para os IDs é uma só, explícita e testável, no SAWE, sem duplicar políticas e sem nada do SAWE no CTK.
+- **Os nomes das ações no perfil,** e o formato dele, não mudam. Quem usa as regras antigas sem declarar o papel precisa acrescentar o papel e a política do domínio. A tradução para os IDs é uma só, explícita e testável, no SAWE, sem duplicar políticas e sem nada do SAWE no CTK.
 - **As regras do `coordinator-sawe.json`** passam para o caminho conferido, com testes contra desvios da mediação e regressões funcionais.
 - **Mediação contextual não é isolamento efetivo.** O RC-14 continua aberto depois desta parte.
 - **Autorizada: a primeira parte da C3a, e só ela.** O resto da C3a, a C3g e a C3b aguardam autorização expressa.

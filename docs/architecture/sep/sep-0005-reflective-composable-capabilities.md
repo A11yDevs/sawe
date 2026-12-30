@@ -868,11 +868,11 @@ Taken by the maintainer on 2026-12-29, in the project, on authorizing slice C2. 
 
 ### 13.3 The decisions that open the first part of C3a
 
-Taken by the maintainer on 2026-12-30, in the project, on authorizing the first part of C3a. Its [specification](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/especificacao-c3a-1.md), in Portuguese, has the details (D-C3A-1 to 10), which the merge of its PR ratifies. The implementation waits for that merge.
+Taken by the maintainer on 2026-12-30, in the project, on authorizing the first part of C3a. Its [specification](https://github.com/A11yDevs/sawe/blob/main/docs/specs/sep-0005/especificacao-c3a-1.md), in Portuguese, has the details (D-C3A-1 to 15), which the merge of its PR ratifies. The implementation waits for that merge.
 
 - **Who is not recognized** only has help, discovery and neutral queries. For a person, the restriction is transitory, until there is a reliable mechanism that establishes the human context. The commands of today do not change.
 - **`sawe-role`** stays only as a transitory mechanism, without functional expansion, and its future removal is preserved.
-- **The names of the actions in the profile** do not change. Their translation to IDs is a single one, explicit and testable, in SAWE, without duplicating policies and with nothing of SAWE in the CTK.
+- **The names of the actions in the profile,** and its format, do not change. Whoever uses the old rules without declaring the role has to add the role and the policy of the domain. Their translation to IDs is a single one, explicit and testable, in SAWE, without duplicating policies and with nothing of SAWE in the CTK.
 - **The rules of `coordinator-sawe.json`** move to the checked path, with tests against bypasses of the mediation and functional regressions.
 - **Contextual mediation is not effective isolation.** RC-14 stays open after this part.
 - **Authorized: the first part of C3a, and only it.** The rest of C3a, C3g and C3b wait for an express authorization.
