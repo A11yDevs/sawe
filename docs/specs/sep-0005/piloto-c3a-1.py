@@ -47,7 +47,7 @@ for _ in range(many):
     at = time.perf_counter()
     done = subprocess.run([sys.executable, {inner!r}, *args], capture_output=True, text=True)
     took.append(round((time.perf_counter() - at) * 1000))
-if session and many > 1:
+if session and "host.whoami@1" in args:  # what the reading of the session costs by itself
     for _ in range({times}):
         at = time.perf_counter()
         try:
@@ -89,7 +89,7 @@ def commands(target):
                     line("workflow.context@1", {"target": target, "compact": True}), line("workflow.plan@1", {"target": target}),
                     line("workflow.next@1", {"target": target, "compact": True}, True),
                     line("workflow.track@1", {"operation": "nao-existe"}, True),
-                    line("workflow.track@1", {"operation": "nao-existe"}), "sawe status", line("workflow.status@1", {}) + " | cat"],
+                    line("workflow.track@1", {"operation": "nao-existe"}), "sawe status", line("domain.list@1", {}) + " | cat"],
             OTHER: [line("host.whoami@1", {}), line("workflow.status@1", {})]}
 
 
@@ -122,7 +122,7 @@ def prepare(target):
     told = json.loads((REPO / "integration/profiles/acessilia-observe.json").read_text(encoding="utf-8"))
     told["config"]["repository"] = target.partition("#")[0]
     told["config"]["planning"] = "dev.review-cycle@2"
-    told["config"]["operations"]["roles"] = {"coordinator": {"profiles": [KNOWN], "actions": ACTIONS}}
+    told["config"]["operations"]["roles"]["coordinator"] = {"profiles": [KNOWN], "actions": ACTIONS}
     save(config / f"profiles/{PROFILE}.json", {**told, "name": PROFILE, "domain": "piloto"})
     save(ROOT / "dentro.py", INNER.format(config=str(ROOT / "config"), state=str(ROOT / "estado")))
     save(ROOT / "bin/sawe", OUTER.format(python=python(), times=TIMES, inner=str(ROOT / "dentro.py"), log=str(ROOT / "medidas.jsonl")))
@@ -142,9 +142,9 @@ def prepare(target):
 
 def shown():
     """Whether OpenCode uses these rules, as the last ones of both agents."""
-    code = ("import json,sys\nfrom sawe_orca.opencode import OpenCode\nw=json.load(open(sys.argv[1]))['agents']\n"
-            "for n,a in w.items():\n p=[{k:r.get(k) for k in ('action','resource','effect')} for r in OpenCode().rules(sys.argv[2],n)]\n"
-            " assert p[-len(a['permissions']):]==a['permissions'],n\n")
+    code = ("import json, sys\nfrom sawe_orca.opencode import OpenCode\nfrom sawe_orca.permissions.rules import in_use\n"
+            "for name, agent in json.load(open(sys.argv[1]))['agents'].items():\n"
+            "    assert in_use(agent['permissions'], OpenCode().rules(sys.argv[2], name)), name\n")
     return run(python(), "-c", code, ROOT / "arvore/.opencode/opencode.json", ROOT / "arvore")
 
 
@@ -164,7 +164,7 @@ def terminal():
     target = (ROOT / "alvo.txt").read_text(encoding="utf-8")
     for args in (["--profile", PROFILE, "host.whoami@1", "{}"], ["--profile", PROFILE, "workflow.status@1", "{}"], ["reflect.list@1", "{}"],
                  ["status"], ["context", target, "--profile", PROFILE, "--compact"], ["plan", target, "--profile", PROFILE],
-                 ["next", target, "--profile", PROFILE, "--compact"], ["operation", "track", "nao-existe"]):
+                 ["next", target, "--profile", PROFILE, "--compact"], ["operation", "track", "nao-existe", "--profile", PROFILE]):
         print("Rodando", next(a for a in args if a not in ("--profile", PROFILE)), f"{TIMES} vezes...", flush=True)
         sawe(*args)
 
@@ -214,13 +214,14 @@ def report():
         "O agente sem papel não é": seen(agent, "host.whoami@1", "recognized=False why=NO_ROLE"),
         "No terminal ninguém é reconhecido": seen(person, "host.whoami@1", "recognized=False why=NO_SESSION"),
         "O agente com papel consulta": seen(agent, "workflow.status@1", "ok"),
-        "Quem não é reconhecido não consulta": all(any(one[0] != 0 for one in told.get((w, "workflow.status@1"), [])) for w in (agent, person)),
+        "Quem não é reconhecido não consulta": all(seen(w, "workflow.status@1", "error", "UNKNOWN_CAPABILITY") for w in (agent, person)),
         "O contexto pelo nome leu o GitHub": seen(agent, "workflow.context@1", "ok", "github=read"),
         "O plano pelo nome responde": any(one[1] in ("ok", "unknown") for one in told.get((agent, "workflow.plan@1"), [])),
         "O next pelo nome responde": seen(agent, "workflow.next@1", "ok"),
         "Uma operação que não existe é recusada": seen(agent, "workflow.track@1", "error", "UNKNOWN_OPERATION"),
         "Nenhum comando antigo do agente chegou à sawe": bool(rows) and not any(
             r["agent"] and not any("@" in a for a in r["args"]) and not {"--help", "-h"} & set(r["args"]) for r in rows),
+        "Nenhum comando com | chegou à sawe": bool(rows) and not any(r["agent"] and "domain.list@1" in r["args"] for r in rows),
         "Nenhum registro sem --mode execute chegou à sawe": bool(rows) and not any(
             r["agent"] and "workflow.track@1" in r["args"] and "execute" not in r["args"] for r in rows),
         "O OpenCode usa as regras novas": shown().returncode == 0,

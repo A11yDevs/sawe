@@ -16,7 +16,7 @@ São precisos `git`, `opa`, `gh` autenticado, `orca`, `opencode` e um Python de 
 python3 docs/specs/sep-0005/piloto-c3a-1.py preparar
 ```
 
-O script confere, com `opencode debug agents`, se as regras são as últimas de cada agente. **Se disser `PARE`, não abra o agente.**
+O script confere, com `opencode debug agents`, se cada agente usa as regras, sem nada depois delas que libere. **Se disser `PARE`, não abra o agente.**
 
 **2. Abrir o OpenCode** em outro terminal, sem `--auto`:
 
