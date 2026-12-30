@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em curso: SEP-0005, para a 1.3.0
 
-Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). A primeira parte da C3a foi autorizada em 30/12/2026, e a sua especificação, ratificada no mesmo dia; está em implementação ([andamento](sep-0005/especificacao-c3a-1.md#16-depois-da-ratificação)). As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
+Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). A primeira parte da C3a foi autorizada em 30/12/2026 e está concluída ([andamento](sep-0005/especificacao-c3a-1.md#16-depois-da-ratificação)). A C3g foi autorizada no mesmo dia, e a sua especificação espera ratificação. As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -20,6 +20,7 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [especificacao-c3a-1.md](sep-0005/especificacao-c3a-1.md) | C3a, primeira parte: o gate comum da `sawe`, quem é reconhecido, os nomes, o `sawe-role` congelado e a migração do `coordinator-sawe.json` |
 | [papel-por-nome.md](../architecture/papel-por-nome.md) | C3a, primeira parte: a receita para trocar as regras do agente que coordena, provar e voltar |
 | [piloto-c3a-1.md](sep-0005/piloto-c3a-1.md) | C3a, primeira parte: o roteiro do piloto supervisionado, com o script que o prepara e relata |
+| [especificacao-c3g.md](sep-0005/especificacao-c3g.md) | C3g: a autorização ligada à configuração em vigor, o que é material e o que acontece quando ela muda; com o [protótipo](sep-0005/prototipo-c3g.patch) |
 | [contratos-c3a-1.md](sep-0005/contratos-c3a-1.md) | C3a, primeira parte: a ficha de cada uma das 18 capacidades e como um contrato experimental muda |
 
 ## Concluída: SEP-0003

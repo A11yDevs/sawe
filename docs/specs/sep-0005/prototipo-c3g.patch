@@ -1,0 +1,827 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index 17b9fa1..7571f1f 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping
+ 
+ from sawe import context as contexts
+ from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
++from sawe.effective import check_configuration
+ from sawe.cli import main
+ from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
+ from sawe.contracts import evaluate as judge
+@@ -272,6 +273,7 @@ class DocumentsHost:
+     """Composition of this domain with local files. ``tools`` is the explicit registry of what can run."""
+ 
+     domain = DOMAIN
++    code = {"documents_demo": Path(__file__)}  # what a grant that names its configuration is of (C3g)
+     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
+     supports_bindings = True
+     # ``step`` proposes and, with human confirmation, dispatches the first planned action (G-1).
+@@ -532,6 +534,7 @@ class DocumentsHost:
+         try:
+             check_binding(authorization, profile=profile.name, target=target, capability=capability,
+                           material=self._material(self._folder(profile, target), target))
++            check_configuration(authorization, profile.configuration)
+         except AuthorizationError:
+             return False
+         return valid_at(authorization, time.time())
+diff --git a/src/sawe/composition.py b/src/sawe/composition.py
+index 883b688..f95b50d 100644
+--- a/src/sawe/composition.py
++++ b/src/sawe/composition.py
+@@ -7,10 +7,12 @@ from __future__ import annotations
+ 
+ import argparse
+ import re
++from dataclasses import replace
+ from pathlib import Path
+ from typing import Any, Collection, Iterable, Mapping, Protocol, Sequence
+ 
+ from .domain import Domain
++from .effective import Configuration
+ from .engine import Capability
+ from .journal import Journal, JournalReading
+ from .layout import ConfigLayout
+@@ -170,4 +172,5 @@ class Composition:
+         profile = load_profile(path)
+         definition = resolve_domain(profile, domains_dir)
+         runtime = self.select(definition)
+-        return load_profile(path, getattr(runtime, "attestations", ())), definition, runtime
++        profile = load_profile(path, getattr(runtime, "attestations", ()))
++        return replace(profile, configuration=Configuration(profile, definition, domains_dir, runtime)), definition, runtime
+diff --git a/src/sawe/effective.py b/src/sawe/effective.py
+new file mode 100644
+index 0000000..09304b4
+--- /dev/null
++++ b/src/sawe/effective.py
+@@ -0,0 +1,89 @@
++"""The effective configuration a grant was given under (SEP-0005, C3g).
++
++A grant may say, in ``configuration``, what SAWE would do its operation with: how the domain binds each capability of the
++grant, the policy that judges it, the code that does it and what of the profile matters. It then covers nothing under
++another. Facts, revisions and snapshots are no configuration: the other guards look at them.
++
++What is material belongs to the runtime. It leaves out of the profile, with ``material``, what it declares that cannot
++change a sensitive operation, and says in ``code`` where the code that does it is. What nobody left out is material.
++
++It is no signature: who can write a grant can write this too.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, Iterable, Mapping
++
++from .authorization import AuthorizationError
++from .domain import Domain, DomainError
++from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
++
++SCHEMA = "sawe.effective-configuration@1"
++PARTS = ("bindings", "policy", "implementation", "profile")
++
++
++def _digest(value: Any) -> str:
++    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
++
++
++def implementation(code: Mapping[str, Path]) -> str:
++    """The digest of this code as it is on the disk now: the names and the contents, and not where it is."""
++    found = {}
++    for name, place in code.items():
++        files = [place] if place.is_file() else [
++            f for f in place.rglob("*") if f.is_file() and f.suffix != ".pyc" and not f.name.startswith(".")]
++        if not files:
++            raise FileNotFoundError(name)
++        found[name] = {f.relative_to(place.parent).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
++    return _digest(found)
++
++
++@dataclass(frozen=True)
++class Configuration:
++    """What a profile was resolved to. ``Composition.resolve`` gives it to the profile, and who checks a grant asks it."""
++    profile: ProjectProfile
++    domain: Domain
++    domains_dir: Path
++    runtime: Any
++
++    def _parts(self, profile: ProjectProfile, domain: Domain, capabilities: Iterable[str]) -> dict[str, Any]:
++        material = getattr(self.runtime, "material", dict)
++        return {"schema": SCHEMA,
++                "bindings": _digest([domain.name, {name: domain.capabilities.get(name) for name in capabilities}]),
++                "policy": _digest([domain.policy.query, hashlib.sha256(domain.policy.file.read_bytes()).hexdigest()]),
++                "implementation": implementation({"sawe": Path(__file__).parent, **self.runtime.code}),
++                "profile": _digest(material(profile.config))}
++
++    def told(self, capabilities: Iterable[str]) -> dict[str, Any]:
++        """What a grant of these capabilities says of the configuration it is given under."""
++        return self._parts(self.profile, self.domain, sorted(set(capabilities)))
++
++    def check(self, authorization: Mapping[str, Any]) -> None:
++        """Refuse a grant given under another configuration: than the one that was loaded, which is what is done, or than
++        the one there is now. One that cannot be read is no reason to go on."""
++        given, capabilities = authorization["configuration"], authorization.get("capabilities")
++        if not isinstance(given, Mapping) or given.get("schema") != SCHEMA or set(given) != {"schema", *PARTS}:
++            raise AuthorizationError("authorization names a configuration in a form that is not known here")
++        try:
++            names = sorted(set(capabilities or ()))
++            profile = load_profile(self.profile.file)
++            found = (self.told(names), self._parts(profile, resolve_domain(profile, self.domains_dir), names))
++        except (OSError, ProfileError, DomainError, KeyError, TypeError, AttributeError) as exc:
++            raise AuthorizationError(f"the configuration could not be read: {type(exc).__name__}") from None
++        if different := [part for part in PARTS if any(given[part] != one[part] for one in found)]:
++            raise AuthorizationError(f"authorization given under another configuration: {', '.join(different)}")
++
++
++def check_configuration(authorization: Mapping[str, Any], configuration: Configuration | None, *, bound: bool = False) -> None:
++    """``bound``: a grant that names no configuration is refused too. Who has no configuration to compare refuses one that
++    names it: what is not checked is said, and never passed over."""
++    if "configuration" not in authorization:
++        if bound:
++            raise AuthorizationError("authorization names no configuration")
++        return
++    if configuration is None:
++        raise AuthorizationError("authorization names a configuration, and there is none here to compare it with")
++    configuration.check(authorization)
+diff --git a/src/sawe/journal.py b/src/sawe/journal.py
+index c84df64..b86f89f 100644
+--- a/src/sawe/journal.py
++++ b/src/sawe/journal.py
+@@ -49,7 +49,7 @@ _TRANSITIONS = {
+ }
+ 
+ # Why it is known that a call was not sent (``record_call``). In these words, and no other.
+-UNSENT = frozenset({"authorization_expired", "no_credential", "refused_before_sending"})
++UNSENT = frozenset({"authorization_expired", "configuration_changed", "no_credential", "refused_before_sending"})
+ 
+ _SCHEMA = (
+     """create table operations (
+diff --git a/src/sawe/profile.py b/src/sawe/profile.py
+index d56f0d8..a259322 100644
+--- a/src/sawe/profile.py
++++ b/src/sawe/profile.py
+@@ -7,7 +7,7 @@ with different configuration.
+ from __future__ import annotations
+ 
+ import json
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Any, Iterable, Mapping
+ 
+@@ -26,6 +26,8 @@ class ProjectProfile:
+     file: Path
+     domain: str
+     config: Mapping[str, Any]
++    # What it was resolved to, for the grants that name it (``sawe.effective``); None if nobody resolved it.
++    configuration: Any = field(default=None, compare=False, repr=False)
+ 
+ 
+ def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile:
+diff --git a/src/sawe_orca/adapter.py b/src/sawe_orca/adapter.py
+index bfe9713..0e18ba8 100644
+--- a/src/sawe_orca/adapter.py
++++ b/src/sawe_orca/adapter.py
+@@ -18,6 +18,7 @@ from urllib.parse import quote
+ from sawe import coordination
+ from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
+ from sawe.coordination import Problem, kept
++from sawe.effective import check_configuration
+ from sawe.engine import Action, Capability
+ from sawe.journal import Journal, JournalError
+ from sawe.work_unit import ResourceRef
+@@ -93,8 +94,9 @@ def _unread(what: str, exc: Exception) -> Problem:
+ class OrcaDomain:
+     def __init__(self, config, journal: Journal, orca: Orca | None = None,
+                  github: GitHub | None = None, worker_limit: int = 8, profile: str | None = None,
+-                 model_readers: Mapping[str, Any] | None = None):
++                 model_readers: Mapping[str, Any] | None = None, still: Any = None):
+         self.cfg, self.journal = config, journal
++        self._still = still or (lambda: None)  # why the grant is no longer good, besides its time
+         self.model_readers, self.notes = model_readers or {}, []
+         self.orca, self.github = orca or Orca(), github or GitHub()
+         self.worker_limit, self.profile = worker_limit, profile
+@@ -188,6 +190,8 @@ class OrcaDomain:
+             problems.append(_unread("worktree not identified", exc))
+         if datetime.now(timezone.utc) >= datetime.fromisoformat(self.cfg["expires_at"]):
+             problems.append("authorization expired")
++        if why := self._still():
++            problems.append(why)
+         return problems
+ 
+     def execute(self, action: Action) -> dict:
+@@ -211,7 +215,8 @@ class OrcaDomain:
+                 capability=action.name, target=action.target, parameters=action.parameters,
+                 recheck=lambda: self._recheck(action, resource),
+                 start=lambda _: preflight.start(
+-                    self.orca, lambda: datetime.now(timezone.utc) < datetime.fromisoformat(cfg["expires_at"]), task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
++                    self.orca, lambda: datetime.now(timezone.utc) < datetime.fromisoformat(cfg["expires_at"]),
++                    unchanged=lambda: not self._still(), task=cfg["task_id"], worktree=cfg["worktree"], agent=cfg["agent"], model=cfg["model"]),
+                 identify=lambda receipt: receipt.get("dispatchId"),
+                 profile=self.profile, resource=resource, executor=EXECUTOR,
+                 expectation={"execution": {"task": cfg["task_id"], "worktree": cfg["worktree"]}},
+@@ -426,10 +431,19 @@ class PurposedDispatch:
+             return False, "authorization without an authority_id"
+         return True, None
+ 
++    def _unchanged(self) -> bool:
++        """Whether the configuration is still the one of the grant, asked right before the worker is started."""
++        try:
++            check_configuration(self.authorization, self.profile.configuration)
++        except AuthorizationError:
++            return False
++        return True
++
+     def _authorized_exact(self, kind: str, number: int, target: str) -> tuple[bool, str | None]:
+         try:
+             check_binding(self.authorization, profile=self.profile.name, target=target, capability=self.name,
+                           material=self._material(kind, number), operational=PURPOSED_OPERATIONAL)
++            check_configuration(self.authorization, self.profile.configuration)
+         except AuthorizationError as exc:
+             return False, str(exc)
+         return self._valid()
+@@ -443,6 +457,7 @@ class PurposedDispatch:
+                                  scope={"repository": self.repository, "pr": number, "head": self.frozen["head"],
+                                         "base": self.frozen["base"]},
+                                  operational=PURPOSED_OPERATIONAL)
++            check_configuration(self.authorization, self.profile.configuration)
+         except AuthorizationError as exc:
+             return False, str(exc)
+         valid, why = self._valid()
+@@ -542,6 +557,10 @@ class PurposedDispatch:
+         facts["authorized"] = admissible and self._authorized_exact(kind, number, action.target)[0]
+         if self.name in SCOPED:
+             facts["authorized_scoped"] = admissible and self._authorized_scoped(kind, number, action.target)[0]
++        try:
++            check_configuration(self.authorization, self.profile.configuration)
++        except AuthorizationError as exc:
++            self.notes.append({"stage": "observation", "text": str(exc)})
+         if self.name == "dispatch_developer":
+             facts["issue_open"] = open_ and at_frozen
+         else:
+@@ -697,7 +716,8 @@ class PurposedDispatch:
+             "configuration": {"at": reserved, "running": False, "permissions": {}},
+             "authority": {"status": "covered", "id": self.authorization.get("authority_id"),
+                           "expires_at": self.authorization.get("expires_at"), "bound_to": kind,
+-                          **({"grant_mode": "scoped"} if mode == "scoped" else {})}}
++                          **({"grant_mode": "scoped"} if mode == "scoped" else {}),
++                          **({"configuration": self.authorization["configuration"]} if "configuration" in self.authorization else {})}}
+         if self.supersedes is not None:
+             preliminary["supersedes"] = self.supersedes
+         if self.permissions is not None or self.uncovered is not None:
+@@ -717,7 +737,7 @@ class PurposedDispatch:
+             return coordination.submit(
+                 self.journal, key=key, capability=self.name, target=action.target, parameters=action.parameters,
+                 recheck=lambda: self._recheck(action, kind, number, worktree),
+-                start=lambda _: preflight.start(self.orca, lambda: self._valid()[0], task=given["task_id"],
++                start=lambda _: preflight.start(self.orca, lambda: self._valid()[0], unchanged=self._unchanged, task=given["task_id"],
+                                                 worktree=given["worktree"], agent=given["agent"], model=given["model"]),
+                 identify=lambda receipt: receipt.get("dispatchId"), bind_expectation=bind,
+                 profile=self.profile.name, executor=EXECUTOR, expectation=preliminary, unit=(DOMAIN, unit_id),
+diff --git a/src/sawe_orca/grants.py b/src/sawe_orca/grants.py
+index 15c7aac..aa68ecc 100644
+--- a/src/sawe_orca/grants.py
++++ b/src/sawe_orca/grants.py
+@@ -38,11 +38,13 @@ import termios
+ import time
+ import uuid
+ from contextlib import closing
++from dataclasses import replace
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Any, Callable, Mapping, Sequence, TextIO
+ 
+ from sawe.authorization import parameters_digest
++from sawe.effective import Configuration
+ from sawe.engine import Action
+ from sawe.journal import JournalReading
+ from sawe.layout import ConfigLayout, default_state_root
+@@ -140,8 +142,17 @@ def _declared(profile: ProjectProfile, layout: ConfigLayout, capability: str | N
+                       f" {domain.directory / 'domain.json'}: {json.dumps(wrong)[1:-1]}")
+ 
+ 
++def _resolved(profile: ProjectProfile, layout: ConfigLayout) -> ProjectProfile:
++    return replace(profile, configuration=Configuration(profile, resolve_domain(profile, layout.domains_dir), layout.domains_dir, OrcaRuntime))
++
++
++def _configuration(profile: ProjectProfile, layout: ConfigLayout, capabilities: Sequence[str]) -> dict[str, Any]:
++    return _resolved(profile, layout).configuration.told(capabilities)
++
++
+ def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository: str, pr: int, head: str, base: str,
+-                 agent: str, model: str, expires_at: datetime, permission_set: Mapping[str, Any] | None = None) -> dict[str, Any]:
++                 agent: str, model: str, expires_at: datetime, permission_set: Mapping[str, Any] | None = None,
++                 configuration: Mapping[str, Any] | None = None) -> dict[str, Any]:
+     """The grant of one review of a PR at its revisions, with an ``authority_id`` that no other grant has.
+ 
+     ``permission_set``: what its agent may do, if the profile gives the purpose a set and the agent has an adapter."""
+@@ -150,7 +161,8 @@ def review_grant(profile: ProjectProfile, spec: Mapping[str, Any], *, repository
+             "capabilities": [spec["capability"], PUBLISH], "purposes": [spec["purpose"]],
+             "scope_digest": parameters_digest({"repository": repository, "pr": pr, "head": head, "base": base}),
+             "allowed_agents": [agent], "allowed_models": [model],
+-            **({"permissions": [permission_set["ref"]]} if permission_set is not None else {}), **dict.fromkeys(ATTESTATIONS, True)}
++            **({"permissions": [permission_set["ref"]]} if permission_set is not None else {}),
++            **({"configuration": dict(configuration)} if configuration is not None else {}), **dict.fromkeys(ATTESTATIONS, True)}
+ 
+ 
+ def _discard_pending(terminal: TextIO) -> None:
+@@ -245,7 +257,8 @@ def _review(args: argparse.Namespace, github: GitHub, terminal: TextIO, screen:
+     _reached(reach)
+     expires_at = _until(args.hours)
+     grant = review_grant(profile, spec, repository=repository, pr=number, head=head, base=base, agent=agent, model=model,
+-                         expires_at=expires_at, permission_set=allowed)
++                         expires_at=expires_at, permission_set=allowed,
++                         configuration=_configuration(profile, layout, (spec["capability"], PUBLISH)))
+     if allowed is not None:
+         may = "The agent may do this without asking, and nothing else:\n\n" if allowed["set"]["other"] == "deny" else (
+             "The agent may do this without asking, and has to ask for anything else:\n\n")
+@@ -305,7 +318,8 @@ def _publish(args: argparse.Namespace, orca: Orca, github: GitHub, terminal: Tex
+         asked, expires_at = publishing.material(row, expectation, body), _until(args.hours)
+         grant = {"approved": True, "authority_id": f"publish-{uuid.uuid4().hex}", "expires_at": expires_at.isoformat(),
+                  "profile": profile.name, "target": row["target"], "capabilities": [PUBLISH],
+-                 "parameters_digest": parameters_digest(asked)}
++                 "parameters_digest": parameters_digest(asked), "configuration": _configuration(profile, layout, (PUBLISH,))}
++        profile = _resolved(profile, layout)
+         # Judged with the grant itself, by what judges it again when it is published. The publisher has nothing to send with.
+         judge = publishing.Publishing(runtime, publishing.ReviewPublisher(_nothing_is_sent, profile.config.get("repository")),
+                                       profile, grant, journal)
+diff --git a/src/sawe_orca/preflight.py b/src/sawe_orca/preflight.py
+index e67a6fa..3037e85 100644
+--- a/src/sawe_orca/preflight.py
++++ b/src/sawe_orca/preflight.py
+@@ -72,14 +72,16 @@ def model(readers: Mapping[str, Any], agent: str, name: str, directory: str | No
+     return Checked(Problem(text, f"{name} is not in the list of models of {agent}")) if agent in _WHOLE else Checked(note=f"{text}. {agent} may take it all the same")
+ 
+ 
+-def start(orca: Orca, valid: Callable[[], bool], **asked: Any) -> dict[str, Any]:
+-    """``worker-start``, once, if the authorization is ``valid`` still: what was read before it may have taken minutes.
++_STOPPED = {"authorization_expired": "the authorization expired", "configuration_changed": "the configuration changed"}
++
++
++def start(orca: Orca, valid: Callable[[], bool], *, unchanged: Callable[[], bool] = lambda: True, **asked: Any) -> dict[str, Any]:
++    """``worker-start``, once, if the authorization is ``valid`` still and of a configuration that is ``unchanged``: what was read before it may have taken minutes.
+ 
+     ``NotStarted`` if it is not, or if Orca, as it refused this very command, said that nothing changed (D-120-7). Any
+     other failure is raised as it came."""
+-    if not valid():
+-        raise NotStarted("the authorization expired before the start, and Orca was not asked",
+-                         {"source": "sawe", "reason": "authorization_expired"}, recorded="authorization_expired")
++    if (why := "authorization_expired" if not valid() else "configuration_changed" if not unchanged() else None) is not None:
++        raise NotStarted(f"{_STOPPED[why]} before the start, and Orca was not asked", {"source": "sawe", "reason": why}, recorded=why)
+     try:
+         return orca.worker_start(**asked)
+     except OrcaError as exc:
+diff --git a/src/sawe_orca/publishing.py b/src/sawe_orca/publishing.py
+index af24e12..1b833ee 100644
+--- a/src/sawe_orca/publishing.py
++++ b/src/sawe_orca/publishing.py
+@@ -14,6 +14,7 @@ from pathlib import Path
+ from typing import Any, Callable, Mapping
+ 
+ from sawe.authorization import AuthorizationError, check_binding, check_scoped_binding, valid_at
++from sawe.effective import check_configuration
+ from sawe.engine import Action, Capability
+ from sawe.journal import Journal, JournalError
+ from sawe.profile import ProjectProfile
+@@ -170,6 +171,7 @@ class Publishing:
+     def __init__(self, runtime: Any, publisher: Any, profile: ProjectProfile, authorization: Mapping[str, Any], journal: Journal):
+         self.runtime, self.publisher, self.profile = runtime, publisher, profile
+         self.authorization, self.journal = authorization, journal
++        self._notes: list[dict[str, str]] = []  # what a refusal for the configuration says
+         self.validation: Any = None  # of the last reading of the PR: whether there was who judged the report
+ 
+     def judged(self, action: Action) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+@@ -178,11 +180,15 @@ class Publishing:
+         return self._examined(action)
+ 
+     def capability(self) -> Capability:
+-        return Capability(self._observe, self._execute)
++        return Capability(self._observe, self._execute, lambda: self._notes)
+ 
+     def _observe(self, action: Action) -> dict[str, Any]:
+         """The facts, and whether the connection a call would need can be made now. One already made needs none."""
+         facts = self._examined(action)[0]
++        try:
++            check_configuration(self.authorization, self.profile.configuration)
++        except AuthorizationError as exc:
++            self._notes = [{"stage": "observation", "text": str(exc)}]
+         if not facts["already_called"]:
+             try:
+                 if (ready := self._ready()) is not None:
+@@ -211,10 +217,12 @@ class Publishing:
+         asked = material(operation, expectation, body)
+         intent = {**{k: v for k, v in asked.items() if k not in ("operation", "execution")}, "kind": REVIEW,
+                   "report": None, "report_type": leaf["with"]["report"], "publisher": self.publisher.name,
+-                  "authority": self.authorization.get("authority_id")}
++                  "authority": self.authorization.get("authority_id"),
++                  **({"configuration": self.authorization["configuration"]} if "configuration" in self.authorization else {})}
+         scoped = self.authorization.get("grant_mode") == "scoped"  # what is said of why not is of the grant given
+         try:
+             check_binding(self.authorization, profile=self.profile.name, target=action.target, capability=CAPABILITY, material=asked)
++            check_configuration(self.authorization, self.profile.configuration)
+             authorized = valid_at(self.authorization, time.time()) and bool(intent["authority"])
+         except AuthorizationError as exc:
+             authorized = False
+@@ -226,6 +234,7 @@ class Publishing:
+                                  scope={"repository": binding["repository"], "pr": binding["pr"],
+                                         "head": binding["snapshot"]["head"], "base": binding["snapshot"]["base"]},
+                                  operational=SCOPED_OPERATIONAL)
++            check_configuration(self.authorization, self.profile.configuration)
+             if "purposes" in self.authorization:  # it publishes only what it dispatched itself, for one of them (B-02, #106)
+                 if why := purposes_refusal(self.authorization, expectation.get("purpose")):
+                     raise AuthorizationError(why)
+@@ -293,8 +302,8 @@ class Publishing:
+                 if lacking:
+                     raise JournalError(f"not published: {', '.join(lacking)}{': ' if notes else ''}{'; '.join(notes)}")
+                 ready = self._ready()  # before the call is reserved, and the one it goes through (D-120-2)
+-                if not self._still():  # connecting may have taken what was left of it (R124-03)
+-                    raise JournalError("not published, and nothing was reserved or sent: the authorization expired")
++                if why := self._stopped():  # connecting may have taken what was left of it (R124-03)
++                    raise JournalError(f"not published, and nothing was reserved or sent: the {why.replace('_', ' ')}")
+                 call, mine = self.journal.begin_call(operation["operation_id"], execution=binding["execution"],
+                                                      effect=leaf["id"], intent=intent)
+             if not mine:
+@@ -303,14 +312,14 @@ class Publishing:
+                                        if call["intent"].get(k) != intent[k]):
+                     raise JournalError(f"{call['call_id']} was already made with another {', '.join(different)}: there is one for each execution")
+                 return _told(call)
+-            if not self._still():  # so may recording the call, which waits for whoever is writing (R124-13)
+-                raise self._unsent(operation, call, "authorization_expired")
++            if why := self._stopped():  # so may recording the call, which waits for whoever is writing (R124-13)
++                raise self._unsent(operation, call, why)
+             try:
+                 answer = self.publisher.publish(binding["repository"], binding["pr"], binding["snapshot"]["head"], body,
+                                                 **({"ready": ready} if ready is not None else {}),
+-                                                **({"proceed": self._still} if getattr(self.publisher, "guarded", False) else {}))
++                                                **({"proceed": self._proceed} if getattr(self.publisher, "guarded", False) else {}))
+             except TransportRefused as exc:  # the only one that says that nothing was sent
+-                raise self._unsent(operation, call, "authorization_expired" if isinstance(exc, NotAllowed) else "no_credential"
++                raise self._unsent(operation, call, self._last if isinstance(exc, NotAllowed) else "no_credential"
+                                    if exc.diagnostic == "no usable credential" else "refused_before_sending") from None
+             except Exception as exc:  # it may have been published: what is recorded is that nobody knows
+                 return _told(self.journal.record_call(operation["operation_id"], call["call_id"], doubt=_doubt(exc)))
+@@ -322,6 +331,23 @@ class Publishing:
+     def _still(self) -> bool:
+         return valid_at(self.authorization, time.time())
+ 
++    def _proceed(self) -> bool:
++        """Asked by the publisher right before it sends; why it did not is kept for what is recorded."""
++        self._last = self._stopped()
++        return self._last is None
++
++    def _stopped(self) -> str | None:
++        """Why the call may not be sent any more: what is asked again up to the moment it is."""
++        if not self._still():
++            return "authorization_expired"
++        if "configuration" not in self.authorization:
++            return None
++        try:
++            check_configuration(self.authorization, self.profile.configuration)
++        except AuthorizationError:
++            return "configuration_changed"
++        return None
++
+     def _unsent(self, operation: Mapping[str, Any], call: Mapping[str, Any], why: str) -> JournalError:
+         """Record that the call was not sent, which is no doubt, and the error that says it. Nothing is tried again here:
+         another call is for whoever asks for it, with a valid authorization, and has its own id."""
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 1e8bf16..1d7b816 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -10,6 +10,7 @@ change. Bindings are mandatory for real operations.
+ from __future__ import annotations
+ 
+ import argparse
++import functools
+ import hashlib
+ import json
+ import os
+@@ -26,7 +27,8 @@ from typing import Any, Callable, Mapping, Sequence
+ 
+ from sawe import context as contexts
+ from sawe import planning, planning_basis, planning_binding, stateful_observation
+-from sawe.authorization import check_binding, valid_at
++from sawe.authorization import AuthorizationError, check_binding, valid_at
++from sawe.effective import check_configuration
+ from sawe.coordination import Problem, held
+ from sawe.engine import Capability
+ from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, StaleError
+@@ -38,6 +40,7 @@ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN,
+ from sawe.mediation import Prepared
+ from sawe.transitions import validate_transitions
+ from sawe.snapshot import matches
++import sawe_dev
+ from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
+ from sawe_dev import context as projected
+ from sawe_dev import planning as planned
+@@ -218,11 +221,39 @@ def recovery_material(operation: Mapping[str, Any], record: Mapping[str, Any]) -
+             "agent": record["runtime"]["launched"], "model": record["model"]["launched"]}
+ 
+ 
++# What of a profile cannot change what a grant lets be done, and why. Anything else is material, known here or not (C3g).
++IMMATERIAL = {
++    "planning": "it only tells what is planned: a guided step is confirmed by its proposal, and the grant is of its parameters",
++    "transitions": "they only recommend the next step", "lifecycle": "it only recommends the next step",
++    "variants": "they only recommend the next step", "human_stages": "they only recommend the next step",
++    "required_checks": "they are facts of the PR, and no guard of a dispatch or of a publication asks them"}
++
++
++def _changed(authorization: Mapping[str, Any], profile: ProjectProfile) -> str | None:
++    try:
++        check_configuration(authorization, profile.configuration)
++    except AuthorizationError as exc:
++        return str(exc)
++    return None
++
++
+ class OrcaRuntime:
+     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
+ 
+     domain = DOMAIN
+     attestations = ATTESTATIONS
++    code = {"sawe_dev": Path(sawe_dev.__file__).parent, "sawe_orca": Path(__file__).parent}  # with ``sawe``, what does it (C3g)
++
++    @staticmethod
++    def material(config: Mapping[str, Any]) -> dict[str, Any]:
++        """What of a profile a grant is given under. A role that coordinates is left out: nothing is dispatched to it."""
++        found = {k: v for k, v in config.items() if k not in IMMATERIAL}
++        operations = found.get("operations")
++        if isinstance(operations, Mapping) and isinstance(operations.get("roles"), Mapping):
++            found["operations"] = {**operations, "roles": {name: role for name, role in operations["roles"].items()
++                                                           if not (isinstance(role, Mapping) and "actions" in role)}}
++        return found
++
+     # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
+     supports_bindings = True
+ 
+@@ -322,6 +353,7 @@ class OrcaRuntime:
+         material = {k: effective[k] for k in _MATERIAL if k in effective}
+         check_binding(authorization, profile=profile.name, target=_target(effective), capability=name,
+                       material=material, operational=_OPERATIONAL)
++        check_configuration(authorization, profile.configuration)
+         limit = profile.config.get("worker_limit", self.worker_limit)
+         if type(limit) is not int or limit <= 0:
+             raise ValueError("worker_limit must be a positive integer")
+@@ -351,7 +383,8 @@ class OrcaRuntime:
+         capacity = self._authorize(name, profile, authorization, effective)
+         config = validate_config({**effective, **authorization})
+         return OrcaDomain(config, journal, self.orca, self.github,
+-                          worker_limit=capacity, profile=profile.name, model_readers=self.model_readers).capability(name)
++                          worker_limit=capacity, profile=profile.name, model_readers=self.model_readers,
++                          still=functools.partial(_changed, authorization, profile)).capability(name)
+ 
+     def purposed(self, name: str, profile: ProjectProfile, authorization: Mapping[str, Any],
+                  parameters: Mapping[str, Any], journal: Journal, *, repository: str) -> Capability:
+@@ -1065,6 +1098,7 @@ class OrcaRuntime:
+             return None
+         try:
+             check_binding(authorization, profile=profile.name, target=operation["target"], capability=capability, material=material)
++            check_configuration(authorization, profile.configuration)
+         except ValueError:
+             return None
+         return {"status": "covered", "id": identity, "expires_at": authorization["expires_at"], "capability": capability}
+diff --git a/tests/test_effective_configuration.py b/tests/test_effective_configuration.py
+new file mode 100644
+index 0000000..5417dcc
+--- /dev/null
++++ b/tests/test_effective_configuration.py
+@@ -0,0 +1,213 @@
++"""A grant and the effective configuration it was given under (SEP-0005, C3g; RC-13). Orca and GitHub are simulated."""
++import json
++
++import pytest
++
++from sawe import cli, effective
++from sawe.authorization import AuthorizationError
++from sawe.composition import Composition
++from sawe.effective import PARTS, check_configuration
++from sawe_orca.adapter import PurposedDispatch
++from sawe_orca.publishing import Publishing
++from test_dispatch_contracts_and_pilot import argv, material  # noqa: F401
++from test_documents import needs_opa
++from test_grants import desk, unflushed, yard  # noqa: F401
++from test_review_receipt import written
++
++ALLOW = 'package sawe.pilot\nimport rego.v1\ndecision := {"allow": true, "reasons": []}\n'
++
++
++def policy(y): (y.path / 'domains/d/guard.rego').write_text(ALLOW)
++def validator(y): y.with_config(acp_validator='/another/validator.py')
++def limit(y): y.with_config(worker_limit=3)
++def unknown(y): y.with_config(something_new=1)
++def implementation(y): y.patch.setattr(effective, 'implementation', lambda code: 'another')
++
++
++def binding(y):
++    file = y.path / 'domains/d/domain.json'
++    told = json.loads(file.read_text())
++    told['capabilities']['dispatch_reviewer']['config'] = {'a': 1}
++    file.write_text(json.dumps(told))
++
++
++def gone(y): (y.path / 'domains/d/domain.json').unlink()
++
++
++def coordinator(y):
++    operations = json.loads((y.path / 'profiles/p.json').read_text())['config']['operations']
++    operations['roles']['coordinator'] = {'profiles': ['x'], 'actions': ['status']}
++    y.with_config(operations=operations)
++
++
++def planning(y): y.with_config(transitions=[])
++def other(y): (y.path / 'profiles/another.json').write_text('{}')
++
++
++MATERIAL = {policy: 'policy', validator: 'profile', limit: 'profile', unknown: 'profile', implementation: 'implementation',
++            binding: 'bindings'}
++SAME = [coordinator, planning, other, lambda y: None]
++name = lambda f: getattr(f, '__name__', None)  # noqa: E731
++
++
++def now(y):
++    layout = cli.ConfigLayout(y.path)
++    return Composition([y.runtime()]).resolve(layout.profile('p'), layout.domains_dir)[0].configuration
++
++
++@pytest.fixture(params=['exact', 'scoped'])
++def given(request, yard, desk, monkeypatch):
++    """A yard with a grant to dispatch, given under its configuration."""
++    yard.patch = monkeypatch
++    if request.param == 'scoped':
++        assert desk()[0] == 0
++        yard.grant.write_bytes(desk.output.read_bytes())
++    else:
++        yard.authorize(configuration=now(yard).told(['dispatch_reviewer']))
++    return yard
++
++
++@needs_opa
++@pytest.mark.parametrize('change', MATERIAL, ids=name)
++def test_a_material_change_after_the_grant_starts_nothing(given, change):
++    change(given)
++    code, out = given.dispatch(*argv())
++    assert code != 0 and given.started == [], out
++    assert f'another configuration: {MATERIAL[change]}' in json.dumps(out.get('notes', out)), out
++    with pytest.raises(AuthorizationError, match=f'another configuration: {MATERIAL[change]}$'):
++        now(given).check(json.loads(given.grant.read_text()))
++
++
++@needs_opa
++@pytest.mark.parametrize('change', SAME, ids=name)
++def test_what_is_not_material_changes_nothing(given, change):
++    change(given)
++    code, out = given.dispatch(*argv())
++    assert code == 0 and len(given.started) == 1, out
++    assert given.expected(out['receipt']['dispatchId'])['authority']['configuration'] == json.loads(given.grant.read_text())['configuration']
++
++
++@needs_opa
++@pytest.mark.parametrize('change', [*MATERIAL, gone], ids=name)
++@pytest.mark.parametrize('when', ['before the recheck', 'after it'])
++def test_a_change_after_the_preflight_starts_nothing(given, monkeypatch, change, when):
++    real = PurposedDispatch._recheck
++
++    def recheck(self, *args):
++        if when == 'before the recheck':
++            change(given)
++            return real(self, *args)
++        found = real(self, *args)
++        change(given)
++        return found
++    monkeypatch.setattr(PurposedDispatch, '_recheck', recheck)
++    code, out = given.dispatch(*argv())
++    assert code != 0 and given.started == [], out
++    row, = given.journal.settled([out.get('target') or 'example/repo#1']) or given.journal.every()
++    assert row['state'] == 'not_committed'
++    if when == 'after it':
++        assert 'configuration_changed' in json.dumps(given.journal.events(row['operation_id']))
++
++
++@needs_opa
++def test_what_was_loaded_is_compared_too(given, monkeypatch):
++    """Loaded under one configuration, with a grant of the one that is written meanwhile: what would be done is of the first."""
++    real, was = PurposedDispatch.observe, (given.path / 'profiles/p.json').read_bytes()
++    limit(given)
++    grant = {**json.loads(given.grant.read_text()), 'configuration': now(given).told(json.loads(given.grant.read_text())['capabilities'])}
++    given.grant.write_text(json.dumps(grant))
++    (given.path / 'profiles/p.json').write_bytes(was)
++
++    def observe(self, action):
++        limit(given)
++        return real(self, action)
++    monkeypatch.setattr(PurposedDispatch, 'observe', observe)
++    code, out = given.dispatch(*argv())
++    assert code == 2 and given.started == [], out
++
++
++@needs_opa
++@pytest.mark.parametrize('change', MATERIAL, ids=name)
++@pytest.mark.parametrize('when', ['before', 'connected', 'reserved'])
++def test_a_change_before_the_publication_sends_nothing(yard, desk, monkeypatch, change, when):
++    yard.patch = monkeypatch
++    assert desk()[0] == 0
++    grant = json.loads(desk.output.read_text())
++    yard.grant.write_bytes(desk.output.read_bytes())
++    code, out = yard.dispatch(*argv())
++    assert code == 0, out
++    if when == 'before':
++        change(yard)
++    elif when == 'connected':
++        real = Publishing._ready
++        monkeypatch.setattr(Publishing, '_ready', lambda self: (real(self), change(yard))[0])
++    else:
++        real_begin = type(yard.journal).begin_call
++        monkeypatch.setattr(type(yard.journal), 'begin_call', lambda self, *a, **k: (real_begin(self, *a, **k), change(yard))[0])
++    code, out = yard.publish_with(out['receipt']['dispatchId'], written(), grant)
++    assert code != 0 and yard.posted == [], out
++    if when == 'reserved':
++        assert out['reason'] == 'configuration_changed', out
++
++
++@needs_opa
++def test_a_grant_without_it_is_still_a_grant_and_not_where_it_is_asked(yard):
++    yard.authorize()
++    code, out = yard.dispatch(*argv())
++    assert code == 0, out
++    with pytest.raises(AuthorizationError, match='names no configuration'):
++        check_configuration({}, None, bound=True)
++
++
++@pytest.mark.parametrize('told', [None, {}, [], 'x', {'schema': 'sawe.effective-configuration@2'}])
++def test_a_configuration_that_is_not_understood_covers_nothing(yard, told):
++    with pytest.raises(AuthorizationError):
++        check_configuration({'configuration': told, 'capabilities': ['dispatch_reviewer']}, now(yard))
++    with pytest.raises(AuthorizationError):
++        check_configuration({'configuration': now(yard).told(['a'])}, None)
++
++
++def test_the_parts(yard):
++    assert set(now(yard).told(['dispatch_reviewer'])) == {'schema', *PARTS}
++
++
++@needs_opa
++@pytest.mark.parametrize('changed', [False, True])
++def test_the_document_domain_is_held_to_it_without_a_change_in_the_kernel(tmp_path, capsys, changed):
++    from sawe.layout import ConfigLayout
++    from test_documents import Library
++    library = Library(tmp_path, capsys)
++    for name in ('extract_structure', 'validate_structure', 'correct_structure', 'validate_structure'):
++        library.do(name)
++    layout = ConfigLayout(library.path)
++    profile = Composition([library.host]).resolve(layout.profile('documents'), layout.domains_dir)[0]
++    options = library.authorize(configuration=profile.configuration.told(['export_document']))
++    if changed:
++        file = profile.configuration.domain.policy.file
++        file.write_text(file.read_text() + '\n# another\n')
++    out = library.do('export_document', code=2 if changed else 0, options=options)
++    assert out.get('reasons') == (['EXPORT_NOT_AUTHORIZED'] if changed else None)
++
++
++def test_what_a_check_costs(yard, capsys):
++    import time
++    configuration = now(yard)
++    grant = {'capabilities': ['dispatch_reviewer'], 'configuration': configuration.told(['dispatch_reviewer'])}
++    took = []
++    for _ in range(40):
++        start = time.perf_counter()
++        configuration.check(grant)
++        took.append((time.perf_counter() - start) * 1000)
++    with capsys.disabled():
++        print(f'\ncheck: median {sorted(took)[20]:.1f} ms, p95 {sorted(took)[37]:.1f} ms')
++
++
++@needs_opa
++def test_how_many_checks_a_dispatch_makes(yard, desk, monkeypatch, capsys):
++    assert desk()[0] == 0
++    yard.grant.write_bytes(desk.output.read_bytes())
++    asked, real = [], effective.Configuration.check
++    monkeypatch.setattr(effective.Configuration, 'check', lambda self, a: (asked.append(1), real(self, a))[1])
++    assert yard.dispatch(*argv())[0] == 0
++    with capsys.disabled():
++        print('\nchecks in one scoped dispatch:', len(asked))
+diff --git a/tests/test_grants.py b/tests/test_grants.py
+index d322e3a..a551c1b 100644
+--- a/tests/test_grants.py
++++ b/tests/test_grants.py
+@@ -255,6 +255,7 @@ def test_B05_what_a_human_types_once_dispatches_and_publishes_the_review(yard, d
+         assert seen in shown, seen
+     grant = json.loads(desk.output.read_text())
+     assert re.fullmatch('review-[0-9a-f]{32}', out['authority_id'])
++    assert set(grant.pop('configuration')) == {'schema', 'bindings', 'policy', 'implementation', 'profile'}  # C3g
+     assert grant == {  # R110-03: all of it, so that it authorizes nothing that was not shown
+         'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p', 'target': TARGET,
+         'grant_mode': 'scoped', 'capabilities': ['dispatch_reviewer', 'publish_review'], 'purposes': ['technical_review'],
+diff --git a/tests/test_grants_publish.py b/tests/test_grants_publish.py
+index ed5f92c..2569775 100644
+--- a/tests/test_grants_publish.py
++++ b/tests/test_grants_publish.py
+@@ -111,6 +111,7 @@ def test_e4_02_e4_13_the_grant_is_all_and_only_what_was_shown(ready):
+     code, out, shown = ready.ask('AUTHORIZE\n', '--hours', '2')
+     grant, operation = json.loads(ready.output.read_text()), ready.operation(ready.dispatch_id)
+     asked = publishing.material(operation, json.loads(operation['expectation']), TEXT)
++    assert set(grant.pop('configuration')) == {'schema', 'bindings', 'policy', 'implementation', 'profile'}  # C3g
+     assert grant == {'approved': True, 'authority_id': out['authority_id'], 'expires_at': out['expires_at'], 'profile': 'p',
+                      'target': TARGET, 'capabilities': ['publish_review'], 'parameters_digest': parameters_digest(asked)}
+     assert re.fullmatch('publish-[0-9a-f]{32}', grant['authority_id'])
