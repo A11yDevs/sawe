@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3a, primeira parte — Fichas das capacidades
 
 **Data:** 30/12/2026. **Estado:** ratificada em 30/12/2026, no merge da [#178](https://github.com/A11yDevs/sawe/pull/178), anexa à [especificação](especificacao-c3a-1.md), §6 (R178-06).
-**De onde vem cada coluna,** sem uma segunda fonte: a ação e a entrada, do [inventário, §2.1](inventario.md#21-superfície-estável); a classe, de `sawe.role.ACTIONS`; os campos de saída, da superfície pública (`tests/fixtures/public_surface/surface-1.json`); os resultados, do [inventário, §3.1](inventario.md#31-resultado-de-cada-resposta-atual). O teste da C3A-28 compara esta página com elas.
+**De onde vem cada coluna,** sem uma segunda fonte: a ação e a entrada, do [inventário, §2.1](inventario.md#21-superfície-estável); a classe, de `sawe.mediation.ACTIONS`; os campos de saída, da superfície pública (`tests/fixtures/public_surface/surface-1.json`); os resultados, do [inventário, §3.1](inventario.md#31-resultado-de-cada-resposta-atual). O teste da C3A-28 compara esta página com elas.
 
 ## 1. Regras comuns
 

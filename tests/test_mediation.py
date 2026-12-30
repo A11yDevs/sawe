@@ -3,6 +3,7 @@
 What it decides is in ``test_role.py``, which did not change when it was taken out of ``sawe.role``."""
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -99,7 +100,31 @@ def test_the_mediation_and_the_domains_work_without_the_entry():
 
 def test_the_mediation_knows_no_entry_and_no_host():
     text = (ROOT / "src/sawe/mediation.py").read_text(encoding="utf-8").lower()
-    assert not [w for w in ("sawe_dev", "sawe_orca", "opencode", "orca", "argparse", "sawe-role", "import role") if w in text]
+    assert not [w for w in ("sawe_dev", "sawe_orca", "opencode", "orca", "argparse", "sawe-role") if w in text]
+
+
+def imported(text, package):
+    """Every module that a text imports, wherever it does, by its whole name; and what it takes from each."""
+    found = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found |= {one.name for one in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            source = ".".join(filter(None, (package if node.level else None, node.module)))
+            found |= {source, *(f"{source}.{one.name}" for one in node.names)}
+    return found
+
+
+@pytest.mark.parametrize("text", ["import sawe.role", "import sawe.role as r", "from sawe.role import main", "from sawe import cli, role", "from . import role",
+                                  "from .role import main", "def f():\n    from .role import main"])
+def test_every_way_to_import_the_entry_is_seen(text):
+    assert "sawe.role" in imported(text, "sawe")
+
+
+def test_only_its_own_command_imports_the_entry():
+    files = [(package, file) for package in ("sawe", "sawe_dev", "sawe_orca") for file in (ROOT / "src" / package).rglob("*.py")]
+    found = {file.name for package, file in files if imported(file.read_text(encoding="utf-8"), package) & {"sawe.role", "sawe_orca.role_cli"}}
+    assert found == {"role_cli.py"}
 
 
 def test_what_was_taken_from_the_entry_is_still_there_and_is_the_same():
@@ -124,8 +149,20 @@ OF_SOFTWARE = {"operation register": ["--finding", "--head", "--base"], "operati
                "check": ["--issue", "--task", "--worktree", "--agent", "--model"]}
 
 
+PROFILE, OPERATION = {"check", "context", "plan", "step", "next", "operation register", "operation track", "operation associate"}, {
+    "operation show", "reconcile --dry-run", "operation track", "operation associate", "reconcile"}  # it takes one; it is about one
+PERSON = {"dispatch": "sawe dispatch TARGET --profile NAME --live", "operation close": "sawe operation close OPERATION --profile NAME --reason TEXT",
+          "operation recover": "sawe operation recover OPERATION --profile NAME"}
+
+
 def test_the_entry_takes_what_it_took():
     assert {name: (asked.kind, list(asked.options)) for name, asked in ACTIONS.items()} == FROZEN
+    assert {name for name, asked in ACTIONS.items() if asked.profile} == PROFILE
+    assert {name for name, asked in ACTIONS.items() if asked.operation} == OPERATION
+    assert {name: asked.person for name, asked in ACTIONS.items() if asked.person is not None} == PERSON
+    assert not [name for name, asked in ACTIONS.items() if asked.of]
+    assert mediation.FORBIDDEN == ("--live", "--confirm", "--authorization", "--config", "--config-dir", "--state-dir")
+    assert mediation.NOT_OFFERED == ("demo",)
     assert {name: list(options) for name, options in OrcaRuntime.role_options.items()} == OF_SOFTWARE
 
 
