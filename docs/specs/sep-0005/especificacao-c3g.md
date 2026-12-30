@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3g — A autorização ligada à configuração em vigor
 
 **Data:** 30/12/2026. **Destinatários:** mantenedor (revisão e ratificação) e, depois dela, quem implementar.
-**Estado:** ratificada. O mantenedor autorizou a C3g em 30/12/2026, e o merge da [#184](https://github.com/A11yDevs/sawe/pull/184), no mesmo dia, ratificou as D-C3G-1 a 9 e a D-SEP5-14, que elas detalham. O que veio depois está no [§11](#11-depois-da-ratificação).
+**Estado:** concluída, na [#185](https://github.com/A11yDevs/sawe/pull/185), mesclada em 30/12/2026. O mantenedor autorizou a C3g em 30/12/2026, e o merge da [#184](https://github.com/A11yDevs/sawe/pull/184), no mesmo dia, ratificou as D-C3G-1 a 9 e a D-SEP5-14, que elas detalham. O que veio depois está no [§11](#11-depois-da-ratificação).
 Revisada no mesmo dia com os achados R184-01 a 04 (§10).
 **Base:** `main@fd2e050`. **Relação:** [SEP-0005](../../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md), §9, D-SEP5-14 e RC-13; [SEP-0002](../../architecture/sep/sep-0002-extensibilidade.md), §5; D-C0-13. **Anexo:** o [protótipo](prototipo-c3g.patch), descartável.
 
@@ -193,7 +193,7 @@ Da [PR 185](https://github.com/A11yDevs/sawe/pull/185), sobre `23f6a27b`. Os qua
 
 ### Texto para as notas da 1.3.0
 
-A PR da release leva isto, junto do aviso sobre a cópia antiga do `coordinator-sawe.json`:
+Está nas [notas](../../releases/1.3.0.md), em inglês, junto do aviso sobre a cópia antiga do `coordinator-sawe.json`:
 
 > **A autorização vale para a configuração em que foi dada.** `grants review` e `grants publish` gravam, em `configuration`, quatro digests: a ligação das capacidades, a política, o código instalado e o que importa do perfil. Se um deles mudar antes do envio, inclusive por uma atualização do SAWE, nada é enviado, a recusa diz qual mudou, e é preciso autorizar de novo. Para uma autorização feita à mão, `python -m sawe_orca.grants configuration` (experimental) mostra o campo. Uma autorização sem ele continua aceita.
 >
