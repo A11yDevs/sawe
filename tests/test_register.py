@@ -378,6 +378,23 @@ def test_aj_14_two_consumers_that_register_the_same_execution_at_once_make_one_o
     assert len(book(place).pending()) == 1
 
 
+def test_cg_06_one_that_was_registered_after_everything_was_looked_at_is_not_registered_twice(place, monkeypatch):
+    """The same as with two processes, in the one order that matters: the other adopts it right before this one does."""
+    place.declares({"one": EVERY, "two": EVERY, "coordinator": EVERY})
+    real, first = Journal.adopt, []
+
+    def adopt(self, **more):
+        if not first:
+            first.append(None)
+            first[0] = place.call(REGISTER, place.value, allows=None, consumer="one")[1]["result"], place.recorded
+        return real(self, **more)
+    monkeypatch.setattr(Journal, "adopt", adopt)
+    second = place.call(REGISTER, place.value, allows=None, consumer="two")[1]["result"]
+    made, was = first[0]
+    assert (made["created"], second["created"], second["operation_id"]) == (True, False, made["operation_id"])
+    assert place.recorded == was and {(e["by"] or {}).get("consumer") for e in events(place, made["operation_id"])} == {"one"}
+
+
 @pytest.mark.parametrize("made", [True, False])
 def test_cg_06_a_journal_that_somebody_is_making_right_now_is_waited_for(tmp_path, monkeypatch, made):
     path, waited = tmp_path / "journal.db", []
