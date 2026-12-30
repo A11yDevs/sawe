@@ -2,6 +2,17 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
+## Proposta: 1.4.0 (SEP-0006)
+
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Nada está autorizado antes da ratificação.
+
+| Arquivo | O que é |
+| --- | --- |
+| [plano.md](1.4.0/plano.md) | Parecer da base, o que os protótipos provaram, inventário do legado, PRs, critérios de saída, o corte e a atualização prevista da #170 |
+| [especificacao-consumidor.md](1.4.0/especificacao-consumidor.md) | E1-a, a primeira PR de código: o consumidor declarado. [Prompt](1.4.0/prompt-consumidor.md) e [protótipo](1.4.0/prototipo-consumidor.patch), descartável |
+| [plugin-orca.md](1.4.0/plugin-orca.md) | A prova da API do Orca, com o [script](1.4.0/poc-orca.py), e o recorte do painel só de leitura |
+| [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
+
 ## Publicada: 1.3.0 (SEP-0005)
 
 As [notas](../releases/1.3.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.3.0) saiu em 30/12/2026, com a wheel `e48319f2…312f5118a`, do commit `8d95060`: CI, formal e Compatibility verdes nele, e a wheel baixada dela tem esse SHA-256.

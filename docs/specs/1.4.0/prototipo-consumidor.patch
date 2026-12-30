@@ -1,0 +1,354 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index 84d104d..4a35c6b 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -29,7 +29,7 @@ from sawe.effective import check_configuration
+ from sawe.cli import main
+ from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
+ from sawe.contracts import evaluate as judge
+-from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit
++from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit, superseded
+ from sawe.engine import Action, Capability
+ from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, StaleError
+ from sawe import planning, planning_basis, planning_binding, stateful_observation
+@@ -313,7 +313,8 @@ class DocumentsHost:
+ 
+     def _evaluated(self, journal: Journal, profile, target: str, but: str | None = None):
+         """``but`` is the operation being attempted: it does not conflict with itself."""
+-        records = [r for r in self._records(journal, target) if r["operation_id"] != but]
++        settled = journal.settled([target])
++        records = [r for r in self._records(journal, target) if r["operation_id"] != but and superseded(r, settled) is None]
+         facts = {**document_facts(self._folder(profile, target)), **pending_facts(records)}
+         holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
+         return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=holds), records
+@@ -622,6 +623,25 @@ class DocumentsHost:
+                        start=lambda attempt_id: self._start(record["capability"], folder, attempt_id, profile, authorization or {}),
+                        identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
+ 
++    def register(self, journal: Journal, profile, target: str, execution: str, capability: str, *, authorization: Any = None) -> dict[str, Any]:
++        """Record an execution that somebody else already made of a tool: it is told, and nothing of it is presumed."""
++        folder = self._folder(profile, target)
++        if capability not in PRODUCES:
++            raise ValueError(f"unknown purpose: {capability}")
++        there, log, _ = _artifact(folder / "executions", execution)
++        if not there or log.get("execution") != execution:
++            raise ValueError(f"no execution {execution} is known of {target}")
++        content = _artifact(folder, PRODUCES[capability][0])[1]
++        start = {**_revisions(folder), **(content.get("of") or {} if content.get("producer") == execution else {})}
++        journal.register_unit(self._unit(target, profile))
++        expectation = {**self._expected(capability, target, profile, start)}
++        record, created = journal.adopt(operation_key=f"external:{execution}", capability=capability, target=target, dispatch_id=execution,
++                                        expectation=expectation, resource=ResourceRef(NAMESPACE, "document", target), profile=profile.name,
++                                        executor=EXECUTOR, unit=(DOMAIN, target))
++        if not created and (record["capability"], record["target"], record["profile"]) != (capability, target, profile.name):
++            raise JournalError("already recorded with other values")
++        return {"created": created, "target": target, **self._shown(record)}
++
+     # What came out of it.
+ 
+     def role_target(self, profile, target: str) -> None:
+@@ -633,7 +653,7 @@ class DocumentsHost:
+     def role_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
+         """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
+         folder = self._folder(profile, record["target"])
+-        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": ""}])[-1]["attempt_id"]
++        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": record["dispatch_id"] or ""}])[-1]["attempt_id"]
+         there, log, _ = _artifact(folder / "executions", last)
+         now, then = _revision(folder / "source.txt"), json.loads(record["expectation"])["snapshot"]["source"]
+         return {"log": None if not there else "finished" if log.get("outcome") else "open",
+@@ -669,7 +689,7 @@ class DocumentsHost:
+         if record["state"] not in ACTIVE:
+             return self._shown(record)
+         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
+-        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": "", "state": None}])[-1]
++        last = (journal.attempts(record["operation_id"]) or [{"attempt_id": record["dispatch_id"] or "", "state": None}])[-1]
+         logged, log, _ = _artifact(folder / "executions", last["attempt_id"])
+         ended = True if log.get("outcome") else None
+         if ended and record["state"] == "intended" and last["state"] == "started":
+diff --git a/examples/documents/domains/documents-demo/policies/role.rego b/examples/documents/domains/documents-demo/policies/role.rego
+index 0ce207a..c4b6ee4 100644
+--- a/examples/documents/domains/documents-demo/policies/role.rego
++++ b/examples/documents/domains/documents-demo/policies/role.rego
+@@ -10,7 +10,9 @@ of_an_operation := {"role.operation.track"}
+ records := {"role.next", "role.operation.register"} | of_an_operation
+ 
+ reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in (queries | records) }
+-reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator" }
++reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator"; not a_consumer }
++# A consumer only says who it is: it asks what the profile opens to it, and that gives no authority.
++a_consumer if { is_string(input.facts.consumer); input.facts.role == null }
+ # A record of an operation is of one that was judged; what has none yet says so.
+ reasons contains "NOT_ADMITTED" if { input.action.name in of_an_operation; not judged }
+ reasons contains "NOT_ADMITTED" if { input.facts.operation == true; not input.facts.admitted == true }
+diff --git a/src/sawe/capabilities.py b/src/sawe/capabilities.py
+index ce777b2..3a32df0 100644
+--- a/src/sawe/capabilities.py
++++ b/src/sawe/capabilities.py
+@@ -113,13 +113,13 @@ CARDS: Mapping[str, Card] = {
+     "workflow.reconcile@1": Card("Record what its executor says.", OF, {"observations": A}, OPERATION)}
+ TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["seen", "unknown"]}, state=S_OR_NULL, unmet=A, missing=A),
+          "host.whoami.input@1": EMPTY, "host.whoami.output@1": _closed(
+-             "recognized why role profile assurance", recognized=B, why=S_OR_NULL, role=S_OR_NULL, profile=S_OR_NULL,
+-             assurance={"enum": ["corroborated", "unknown"]})}
++             "recognized why role profile assurance", recognized=B, why=S_OR_NULL, role=S_OR_NULL, consumer=S, profile=S_OR_NULL,
++             assurance={"enum": ["corroborated", "declared", "unknown"]})}
+ 
+ # --- who asks ---
+ 
+ # Why nobody was recognized, in the order in which it is decided. None of them says that it is a person.
+-WHY = ("NO_PROFILE", "NO_SESSION", "NOT_THIS_COMMAND", "UNREADABLE", "NO_ROLE", "SEVERAL_ROLES")
++WHY = ("NO_PROFILE", "NO_SESSION", "NOT_THIS_COMMAND", "UNREADABLE", "NO_ROLE", "SEVERAL_ROLES", "NO_CONSUMER")
+ # What the host says: the name of the agent whose running call is this very command, or why there is none. It is given the
+ # arguments of the process, and whether the value came in them.
+ Who = Callable[[Sequence[str], bool], tuple[str | None, str | None]]
+@@ -131,6 +131,11 @@ class Caller:
+     role: str | None = None
+     allows: Mapping[str, Any] = field(default_factory=dict)
+     why: str | None = None
++    consumer: str | None = None  # declared, and never corroborated
++
++    @property
++    def known(self) -> bool:
++        return self.role is not None or self.consumer is not None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -152,7 +157,9 @@ class Host:
+     """What one process resolved: the profile, its domain, its policy and the folders, together, once."""
+ 
+     def __init__(self, *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (), profile: str | None = None, who: Who | None = None,
+-                 argv: Sequence[str] = (), given: bool = True, config_dir: Path | None = None, state_dir: Path | None = None):
++                 argv: Sequence[str] = (), given: bool = True, config_dir: Path | None = None, state_dir: Path | None = None,
++                 consumer: str | None = None):
++        self.consumer = consumer
+         self.composition, self.actions = Composition(runtimes, extensions, cli.COMMANDS), mediation.offered(extensions)
+         self.layout = ConfigLayout() if config_dir is None else ConfigLayout(Path(config_dir))
+         self.state_dir = default_state_root() if state_dir is None else Path(state_dir)
+@@ -174,6 +181,8 @@ class Host:
+     def _identified(self) -> Caller:
+         if self.profile is None:
+             return Caller(why="NO_PROFILE")
++        if self.consumer is not None:
++            return self._declared()
+         if self._who is None:
+             return Caller(why="NO_SESSION")
+         try:
+@@ -194,6 +203,15 @@ class Host:
+             return Caller(why="SEVERAL_ROLES" if found else "NO_ROLE")
+         return Caller(found[0], roles[found[0]])
+ 
++    def _declared(self) -> Caller:
++        """A consumer is what the caller says that it is, if the profile has it. An agent is recognized as one, or not at all."""
++        try:
++            found = mediation.consumers(self.resolved[0].config).get(self.consumer)  # type: ignore[index]
++        except FAILURES as exc:
++            self.failed(exc)
++            return Caller(why="UNREADABLE")
++        return Caller(why="NO_CONSUMER") if found is None else Caller(allows=found, consumer=self.consumer)
++
+     def failed(self, exc: BaseException | None) -> None:
+         """Its class, if it is of SAWE or of Python. Its text may have a credential, a path or something of another profile."""
+         kind = type(exc)
+@@ -221,11 +239,11 @@ class _Mediation:
+ 
+     def visible(self, context: Any, descriptor: Mapping[str, Any]) -> bool:
+         caller = context.caller
+-        return caller.role is not None and NAMES[descriptor["id"]] in caller.allows["actions"]
++        return caller.known and NAMES[descriptor["id"]] in caller.allows["actions"]
+ 
+     def decide(self, context: Any, descriptor: Mapping[str, Any], value: Any) -> tuple[Mapping[str, Any], ...]:
+         host, asked = self._host, ACTIONS[NAMES[descriptor["id"]]]
+-        good = (context is host.context and context.caller.role is not None and host.resolved is not None
++        good = (context is host.context and context.caller.known and host.resolved is not None
+                 and asked.kind == descriptor["effects"]["class"])
+         return () if good else ({"code": "CONTEXT_INSUFFICIENT", "message": "This call is not of a recognized role"},)
+ 
+@@ -242,9 +260,9 @@ def _neutral(host: Host) -> Provider:
+     """What says nothing of the state that is managed."""
+     def whoami(value: Any, call: Any) -> dict[str, Any]:
+         caller = Caller(why="UNREADABLE") if call.context is None else call.context.caller
+-        known = caller.role is not None
+-        return {"recognized": known, "why": caller.why, "role": caller.role, "profile": call.context.profile if known else None,
+-                "assurance": "corroborated" if known else "unknown"}
++        known = caller.known
++        return {"recognized": known, "why": caller.why, "role": caller.role, **({"consumer": caller.consumer} if caller.consumer else {}), "profile": call.context.profile if known else None,
++                "assurance": "unknown" if not known else "declared" if caller.consumer else "corroborated"}
+ 
+     def verify(value: Any, call: Any) -> Any:
+         found = planning_ir.verify(value)
+@@ -376,6 +394,7 @@ class _Judged:
+             if self._kind == LOCAL:
+                 watch = _Watch(ctx.journal_path, (runtime.domain, profile.name), value.get("target"), args.operation, value.get("dispatch"))
+             said = mediation.answer(ctx, self._action, caller.role, caller.allows, lambda _: EXPECTED, host.actions,
++                                    **({} if caller.consumer is None else {"consumer": caller.consumer}),
+                                     **({} if watch is None else {"doing": watch.doing}))
+             if said["status"] != "done":
+                 return _refused(said, self._kind)
+@@ -624,21 +643,23 @@ ADVICE = {
+     "NO_PROFILE": "Give --profile NAME before the name", "NO_SESSION": "Only an agent of a known session is recognized",
+     "NOT_THIS_COMMAND": "Give this command alone, with the JSON as an argument", "UNREADABLE": "The session could not be read",
+     "NO_ROLE": "See the roles of the profile: none that coordinates has this agent",
++    "NO_CONSUMER": "The profile declares no consumer of that name",
+     "SEVERAL_ROLES": "See the roles of the profile: more than one that coordinates has this agent"}
+-USAGE = "usage: sawe [--profile NAME] [--mode observe|execute] NAME@VERSION [--value] [--format json|human] [JSON]"
++USAGE = "usage: sawe [--profile NAME] [--mode observe|execute] [--consumer NAME] NAME@VERSION [--value] [--format json|human] [JSON]"
+ 
+ 
+-def _front(argv: Sequence[str]) -> tuple[str | None, bool, list[str]]:
++def _front(argv: Sequence[str]) -> tuple[str | None, bool, str | None, list[str]]:
+     """The profile, whether the execution is asked for, and what is left to the CTK. ``ValueError``: it is not of the grammar."""
+     words, found = list(argv), {}
+     while words and words[0].startswith("-"):
+         option = words.pop(0)
+-        if option not in ("--profile", "--mode") or option in found or not words:
+-            raise ValueError("before the name go --profile NAME and --mode observe|execute, each once")
++        if option not in ("--profile", "--mode", "--consumer") or option in found or not words:
++            raise ValueError("before the name go --profile NAME and --mode observe|execute and --consumer NAME, each once")
+         found[option] = words.pop(0)
+-    if "--profile" in found and not PROFILE.fullmatch(found["--profile"]) or found.get("--mode", "observe") not in ("observe", "execute"):
++    if "--profile" in found and not PROFILE.fullmatch(found["--profile"]) or "--consumer" in found and not PROFILE.fullmatch(
++            found["--consumer"]) or found.get("--mode", "observe") not in ("observe", "execute"):
+         raise ValueError("that is no name of a profile, or no mode")
+-    return found.get("--profile"), found.get("--mode") == "execute", words
++    return found.get("--profile"), found.get("--mode") == "execute", found.get("--consumer"), words
+ 
+ 
+ def _given(words: Sequence[str]) -> bool:
+@@ -667,12 +688,12 @@ def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterab
+          config_dir: Path | None = None, state_dir: Path | None = None) -> int:
+     """Answer ``sawe [context] NAME@VERSION ...``. The folders are of the host, and there is no option for them."""
+     try:
+-        profile, execute, words = _front(argv)
++        profile, execute, consumer, words = _front(argv)
+     except ValueError as exc:
+         print(f"{exc}\n{USAGE}", file=sys.stderr)
+         return 1
+     host = Host(runtimes=runtimes, extensions=extensions, profile=profile, who=who, argv=argv, given=_given(words),
+-                config_dir=config_dir, state_dir=state_dir)
++                config_dir=config_dir, state_dir=state_dir, consumer=consumer)
+     listened = _Listened(host)
+     code = command(listened, words, execute=execute, prog=USAGE.removeprefix("usage: ").partition(" NAME@")[0])  # type: ignore[arg-type]
+     told = listened.answer
+diff --git a/src/sawe/cli.py b/src/sawe/cli.py
+index 170d3a9..0796788 100644
+--- a/src/sawe/cli.py
++++ b/src/sawe/cli.py
+@@ -664,7 +664,7 @@ def named(argv: Sequence[str]) -> bool:
+     for word in words:
+         if not word.startswith("-"):
+             return "@" in word
+-        if word in ("--profile", "--mode", "--config-dir", "--state-dir", "--authorization", "--config"):
++        if word in ("--profile", "--mode", "--consumer", "--config-dir", "--state-dir", "--authorization", "--config"):
+             next(words, None)
+     return False
+ 
+diff --git a/src/sawe/coordination.py b/src/sawe/coordination.py
+index 69c00c5..1803fa3 100644
+--- a/src/sawe/coordination.py
++++ b/src/sawe/coordination.py
+@@ -170,6 +170,18 @@ def unresolved(record: Mapping[str, Any]) -> bool:
+                 and (seen.get("objective") or {}).get("status") == PROVEN)
+ 
+ 
++def superseded(record: Mapping[str, Any], settled: Sequence[Mapping[str, Any]], same: Sequence[str] = ("domain", "unit_id", "target", "capability")) -> str | None:
++    """The later operation that proved what this one, which is known to have ended, did not. ``same``: what makes both the same work.
++
++    It closes nothing. Whatever is not known of the end of this one leaves it as it is."""
++    seen = json.loads(record["observation"] or "{}")
++    if record["state"] != "worker_completed" or (seen.get("worker") or {}).get("status") != "ended":
++        return None
++    return next((r["operation_id"] for r in settled if r["state"] == "committed" and r["created_at"] > record["created_at"]
++                 and all(r[k] == record[k] for k in same)
++                 and (json.loads(r["observation"] or "{}").get("objective") or {}).get("status") == PROVEN), None)
++
++
+ def pending_facts(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
+     """What the operations of one piece of work say to every transition about it."""
+     return {"conflicting_operation_pending": any(r["state"] in SLOT_STATES for r in records),
+diff --git a/src/sawe/mediation.py b/src/sawe/mediation.py
+index d09c0af..b50cebf 100644
+--- a/src/sawe/mediation.py
++++ b/src/sawe/mediation.py
+@@ -89,6 +89,21 @@ def declared(config: Mapping[str, Any], actions: Mapping[str, Asked] = ACTIONS)
+     return found
+ 
+ 
++def consumers(config: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
++    """The consumers that are no agent, as the profile declares them: each with what it may ask: a query or a local record, and nothing sensitive."""
++    operations = config.get("operations")
++    found = operations.get("consumers", {}) if isinstance(operations, Mapping) else {}
++    if not isinstance(found, Mapping):
++        raise ProfileError("consumers must be an object")
++    for name, given in found.items():
++        told = given.get("actions") if isinstance(given, Mapping) and set(given) == {"actions"} else None
++        if not isinstance(told, list) or not told or not all(isinstance(a, str) for a in told) or len(set(told)) != len(told):
++            raise ProfileError(f"consumer {name}: actions must list different actions, and nothing else")
++        if wrong := sorted(a for a in told if a not in ACTIONS or ACTIONS[a].kind == SENSITIVE):
++            raise ProfileError(f"consumer {name}: not for a consumer: {', '.join(wrong)}")
++    return dict(found)
++
++
+ def offered(extensions: Iterable[Any]) -> dict[str, Asked]:
+     """The actions of the kernel, and those that each extension gives a class to (``role_actions``): one that only reads, or one
+     that is for a person. None changes one of the kernel, and none records: it would have neither machine nor revision (D-E3B-5)."""
+@@ -129,11 +144,12 @@ class Seen:
+ @dataclass(frozen=True)
+ class Gate:
+     """Who asks and by what it is judged. ``agent``: whoever acts, as it was observed: expected, another, or None if not known."""
+-    role: str
++    role: str | None
+     allows: Collection[str]
+     policy: DecisionEngine
+     agent: Callable[[], str | None] = field(default=lambda: None)
+     actions: Mapping[str, Asked] = field(default_factory=lambda: ACTIONS)
++    consumer: str | None = None  # who asks is only declared
+ 
+     def ask(self, action: str, target: str, act: Callable[[Seen | None], Any], *, machine: Machine | None = None,
+             observe: Callable[[], Seen] | None = None) -> dict[str, Any]:
+@@ -155,7 +171,8 @@ class Gate:
+             if agent not in (EXPECTED, ANOTHER, None):
+                 raise ValueError("the observed agent is expected, another or None")
+             seen, said = None, None
+-            facts: dict[str, Any] = {"role": self.role, "kind": asked.kind, "agent": agent, "operation": observe is not None}
++            facts: dict[str, Any] = {"role": self.role, "kind": asked.kind, "agent": agent, "operation": observe is not None,
++                                     **({} if self.consumer is None else {"consumer": self.consumer})}
+             if observe is not None and machine is not None:
+                 seen = observe()
+                 said = machine.decide(seen.state, _event(action), seen.facts)
+@@ -256,9 +273,10 @@ def _recorded(ctx: cli.Context, action: str, record: Mapping[str, Any], seen: Se
+     return ctx.ask(_event(action), record, command=action, revision=seen.revision)
+ 
+ 
+-def answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
++def answer(ctx: cli.Context, action: str, role: str | None, allows: Mapping[str, Any],
+             agent: Callable[[Mapping[str, Any]], str | None], actions: Mapping[str, Asked],
+-            doing: Callable[[Callable[[Seen | None], Any], Seen | None], Any] = lambda act, seen: act(seen)) -> dict[str, Any]:
++            doing: Callable[[Callable[[Seen | None], Any], Seen | None], Any] = lambda act, seen: act(seen),
++            consumer: str | None = None) -> dict[str, Any]:
+     """``allows``: the role as the profile declares it. ``doing`` runs what the gate let through, each time that it does: an entry
+     that has to know what a failure left looks at the journal there."""
+     asked, args = actions[action], ctx.args
+@@ -274,7 +292,7 @@ def answer(ctx: cli.Context, action: str, role: str, allows: Mapping[str, Any],
+             named = copy.get(args.operation)
+         if named is None or (named["domain"], named["profile"]) != (runtime.domain, profile.name):
+             return refused("UNKNOWN_OPERATION")
+-    gate = Gate(role, allows["actions"], _policy(domain), lambda: agent(allows) if asked.kind == LOCAL else None, actions)
++    gate = Gate(role, allows["actions"], _policy(domain), lambda: agent(allows) if asked.kind == LOCAL else None, actions, consumer)
+     target = record["target"] if record is not None else getattr(args, "target", "")
+     machine = getattr(runtime, "role_machine", None)
+     if action.startswith("reconcile") and (machine is None or "reconcile" not in machine.events):
+diff --git a/tests/fixtures/domains/orca-pilot/policies/role.rego b/tests/fixtures/domains/orca-pilot/policies/role.rego
+index 825385b..578c58c 100644
+--- a/tests/fixtures/domains/orca-pilot/policies/role.rego
++++ b/tests/fixtures/domains/orca-pilot/policies/role.rego
+@@ -11,7 +11,9 @@ of_an_operation := {"role.operation.track", "role.operation.associate", "role.re
+ records := {"role.next", "role.operation.register"} | of_an_operation
+ 
+ reasons contains "UNSUPPORTED_ACTION" if { not input.action.name in (queries | records) }
+-reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator" }
++reasons contains "ROLE_UNKNOWN" if { not input.facts.role == "coordinator"; not a_consumer }
++# A consumer only says who it is: it asks what the profile opens to it, and that gives no authority.
++a_consumer if { is_string(input.facts.consumer); input.facts.role == null }
+ # A record of an operation is of one that was judged; what has none yet says so.
+ reasons contains "NOT_ADMITTED" if { input.action.name in of_an_operation; not judged }
+ reasons contains "NOT_ADMITTED" if { input.facts.operation == true; not input.facts.admitted == true }
