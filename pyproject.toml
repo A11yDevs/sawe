@@ -13,7 +13,11 @@ readme = "README.md"
 dependencies = ["clipspy>=1.0.6,<1.1"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "build>=1.2,<2", "jsonschema>=4.18,<5"]
+dev = [
+    "pytest>=8,<10", "build>=1.2,<2", "jsonschema>=4.18,<5",
+    # The Capability Toolkit (SEP-0005), only for tests/test_ctk.py. One exact file: another version is a change of its own.
+    "a11ydevs-ctk @ https://github.com/A11yDevs/ctk/releases/download/v0.1.0/a11ydevs_ctk-0.1.0-py3-none-any.whl#sha256=43b7b1ca8e2e24361fdfc411a8fe189328e140481f9400656cba481820898e0f",
+]
 
 [project.scripts]
 sawe = "sawe_orca.cli:main"
