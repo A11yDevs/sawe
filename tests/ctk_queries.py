@@ -18,7 +18,7 @@ from sawe.planning import PlanningError
 
 STATES = ["intended", "submitted", "worker_completed", "uncertain", "committed", "failed", "not_committed", "abandoned"]
 PLANS = {"plan_found": "ok", "goal_satisfied": "ok", "unsolvable_in_model": "blocked", "search_limit": "unknown", "abstain": "unknown",
-         "invalid_model": "error"}  # the outcome of each status of ``plan``: the table of the inventory, 3.2
+         "invalid_model": "error"}  # the outcome of each status of ``plan``: the table of the inventory, 3.1
 WORD, OR_NULL = {"type": "string"}, {"type": ["string", "null"]}
 
 
@@ -61,6 +61,7 @@ class _Reading(cli.Context):
     def journal(self):  # a copy: a query creates no journal (inventory, 4.2)
         copy = JournalReading(self.journal_path)
         if not copy.available:
+            copy.close()
             raise ValueError("the journal could not be read")
         return copy
 

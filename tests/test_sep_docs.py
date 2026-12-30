@@ -52,7 +52,10 @@ STATES = {"draft": "rascunho", "proposed": "proposta", "accepted": "aceita", "co
 MERGED = "[#160](https://github.com/A11yDevs/sawe/pull/160)"
 RATIFIED = f"Ratificada pelo mantenedor, 28/12/2026, no merge da {MERGED}"
 ROWS = {"Proposed after C0": "Proposta para depois da C0",
-        "Proposed in this amendment": "Proposta neste adendo"}  # the states of one decision, apart from a ratification
+        "Proposed in this amendment": "Proposta neste adendo",
+        "Ratified by the maintainer, 2026-12-29, with the authorization of C2": "Ratificada pelo mantenedor, 29/12/2026, com a autorização da C2",
+        "Ratified in part by the maintainer, 2026-12-29, with the authorization of C2":
+            "Ratificada em parte pelo mantenedor, 29/12/2026, com a autorização da C2"}  # the states of one decision, apart from a ratification in a merge
 RATIFICATION = re.compile(r"Ratified by the maintainer, (\d{4})-(\d\d)-(\d\d), in the merge of (\[#(\d+)\]\(https://github\.com/A11yDevs/sawe/pull/\5\))")
 
 
