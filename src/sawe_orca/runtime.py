@@ -35,7 +35,7 @@ from sawe.machine import Machine
 from sawe.profile import ProjectProfile
 from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN, admitted, assess, compatibility,
                           comply, next_state, unaccepted)
-from sawe.role import Prepared
+from sawe.mediation import Prepared
 from sawe.transitions import validate_transitions
 from sawe.snapshot import matches
 from sawe_dev import DOMAIN, effects as contracted_effects, lifecycle, units
@@ -659,7 +659,7 @@ class OrcaRuntime:
         It is judged on what is recorded of it now, and recorded only if that is still it. If it changed while it was
         judged, it is observed once more; then it is left to whoever asks again (``StaleError``).
 
-        ``revision``: the one of it that somebody judged (``sawe.role``). Then it is recorded on that one or not at all, and
+        ``revision``: the one of it that somebody judged (``sawe.mediation``). Then it is recorded on that one or not at all, and
         if the PR it created had to be recorded first, that is all that is done, and is told with ``Prepared``.
         """
         if revision is not None:
@@ -1500,10 +1500,10 @@ class OrcaRuntime:
 
     def reconcile(self, journal: Journal, *, dry_run: bool = False, operation: str | None = None,
                   revision: int | None = None) -> list[Mapping[str, Any]]:
-        """Of every pending operation, or only of ``operation``, at the ``revision`` that was judged (``sawe.role``)."""
+        """Of every pending operation, or only of ``operation``, at the ``revision`` that was judged (``sawe.mediation``)."""
         return reconcile_operations(journal, self.orca, dry_run=dry_run, operation=operation, revision=revision)
 
-    # What a role that coordinates is judged by (``sawe.role.Mediated``).
+    # What a role that coordinates is judged by (``sawe.mediation.Mediated``).
     role_machine = FOLLOW
     role_options = {"operation register": ("--finding", "--head", "--base"), "operation associate": ("--pr",),
                     "context": ("--dispatch",), "check": ("--issue", "--task", "--worktree", "--agent", "--model")}

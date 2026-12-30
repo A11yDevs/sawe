@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em curso: SEP-0005, para a 1.3.0
 
-Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). A primeira parte da C3a foi autorizada em 30/12/2026, e a implementação espera a ratificação da sua especificação. As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
+Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/sep-0005-reflective-composable-capabilities.pt-br.md)). A C0, a C1 e a C2 terminaram: o código está no repositório [ctk](https://github.com/A11yDevs/ctk), e a prova, com três consultas do SAWE e uma composição delas, em [test_ctk.py](../../tests/test_ctk.py). A primeira parte da C3a foi autorizada em 30/12/2026, e a sua especificação, ratificada no mesmo dia; está em implementação. As outras fatias não estão autorizadas. O planejamento da release está na [#170](https://github.com/A11yDevs/sawe/issues/170).
 
 | Arquivo | O que é |
 | --- | --- |
@@ -17,8 +17,8 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [parecer-c0.md](sep-0005/parecer-c0.md) | C0, P8: a recomendação, as decisões D-C0-5 a D-C0-13 propostas e o que falta conferir |
 | [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs no repositório do CTK. [Prompt](sep-0005/prompt-c1.md) |
 | [especificacao-c2.md](sep-0005/especificacao-c2.md) | C2: composição de consultas, como dado e por um builder; o que a distingue dos pipes do shell; e o lote JSONL adiado |
-| [especificacao-c3a-1.md](sep-0005/especificacao-c3a-1.md) | C3a, primeira parte, proposta: o gate comum da `sawe`, quem é reconhecido, os nomes, o `sawe-role` congelado e a migração do `coordinator-sawe.json` |
-| [contratos-c3a-1.md](sep-0005/contratos-c3a-1.md) | C3a, primeira parte, proposta: a ficha de cada uma das 18 capacidades e como um contrato experimental muda |
+| [especificacao-c3a-1.md](sep-0005/especificacao-c3a-1.md) | C3a, primeira parte: o gate comum da `sawe`, quem é reconhecido, os nomes, o `sawe-role` congelado e a migração do `coordinator-sawe.json` |
+| [contratos-c3a-1.md](sep-0005/contratos-c3a-1.md) | C3a, primeira parte: a ficha de cada uma das 18 capacidades e como um contrato experimental muda |
 
 ## Concluída: SEP-0003
 
