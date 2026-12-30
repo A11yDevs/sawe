@@ -1,6 +1,6 @@
 # E1-a: o consumidor declarado
 
-**Estado:** proposta. Só começa depois do merge da [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md). **Base:** `main` depois dela. **Anexo:** o [protótipo](prototipo-consumidor.patch), descartável, sobre `4e05609`. [Prompt](prompt-consumidor.md).
+**Estado:** autorizada pelo mantenedor em 30/12/2026, depois do merge da [#188](https://github.com/A11yDevs/sawe/pull/188), que ratificou a [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md). **Base:** `main` depois dela. **Anexo:** o [protótipo](prototipo-consumidor.patch), descartável, sobre `4e05609`. [Prompt](prompt-consumidor.md).
 
 ## 1. O problema
 

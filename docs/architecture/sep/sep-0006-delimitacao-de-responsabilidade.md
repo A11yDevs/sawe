@@ -1,6 +1,6 @@
 # SEP-0006 — Delimitação de responsabilidade e contrato genérico
 
-**Estado:** proposta. O mantenedor deu a direção em 30/12/2026: remover o legado, quebrar a compatibilidade das interfaces e reduzir o recorte. As decisões do §7 só valem com a ratificação, no merge da PR que traz esta SEP. Até lá, nada muda no código.\
+**Estado:** aceita. Ratificada pelo mantenedor em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188), com a direção que ele deu nesse dia: remover o legado, quebrar a compatibilidade das interfaces e reduzir o recorte. Cada decisão do §7 vale; o código a cumpre por partes, nas PRs do [plano](../../specs/1.4.0/plano.md#4-prs).\
 **Data:** 30/12/2026.\
 **Horizonte:** release 1.4.0. A 1.3.0 e o que ela garantiu não mudam.\
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [SEP-0004](sep-0004-transicoes-declarativas.md) · [SEP-0005](sep-0005-reflective-composable-capabilities.pt-br.md), emendada junto (§13.5 dela) · [plano da 1.4.0, com o inventário](../../specs/1.4.0/plano.md)
@@ -91,16 +91,16 @@ O fim é julgado pela mesma função que hoje admite encerrar uma operação (`m
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-SEP6-01 | Separar a consistência do trabalho da coordenação operacional. Despacho, sessões, publicação e outros efeitos externos são do coordenador e da plataforma; o SAWE observa e verifica. | Proposta |
-| D-SEP6-02 | Segurança operacional e isolamento são da plataforma e do ambiente. O SAWE mantém a validade e a autoridade do que muda o estado do processo, sob o modelo de confiança do §5. | Proposta |
-| D-SEP6-03 | Contrato nominal genérico, com consumidor declarado no perfil. O uso ordinário não exige OpenCode nem Orca. O nome do consumidor é escopo, e não identidade. | Proposta |
-| D-SEP6-04 | Consultas e registros ordinários são oferecidos; operações sensíveis ficam fechadas; nenhum efeito externo é acrescentado. | Proposta |
-| D-SEP6-05 | Romper a compatibilidade da superfície 1.x e retirar o legado, sem alias, shim, implementação dupla ou downgrade. **O número continua 1.4.0, como exceção de protótipo ao SemVer**, dita nas notas da release. A promessa da D-SP-3 termina na 1.3.0, e a próxima promessa de estabilidade pede decisão própria. | Proposta |
-| D-SEP6-06 | Quebrar a interface não autoriza apagar dados. O formato do journal não muda. As pendências reais são tratadas com a 1.3.0 antes do corte, e nenhuma autorização antiga vale no caminho novo. **Um journal novo não apaga um impedimento antigo:** ele só serve a trabalhos e recursos comprovadamente independentes do que ficou incerto. Sem saber a abrangência de uma pendência, a adoção do escopo afetado é adiada ([corte](../../specs/1.4.0/plano.md#6-o-corte-na-sua-máquina)). | Proposta |
-| D-SEP6-07 | Plugin do Orca em repositório próprio, só de leitura, cliente do contrato público. O SAWE não depende dele. A prova da API vem antes do compromisso com o painel; se ela falhar, a 1.4.0 segue sem plugin. | Proposta |
-| D-SEP6-08 | Qualificar com um caso real iniciado por uma issue, em relato descritivo. Sem comparação A/B/C, ganho percentual ou afirmação causal. | Proposta |
-| D-SEP6-09 | MCP (C4), operação sensível por nome (C3b), C5, C6, eventos e escrita no plugin ficam para depois da 1.4.0. | Proposta |
-| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. Solta só a falta de prova do objetivo; a conformidade independente continua julgada pela sua regra. | Aprovada em 30/12/2026; vale com o merge |
+| D-SEP6-01 | Separar a consistência do trabalho da coordenação operacional. Despacho, sessões, publicação e outros efeitos externos são do coordenador e da plataforma; o SAWE observa e verifica. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-02 | Segurança operacional e isolamento são da plataforma e do ambiente. O SAWE mantém a validade e a autoridade do que muda o estado do processo, sob o modelo de confiança do §5. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-03 | Contrato nominal genérico, com consumidor declarado no perfil. O uso ordinário não exige OpenCode nem Orca. O nome do consumidor é escopo, e não identidade. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-04 | Consultas e registros ordinários são oferecidos; operações sensíveis ficam fechadas; nenhum efeito externo é acrescentado. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-05 | Romper a compatibilidade da superfície 1.x e retirar o legado, sem alias, shim, implementação dupla ou downgrade. **O número continua 1.4.0, como exceção de protótipo ao SemVer**, dita nas notas da release. A promessa da D-SP-3 termina na 1.3.0, e a próxima promessa de estabilidade pede decisão própria. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-06 | Quebrar a interface não autoriza apagar dados. O formato do journal não muda. As pendências reais são tratadas com a 1.3.0 antes do corte, e nenhuma autorização antiga vale no caminho novo. **Um journal novo não apaga um impedimento antigo:** ele só serve a trabalhos e recursos comprovadamente independentes do que ficou incerto. Sem saber a abrangência de uma pendência, a adoção do escopo afetado é adiada ([corte](../../specs/1.4.0/plano.md#6-o-corte-na-sua-máquina)). | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-07 | Plugin do Orca em repositório próprio, só de leitura, cliente do contrato público. O SAWE não depende dele. A prova da API vem antes do compromisso com o painel; se ela falhar, a 1.4.0 segue sem plugin. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-08 | Qualificar com um caso real iniciado por uma issue, em relato descritivo. Sem comparação A/B/C, ganho percentual ou afirmação causal. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-09 | MCP (C4), operação sensível por nome (C3b), C5, C6, eventos e escrita no plugin ficam para depois da 1.4.0. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
+| D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. Solta só a falta de prova do objetivo; a conformidade independente continua julgada pela sua regra. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
 
 ## 8. Conclusão
 

@@ -1,7 +1,7 @@
 # 1.4.0: parecer, inventário e plano
 
 **Data:** 30/12/2026. **Destinatário:** mantenedor. **Base:** `main@4e05609`, tag `v1.3.0` em `8d95060`, CTK 0.3.0.
-**Estado:** proposto. Vale com a ratificação da [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md) e da emenda da SEP-0005, no merge da PR que os traz. Antes disso, nenhuma refatoração começa.
+**Estado:** em vigor desde 30/12/2026, com a ratificação da [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md) e da emenda da SEP-0005, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188).
 
 ## 1. Parecer
 

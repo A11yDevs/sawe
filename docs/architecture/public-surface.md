@@ -4,7 +4,7 @@
 
 A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página e contra invocações reais por `tests/test_public_surface.py` e contra a wheel instalada por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). A decisão D-SP-2 foi **decidida pelo mantenedor em 22/12/2026**; as demais (D-SP-1 e D-SP-3 a D-SP-8) foram **ratificadas pelo mantenedor no merge da #99 (22/12/2026)**.
 
-> **Proposta para a 1.4.0, ainda sem vigor.** A [SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md) (D-SEP6-05) propõe que a promessa desta página termine na 1.3.0: a gramática de comandos sai, sem alias, e fica só a interface por nome, `NOME@VERSÃO`. Até a ratificação e a PR que faz a troca, esta página vale como está. Os contratos por nome continuam experimentais na 1.4.0: mudam entre releases só com aviso nas notas, e uma promessa nova de estabilidade pede decisão própria.
+> **Decidido para a 1.4.0.** Pela [SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md) (D-SEP6-05), ratificada em 30/12/2026, a promessa desta página termina na 1.3.0: a gramática de comandos sai, sem alias, e fica só a interface por nome, `NOME@VERSÃO`. Até a PR que faz a troca, esta página diz o que está em `main`. Os contratos por nome continuam experimentais na 1.4.0: mudam entre releases só com aviso nas notas, e uma promessa nova de estabilidade pede decisão própria.
 
 ## O que "estável" significa na 1.x (D-SP-3)
 
