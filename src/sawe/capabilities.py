@@ -16,7 +16,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
+from typing import Any, Callable, Collection, Iterable, Mapping, NamedTuple, Sequence
 
 from ctk import Binding, Outcome, Provider, Service, snapshot
 from ctk.cli import main as command
@@ -26,7 +26,7 @@ from . import cli, consumers, context, mediation, planning, planning_ir
 from .composition import Composition, Runtime
 from .consumers import CAPABILITIES, LOCAL, QUERY
 from .domain import Domain
-from .journal import JournalError, JournalReading, StaleError
+from .journal import JournalError, JournalReading, StaleError, attributed
 from .layout import ConfigLayout, default_state_root
 from .mediation import Prepared, Seen
 from .profile import ProfileError, ProjectProfile
@@ -85,9 +85,9 @@ CARDS: Mapping[str, Card] = {
     "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B), {
         "domain": S, "work_unit": S, "profile": S, "now.next": S_OR_NULL, "now.next_kind": S, "snapshot": O, "sources": O, "gaps": A},
         {"target": WORK, "compact": True}, extended=True),
-    OBSERVE: Card("One operation and its events.", OF, {
+    OBSERVE: Card("One operation, and for which consumer each event was asked.", OF, {
         "operation_id": S, "state": S, "capability": S, "target": S, "profile": S_OR_NULL, "domain": S, "unit_id": S,
-        "dispatch_id": S_OR_NULL, "events[].at": NUMBER, "events[].kind": S}, OPERATION),
+        "dispatch_id": S_OR_NULL, "events[].at": NUMBER, "events[].kind": S, "events[].by": {"type": ["object", "null"]}}, OPERATION),
     "workflow.status@1": Card("What is pending.", EMPTY, {
         "journal": O, "pending[].operation_id": S, "pending[].state": S, "pending_elsewhere": {"type": "integer"}}, {}),
     "host.doctor@1": Card("Whether the installation works.", EMPTY, CHECKS, {}, CHECKS),
@@ -102,7 +102,7 @@ CARDS: Mapping[str, Card] = {
     "workflow.propose@1": Card("The next step, only proposed.", _closed("target", **TARGET, **LIMITED), {
         "guided": B, "status": S, "work_unit.domain": S, "work_unit.id": S, "goal": S, "reasons": A, "comparison.result": S},
         {"target": WORK}, {"status": S}, True),
-    "workflow.next@1": Card("Record a work and tell what is next.", _closed("target", **TARGET, compact=B), {
+    "workflow.next@1": Card("Record a work and tell what is next. The record names no consumer.", _closed("target", **TARGET, compact=B), {
         "work_unit": S, "next": S, "next_kind": S}, {"target": WORK, "compact": True}),
     "workflow.register@1": Card("Record a dispatch already made.", _closed("target dispatch purpose", **TARGET, dispatch=S, purpose=S), {
         "created": B, "operation_id": S, "state": S, "target": S},
@@ -359,7 +359,8 @@ class _Judged:
         try:
             profile, domain, runtime = host.resolved  # type: ignore[misc]
             args = self._scoped(value, profile, domain, runtime)
-            ctx = (_Query if self._kind == QUERY else cli.Context)(args, host.composition)
+            ctx = _Query(args, host.composition) if self._kind == QUERY else mediation.Request(
+                args, host.composition, consumer=caller.consumer, capability=self._name)
             ctx._resolved = host.resolved  # type: ignore[misc, assignment]
             if self._kind == LOCAL:
                 watch = _Watch(ctx.journal_path, (runtime.domain, profile.name), value.get("target"), args.operation, value.get("dispatch"))
@@ -434,6 +435,8 @@ class _Judged:
         if self._action == "status":
             result = {"journal": result["journal"], "pending": result["pending"],
                       "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
+        if self._action == "operation show":
+            result = {**result, "events": [{**event, "by": by} for event, by in zip(result["events"], attributed(result["events"]))]}
         with closing(mediation._read(ctx.journal_path)) as copy:
             rows = {row["operation_id"]: row for row in copy.every()}
             elsewhere = {*copy.profiles(), *host.layout.list_profiles()} - {profile.name}
@@ -444,16 +447,29 @@ class _Judged:
         def names(some: Iterable[Mapping[str, Any]]) -> set[Any]:
             return {x for row in some for x in (row["dispatch_id"], *hides(row)) if x}
         hidden = names(others.values()) - names(row for i, row in rows.items() if i not in others)
-        return _cleaned(result, others, hidden, elsewhere)
+        return _cleaned(result, others, hidden, elsewhere, context.REASONS | getattr(runtime, "reasons", frozenset()))
 
 
 # What an answer says in the words of whoever failed. A text of somebody else may have anything in it.
-SAID = frozenset({"detail", "error", "notes", "unread", "why"})
+SAID = frozenset({"detail", "error", "notes", "unread"})
+WITHHELD = "why_withheld"  # true beside what had a reason that is no code of the domain: there is one, and it is not told
 WHOLE = frozenset({"model", "pddl", "proposal"})  # a digest is of each of them, as it is
 OF_ANOTHER = ("operation_id", "id", "state", "recorded_state", "capability")
 
 
-def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere: set[str]) -> Any:
+def _reason(why: Any, known: Collection[str]) -> tuple[Any, bool]:
+    """(what may be told of a reason, whether some of it was withheld): only the codes that the domain has for one (D-CG-6)."""
+    if isinstance(why, (list, tuple)):
+        told = [one for one in why if isinstance(one, str) and one in known]
+        withheld = len(told) != len(why)
+        return told if told or not withheld else None, withheld
+    # A report may have more than one, as ``role_mismatch,pr``.
+    if why is None or isinstance(why, str) and (why in known or set(why.split(",")) <= set(known)):
+        return why, False
+    return None, True
+
+
+def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere: set[str], reasons: Collection[str] = ()) -> Any:
     """An answer without the text of a failure and, of an operation of another profile, with its id, its state and its capability only.
     What is said about one is left out, also under its id, unless it is a reason of the answer: that has its code too.
     ``elsewhere``: the other profiles, by name, because a check may be called ``profile`` too."""
@@ -466,10 +482,17 @@ def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere:
             return {k: value[k] for k in ("code", "operation", *OF_ANOTHER[2:]) if k in value}
         if its(value):
             return {k: value[k] for k in OF_ANOTHER if k in value}
-        return {k: v if k in WHOLE else _cleaned(v, others, hidden, elsewhere) for k, v in value.items()
-                if k not in SAID and k not in others and not (isinstance(v, str) and (v in hidden or k == "profile" and v in elsewhere))}
+        told, withheld = {}, False
+        for k, v in value.items():
+            if k == "why":
+                v, withheld = _reason(v, reasons)
+                if v is not None or not withheld:
+                    told[k] = v
+            elif k not in SAID and k not in others and not (isinstance(v, str) and (v in hidden or k == "profile" and v in elsewhere)):
+                told[k] = v if k in WHOLE else _cleaned(v, others, hidden, elsewhere, reasons)
+        return {**told, WITHHELD: True} if withheld else told
     if isinstance(value, (list, tuple)):
-        return [_cleaned(one, others, hidden, elsewhere) for one in value if not (isinstance(one, str) and one in hidden) and not (
+        return [_cleaned(one, others, hidden, elsewhere, reasons) for one in value if not (isinstance(one, str) and one in hidden) and not (
             about(one) and "code" not in one) and not (
             isinstance(one, Mapping) and not its(one) and any(isinstance(v, str) and v in hidden for v in one.values()))]
     return value

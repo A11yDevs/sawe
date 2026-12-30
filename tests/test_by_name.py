@@ -56,7 +56,7 @@ def test_c3a_20_the_entry_refuses_what_is_not_of_the_grammar_or_of_the_profile(d
 
 # --- the same work, by a command and by its name -------------------------------------------------------------------------------------
 
-SAID = {"detail", "error", "notes", "unread", "why"}  # what somebody else wrote does not go out by name (7.5)
+SAID = {"detail", "error", "notes", "unread", "why", "why_withheld"}  # what somebody else wrote does not go out by name (7.5)
 
 
 def plain(value):
@@ -70,14 +70,21 @@ def plain(value):
     return value
 
 
+def unnamed(result):
+    """Without what only a name tells."""
+    return result if "events" not in result else {**result, "events": [
+        {k: v for k, v in e.items() if k != "by"} for e in result["events"] if e["kind"] != "requested"]}
+
+
 def kept(path):
-    """The journal, without the same."""
+    """The journal, without the same, and without what only a name records: for which consumer it was."""
     with sqlite3.connect(path / "state/journal.db") as db:
         db.row_factory = sqlite3.Row
         found = {table: [dict(r) for r in db.execute(f"select * from {table} order by rowid")] for table in ("operations", "events", "units", "unit_references")}
     for rows in found.values():
         for row in rows:
             row.update({k: json.loads(v) for k, v in row.items() if isinstance(v, str) and v[:1] in "{["})
+    found["events"] = [{k: v for k, v in row.items() if k != "id"} for row in found["events"] if row["kind"] != "requested"]
     return plain(found)
 
 
@@ -98,7 +105,7 @@ def test_c3a_20_in_software_a_name_does_what_its_command_did(tmp_path, capsys):
         old = one.run(*words)
         code, new = two.named(name, value)
         assert (code, new["status"]) == (0, "ok"), (name, new)
-        assert plain(new["result"]) == plain(told(old)), name
+        assert plain(unnamed(new["result"])) == plain(told(old)), name
         assert kept(one.path) == kept(two.path), name
         return old, new["result"]
     first = same(("operation", "register", issue, *P, "--dispatch", dispatch, "--purpose", "implementation"),
@@ -135,7 +142,7 @@ def test_c3a_20_in_documents_a_name_does_what_its_command_did(tmp_path, capsys):
                                (("context", "report", *P), "workflow.context@1", {"target": "report"}),
                                (("operation", "show", ids[0]), "workflow.operation@1", {"operation": ids[1]})):
         old, new = one.run(*words), two.ask(name, value)
-        said = new["result"] if new["status"] == "ok" else new["details"]
+        said = unnamed(new["result"] if new["status"] == "ok" else new["details"])
         executions = [json.dumps(plain(x)) for x in (old, said)]
         assert re.sub(r"[0-9a-f]{64}", "DIGEST", executions[0]) == re.sub(r"[0-9a-f]{64}", "DIGEST", executions[1]), name
 

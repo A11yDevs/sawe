@@ -628,6 +628,7 @@ class DocumentsHost:
         """A document of the library of this profile, or ``ValueError``."""
         self._folder(profile, target)
 
+    reasons = frozenset({"the document is not there", "no operation is open", "hash_mismatch", "another_text", "structure_not_available"})
     record_machine = TRACK  # what a record asked for by name is judged by (``sawe.mediation.Mediated``)
 
     def record_facts(self, journal: Journal, profile, record: Mapping[str, Any], event: str) -> dict[str, Any]:

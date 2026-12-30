@@ -27,7 +27,7 @@
 | `profile.list@1` | `query` | vazia | `profiles` | — |
 | `profile.show@1` | `query` | `name` | `name`, `domain`, `config_keys` | `error`, `NOT_FOUND` |
 | `workflow.context@1` | `query` | `target`, `compact?` e os do domínio | `domain`, `work_unit`, `profile`, `now.next`, `now.next_kind`, `snapshot`, `sources`, `gaps` | — |
-| `workflow.operation@1` | `query` | `operation` | `operation_id`, `state`, `capability`, `target`, `profile`, `domain`, `unit_id`, `dispatch_id`, `events[].at`, `events[].kind` | — |
+| `workflow.operation@1` | `query` | `operation` | `operation_id`, `state`, `capability`, `target`, `profile`, `domain`, `unit_id`, `dispatch_id`, `events[].at`, `events[].kind`, `events[].by` | — |
 | `workflow.status@1` | `query` | vazia | `journal`, `pending[].operation_id`, `pending[].state`, `pending_elsewhere` | — |
 | `host.doctor@1` | `query` | vazia | `checks[].check`, `checks[].ok` | `blocked`, se uma conferência falha, com `checks` em `details` |
 | `workflow.reconcile.preview@1` | `query` | `operation` | `observations` | `refused`, `NOT_MEDIATED` |

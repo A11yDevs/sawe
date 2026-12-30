@@ -67,6 +67,7 @@ from .orca import ended as is_over
 from .orca import noted, observed, same_execution, summarized
 from .claude import ClaudeCode
 from .pi import Pi
+from .reasons import REASONS
 from .reconciliation import ENDED
 from .transcript import RuntimeEvidenceError, Session, evaluate
 
@@ -1556,6 +1557,7 @@ class OrcaRuntime:
 
     # What a record asked for by name is judged by (``sawe.mediation.Mediated``).
     record_machine = FOLLOW
+    reasons = REASONS  # the ``why`` that may be told by name
 
     def record_facts(self, journal: Journal, profile: ProjectProfile, record: Mapping[str, Any], event: str) -> dict[str, Any]:
         return self.followed_by(journal, record["operation_id"], record["state"], event)[0]

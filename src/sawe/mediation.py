@@ -19,7 +19,7 @@ from . import cli
 from .consumers import CAPABILITIES, QUERY, SENSITIVE
 from .domain import Domain
 from .engine import Action, DecisionEngine
-from .journal import Journal, JournalReading, StaleError
+from .journal import Journal, JournalReading, RequestedJournal, StaleError
 from .machine import ADMITTED, UNKNOWN, Machine
 from .opa import OPA
 from .profile import ProjectProfile
@@ -138,6 +138,18 @@ class Query(cli.Context):
         if self.args.cmd != "status":
             return _read(self.journal_path)
         return _read(self.journal_path, _Own, self.runtime.domain, self.profile.name)
+
+
+class Request(cli.Context):
+    """What a request that records by name writes in: the journal says for which consumer it was, and by what name."""
+
+    def __init__(self, args: Any, composition: Any, *, consumer: str, capability: str):
+        super().__init__(args, composition)
+        self._for = {"consumer": consumer, "capability": capability}
+
+    @cached_property
+    def journal(self) -> RequestedJournal:  # type: ignore[override]
+        return RequestedJournal(self.journal_path, **self._for)
 
 
 def _read(path: Path, kind: type[JournalReading] = JournalReading, *of: str) -> JournalReading:

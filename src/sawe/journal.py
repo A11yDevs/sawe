@@ -588,9 +588,12 @@ class Journal:
 
     def current(self, operation_id: str) -> tuple[dict[str, Any] | None, int]:
         """An operation and its revision, read together: anything recorded of it, its state, its observation or its calls, changes it."""
-        with self.transaction() as connection:
+        with closing(self._connect()) as connection:
+            connection.execute("begin")  # it only reads, in one moment
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
-            return (None if row is None else _row(row)), self._revision(connection, operation_id)
+            found = (None if row is None else _row(row)), self._revision(connection, operation_id)
+            connection.execute("rollback")
+            return found
 
     @staticmethod
     def _revision(connection: sqlite3.Connection, operation_id: str) -> int:
@@ -1181,6 +1184,70 @@ class Journal:
             )]
         finally:
             connection.close()
+
+
+REQUESTED = "requested"
+
+
+class RequestedJournal(Journal):
+    """The journal as one request by name writes in it (SEP-0006, D-CG-4).
+
+    Each transaction that records events of an operation also records one of its own, ``requested``: for which consumer it was asked,
+    by what name, and the kinds that it caused, in order. Neither is there without the other, and the others are as they always were.
+    The file is made only when there is something to write: a request that is refused before leaves no journal, and no folder.
+    """
+
+    def __init__(self, path: Path, *, consumer: str, capability: str):
+        self.path, self._by, self._capability = Path(path), {"consumer": consumer, "assurance": "declared"}, capability
+        self._made = (self.path.is_symlink() or self.path.exists()) and (not self.path.is_file() or _found(self.path) != _EMPTY)
+        if self._made:
+            super().__init__(path)
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._made:
+            return super()._connect()
+        empty = sqlite3.connect(":memory:", isolation_level=None)  # what a journal that is not there says
+        _create(empty)
+        empty.row_factory = sqlite3.Row
+        empty.execute("pragma query_only=on")
+        return empty
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        if not self._made:
+            self._made = True
+            super().__init__(self.path)
+        with super().transaction() as connection:
+            last = connection.execute("select coalesce(max(id), 0) from events").fetchone()[0]
+            yield connection
+            caused: dict[str, list[str]] = {}
+            for row in connection.execute("select operation_id, kind from events where id>? order by id", (last,)):
+                caused.setdefault(row["operation_id"], []).append(row["kind"])
+            for operation_id, kinds in caused.items():
+                self._event(connection, operation_id, REQUESTED, {"by": self._by, "capability": self._capability, "of": kinds})
+
+
+def attributed(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any] | None]:
+    """For each event of one operation, in order, for which consumer it was asked by name; None if nothing says so.
+
+    ``requested`` speaks of the ones that are right before it, if they are what it says. Nobody says for whom the others were."""
+    found: list[dict[str, Any] | None] = []
+    kinds: list[str] = []
+    for event in events:
+        kinds.append(event["kind"])
+        found.append(None)
+        if event["kind"] != REQUESTED:
+            continue
+        try:
+            told = json.loads(event["detail"])
+            by, of = told["by"], told["of"]
+            good = (set(by) == {"consumer", "assurance"} and isinstance(by["consumer"], str) and by["assurance"] == "declared"
+                    and isinstance(of, list) and of and REQUESTED not in of and kinds[-1 - len(of):-1] == of)
+        except (TypeError, ValueError, KeyError):
+            continue
+        if good:
+            found[-1 - len(of):] = [dict(by)] * (len(of) + 1)
+    return found
 
 
 class _Kept(sqlite3.Connection):
