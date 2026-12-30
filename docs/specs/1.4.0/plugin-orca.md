@@ -1,6 +1,6 @@
 # Painel do Orca: prova da API e recorte
 
-**Estado:** a prova está preparada e **não foi executada**: não há Orca no ambiente do arquiteto. O painel só começa com a prova aprovada (D-SEP6-07).
+**Estado:** prova **aprovada com ressalva** em 30/12/2026, na máquina do mantenedor (Orca 1.4.326, API 1.10). O painel é viável. Ele só começa depois da E1-a e da criação do repositório pelo mantenedor (D-SEP6-07).
 
 ## 1. O que a documentação diz
 
@@ -14,7 +14,7 @@ Lida no repositório público do Orca, nas tags v1.4.322, v1.4.326 e v1.4.328. A
 | Preferência local | `settings` e `storage` do plugin | — |
 | Workspace remoto (SSH, WSL) | O worker roda sempre no desktop | Para um workspace remoto, o painel consulta o SAWE do desktop, e precisa dizer isso |
 
-No papel, é viável. Falta confirmar na versão instalada.
+A prova abaixo confirmou os três primeiros na versão instalada. Preferências do plugin e workspace remoto não foram testados.
 
 ## 2. A prova
 
@@ -25,7 +25,26 @@ python3 docs/specs/1.4.0/poc-orca.py            # só mostra o plugin
 python3 docs/specs/1.4.0/poc-orca.py --testar   # pergunta, testa e descarrega
 ```
 
-Leia o relatório antes de colá-lo: ele só tem sim e não, contagens, códigos e versões. O script foi exercitado contra uma CLI simulada, com o worker rodando em Node de verdade; isso testa o script, e não o Orca.
+Leia o relatório antes de colá-lo: ele só tem sim e não, contagens, códigos e versões. 
+### Resultado
+
+| O que se testou | Resultado |
+| --- | --- |
+| Manifesto, aprovação, carga e retirada | Sim. O Orca disse que o worker roda com o acesso da conta da pessoa: é a limitação esperada, e não um isolamento |
+| Workspace em foco, achado na lista, com caminho | Sim; os 15 workspaces têm caminho. Nenhum em outra máquina, logo o caso remoto **não foi testado** |
+| Resposta e erro tipados, programa ausente, demora cortada | Sim, os quatro, no worker e no painel |
+| Painel aberto pela CLI e atualizado a pedido | Sim |
+| `sawe` chamada pelo worker | **Não encontrada.** O worker não achou o programa no `PATH` dele. A prova não distingue se a `sawe` não está instalada ou se só está fora desse `PATH`. A chamada real continua sem prova |
+| Leitura no tema escuro | **Falhou.** O texto não aparecia; só foi lido ao ser selecionado. O defeito é do painel de teste, que não usava as cores do Orca |
+
+Duas exigências novas para o painel:
+
+- **P-1.** O caminho da `sawe` é uma preferência do plugin. Sem ele, ou se o programa não for achado, o painel diz isso e como resolver, e nunca mostra um estado vazio. O primeiro passo da E2 é provar `host.whoami@1` pelo worker, com a `sawe` instalada.
+- **P-2.** As cores vêm das variáveis do Orca (`--orca-foreground`, `--orca-background` e as outras) e acompanham a troca de tema. Texto e foco legíveis no claro e no escuro, com contraste de pelo menos 4,5:1; nenhum estado dito só pela cor.
+
+O script já usa as cores do Orca desde então, e essa correção não foi vista em um Orca.
+
+### O que cada resultado pede
 
 | Resultado | O que fazer |
 | --- | --- |
@@ -49,4 +68,4 @@ Só lê. Versão própria, sem código do SAWE dentro e sem que o SAWE dependa d
 - Atualiza quando a pessoa pede ou quando o painel abre com a leitura velha. No domínio de software, cada consulta pergunta ao GitHub, ao Orca e ao validador; por isso não há atualização contínua.
 - Desligado, nada muda no trabalho.
 
-**Aceite:** os quatro estados (com dados, erro, indisponível, velho) testados com respostas gravadas do contrato; as mesmas consultas por um cliente que não é o Orca; uma busca no código sem `execute`, `next@1` ou escrita; e o painel visto em um workspace real.
+**Aceite:** P-1 e P-2; os quatro estados (com dados, erro, indisponível, velho) testados com respostas gravadas do contrato; as mesmas consultas por um cliente que não é o Orca; uma busca no código sem `execute`, `next@1` ou escrita; e o painel visto em um workspace real.

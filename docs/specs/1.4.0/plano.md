@@ -65,7 +65,7 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | E1-b | Superação por evidência, no kernel e nos dois domínios | E1-a | A tabela do §4.1 nos dois domínios |
 | E1-c | Corte da execução: despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
-| E2 | Painel do Orca, em outro repositório | E1-a e a prova aprovada | [Plano do plugin](plugin-orca.md) |
+| E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
 | E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d | R6-06 e R6-07 |
 
 E2 não bloqueia nenhuma outra. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
@@ -91,7 +91,7 @@ A regra precisa valer também para o `held` da conformidade, a base do plano em 
 | R6-02 | E1-a, E1-c, E1-d | Inventário acima conferido contra a wheel; negativas dos caminhos retirados; notas com as quebras |
 | R6-03 | E1-a | Cliente sem Orca nem OpenCode, em processo separado, sobre a wheel |
 | R6-04 | E1-a a E1-c | Oráculos e mutações: retirar a validação, a revisão, a proteção contra repetição ou a distinção entre fim e efeito tem de ser detectado |
-| R6-05 | E0 e E2 | Relatório da prova; painel testado ou adiamento registrado |
+| R6-05 | E0 e E2 | [Resultado da prova](plugin-orca.md#resultado); painel testado ou adiamento registrado |
 | R6-06 | E3 | Relato do caso real, com o que não foi observado dito como tal |
 | R6-07 | E3 | Gates, wheel qualificada com SHA-256, CTK fixado, corte abaixo seguido |
 

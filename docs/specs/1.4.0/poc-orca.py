@@ -80,6 +80,7 @@ export default function activate(orca) {
 """
 PANEL = """<!doctype html>
 <html lang="pt-BR"><meta charset="utf-8"><title>SAWE (PoC)</title>
+<style>body { color: var(--orca-foreground); background: var(--orca-background) }</style>
 <body><h1>SAWE (PoC)</h1><button id="again">Atualizar</button><dl id="told" aria-live="polite"></dl><script src="./panel.js"></script></body></html>
 """
 SCRIPT = r"""
