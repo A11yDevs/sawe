@@ -812,7 +812,7 @@ São 18 nomes, um para cada consulta e cada registro local ([fichas](../specs/se
 | Mudança da política, ou do que foi observado fora do journal, entre o julgamento e a gravação local | Intervalo declarado |
 | Mudança externa entre a última conferência e um envio | Intervalo declarado, que já existia |
 
-**Isto é mediação, e não isolamento.** Vale contra um engano. Um agente que rode um comando comum, o Python direto ou outro programa passa ao largo, e o RC-14 continua aberto ([especificação, §3](../specs/sep-0005/especificacao-c3a-1.md#3-mediação-não-é-isolamento)).
+**Isto é mediação, e não isolamento.** Vale contra um engano. Um agente que rode um comando comum, o Python direto ou outro programa passa ao largo ([especificação, §3](../specs/sep-0005/especificacao-c3a-1.md#3-mediação-não-é-isolamento)). O isolamento é condição da C3b, e não mais do RC-14 ([SEP-0005, §13.5](sep/sep-0005-reflective-composable-capabilities.pt-br.md#135-o-corte-da-140)). O que falta ao RC-14 é retirar os caminhos legados, até a E1-d.
 
 **O que a 1.4.0 retirou:** o comando `sawe-role`; o reconhecimento de quem pede pela sessão do OpenCode; `worker permissions … --role`; as regras geradas para um agente que coordena, com `integration/opencode/coordinator-sawe.json` e a receita delas. As regras dos workers ([por finalidade](#permissoes-por-finalidade)) continuam.
 

@@ -101,6 +101,13 @@ def book(place):
     return Journal(place.path / "state/journal.db")
 
 
+def other_profile(place):
+    """Another profile over the same journal, that declares the same consumers."""
+    place.declares({"coordinator": EVERY})
+    file = place.path / f"profiles/{place.main}.json"
+    file.with_name("other.json").write_text(json.dumps({**json.loads(file.read_text()), "name": "other"}))
+
+
 def events(place, operation):
     return place.call(OPERATION, {"operation": operation}, allows=None)[1]["result"]["events"]
 
@@ -393,6 +400,38 @@ def test_cg_06_one_that_was_registered_after_everything_was_looked_at_is_not_reg
     made, was = first[0]
     assert (made["created"], second["created"], second["operation_id"]) == (True, False, made["operation_id"])
     assert place.recorded == was and {(e["by"] or {}).get("consumer") for e in events(place, made["operation_id"])} == {"one"}
+
+
+def test_cg_08_an_execution_that_another_profile_registers_meanwhile_is_not_named(place, monkeypatch):
+    """After the scope was looked at and before it is adopted: the ID of the operation of the other profile is not told."""
+    other_profile(place)
+    real, theirs = Journal.adopt, []
+
+    def adopt(self, **more):
+        if not theirs:
+            theirs.append(None)
+            theirs[0] = place.call(REGISTER, place.value, allows=None, profile="other")[1]["result"]["operation_id"], place.recorded
+        return real(self, **more)
+    monkeypatch.setattr(Journal, "adopt", adopt)
+    code, out = place.call(REGISTER, place.value, allows=None)
+    operation, was = theirs[0]
+    assert (code, out["status"], codes(out)) == (1, "uncertain", ["AFTER_RECORD"]) and "operation" not in out and "operation" not in out["details"]
+    assert operation not in json.dumps(out) + place.err and place.recorded == was
+
+
+def test_a_work_that_another_profile_kept_is_prepared_once_for_the_one_that_asks(place, monkeypatch):
+    other_profile(place)
+    assert place.call("workflow.next@1", {"target": place.target}, allows=None, profile="other")[0] == 0
+
+    def kept():
+        with book(place).transaction() as connection:
+            return [row["profile"] for row in connection.execute("select profile from units")]
+    assert kept() == ["other"]
+    between = []
+    asked = policy_that_changes(monkeypatch, lambda: between.append((kept(), book(place).every())))
+    code, out = place.call(REGISTER, place.value, allows=None)
+    assert (code, out["result"]["created"], len(asked)) == (0, True, 2)
+    assert between == [([place.main], [])] and kept() == [place.main]  # the first of the two recorded the work, and nothing else
 
 
 @pytest.mark.parametrize("made", [True, False])
