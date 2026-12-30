@@ -1,6 +1,6 @@
 # SEP-0005 — Arquitetura reflexiva, tipada e componível de capacidades
 
-**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). No mesmo dia, o merge da [#173](https://github.com/A11yDevs/sawe/pull/173) concluiu a fatia C0: ratificou as D-SEP5-02, 06 e 13, e as D-C0-5 a 13 (§13.1). As outras seis decisões do §13 continuam propostas. O mantenedor também fez desta SEP a principal iniciativa arquitetural da release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). Ele autorizou a C1 no mesmo dia. As demais fatias aguardam evidência e autorização expressa do mantenedor. Nenhuma é requisito da release 1.2.0.\
+**Estado:** Aceita como direção, em parte. O mantenedor ratificou as D-SEP5-01, 03, 07, 08, 11 e 15 em 28/12/2026, no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e as D-SEP5-16 a 19, da emenda, em 29/12/2026, no merge da [#168](https://github.com/A11yDevs/sawe/pull/168). No mesmo dia, o merge da [#173](https://github.com/A11yDevs/sawe/pull/173) concluiu a fatia C0: ratificou as D-SEP5-02, 06 e 13, a parte da D-SEP5-04 sobre chamadas individuais e erros, e as D-C0-5 a 13 (§13.1). O resto da D-SEP5-04 e as outras cinco decisões do §13 continuam propostos. O mantenedor também fez desta SEP a principal iniciativa arquitetural da release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). Ele autorizou a C1 no mesmo dia, e ela está concluída: a release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) do CTK, com a prova no SAWE na [#175](https://github.com/A11yDevs/sawe/pull/175). As demais fatias aguardam evidência e autorização expressa do mantenedor. Nenhuma é requisito da release 1.2.0.\
 **Data:** 28/12/2026; emenda de 29/12/2026, com o Capability Toolkit (CTK), a ergonomia de CLI e SDK, e os providers; segunda emenda do mesmo dia, com as decisões da C0 (§13.1).\
 **Tipo:** Arquitetura e interoperabilidade.\
 **Horizonte:** Adoção incremental após a qualificação das fundações pertinentes da SEP-0004; o alvo é a release 1.3.0, com o recorte da D-SEP5-11, como as D-C0-11 e D-C0-13 o mudaram, e sem data (§11). Esta proposta não bloqueia os pilotos operacionais existentes.\
@@ -13,7 +13,7 @@ O SAWE (Symbolic Agentic Workflow Engine) deve expor suas funcionalidades públi
 
 Esta SEP propõe um registro de capacidades, reflexão, invocação tipada em JSON, uma interface de linha de comando (CLI) componível, um modelo limitado de composição declarativa e adaptadores de transporte, particularmente MCP. Uma composição registrada pode tornar-se uma capacidade. Os motores simbólicos existentes permanecem autoridades dentro de suas respectivas responsabilidades. Planejamento, permissão, autorização humana, execução, observação e comprovação continuam separados.
 
-A parte genérica disso (registro, reflexão, validação, invocação, composição e as projeções para cada interface) é proposta como o **Capability Toolkit (CTK)**: um toolkit independente de domínio para construir, estender e operar toolboxes de capacidades interoperáveis, por meio de capacidades computacionais reflexivas, tipadas e componíveis. O SAWE é o primeiro consumidor a qualificar, e a Acessilia Toolbox um segundo consumidor potencial. O CTK é uma biblioteca. Não é um motor de workflow, não autoriza nada e ainda não existe.
+A parte genérica disso (registro, reflexão, validação, invocação, composição e as projeções para cada interface) é o **Capability Toolkit (CTK)**: um toolkit independente de domínio para construir, estender e operar toolboxes de capacidades interoperáveis, por meio de capacidades computacionais reflexivas, tipadas e componíveis. O SAWE é o primeiro consumidor a qualificar, e a Acessilia Toolbox um segundo consumidor potencial. O CTK é uma biblioteca. Não é um motor de workflow e não autoriza nada. A release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) tem o registro, a reflexão, a invocação e a primeira CLI e SDK; a composição é da C2.
 
 A direção de longo prazo é um protocolo independente de implementação que também possa servir à Acessilia Toolbox e a outros sistemas. Não se exige outra linguagem universal, motor de workflow distribuído ou ampliação automática de autoridade.
 
@@ -136,7 +136,7 @@ Trata-se de uma decomposição lógica, não de uma obrigação de microsserviç
 
 | Dono | Responsabilidade |
 | --- | --- |
-| CTK (D-SEP5-18; ainda não existe) | Registro genérico, validação de descritores/contratos, reflexão, serviço de invocação, infraestrutura limitada de composição, as projeções para CLI e SDK, e os ports de contexto, mediação e execução. Sem semântica do SAWE, de um host, de um motor ou de um domínio. |
+| CTK (D-SEP5-18; sem composição até a C2) | Registro genérico, validação de descritores/contratos, reflexão, serviço de invocação, infraestrutura limitada de composição, as projeções para CLI e SDK, e os ports de contexto, mediação e execução. Sem semântica do SAWE, de um host, de um motor ou de um domínio. |
 | `sawe` | Invariantes existentes do journal/segurança, e a mediação que ele conecta àqueles ports. Se a C0 não sustentar um repositório separado, a parte genérica fica por um tempo aqui, em um módulo isolado, sob a mesma regra de imports (§4.2). Sem semântica de GitHub, Orca ou documentos. |
 | Pacotes de domínio (p. ex. `sawe_dev`) | Tipos semânticos, definições públicas de capacidades, propósitos, mapeamentos para ações de planejamento, regras de evidência do domínio. |
 | Pacotes de integração (p. ex. `sawe_orca`) | Implementações/adaptadores confiáveis, origem e identidade de observações, mediação do host, adaptadores de transporte e recibos específicos de efeito. |
@@ -269,7 +269,7 @@ Cada capacidade pública DEVE declarar:
 - Quando aplicáveis: precondições, efeitos esperados, requisitos de autorização, contrato de evidência/recibo e bindings de domínio; metadados descritivos não os impõem por si sós.
 - Vínculo e identidade de implementação confiável (nativa, subprocesso, adaptador remoto ou composição). Detalhes privados não precisam ser expostos.
 
-Preferir um subconjunto suportado, explicitamente documentado, do JSON Schema 2020-12 [R12]; contratos de objetos fechados por padrão, validação estrita, tratamento determinístico de números e sem coerção automática entre strings, números e booleanos. Rejeitar chaves duplicadas, números que não pertencem ao JSON e recuperação remota de schemas não confiáveis. O validador deve impor o perfil selecionado em runtime na nova interface pública; isso não redefine as decisões de validação exclusivamente para qualificação ou EFSM das SEP-0003/0004. A escolha proposta (D-SEP5-13) é um leitor nativo pequeno de um perfil fechado e versionado, sem validador adicional de terceiros no runtime da infraestrutura genérica, seja ela o CTK separado ou um módulo isolado (§10.1):
+Preferir um subconjunto suportado, explicitamente documentado, do JSON Schema 2020-12 [R12]; contratos de objetos fechados por padrão, validação estrita, tratamento determinístico de números e sem coerção automática entre strings, números e booleanos. Rejeitar chaves duplicadas, números que não pertencem ao JSON e recuperação remota de schemas não confiáveis. O validador deve impor o perfil selecionado em runtime na nova interface pública; isso não redefine as decisões de validação exclusivamente para qualificação ou EFSM das SEP-0003/0004. A escolha (D-SEP5-13) é um leitor nativo pequeno de um perfil fechado e versionado, sem validador adicional de terceiros no runtime da infraestrutura genérica, seja ela o CTK separado ou um módulo isolado (§10.1):
 
 | Categoria | Palavras-chave |
 | --- | --- |
@@ -354,7 +354,7 @@ Uma gramática com versão exata e um único payload estruturado:
 
 ```text
 sawe [<host-options>] [--profile NAME] [--mode observe|execute] [--confirm SHA256]
-     <capability-name>@<version> [--value] [<json-object>]
+     <capability-name>@<version> [--value] [--format json|human] [<json-object>]
 sawe [<host-options>] [--profile NAME] --jsonl
 sawe [--help]
 
@@ -474,7 +474,7 @@ O stdout para máquinas contém exclusivamente dados contratuais; stderr transpo
 
 O envelope é fechado e tem uma só forma, venha de quem vier o resultado (D-C0-8): `result` só em `ok`; `error`, com um código, só em `error`; `reasons` nos outros; `details`, de um tipo declarado, no que não é `ok`; e `operation`, com dono, ID e a capacidade que a observa, em `pending`, e em `uncertain` quando é conhecida. Um cancelamento é um `error` com código próprio.
 
- JSONL termina com código não zero em qualquer falha de requisição ou fluxo; os envelopes de cada registro são a referência, não o status de processo. Nenhuma invocação em lote é implicitamente atômica, e timeout/cancelamento não implica ausência de efeito.
+JSONL termina com código não zero em qualquer falha de requisição ou fluxo; os envelopes de cada registro são a referência, não o status de processo. Nenhuma invocação em lote é implicitamente atômica, e timeout/cancelamento não implica ausência de efeito.
 
 ### 6.3 Para agentes e para pessoas
 
@@ -704,7 +704,7 @@ Duas separações se confundem com facilidade, e têm evidências diferentes:
 
 A primeira não prova a segunda: um repositório pequeno com um só consumidor não demonstra portabilidade.
 
-**O CTK.** Mora no repositório `A11yDevs/ctk`, criado pelo mantenedor em 29/12/2026, com o módulo Python `ctk`, a distribuição `a11ydevs-ctk` e a licença MIT (D-C0-5). Ainda não tem código. CTK, SAWE e Acessilia Toolbox têm versões próprias. Um consumidor depende de uma versão exata e qualificada de um artefato, e uma atualização tem a sua qualificação e o seu rollback: nunca um branch flutuante em uma release, um submódulo Git obrigatório ou uma dependência circular. Para o SAWE, ele é uma dependência só de desenvolvimento até a C3a, e dali em diante uma dependência de runtime com versão exata e SHA-256 (D-C0-6); o que a D-SEP5-13 evita é um validador de terceiros. Enquanto for experimental, o protocolo mora com a sua implementação de referência.
+**O CTK.** Mora no repositório `A11yDevs/ctk`, criado pelo mantenedor em 29/12/2026, com o módulo Python `ctk`, a distribuição `a11ydevs-ctk` e a licença MIT (D-C0-5). A release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) entrega a C1, e `tests/test_ctk.py` compara três consultas do SAWE por ele com os comandos de hoje ([#175](https://github.com/A11yDevs/sawe/pull/175)). CTK, SAWE e Acessilia Toolbox têm versões próprias. Um consumidor depende de uma versão exata e qualificada de um artefato, e uma atualização tem a sua qualificação e o seu rollback: nunca um branch flutuante em uma release, um submódulo Git obrigatório ou uma dependência circular. Para o SAWE, ele é uma dependência só de desenvolvimento até a C3a, e dali em diante uma dependência de runtime com versão exata e SHA-256 (D-C0-6); o que a D-SEP5-13 evita é um validador de terceiros. Enquanto for experimental, o protocolo mora com a sua implementação de referência.
 
 **A volta.** O núcleo não depende de nada e tem poucos arquivos. Se a separação não compensar, ele volta ao SAWE como um módulo isolado, com os mesmos testes de imports. A conclusão desta SEP não depende do repositório.
 
@@ -746,7 +746,7 @@ Sem substituição incompatível da superfície pública estável da 1.0.0. Coma
 
 A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, C3a inteira, C3g e C3b, pela D-SEP5-11) tiver evidência, incluindo segundo domínio e uma composição registrada não trivial com duas ou mais capacidades. C4–C6 são direção e trabalho promovido separadamente, cada um por um caso concreto. Não adiar os pilotos existentes por esta iniciativa.
 
-**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. O alvo da release 1.3.0 é a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). Ele não tem data, e nenhum piloto ou outra release espera por ele. A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. A C0 está concluída, a C1 está autorizada, e autorizar cada fatia seguinte é uma decisão à parte.
+**Ordem de adoção.** Primeiro o SAWE, e depois a Acessilia Toolbox, se o projeto dela assim decidir. O alvo da release 1.3.0 é a C1, a C2, a primeira parte da C3a e a C3g (D-C0-11, D-C0-13). Ele não tem data, e nenhum piloto ou outra release espera por ele. A release não conclui esta SEP: o resto da C3a e a C3b esperam o isolamento. C4, C5 e C6 não são condições de nenhuma das duas. A C0 e a C1 estão concluídas, e autorizar cada fatia seguinte é uma decisão à parte.
 
 | ID | Critério de aceite proposto |
 | --- | --- |
@@ -760,7 +760,7 @@ A SEP poderá ser concluída quando o escopo obrigatório acordado (C0, C1, C2, 
 | RC-08 | Segundo domínio acrescenta descritores/implementações sem modificar CLI/compositor genéricos; testes de arquitetura/imports verificam dependências. |
 | RC-09 | Vetores de conformidade CLI e SDK produzem decisões/resultados equivalentes para mesmo contexto congelado, ou limitação explícita do transporte; sem bypass de adaptador. O mapeamento para MCP é documentado com vetores; os mesmos rodam contra o adaptador quando a C4 for promovida. |
 | RC-10 | Testes de valores esperados independentes, fixtures negativas de schemas, mutações e, quando pertinente, modelo TLC mais testes de correspondência de transições/intercalação em implementação. Limites/falhas de modelo são inconclusivos, nunca prova. |
-| RC-11 | Medir latência fria/quente, CPU/memória, bytes de payload, tamanho da descoberta de schemas, custos de inicialização e duração CI perante baseline; acordar orçamentos antes de promover implementação. Sem ganhos de desempenho alegados sem evidência. |
+| RC-11 | Medir latência fria/quente, CPU/memória, bytes de payload, tamanho da descoberta de schemas, custos de inicialização e duração CI perante baseline; os orçamentos da C0 estão adotados (D-C0-10), e cada fatia é medida contra eles antes de ser promovida. Sem ganhos de desempenho alegados sem evidência. |
 | RC-12 | Rollback preserva significado original do journal/evidências. Dry-run/observe por padrão e controle humano de ações sensíveis sobrevivem à migração; extensão incompatível exige decisão ratificada. |
 | RC-13 | Um grant dado sob uma configuração efetiva material é recusado sob outra, tanto o exato quanto o escopado, sem tentativa e sem chamada externa, também quando a mudança vem depois do preflight. Uma mudança não material não o invalida. Um grant sem o vínculo é recusado no caminho novo, e grants e journal antigos ficam como estão. |
 | RC-14 | Uma só CLI, com contexto verificado. Dois contextos legítimos veem visões diferentes de um só catálogo. Um contexto ausente, forjado, expirado ou de terceiro, um papel autodeclarado e um escopo, perfil, diretório, grant ou provider trocado não dão autoridade e causam zero efeitos. Nenhum caminho escapa do gate: CLI legada, SDK, stdin, lote, reflexão ou composição. A fronteira escolhida tem teste de integração no host real. No fim da C3a não existe `sawe-role` nem substituto dele. Só é atendido com isolamento, depois da 1.3.0 (D-C0-11). |
@@ -804,7 +804,7 @@ Um eventual protocolo aberto (nome de trabalho **Reflective Composable Capabilit
 
 As decisões abaixo registram direção arquitetural, não progresso de implementação. São dois grupos, e o último item diz o que a emenda não decide:
 
-- **Ratificadas:** só como direção, pelo mantenedor: seis (01, 03, 07, 08, 11 e 15) no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e quatro (16, 17, 18 e 19) no da [#168](https://github.com/A11yDevs/sawe/pull/168). Mais três (02, 06 e 13) foram ratificadas no da [#173](https://github.com/A11yDevs/sawe/pull/173), com as decisões do §13.1. Nenhum dos merges autorizou uma fatia. A C0 e a C1 foram autorizadas à parte, em 29/12/2026, e a C0 está concluída; as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
+- **Ratificadas:** só como direção, pelo mantenedor: seis (01, 03, 07, 08, 11 e 15) no merge da [#160](https://github.com/A11yDevs/sawe/pull/160), e quatro (16, 17, 18 e 19) no da [#168](https://github.com/A11yDevs/sawe/pull/168). Mais três (02, 06 e 13), e a parte da 04 sobre chamadas individuais e erros, foram ratificadas no da [#173](https://github.com/A11yDevs/sawe/pull/173), com as decisões do §13.1. Nenhum dos merges autorizou uma fatia. A C0 e a C1 foram autorizadas à parte, em 29/12/2026, e estão concluídas; as demais aguardam autorização expressa do mantenedor, e nenhuma é requisito da release 1.2.0.
 - **Proposta para depois da C0:** esperam a fatia que as usa, com a sua especificação em `docs/specs/sep-0005/`. Os merges não as ratificaram, nem o mecanismo concreto do ContextProvider. Uma guarda já ratificada em outra SEP não fica facultativa por ser citada aqui.
 - **Limites das quatro da emenda:** nenhuma delas cria o CTK, autoriza uma fatia, ou decide nomes, formatos, opções ou APIs.
 
@@ -846,7 +846,7 @@ Ratificadas pelo mantenedor em 29/12/2026, no merge da [#173](https://github.com
 | D-C0-12 | A D-SEP4-9 fica no `sawe-role`. No caminho novo, uma identidade desconhecida não faz registro algum. | §4.1, SEP-0004 |
 | D-C0-13 | A C3b sai da 1.3.0 e espera o isolamento. A C3g segue. | §11, D-SEP5-11 |
 
-Questões abertas ao arquiteto: a tabela dos identificadores existentes de capacidades/adaptadores/ações e seus IDs base; a projeção da configuração coberta por um grant; se e como uma composição pode ter efeitos depois da v1; que isolamento usar, e a que custo; qual host, segundo domínio e efeito controlado a qualificar; se o perfil de schemas cresce para os contratos da Toolbox, de que 26 dos 72 cabem com um adaptador; o formato do manifesto, a alocação de namespaces e a sintaxe do formato humano; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
+Questões abertas ao arquiteto: a projeção da configuração coberta por um grant; se e como uma composição pode ter efeitos depois da v1; que isolamento usar, e a que custo; qual host, segundo domínio e efeito controlado a qualificar; se o perfil de schemas cresce para os contratos da Toolbox, de que 26 dos 72 cabem com um adaptador; o formato do manifesto, a alocação de namespaces e a sintaxe do formato humano; se e quando padronizar protocolo compartilhado. Resolver com inventário em vez de inventar runtime paralelo.
 
 ## 14. Referências
 

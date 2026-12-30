@@ -70,7 +70,7 @@ def _told(text: str, state: str) -> dict[str, object]:
     found = re.search(rf"^\*\*{state}:\*\* (\w+)", text, re.M)
     return {"state": found and found.group(1).lower(),
             "decisions": re.findall(r"^\| (D-SEP\d+-\d+) \|.*\| ([^|]+) \|$", text, re.M),
-            "ids": re.findall(r"^\| (RC-\d+|C\d[a-z]?) \|", text, re.M),
+            "ids": re.findall(r"^\| (RC-\d+|C\d[a-z]?|D-C\d-\d+) \|", text, re.M),
             "code": re.findall(r"^```(?!text)\w+\n.*?^```$", text, re.M | re.S)}  # a diagram, in ``text``, is translated
 
 
@@ -92,7 +92,7 @@ def test_sep_02_a_translation_says_what_its_original_decides(path):
 
 @pytest.mark.parametrize("was, becomes, found", [
     (f"{RATIFIED} |", "Proposta para depois da C0 |", "decisions"), ("| RC-14 |", "| RC-15 |", "ids"),
-    ("| D-SEP5-18 |", "| D-SEP5-20 |", "decisions"), ("| RC-18 |", "| RC-19 |", "ids"),
+    ("| D-SEP5-18 |", "| D-SEP5-20 |", "decisions"), ("| RC-18 |", "| RC-19 |", "ids"), ("| D-C0-13 |", "| D-C0-14 |", "ids"),
     ('step("trim", "text.trim@1")', 'step("trim", "text.trim@2")', "code"), ("--format human '", "--format table '", "code"),
     ("| C3g |", "| C3 |", "ids"), ('"id": "r3"', '"id": "r2"', "code"), ("**Estado:** Aceita", "**Estado:** Proposta", "state")])
 def test_sep_02_a_translation_that_differs_is_found(was, becomes, found):

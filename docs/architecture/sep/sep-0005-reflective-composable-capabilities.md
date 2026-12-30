@@ -1,6 +1,6 @@
 # SEP-0005 — Reflective, typed and composable capability architecture
 
-**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and D-SEP5-16 to 19, of the amendment, on 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168). On the same day, the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) closed slice C0: it ratified D-SEP5-02, 06 and 13, and D-C0-5 to 13 (§13.1). The other six decisions of §13 stay proposed. The maintainer also made this SEP the main architectural initiative of release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). C1 was authorized on the same day. The other slices wait for evidence and for the maintainer's express authorization. None is a requirement of release 1.2.0.\
+**Status:** Accepted as direction, in part. The maintainer ratified D-SEP5-01, 03, 07, 08, 11 and 15 on 2026-12-28, in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and D-SEP5-16 to 19, of the amendment, on 2026-12-29, in the merge of [#168](https://github.com/A11yDevs/sawe/pull/168). On the same day, the merge of [#173](https://github.com/A11yDevs/sawe/pull/173) closed slice C0: it ratified D-SEP5-02, 06 and 13, the part of D-SEP5-04 on single calls and errors, and D-C0-5 to 13 (§13.1). The rest of D-SEP5-04 and the other five decisions of §13 stay proposed. The maintainer also made this SEP the main architectural initiative of release 1.3.0 ([#170](https://github.com/A11yDevs/sawe/issues/170)). C1 was authorized on the same day, and is done: release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) of the CTK, with its proof in SAWE in [#175](https://github.com/A11yDevs/sawe/pull/175). The other slices wait for evidence and for the maintainer's express authorization. None is a requirement of release 1.2.0.\
 **Date:** 2026-12-28; amendment of 2026-12-29, with the Capability Toolkit (CTK), the ergonomics of CLI and SDK, and providers; second amendment of the same day, with the decisions of C0 (§13.1).\
 **Type:** Architecture and interoperability.\
 **Horizon:** Incremental adoption after the relevant SEP-0004 foundations are qualified; the target is release 1.3.0, with the cut of D-SEP5-11, as D-C0-11 and D-C0-13 changed it, and without a date (§11). This proposal does not block the existing operational pilots.\
@@ -13,7 +13,7 @@ SAWE (Symbolic Agentic Workflow Engine) should expose its public functionality t
 
 This SEP proposes a capability registry, reflection, typed JSON invocation, a composable command-line interface (CLI), a bounded declarative composition model and transport adapters, particularly MCP. A registered composition may itself become a capability. Existing symbolic engines remain authoritative within their own responsibilities. Planning, permission, human authorization, execution, observation and proof remain separate.
 
-The generic part of this (registry, reflection, validation, invocation, composition and the projections for each interface) is proposed as the **Capability Toolkit (CTK)**: a domain-independent toolkit for building, extending and operating interoperable capability toolboxes through reflective, typed and composable computational capabilities. SAWE is the first consumer to qualify, and the Acessilia Toolbox a potential second one. The CTK is a library. It is not a workflow engine, it authorizes nothing, and it does not exist yet.
+The generic part of this (registry, reflection, validation, invocation, composition and the projections for each interface) is the **Capability Toolkit (CTK)**: a domain-independent toolkit for building, extending and operating interoperable capability toolboxes through reflective, typed and composable computational capabilities. SAWE is the first consumer to qualify, and the Acessilia Toolbox a potential second one. The CTK is a library. It is not a workflow engine, and it authorizes nothing. Release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) has the registry, the reflection, the invocation and the first CLI and SDK; composition is of C2.
 
 The long-term direction is an implementation-independent protocol that could also serve the Acessilia Toolbox and other systems. No new universal language, distributed workflow engine or automatic authority escalation is required.
 
@@ -136,7 +136,7 @@ This is a logical decomposition, not a mandate for microservices. CLI/MCP are ad
 
 | Owner | Responsibility |
 | --- | --- |
-| CTK (D-SEP5-18; it does not exist yet) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
+| CTK (D-SEP5-18; without composition until C2) | Generic registry, descriptor/contract validation, reflection, invocation service, bounded composition infrastructure, the projections for CLI and SDK, and the ports of context, mediation and execution. No semantics of SAWE, of a host, of an engine or of a domain. |
 | `sawe` | Existing journal/safety invariants, and the mediation that it connects to those ports. If C0 does not support a separate repository, the generic part is for a time an isolated module here, under the same rule of imports (§4.2). No GitHub, Orca or document semantics. |
 | Domain packages (e.g. `sawe_dev`) | Semantic types, public capability definitions, purposes, mappings to planning actions, domain evidence rules. |
 | Integration packages (e.g. `sawe_orca`) | Trusted implementations/adapters, origin and identity of observations, host mediation, transport adapters and effect-specific receipts. |
@@ -269,7 +269,7 @@ Each public capability MUST declare:
 - If applicable: preconditions, expected effects, authorization requirements, evidence/receipt contract and domain bindings; descriptive metadata does not itself enforce them.
 - Trusted implementation binding (native, subprocess, remote adapter or composition) and identity. Private details need not be exposed.
 
-Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The proposed choice (D-SEP5-13) is a small native reader of a closed and versioned profile, without an additional third-party validator in the runtime of the generic infrastructure, be it the separate CTK or an isolated module (§10.1):
+Prefer a supported, explicitly documented subset of JSON Schema 2020-12 [R12]; closed object contracts by default, strict validation, deterministic handling of numbers and no automatic string/number/boolean coercion. Reject duplicate keys, non-JSON numbers and untrusted remote schema retrieval. The validator must enforce the selected profile at runtime for the new public interface; this does not redefine the qualification-only or EFSM validation decisions of SEP-0003/0004. The choice (D-SEP5-13) is a small native reader of a closed and versioned profile, without an additional third-party validator in the runtime of the generic infrastructure, be it the separate CTK or an isolated module (§10.1):
 
 | Category | Keywords |
 | --- | --- |
@@ -354,7 +354,7 @@ One grammar with exact version and a single structured payload:
 
 ```text
 sawe [<host-options>] [--profile NAME] [--mode observe|execute] [--confirm SHA256]
-     <capability-name>@<version> [--value] [<json-object>]
+     <capability-name>@<version> [--value] [--format json|human] [<json-object>]
 sawe [<host-options>] [--profile NAME] --jsonl
 sawe [--help]
 
@@ -474,7 +474,7 @@ Machine stdout contains only contract data; stderr carries redacted diagnostics.
 
 The envelope is closed and has one form, whoever gave the outcome (D-C0-8): `result` only in `ok`; `error`, with one code, only in `error`; `reasons` in the others; `details`, of a declared type, in what is not `ok`; and `operation`, with owner, ID and the capability that observes it, in `pending`, and in `uncertain` when it is known. A cancellation is an `error` with its own code.
 
- JSONL exits nonzero on any request or stream failure; per-record envelopes are authoritative, not the process status. No batch invocation is implicitly atomic, and timeout/cancellation does not imply the absence of an effect.
+JSONL exits nonzero on any request or stream failure; per-record envelopes are authoritative, not the process status. No batch invocation is implicitly atomic, and timeout/cancellation does not imply the absence of an effect.
 
 ### 6.3 For agents and for people
 
@@ -704,7 +704,7 @@ Two separations are easily confused, and have different evidence:
 
 The first does not prove the second: a small repository with one consumer shows no portability.
 
-**The CTK.** It lives in the repository `A11yDevs/ctk`, created by the maintainer on 2026-12-29, with the Python module `ctk`, the distribution `a11ydevs-ctk` and the MIT license (D-C0-5). It has no code yet. CTK, SAWE and Acessilia Toolbox have versions of their own. A consumer depends on an exact, qualified version of an artifact, and an update has its qualification and its rollback: never a floating branch in a release, a mandatory Git submodule or a circular dependency. For SAWE it is a dependency of development only until C3a, and from then on a runtime dependency with exact version and SHA-256 (D-C0-6); what D-SEP5-13 avoids is a third-party validator. While it is experimental, the protocol lives with its reference implementation.
+**The CTK.** It lives in the repository `A11yDevs/ctk`, created by the maintainer on 2026-12-29, with the Python module `ctk`, the distribution `a11ydevs-ctk` and the MIT license (D-C0-5). Release [0.1.0](https://github.com/A11yDevs/ctk/releases/tag/v0.1.0) delivers C1, and `tests/test_ctk.py` compares three queries of SAWE through it with the commands of today ([#175](https://github.com/A11yDevs/sawe/pull/175)). CTK, SAWE and Acessilia Toolbox have versions of their own. A consumer depends on an exact, qualified version of an artifact, and an update has its qualification and its rollback: never a floating branch in a release, a mandatory Git submodule or a circular dependency. For SAWE it is a dependency of development only until C3a, and from then on a runtime dependency with exact version and SHA-256 (D-C0-6); what D-SEP5-13 avoids is a third-party validator. While it is experimental, the protocol lives with its reference implementation.
 
 **The way back.** The core depends on nothing and has few files. If the separation does not pay, it returns to SAWE as an isolated module, with the same import tests. The completion of this SEP does not depend on the repository.
 
@@ -746,7 +746,7 @@ No breaking replacement of the 1.0.0 stable public surface. Existing commands re
 
 The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a whole, C3g and C3b, by D-SEP5-11) is evidenced, including a second domain and one registered nontrivial composition using two or more capabilities. C4–C6 are direction and separately promoted work, each by a concrete case. Do not delay the existing pilots on this initiative.
 
-**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. The target of release 1.3.0 is C1, C2, the first part of C3a and C3g (D-C0-11, D-C0-13). It has no date, and no pilot or other release waits for it. The release does not complete this SEP: the rest of C3a and C3b wait for the isolation. C4, C5 and C6 are conditions of neither. C0 is done, C1 is authorized, and authorizing each next slice is a decision of its own.
+**Order of adoption.** SAWE first, and the Acessilia Toolbox later if its project so decides. The target of release 1.3.0 is C1, C2, the first part of C3a and C3g (D-C0-11, D-C0-13). It has no date, and no pilot or other release waits for it. The release does not complete this SEP: the rest of C3a and C3b wait for the isolation. C4, C5 and C6 are conditions of neither. C0 and C1 are done, and authorizing each next slice is a decision of its own.
 
 | ID | Proposed acceptance criterion |
 | --- | --- |
@@ -760,7 +760,7 @@ The SEP can be completed once the agreed mandatory scope (C0, C1, C2, C3a whole,
 | RC-08 | A second domain adds descriptors/implementations without modifications to generic CLI/composer; architecture/import tests verify dependencies. |
 | RC-09 | CLI and SDK conformance vectors yield equivalent decisions and results for the same frozen context, or an explicit transport limitation; no adapter bypass. The mapping to MCP is documented with vectors; the same ones run against the adapter when C4 is promoted. |
 | RC-10 | Independent expected-value tests, schema-negative fixtures, mutations and, where relevant, TLC model plus implementation transition/interleaving checks. Model limits/failures are inconclusive, never proof. |
-| RC-11 | Measure cold/warm latency, CPU/memory, payload bytes, schema discovery size, startup costs and CI duration against baseline; agree budgets before implementation promotion. No claimed performance gain without evidence. |
+| RC-11 | Measure cold/warm latency, CPU/memory, payload bytes, schema discovery size, startup costs and CI duration against baseline; the budgets of C0 are adopted (D-C0-10), and each slice is measured against them before it is promoted. No claimed performance gain without evidence. |
 | RC-12 | Rollback keeps the original journal/evidence meaning. Dry-run/observe default and human-controlled sensitive actions survive migration; any incompatible extension requires a ratified decision. |
 | RC-13 | A grant given under one material effective configuration is refused under another, both exact and scoped, with no attempt and no external call, also when the change comes after the preflight. A change that is not material does not invalidate it. A grant without the binding is refused in the new path, and old grants and journal stay as they are. |
 | RC-14 | One CLI, with verified context. Two legitimate contexts see different views of one catalog. An absent, forged, expired or foreign context, a self-declared role, and a changed scope, profile, directory, grant or provider give no authority and cause zero effects. No path escapes the gate: legacy CLI, SDK, stdin, batch, reflection or composition. The chosen boundary has an integration test in the real host. At the end of C3a neither `sawe-role` nor a substitute of it exists. It is met only with isolation, after the 1.3.0 (D-C0-11). |
@@ -804,7 +804,7 @@ An eventual open protocol (working name **Reflective Composable Capability Proto
 
 The decisions below record architectural direction, not implementation progress. They come in two groups, and the last item says what the amendment does not decide:
 
-- **Ratified:** as direction only, by the maintainer: six (01, 03, 07, 08, 11 and 15) in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and four (16, 17, 18 and 19) in that of [#168](https://github.com/A11yDevs/sawe/pull/168). Three more (02, 06 and 13) were ratified in that of [#173](https://github.com/A11yDevs/sawe/pull/173), with the decisions of §13.1. None of the merges authorized a slice. C0 and C1 were authorized apart, on 2026-12-29, and C0 is done; the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
+- **Ratified:** as direction only, by the maintainer: six (01, 03, 07, 08, 11 and 15) in the merge of [#160](https://github.com/A11yDevs/sawe/pull/160), and four (16, 17, 18 and 19) in that of [#168](https://github.com/A11yDevs/sawe/pull/168). Three more (02, 06 and 13), and the part of 04 on single calls and errors, were ratified in that of [#173](https://github.com/A11yDevs/sawe/pull/173), with the decisions of §13.1. None of the merges authorized a slice. C0 and C1 were authorized apart, on 2026-12-29, and are done; the others wait for the maintainer's express authorization, and none is a requirement of release 1.2.0.
 - **Proposed after C0:** they wait for the slice that uses them, with its specification in `docs/specs/sep-0005/`. The merges did not ratify them, nor the concrete mechanism of the ContextProvider. A guard already ratified in another SEP does not become optional by being mentioned here.
 - **Limits of the four of the amendment:** none of them creates the CTK, authorizes a slice, or decides names, formats, options or APIs.
 
@@ -846,7 +846,7 @@ Ratified by the maintainer on 2026-12-29, in the merge of [#173](https://github.
 | D-C0-12 | D-SEP4-9 stays in `sawe-role`. In the new path, an unknown identity makes no record. | §4.1, SEP-0004 |
 | D-C0-13 | C3b leaves the 1.3.0 and waits for the isolation. C3g goes on. | §11, D-SEP5-11 |
 
-Open questions for the architect: the table of existing capability/adapter/action identifiers and their base IDs; the projection of the configuration that a grant covers; whether and how a composition may have effects after v1; what isolation to use, and at what cost; which host, second domain and controlled effect to qualify; whether the profile of schemas grows for the contracts of the Toolbox, of which 26 of 72 fit with an adapter; the format of the manifest, the allocation of namespaces and the syntax of the human format; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
+Open questions for the architect: the projection of the configuration that a grant covers; whether and how a composition may have effects after v1; what isolation to use, and at what cost; which host, second domain and controlled effect to qualify; whether the profile of schemas grows for the contracts of the Toolbox, of which 26 of 72 fit with an adapter; the format of the manifest, the allocation of namespaces and the syntax of the human format; whether and when to standardize a shared protocol. Resolve with the inventory rather than inventing a parallel runtime.
 
 ## 14. References
 
