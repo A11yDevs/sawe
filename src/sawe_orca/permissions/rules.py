@@ -19,6 +19,8 @@ import shlex
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from sawe.mediation import ACTIONS, LOCAL, NAMES
+
 from .shell import Refused, commands
 
 MARK = "sawe-permissions"
@@ -310,12 +312,41 @@ def problem_of_role(given: Mapping[str, Any], role: str, profile: str) -> str | 
     return None
 
 
-def of_role(given: Mapping[str, Any], directory: str | Path, role: str, profile: str, closed: Sequence[str] = ()) -> list[dict[str, str]]:
+# The names of ``sawe`` that say nothing of the state (SEP-0005, C3a part 1): whoever asks may have them.
+_NEUTRAL = ("reflect.list@1", "reflect.describe@1", "reflect.validate@1", "reflect.help@1", "compose.check@1", "compose.run@1",
+            "host.whoami@1", "planning.verify@1")
+
+
+def _say(action: str, told: str, resources: Iterable[str]) -> list[dict[str, str]]:
+    return [{"action": action, "resource": r, "effect": told} for r in dict.fromkeys(resources)]
+
+
+def _by_name(profile: str, actions: Iterable[str]) -> list[dict[str, str]]:
+    """What opens ``sawe NAME@VERSION`` with this profile, for these actions, each name whole: a new one is not opened by itself.
+    Then what closes a line that the shell would read as something else. A { stays: the JSON has it, and a line that the shell
+    changes is not the one that is running, so that nobody is recognized."""
+    if not _NAME.fullmatch(profile):
+        raise ValueError(f"a rule cannot name it exactly: {json.dumps(profile)}")
+    given, entry = set(actions), f"sawe --profile {profile}"
+    names = {name: ACTIONS[action].kind == LOCAL for name, action in NAMES.items() if action in given and name not in _NEUTRAL}
+    return [*_say("shell", "allow", (f"{entry} {'--mode execute ' if records else ''}{name} *" for name, records in {
+                **dict.fromkeys(_NEUTRAL, False), **names}.items())),
+            *_say("shell", "deny", (f"sawe{at}{c}*" for c in (">", "<", "$", "`", ";", "&", "|", "\t", "\n") for at in ("", " *")))]
+
+
+def by_name(profile: str) -> list[dict[str, str]]:
+    """The rules of ``integration/opencode/coordinator-sawe.json``: who coordinates asks by name, and has no command. They go last,
+    over a base of the operator that refuses the rest (D-C3A-13): what comes behind another program (``env sawe ...``) is of it."""
+    return [*_say("shell", "deny", ("sawe", "sawe *", "*/sawe *", *_MODULES)), *_say("shell", "allow", ("sawe --help", "sawe -h")),
+            *_by_name(profile, NAMES.values())]
+
+
+def of_role(given: Mapping[str, Any], directory: str | Path, role: str, profile: str, closed: Sequence[str] = (),
+            actions: Iterable[str] = ()) -> list[dict[str, str]]:
     """The rules of a set for a role. What it does not run is refused before the groups open what reads, and again after ``run``.
 
-    ``closed``: the folders of SAWE, where it edits nothing. A command behind another one (``env orca ...``) is of the rest."""
-    def say(action: str, told: str, resources: Iterable[str]) -> list[dict[str, str]]:
-        return [{"action": action, "resource": r, "effect": told} for r in dict.fromkeys(resources)]
+    ``actions``: those of the role. ``closed``: the folders of SAWE, where it edits nothing. A command behind another one (``env orca ...``) is of the rest."""
+    say = _say
     base, *rest = rules(given, directory)
     whole, inside, outside = _places(closed, Path(os.path.realpath(directory)))
     entry = f"sawe-role --role {role} --profile {profile}"
@@ -330,13 +361,14 @@ def of_role(given: Mapping[str, Any], directory: str | Path, role: str, profile:
             *say("edit", "deny", ["*"] if whole else (x for p in (*inside, *outside) for x in (p, f"{p}/*"))),
             *say("shell", "deny", _AFTER),
             *say("shell", "allow", (f"{entry} *", *(f"{c} *" for c in _ORCA_READS), *_ORCA_ONLY)),
-            *say("shell", "deny", (f"{head}*{c}*" for head in ("sawe-role", "orca") for c in (">", "<", "$", "`", "{", "\t", "\n")))]
+            *say("shell", "deny", (f"{head}*{c}*" for head in ("sawe-role", "orca") for c in (">", "<", "$", "`", "{", "\t", "\n"))),
+            *_by_name(profile, actions)]
 
 
 def of(found: Mapping[str, Any], directory: str | Path) -> list[dict[str, str]]:
     """The rules of what the profile gives a purpose, or a role."""
     role = found.get("role")
-    return rules(found["set"], directory) if role is None else of_role(found["set"], directory, role["name"], role["profile"], role["closed"])
+    return rules(found["set"], directory) if role is None else of_role(found["set"], directory, role["name"], role["profile"], role["closed"], role["actions"])
 
 
 def _hides(run: Sequence[str]) -> bool:

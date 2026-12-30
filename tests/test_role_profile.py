@@ -471,7 +471,8 @@ def test_e3b_10_the_entry_is_after_every_refusal_of_it(shell):
     said = [(r["resource"], r["effect"]) for r in shell.found]
     entry = said.index((f"{ENTRY} *", "allow"))
     assert max(i for i, r in enumerate(said) if r == ("sawe*", "deny")) < entry
-    assert all(effect == "deny" for _, effect in said[entry + len(READS) + 3:])
+    last = [r for r in said[entry + len(READS) + 3:] if not r[0].startswith("sawe --profile p ")]  # the names, which are of another entry
+    assert last and all(effect == "deny" for _, effect in last)
 
 
 def test_e3b_11_nothing_that_the_file_of_the_coordinator_refuses_is_open(shell):
@@ -509,7 +510,7 @@ def test_e3b_12_the_set_of_a_role_reads_and_runs_what_is_named():
     given = {**SET, "read": ["~/notes"], "run": [["python3", "tools/sawest.py"], ["make", "orcas"]], "must": ["git status", f"{ENTRY} status"]}
     found, missing = built(given)
     assert missing == [] and found["set"] == given and found["profile"] == "lead"
-    assert found["role"] == {"name": "coordinator", "profile": "p", "closed": list(FOLDERS)}
+    assert found["role"] == {"name": "coordinator", "profile": "p", "closed": list(FOLDERS), "actions": GIVEN["actions"]}
 
 
 @pytest.mark.parametrize("wrong", ["a*", "a?", "a\\b", "a b", "a'b", "$a", "a/b", "-a", ".a", "", "a\n", "é"])

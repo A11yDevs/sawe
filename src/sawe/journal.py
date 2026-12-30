@@ -1216,6 +1216,10 @@ class JournalReading(Journal):
     def available(self) -> bool:
         return self.detail is None
 
+    def profiles(self) -> set[str]:
+        """Every profile that something recorded names."""
+        return {name for (name,) in self._copy.execute("select profile from operations union select profile from units") if name}
+
     def marks(self) -> tuple[tuple[Any, ...], ...]:
         """What is not the same after anything at all is recorded, whoever did it. It says that, and not what it was."""
         return (*(tuple(self._copy.execute(f"select count(*), total(updated_at), max(updated_at) from {table}").fetchone())

@@ -692,16 +692,16 @@ def test_only_a_class_of_sawe_or_of_python_is_named(desk):
 
 def test_what_a_source_said_and_what_hides_are_not_told():
     told = {"a": {"why": "x", "ok": 1}, "notes": ["x"], "profile": "p", "model": {"detail": "kept"}, "ids": ["h", "k"],
-            "resources": [{"id": "h", "path": "x"}, {"id": "k"}], "operations": [{"operation_id": "o", "state": "s", "x": "h"}], "by": {"profile": "q", "n": "h"}}
-    assert capabilities._cleaned(told, {"o": {}}, {"h"}, "p") == {
+            "resources": [{"id": "h", "path": "x"}, {"id": "k"}], "operations": [{"operation_id": "o", "state": "s", "x": "h"}], "by": {"profile": "q", "n": "h"}, "checks": {"profile": "satisfied"}}
+    assert capabilities._cleaned(told, {"o": {}}, {"h"}, {"q"}) == {
         "a": {"ok": 1}, "profile": "p", "model": {"detail": "kept"}, "ids": ["k"], "resources": [{"id": "k"}],
-        "operations": [{"operation_id": "o", "state": "s"}], "by": {}}
+        "operations": [{"operation_id": "o", "state": "s"}], "by": {}, "checks": {"profile": "satisfied"}}
 
 
 def test_what_is_said_about_the_operation_of_another_is_left_out_unless_it_is_a_reason():
     told = {"gaps": [{"gap": "g", "operation": "o", "runtime": "r"}, {"gap": "g", "operation": "mine"}], "reasons": [
         {"code": "operation_pending", "operation": "o", "state": "submitted", "attempt": 3}]}
-    assert capabilities._cleaned(told, {"o": {}}, set(), "p") == {"gaps": [{"gap": "g", "operation": "mine"}], "reasons": [
+    assert capabilities._cleaned(told, {"o": {}}, set(), set()) == {"gaps": [{"gap": "g", "operation": "mine"}], "reasons": [
         {"code": "operation_pending", "operation": "o", "state": "submitted"}]}
 
 

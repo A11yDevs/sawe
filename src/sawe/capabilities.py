@@ -27,21 +27,10 @@ from .composition import Composition, Runtime
 from .domain import Domain
 from .journal import JournalError, JournalReading, StaleError
 from .layout import ConfigLayout, default_state_root
-from .mediation import ACTIONS, EXPECTED, LOCAL, QUERY, Asked, Prepared, Seen
+from .mediation import ACTIONS, EXPECTED, LOCAL, NAMES, QUERY, Asked, Prepared, Seen
 from .profile import ProjectProfile
 
 FAILURES = (Exception, SystemExit)
-# Which action of today each name is. The class is not here: it is of ``ACTIONS``. Profiles and policies use the actions only.
-NAMES: Mapping[str, str] = {
-    "domain.list@1": "domain list", "domain.show@1": "domain show",
-    "profile.list@1": "profile list", "profile.show@1": "profile show",
-    "workflow.context@1": "context", "workflow.operation@1": "operation show",
-    "workflow.status@1": "status", "host.doctor@1": "doctor",
-    "workflow.reconcile.preview@1": "reconcile --dry-run", "workflow.check@1": "check",
-    "workflow.plan@1": "plan", "planning.verify@1": "model verify",
-    "workflow.propose@1": "step", "workflow.next@1": "next",
-    "workflow.register@1": "operation register", "workflow.track@1": "operation track",
-    "workflow.associate@1": "operation associate", "workflow.reconcile@1": "reconcile"}
 NEUTRAL, OBSERVE = "planning.verify@1", "workflow.operation@1"
 PROFILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
@@ -459,6 +448,7 @@ class _Judged:
                       "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
         with closing(mediation._read(ctx.journal_path)) as copy:
             rows = {row["operation_id"]: row for row in copy.every()}
+            elsewhere = {*copy.profiles(), *host.layout.list_profiles()} - {profile.name}
         mine = (runtime.domain, profile.name)
         others = {i: row for i, row in rows.items() if (row["domain"], row["profile"]) != mine}
         hides = getattr(runtime, "role_hidden", lambda row: ())
@@ -466,7 +456,7 @@ class _Judged:
         def names(some: Iterable[Mapping[str, Any]]) -> set[Any]:
             return {x for row in some for x in (row["dispatch_id"], *hides(row)) if x}
         hidden = names(others.values()) - names(row for i, row in rows.items() if i not in others)
-        return _cleaned(result, others, hidden, profile.name)
+        return _cleaned(result, others, hidden, elsewhere)
 
 
 # What an answer says in the words of whoever failed. A text of somebody else may have anything in it.
@@ -475,9 +465,10 @@ WHOLE = frozenset({"model", "pddl", "proposal"})  # a digest is of each of them,
 OF_ANOTHER = ("operation_id", "id", "state", "recorded_state", "capability")
 
 
-def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], profile: str) -> Any:
+def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere: set[str]) -> Any:
     """An answer without the text of a failure and, of an operation of another profile, with its id, its state and its capability only.
-    What is said about one is left out, unless it is a reason of the answer: that has its code too."""
+    What is said about one is left out, also under its id, unless it is a reason of the answer: that has its code too.
+    ``elsewhere``: the other profiles, by name, because a check may be called ``profile`` too."""
     def its(one: Mapping[str, Any]) -> bool:
         return any(isinstance(one.get(k), str) and one[k] in others for k in ("operation_id", "id"))
     def about(one: Any) -> bool:
@@ -487,10 +478,10 @@ def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], profile: s
             return {k: value[k] for k in ("code", "operation", *OF_ANOTHER[2:]) if k in value}
         if its(value):
             return {k: value[k] for k in OF_ANOTHER if k in value}
-        return {k: v if k in WHOLE else _cleaned(v, others, hidden, profile) for k, v in value.items()
-                if k not in SAID and not (isinstance(v, str) and (v in hidden or k == "profile" and v != profile))}
+        return {k: v if k in WHOLE else _cleaned(v, others, hidden, elsewhere) for k, v in value.items()
+                if k not in SAID and k not in others and not (isinstance(v, str) and (v in hidden or k == "profile" and v in elsewhere))}
     if isinstance(value, (list, tuple)):
-        return [_cleaned(one, others, hidden, profile) for one in value if not (isinstance(one, str) and one in hidden) and not (
+        return [_cleaned(one, others, hidden, elsewhere) for one in value if not (isinstance(one, str) and one in hidden) and not (
             about(one) and "code" not in one) and not (
             isinstance(one, Mapping) and not its(one) and any(isinstance(v, str) and v in hidden for v in one.values()))]
     return value

@@ -51,6 +51,17 @@ ACTIONS: Mapping[str, Asked] = {
     "dispatch": Asked(SENSITIVE, person="sawe dispatch TARGET --profile NAME --live"),
     "operation close": Asked(SENSITIVE, person="sawe operation close OPERATION --profile NAME --reason TEXT"),
     "operation recover": Asked(SENSITIVE, person="sawe operation recover OPERATION --profile NAME")}
+# Which action of today each name is. The class is not here: it is of ``ACTIONS``. Profiles and policies use the actions only.
+NAMES: Mapping[str, str] = {
+    "domain.list@1": "domain list", "domain.show@1": "domain show",
+    "profile.list@1": "profile list", "profile.show@1": "profile show",
+    "workflow.context@1": "context", "workflow.operation@1": "operation show",
+    "workflow.status@1": "status", "host.doctor@1": "doctor",
+    "workflow.reconcile.preview@1": "reconcile --dry-run", "workflow.check@1": "check",
+    "workflow.plan@1": "plan", "planning.verify@1": "model verify",
+    "workflow.propose@1": "step", "workflow.next@1": "next",
+    "workflow.register@1": "operation register", "workflow.track@1": "operation track",
+    "workflow.associate@1": "operation associate", "workflow.reconcile@1": "reconcile"}
 NOT_OFFERED = ("demo",)
 # What no action takes, whoever says that it does: an effect, an authorization, or another configuration or state.
 FORBIDDEN = ("--live", "--confirm", "--authorization", "--config", "--config-dir", "--state-dir")

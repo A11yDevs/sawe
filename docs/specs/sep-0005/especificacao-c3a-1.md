@@ -699,8 +699,9 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | CTK | [ctk #5](https://github.com/A11yDevs/ctk/pull/5), na release [0.3.0](https://github.com/A11yDevs/ctk/releases/tag/v0.3.0) |
 | 1 | [#179](https://github.com/A11yDevs/sawe/pull/179): `sawe.mediation`, sem mudar comportamento |
 | Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
-| 2 | Código, testes e a [descrição](../../architecture/current.md#capacidades-por-nome), em revisão |
-| 3 e piloto | Não começaram. O piloto depende da autorização do mantenedor |
+| 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#capacidades-por-nome) |
+| 3 | As regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md), em revisão |
+| Piloto | Não começou. Depende da autorização do mantenedor |
 
 **O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
 
@@ -723,6 +724,15 @@ A leitura também não anotou o tipo da parte que tem a chamada. O código exige
 - `workflow.context@1` não consulta o executor nem o Orca sobre uma operação de outro perfil, embora `sawe context` consulte: o domínio só recebe o ID, o estado e a capacidade dela (R180-01 e 02).
 - Só a `sawe` instalada responde aos nomes. `sawe.cli.main`, que outros hosts usam, não mudou; um host que os queira chama `sawe.capabilities.main`.
 - `workflow.propose@1` precisa de um runtime que guia. O da `sawe` instalada não guia, e por isso ela não oferece esse nome.
+
+**Escolhas do lote 3:**
+
+- A [receita](../../architecture/papel-por-nome.md) tem um passo a mais que o §8.4: pôr a `sawe` no `PATH` do agente, porque a leitura mostrou que ela pode não estar.
+- As linhas de corte (`>`, `;` e as outras) valem para `sawe` seguida de espaço ou do próprio sinal, para não mudar a linha do `sawe-role`.
+- A tabela de nomes passou a `sawe.mediation`, ao lado de `ACTIONS`, para que as regras a leiam sem importar o CTK.
+- As notas da release ainda não existem. A de 1.3.0 precisa dizer que a SAWE não encontra nem troca uma cópia antiga das regras.
+
+**O que os testes de regressão do §8.3 acharam no lote 2,** corrigido no lote 3: `workflow.next@1` com `compact` mostrava a finalidade e a situação de uma operação de outro perfil, sob o ID dela; e o resultado de uma conferência chamada `profile` era omitido.
 
 **O tempo, em simulação,** com o domínio documental, 20 execuções por caso, em um contêiner Linux com 4 núcleos e Python 3.13. É o comando inteiro, em ms, como mediana (p95), sem o tempo de ler a sessão, que é simulada. "Antes" é a `main` sem este lote.
 
