@@ -714,20 +714,28 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 
 **Limites:** foi uma leitura, em uma máquina e em uma versão de cada programa. Um worker aberto em um terminal não foi lido, e fica para o piloto. A leitura diz que a corroboração funciona ali, e não que ela prove identidade (§3).
 
+A leitura também não anotou o tipo da parte que tem a chamada. O código exige `tool` (R180-03), como nas sessões simuladas dos testes. Se o OpenCode real usar outro, ninguém é reconhecido, e o piloto mostra isso no primeiro comando.
+
 **Escolhas do lote 2 que o texto ratificado não fixava:**
 
 - `workflow.context@1` não aceita `dispatch`, embora `sawe context` aceite: a resposta distinguiria um despacho de outro perfil de um que não existe.
 - A linha de erro de `workflow.register@1` não traz a classe da exceção, pela mesma razão.
+- `workflow.context@1` não consulta o executor nem o Orca sobre uma operação de outro perfil, embora `sawe context` consulte: o domínio só recebe o ID, o estado e a capacidade dela (R180-01 e 02).
 - Só a `sawe` instalada responde aos nomes. `sawe.cli.main`, que outros hosts usam, não mudou; um host que os queira chama `sawe.capabilities.main`.
 - `workflow.propose@1` precisa de um runtime que guia. O da `sawe` instalada não guia, e por isso ela não oferece esse nome.
 
-**O tempo, em simulação,** com o domínio documental, 20 execuções por caso, em um contêiner Linux com Python 3.13. É a mediana do comando inteiro, em ms, sem a leitura da sessão, que é simulada:
+**O tempo, em simulação,** com o domínio documental, 20 execuções por caso, em um contêiner Linux com 4 núcleos e Python 3.13. É o comando inteiro, em ms, como mediana (p95), sem o tempo de ler a sessão, que é simulada. "Antes" é a `main` sem este lote.
 
-| Caso | `sawe` antes e depois | `sawe-role` antes e depois | Pelo nome | Nome sobre `sawe-role` antes |
-| --- | --- | --- | --- | --- |
-| Consulta do journal (`status`) | 106 e 107 | 122 e 122 | 133 | +9% |
-| Registro (`operation track`) | 111 e 112 | 124 e 126 | 142 | +15% |
-| Plano, com `--ir` | 110 e 111 | 125 e 123 | 137 | +10% |
-| Contexto | 107 e 108 | 120 e 122 | 133 | +11% |
+| Caso | `sawe` antes | `sawe` depois | `sawe-role` antes | `sawe-role` depois | Pelo nome | Leituras da sessão | Avaliações da política |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Consulta do journal (`status`) | 129 (153) | 124 (168) | 166 (183) | 161 (189) | 172 (197) | 1 | 1 |
+| Registro (`operation track`) | 138 (164) | 129 (164) | 159 (183) | 156 (184) | 170 (199) | 1 | 1 |
+| Plano, com `--ir` | 147 (174) | 151 (170) | 160 (174) | 161 (179) | 168 (202) | 1 | 1 |
+| Contexto | 147 (164) | 141 (170) | 164 (178) | 168 (183) | 174 (198) | 1 | 1 |
+| Plano e a sua verificação, em composição | | | | | 184 (208) | 1 | 1 |
+| Os mesmos, em dois comandos | | | | | 340 (380) | 1 | 1 |
+| `reflect.list@1`, sem perfil | | | | | 147 (180) | 0 | 0 |
 
-`reflect.list@1`, sem perfil: 119 ms. A comparação é com o `sawe-role`, que também avalia a política. **O limite de 10% do §13 foi passado em dois dos quatro casos.** São de 11 a 18 ms a mais, dos quais cerca de 8 são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto. O caso que lê o GitHub e as medidas com o OpenCode real ficam para o piloto (§13.1).
+A comparação é com o `sawe-role`, que também avalia a política. Nesta rodada, feita depois das correções da revisão, o nome custou de 4% a 7% a mais. Em uma rodada anterior, com a máquina mais rápida, custou de 9% a 15% a mais (11 a 18 ms), e **passou o limite de 10% do §13 em dois dos quatro casos.** Cerca de 8 ms são o tempo de importar o CTK. O mantenedor aceitou isso em 30/12/2026, por enquanto: a decisão fica para a medida do piloto.
+
+**Falta medir, no piloto (§13.1):** o caso que lê o GitHub, e o ContextProvider com o OpenCode real, reconhecido, não reconhecido e parado.

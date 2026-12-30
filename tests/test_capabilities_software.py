@@ -9,11 +9,13 @@ import sqlite3
 import pytest
 
 from acp_fixtures import PR, REPO
+from orca_fixtures import shown
 from sawe import capabilities
 from sawe.capabilities import CARDS, NAMES
 from sawe.mediation import ACTIONS, LOCAL, SENSITIVE
 from sawe.profile import load_profile
 from sawe_orca.dispatch_pilot import DispatchPilotExtension
+from sawe_orca.orca import Orca
 from sawe_orca.runtime import OrcaRuntime
 from test_documents import needs_opa
 from test_managed import ISSUE, TARGET
@@ -23,6 +25,16 @@ from test_role_software import ROLE, Table_
 class Asked(Table_):
     """The same desk, asked by the names. The host says the agent of the role, unless ``said`` is something else."""
     said: tuple = ("coordinator", None)
+
+    def transports(self):
+        """Its Orca also says what a worktree has now, which ``context`` asks for. ``asked``: everything that it was asked."""
+        found, self.asked = super().transports(), []
+        real = found["orca"].runner
+
+        def orca(args):
+            self.asked.append(" ".join(args))
+            return json.dumps(shown(args)) if args[1:3] == ["worktree", "show"] else real(args)
+        return {**found, "orca": Orca(runner=orca)}
 
     def named(self, name, value, *, runtime=None, execute=None):
         self.allowed([a for a in ACTIONS if ACTIONS[a].kind != SENSITIVE])
@@ -100,6 +112,43 @@ def test_what_is_recorded_is_what_the_commands_record(desk):
 
 
 @needs_opa
+@pytest.mark.parametrize("ended", [False, True], ids=["running", "ended"])
+def test_a_context_neither_tells_nor_asks_about_what_another_profile_does(desk, ended):
+    """R180-01 and 02: the same as if the other had not that dispatch, but for its id, its state and its capability."""
+    def asked():
+        code, answer = desk.named("workflow.context@1", {"target": TARGET})
+        assert code == 0, (answer, desk.err)
+        return desk.asked, answer["result"]
+    desk.register(desk.host.dispatch(1, "reviewer"), "technical_review")
+    before, alone = asked()
+    assert any(desk.run("operation", "show", o["id"])["dispatch_id"] in line for o in alone["operations"]["items"] for line in before)
+    profiles = desk.path / "profiles"
+    (profiles / "q.json").write_text(json.dumps({**json.loads((profiles / "p.json").read_text()), "name": "q"}))
+    dispatch = desk.host.dispatch(2, "reviewer")
+    theirs = desk.run("operation", "register", TARGET, "--profile", "q", "--dispatch", dispatch, "--purpose", "technical_review")
+    if ended:
+        desk.host.finish(dispatch)
+        desk.run("operation", "track", dispatch, "--profile", "q")
+    whole = desk.run("context", TARGET, "--profile", "p")
+    named = [one for part in ("gaps", "decisions") for one in whole[part] if one.get("operation") == theirs["operation_id"]]
+    assert named, "a person is told more, and there is something to leave out"
+    lines, told = asked()
+    assert lines == before
+    assert [o for o in told["operations"]["items"] if o["id"] == theirs["operation_id"]] == [{
+        "id": theirs["operation_id"], "capability": desk.run("operation", "show", dispatch)["capability"], "recorded_state": "worker_completed" if ended else "submitted"}]
+    for part in ("gaps", "decisions", "resources"):
+        assert told.get(part) == alone.get(part), part
+    assert {n: s["status"] for n, s in told["sources"].items()} == {n: s["status"] for n, s in alone["sources"].items()}
+    assert json.dumps(told).count(theirs["operation_id"]) == 1 and dispatch not in json.dumps(told)
+
+
+def test_the_worktree_of_another_is_hidden_as_it_is_shown():
+    row = {"expectation": json.dumps({"execution": {"worktree": "w::x", "task": "t", "run": "r"}}), "resource": "x", "origin": "external"}
+    assert {"w::x", "t", "r", OrcaRuntime.record(row)["worktree"]} <= set(OrcaRuntime.role_hidden(row))
+    assert not any(OrcaRuntime.role_hidden({"expectation": None}))
+
+
+@needs_opa
 def test_what_is_read_is_what_the_commands_say_without_what_is_of_another(desk):
     mine, other = desk.host.dispatch(1, "reviewer"), desk.host.dispatch(2, "reviewer")
     operation = desk.register(mine, "technical_review")["operation_id"]
@@ -111,8 +160,9 @@ def test_what_is_read_is_what_the_commands_say_without_what_is_of_another(desk):
     execution = json.loads(execution)["execution"]
     before = desk.dump()
     for name, value in (("workflow.context@1", {"target": TARGET}), ("workflow.status@1", {}), ("workflow.operation@1", {"operation": mine}),
-                        ("workflow.reconcile.preview@1", {"operation": mine}), ("profile.list@1", {}), ("host.doctor@1", {})):
+                        ("workflow.reconcile.preview@1", {"operation": mine}), ("profile.list@1", {})):
         _, answer = desk.named(name, value)
+        assert answer["status"] == "ok", (name, answer)
         text = json.dumps(answer) + desk.err
         assert "secret" not in text and other not in text and execution["task"] not in text, (name, answer)
     status = desk.named("workflow.status@1", {})[1]["result"]

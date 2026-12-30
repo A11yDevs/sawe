@@ -1518,7 +1518,8 @@ class OrcaRuntime:
     def role_hidden(row: Mapping[str, Any]) -> tuple[Any, ...]:
         """What an operation has that only its own profile may be told."""
         execution = json.loads(row["expectation"] or "{}").get("execution") or {}
-        return tuple(execution.get(key) for key in ("worktree", "task", "run"))
+        worktree = execution.get("worktree")
+        return (worktree, worktree and f"id:{worktree}", execution.get("task"), execution.get("run"))  # and as ``record`` shows it
 
     # What a role that coordinates is judged by (``sawe.mediation.Mediated``).
     role_machine = FOLLOW

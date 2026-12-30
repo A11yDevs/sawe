@@ -22,7 +22,7 @@ from ctk import Binding, Outcome, Provider, Service, snapshot
 from ctk.cli import main as command
 from ctk.schema import problem
 
-from . import cli, mediation, planning, planning_ir
+from . import cli, context, mediation, planning, planning_ir
 from .composition import Composition, Runtime
 from .domain import Domain
 from .journal import JournalError, JournalReading, StaleError
@@ -214,7 +214,8 @@ class Host:
 
     @cached_property
     def service(self) -> Service:
-        providers = [_neutral(self), *([] if self.resolved is None else [_mediated(self)])]
+        # What is neutral needs no profile: if only that is asked for, none is read.
+        providers = [_neutral(self), *([] if self.only == NEUTRAL or self.resolved is None else [_mediated(self)])]
         for provider in providers:
             for binding in provider.bindings:
                 if not binding.neutral and type(binding.run) is not _Judged:
@@ -273,9 +274,41 @@ def _neutral(host: Host) -> Provider:
     return Provider("sawe", types, tuple(bindings))
 
 
+class _Apart(JournalReading):
+    """For ``context``: of an operation of another profile, only its id, its state and its capability are there to be read. So its
+    domain neither tells the rest nor asks its executor or anybody else about it."""
+
+    def __init__(self, path: Path, domain: str, profile: str):
+        super().__init__(path)
+        self._of = (domain, profile)
+
+    def _own(self, row: dict[str, Any]) -> bool:
+        return (row["domain"], row["profile"]) == self._of
+
+    def _told(self, row: dict[str, Any]) -> dict[str, Any]:
+        return row if self._own(row) else {**row, "dispatch_id": None, "resource": None, "origin": None, "expectation": "{}", "observation": "{}"}
+
+    def of_unit(self, domain: str, unit_id: str) -> list[dict[str, Any]]:
+        return [self._told(row) for row in super().of_unit(domain, unit_id)]
+
+    def get(self, operation_id: str) -> dict[str, Any] | None:
+        row = super().get(operation_id)
+        return None if row is None else self._told(row)
+
+    def attempts(self, operation_id: str) -> list[dict[str, Any]]:
+        row = super().get(operation_id)
+        return super().attempts(operation_id) if row is not None and self._own(row) else []
+
+
+def _context(ctx: cli.Context) -> Mapping[str, Any]:
+    with closing(_Apart(ctx.journal_path, ctx.runtime.domain, ctx.profile.name)) as journal:
+        result = ctx.ask("context", ctx.args.target, command="context", journal=journal)
+    return context.compact(result) if ctx.args.compact else result
+
+
 HANDLERS: Mapping[str, Callable[[cli.Context], Any]] = {
     "domain list": cli._domain, "domain show": cli._domain, "profile list": cli._profile, "profile show": cli._profile,
-    "context": cli._context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor, "check": cli._perform,
+    "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor, "check": cli._perform,
     "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": cli._register}
 # What the runtime has to have. One that lacks it does not have the capability.
 NEEDS = {"context": ("context",), "plan": ("plan",), "step": ("plan", "guided_parameters"), "next": ("next", "compact"),
@@ -390,7 +423,10 @@ class _Judged:
                 raise _Outside("REQUEST_FAILED") from None
         if "dispatch" in given:
             with closing(mediation._read(journal)) as copy:
-                record = copy.by_dispatch(given["dispatch"])
+                try:
+                    record = copy.by_dispatch(given["dispatch"])
+                except JournalError:  # of more than one executor: it names none
+                    raise _Outside("REQUEST_FAILED") from None
             if record is not None and (record["domain"], record["profile"]) != mine:
                 raise _Outside("REQUEST_FAILED")
         parser = argparse.ArgumentParser(add_help=False)
@@ -440,16 +476,22 @@ OF_ANOTHER = ("operation_id", "id", "state", "recorded_state", "capability")
 
 
 def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], profile: str) -> Any:
-    """An answer without the text of a failure and, of an operation of another profile, with its id, its state and its capability only."""
+    """An answer without the text of a failure and, of an operation of another profile, with its id, its state and its capability only.
+    What is said about one is left out, unless it is a reason of the answer: that has its code too."""
     def its(one: Mapping[str, Any]) -> bool:
         return any(isinstance(one.get(k), str) and one[k] in others for k in ("operation_id", "id"))
+    def about(one: Any) -> bool:
+        return isinstance(one, Mapping) and isinstance(one.get("operation"), str) and one["operation"] in others
     if isinstance(value, Mapping):
+        if about(value):
+            return {k: value[k] for k in ("code", "operation", *OF_ANOTHER[2:]) if k in value}
         if its(value):
             return {k: value[k] for k in OF_ANOTHER if k in value}
         return {k: v if k in WHOLE else _cleaned(v, others, hidden, profile) for k, v in value.items()
                 if k not in SAID and not (isinstance(v, str) and (v in hidden or k == "profile" and v != profile))}
     if isinstance(value, (list, tuple)):
         return [_cleaned(one, others, hidden, profile) for one in value if not (isinstance(one, str) and one in hidden) and not (
+            about(one) and "code" not in one) and not (
             isinstance(one, Mapping) and not its(one) and any(isinstance(v, str) and v in hidden for v in one.values()))]
     return value
 

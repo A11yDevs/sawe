@@ -130,9 +130,9 @@ def test_c3a_02_only_the_same_command_is_the_same(line, good):
     assert caller.same(line, ARGV) is good
 
 
-def session(*commands, status="running", agent=AGENT, **more):
+def session(*commands, status="running", agent=AGENT, kind="tool", **more):
     return {"data": [{"type": "assistant", "agent": agent, "content": [
-        {"type": "text", "text": LINE}, *({"type": "tool", "state": {"status": status, "input": {"command": c}}} for c in commands)], **more}]}
+        {"type": "text", "text": LINE}, *({"type": kind, "state": {"status": status, "input": {"command": c}}} for c in commands)], **more}]}
 
 
 @pytest.mark.parametrize("env, given, answer, said", [
@@ -143,7 +143,7 @@ def session(*commands, status="running", agent=AGENT, **more):
         ("no json", (None, "UNREADABLE")), ({}, (None, "UNREADABLE")), ({"data": []}, (None, "UNREADABLE")),
         (session(LINE, agent=None), (None, "UNREADABLE")), ({"data": [{"type": "assistant", "agent": "a"}]}, (None, "UNREADABLE")),
         (session(), (None, "NOT_THIS_COMMAND")), (session("ls"), (None, "NOT_THIS_COMMAND")),
-        (session(LINE, status="completed"), (None, "NOT_THIS_COMMAND")), (session(LINE, LINE), (None, "NOT_THIS_COMMAND")),
+        (session(LINE, kind="other"), (None, "NOT_THIS_COMMAND")), (session(LINE, status="completed"), (None, "NOT_THIS_COMMAND")), (session(LINE, LINE), (None, "NOT_THIS_COMMAND")),
         (session("ls", LINE), (AGENT, None)), (session(LINE), (AGENT, None))])])
 def test_c3a_01_the_host_says_an_agent_only_of_a_running_call(monkeypatch, env, given, answer, said):
     monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
@@ -696,6 +696,26 @@ def test_what_a_source_said_and_what_hides_are_not_told():
     assert capabilities._cleaned(told, {"o": {}}, {"h"}, "p") == {
         "a": {"ok": 1}, "profile": "p", "model": {"detail": "kept"}, "ids": ["k"], "resources": [{"id": "k"}],
         "operations": [{"operation_id": "o", "state": "s"}], "by": {}}
+
+
+def test_what_is_said_about_the_operation_of_another_is_left_out_unless_it_is_a_reason():
+    told = {"gaps": [{"gap": "g", "operation": "o", "runtime": "r"}, {"gap": "g", "operation": "mine"}], "reasons": [
+        {"code": "operation_pending", "operation": "o", "state": "submitted", "attempt": 3}]}
+    assert capabilities._cleaned(told, {"o": {}}, set(), "p") == {"gaps": [{"gap": "g", "operation": "mine"}], "reasons": [
+        {"code": "operation_pending", "operation": "o", "state": "submitted"}]}
+
+
+def test_the_executor_is_not_asked_about_the_operation_of_another(two, monkeypatch):
+    asked = []
+    monkeypatch.setattr(demo.DocumentsHost, "_logged", staticmethod(lambda folder, attempt: asked.append(attempt)))
+    assert len(two.ask("workflow.context@1", {"target": "report"})["result"]["operations"]) == 2
+    assert set(asked) == {two.journal.attempts(two.mine)[-1]["attempt_id"]}
+
+
+def test_what_is_neutral_reads_no_profile(desk, monkeypatch):
+    monkeypatch.setattr(capabilities.Composition, "resolve", lambda *_: pytest.fail("a profile was read"))
+    capabilities.main(["--profile", "documents", "planning.verify@1", json.dumps(CARDS["planning.verify@1"].example)], runtimes=[desk.host])
+    assert json.loads(desk.capsys.readouterr().out)["status"] == "refused"
 
 
 def test_c3a_16_no_advice_tells_to_run_what_records():

@@ -88,7 +88,8 @@ class OpenCode:
         agent, content = last.get("agent"), last.get("content")
         if not isinstance(agent, str) or not agent or not isinstance(content, list):
             raise RuntimeEvidenceError("a message of opencode is in a form that is not known", ours=True)
-        states = [part["state"] for part in content if isinstance(part, Mapping) and isinstance(part.get("state"), Mapping)]
+        states = [part["state"] for part in content
+                  if isinstance(part, Mapping) and part.get("type") == "tool" and isinstance(part.get("state"), Mapping)]
         given = [state.get("input") for state in states if state.get("status") == "running"]
         return agent, [one["command"] for one in given if isinstance(one, Mapping) and isinstance(one.get("command"), str)]
 
