@@ -1,4 +1,5 @@
-"""The CTK serves three queries of SAWE as the commands of today answer them (SEP-0005, slice C1, 7). Nothing in ``src`` uses it."""
+"""The CTK serves three queries of SAWE as the commands of today answer them (SEP-0005, slice C1, 7), and composes them
+(C2, 8). Nothing in ``src`` uses it."""
 from __future__ import annotations
 
 import ast
@@ -31,14 +32,14 @@ spec.loader.exec_module(demo)
 class Mediation:
     """False: it shows that the CTK obeys the port, and not that a policy of SAWE is right."""
 
-    def __init__(self, against=()):
-        self.against = against
+    def __init__(self, against=(), only=None, hidden=()):
+        self.against, self.only, self.hidden = against, only, hidden
 
     def visible(self, context, descriptor):
-        return True
+        return descriptor["id"] not in self.hidden
 
     def decide(self, context, descriptor, value):
-        return self.against
+        return self.against if self.only in (None, descriptor["id"]) else ()
 
 
 class Both:
@@ -53,9 +54,12 @@ class Both:
             profile["config"]["planning"] = "documents.planning@1"
         file.write_text(json.dumps(profile))
         self.told = []
+        self.service = self.serve(mediation)
+
+    def serve(self, mediation):
         host = ctk_queries.Host(self.path, self.path / "state", "documents")
-        self.service = Service([ctk_queries.queries([demo.DocumentsHost()])], mediation=mediation, context=lambda: host,
-                               diagnose=lambda *all: self.told.append(all))
+        return Service([ctk_queries.queries([demo.DocumentsHost()])], mediation=mediation, context=lambda: host,
+                       diagnose=lambda *all: self.told.append(all))
 
     def old(self, *args):
         code = legacy(["--config-dir", str(self.path), "--state-dir", str(self.path / "state"), *args],
@@ -192,8 +196,74 @@ def test_an_operation_that_is_not_there_is_an_error_and_a_query_creates_no_journ
 def test_without_a_yes_nothing_of_sawe_is_read(tmp_path, capsys):
     both = Both(tmp_path, capsys, mediation=Mediation(({"code": "NOT_YOURS"},)))
     shutil.rmtree(both.path)
-    for name, value in (("domain.list@1", {}), ("workflow.operation@1", {"operation": "a"}), ("workflow.plan@1", {"target": "report"})):
+    for name, value in (("domain.list@1", {}), ("workflow.operation@1", {"operation": "a"}), ("workflow.plan@1", {"target": "report"}),
+                        ("workflow.replan@1", {"operation": "a"})):
         assert both.new(name, **value) == {"protocol": 1, "capability": name, "status": "denied", "reasons": [{"code": "NOT_YOURS"}]}
     alone = Service([ctk_queries.queries([demo.DocumentsHost()])])  # no host at all
     assert alone.invoke("domain.list@1", {})["error"]["code"] == "UNKNOWN_CAPABILITY"
     assert not both.told
+
+
+@pytest.fixture
+def ready(both):
+    """A document that only waits for the export, and the operation that extracted it, which is settled."""
+    folder = both.path / "library/report"
+    for tool, producer in ((demo.extract, "a"), (demo.validate, "b"), (demo.correct, "c"), (demo.validate, "d")):
+        tool(folder, producer)
+    both.operation = recorded(both)
+    return both
+
+
+def recorded(both, profile="documents", unit="report"):
+    """An operation that was made, and is not open any more."""
+    journal = Journal(both.path / "state/journal.db")
+    row, _ = journal.reserve(operation_key=f"{profile} {unit}", capability="extract_structure", target=unit, profile=profile,
+                             unit=("documents-demo", unit))
+    for state in ("submitted", "failed"):
+        journal.mark(row["operation_id"], state)
+    return row["operation_id"]
+
+
+def test_a_composition_answers_what_the_two_commands_do(ready):
+    """``operation show``, its work unit by hand, and ``plan``. The state of nothing changes."""
+    _, shown = ready.old("operation", "show", ready.operation)
+    _, planned = ready.old("plan", "--profile", "documents", shown["unit_id"])
+    assert planned["status"] == "plan_found" and [s["action"] for s in planned["steps"]] == ["decide_export"]
+    new = ready.new("workflow.replan@1", operation=ready.operation)
+    assert new == {"protocol": 1, "capability": "workflow.replan@1", "status": "ok", "resultType": "sawe.plan@1", "result": planned}
+    assert ready.old("operation", "show", ready.operation)[1] == shown
+    client, definition = Client(ready.service), ctk_queries.REPLAN.to_definition()
+    assert client.check(definition)["result"] == {"valid": True}
+    loose = client.run(definition, {"operation": ready.operation})
+    assert (loose["status"], loose["resultType"], loose["result"]) == ("ok", "sawe.plan@1", planned)
+
+
+def test_what_stops_a_composition_says_its_step(both):
+    assert both.new("workflow.replan@1", operation="nope") == {
+        "protocol": 1, "capability": "workflow.replan@1", "status": "error", "step": ["operation"], "error": {"code": "UNKNOWN_OPERATION"}}
+    other = both.new("workflow.replan@1", operation=recorded(both, profile="another"))
+    assert (other["status"], other["step"], other["reasons"]) == ("blocked", ["unit"], [{"code": "OF_ANOTHER_PROFILE"}])
+    absent = recorded(both, unit="absent")
+    _, old = both.old("plan", "--profile", "documents", "absent")
+    none = both.new("workflow.replan@1", operation=absent)
+    assert old["status"] == "abstain" and (none["status"], none["step"]) == ("unknown", ["plan"])
+    assert (none["details"], none["detailsType"]) == (old, "sawe.no-plan@1")
+
+
+def test_two_queries_that_do_not_fit_are_refused_before_the_first(both):
+    """The plan does not take an operation, and it is known without a journal."""
+    client = Client(both.service)
+    wrong = {**ctk_queries.REPLAN.to_definition(), "output": "plan", "steps": [
+        {"id": "operation", "capability": "workflow.operation@1", "from": "$input"},
+        {"id": "plan", "capability": "workflow.plan@1", "from": "operation"}]}
+    checked, ran = client.check(wrong)["result"], client.run(wrong, {"operation": "nope"})
+    assert (checked["valid"], checked["code"], checked["step"]) == (False, "TYPE_MISMATCH", "plan")
+    assert (ran["status"], ran["step"], ran["reasons"][0]["code"]) == ("refused", ["plan"], "TYPE_MISMATCH")
+
+
+def test_a_composition_gives_no_access_to_its_steps(ready):
+    ready.service = ready.serve(Mediation(({"code": "NOT_YOURS"},), only="workflow.plan@1"))
+    no = ready.new("workflow.replan@1", operation=ready.operation)
+    assert no == {"protocol": 1, "capability": "workflow.replan@1", "status": "denied", "step": ["plan"], "reasons": [{"code": "NOT_YOURS"}]}
+    ready.service = ready.serve(Mediation(hidden=("workflow.plan@1",)))
+    assert ready.new("workflow.replan@1", operation=ready.operation)["error"]["code"] == "UNKNOWN_CAPABILITY"

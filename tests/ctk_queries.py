@@ -1,4 +1,5 @@
-"""Three queries of SAWE as capabilities of the CTK, through the handlers of its CLI (SEP-0005, C1, 7). Only tests use it.
+"""Three queries of SAWE as capabilities of the CTK, through the handlers of its CLI (SEP-0005, C1, 7), and a composition of them
+(C2, 8). Only tests use it.
 
 The profile and the folders are of the context that the host resolved, and never of the payload.
 """
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from ctk import QUERY, Binding, Outcome, Provider
+from ctk import QUERY, Binding, Outcome, Provider, compose, step
 from sawe import cli
 from sawe.composition import Composition
 from sawe.journal import JournalReading
@@ -46,6 +47,12 @@ TYPES = {
     "sawe.plan@1": _plan(*(s for s, outcome in PLANS.items() if outcome == "ok")),
     "sawe.no-plan@1": _plan(*(s for s, outcome in PLANS.items() if outcome != "ok")),
 }
+
+
+# From an operation to what the plan of its work unit is now. The step in the middle is there because a step takes the whole
+# result of the one before: nothing in a composition chooses a field (C2-02).
+REPLAN = compose(step("operation", "workflow.operation@1"), step("unit", "workflow.unit-of@1"), step("plan", "workflow.plan@1"),
+                 input_type="sawe.operation-name@1", output_type="sawe.plan@1", limits={"maxCalls": 3, "timeoutMs": 10_000})
 
 
 @dataclass(frozen=True)
@@ -98,11 +105,19 @@ def queries(runtimes) -> Provider:
             {k: v for k, v in one.items() if k in ("code", "message")} for one in answer["reasons"])
         return Outcome(status, reasons=reasons, details=answer)
 
-    def one(name, takes, gives, run, description, **more):
+    def unit_of(value, call):  # the plan is of the profile of the host: a unit of another one can have the same name
+        if value["profile"] != call.context.profile:
+            return Outcome("blocked", reasons=({"code": "OF_ANOTHER_PROFILE"},))
+        return {"target": value["unit_id"]}
+
+    def one(name, takes, gives, run, description, definition=None, **more):
         return Binding({"id": name, "descriptorVersion": 1, "description": description, "inputType": takes, "outputType": gives,
-                        "effects": {"class": QUERY}, **more}, QUERY, run)
+                        "effects": {"class": QUERY}, **more}, QUERY, run, definition=definition)
     return Provider("sawe", TYPES, (
         one("domain.list@1", "sawe.nothing@1", "sawe.domains@1", domains, "The installed domains."),
         one("workflow.operation@1", "sawe.operation-name@1", "sawe.operation@1", operation, "One recorded operation, with its events."),
         one("workflow.plan@1", "sawe.plan-request@1", "sawe.plan@1", plan, "A plan in shadow mode. It authorizes nothing.",
-            detailsType="sawe.no-plan@1")))
+            detailsType="sawe.no-plan@1"),
+        one("workflow.unit-of@1", "sawe.operation@1", "sawe.plan-request@1", unit_of, "The work unit of an operation, to be planned."),
+        one("workflow.replan@1", "sawe.operation-name@1", "sawe.plan@1", None, "The plan, now, of the work unit of an operation.",
+            definition=REPLAN.to_definition())))
