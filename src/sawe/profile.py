@@ -11,13 +11,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from . import consumers
 from .authorization import GRANTS
 from .domain import Domain, DomainError, load_domain
 
 SCHEMA_VERSION = 1
 
 class ProfileError(ValueError):
-    """Invalid project profile."""
+    """Invalid project profile. ``code``: which way, if whoever asks by name is told it."""
+    code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,12 @@ def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile
         raise ProfileError(
             "profile: authorization fields belong to the authorization file: " + ", ".join(overlap)
         )
+    try:
+        consumers.declared(config)
+    except consumers.Invalid as exc:
+        wrong = ProfileError(f"profile {name}: {exc}")
+        wrong.code = exc.code
+        raise wrong from None
     return ProjectProfile(name=name, file=path, domain=domain, config=config)
 
 

@@ -86,15 +86,22 @@ def record(journal: Journal, identifier: str) -> dict[str, Any] | None:
 
 
 def observe(journal: Journal, repository: str, *, issue: int | None = None, pr: int | None = None,
-            profile: str | None = None, basis: str | None = None, url: str | None = None) -> dict[str, Any]:
-    """Keep the unit as it was just seen. It never replaces how its PR was known."""
+            profile: str | None = None, basis: str | None = None, url: str | None = None,
+            unless: tuple[str, str] | None = None) -> dict[str, Any]:
+    """Keep the unit as it was just seen, with its PR, or nothing. It never replaces how its PR was known. ``unless``: as in the journal."""
     item = unit(repository, issue=issue, pr=pr, profile=profile)
-    journal.register_unit(item, locator=url if issue is None else None)
-    if issue is not None and pr is not None:
-        journal.refer(DOMAIN, item.id, reference(repository, PULL_REQUEST, pr), basis=basis,
-                      source=("github_pr_body" if basis == "closes_issue_body" else "github") if basis else None,
-                      verified=VERIFIED.get(basis), locator=url)
+    journal.register_unit(item, locator=url if issue is None else None, unless=unless, reference=None if issue is None or pr is None else {
+        "ref": reference(repository, PULL_REQUEST, pr), "basis": basis, "verified": VERIFIED.get(basis), "locator": url,
+        "source": ("github_pr_body" if basis == "closes_issue_body" else "github") if basis else None})
     return record(journal, item.id)  # type: ignore[return-value]
+
+
+def seen(journal: Journal, identifier: str, profile: str, pr: int | None) -> bool:
+    """Whether the unit is kept already as one of ``profile``, and with that PR, if it has one."""
+    stored = journal.unit(DOMAIN, identifier)
+    return stored is not None and stored["profile"] == profile and (pr is None or any(
+        ref.kind == PULL_REQUEST and ref.identifier == str(pr)
+        for ref in (stored["subject"], *(r["ref"] for r in journal.references(DOMAIN, identifier)))))
 
 
 def associate(journal: Journal, operation_id: str, identifier: str, pr: int, basis: str,

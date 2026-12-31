@@ -168,6 +168,14 @@ class OperationExistsError(JournalError):
         self.state = state
 
 
+class RecordedOtherwise(JournalError):
+    """The execution is recorded, and not as it is being asked now. Nothing was changed."""
+
+    def __init__(self, message: str, *, operation_id: str):
+        super().__init__(message)
+        self.operation_id = operation_id
+
+
 class StaleError(JournalError):
     """What a decision was made on changed before it was recorded: observe again, and decide again."""
 
@@ -464,13 +472,16 @@ class Journal:
               expectation: Mapping[str, Any],
               resource: ResourceRef | None = None, profile: str | None = None,
               authority_id: str | None = None, executor: str = "",
-              unit: tuple[str, str] | None = None) -> tuple[dict[str, Any], bool]:
+              unit: tuple[str, str] | None = None, kept: bool = False) -> tuple[dict[str, Any], bool]:
         """Record an operation that somebody else already submitted.
 
         It is not refused, because the effect already happened, but it holds the
         resource like any other writer. If another one may still be acting on it, that
         is recorded, and nothing is reserved there until both are settled. One dispatch
         is one operation: registering it again returns the first record.
+
+        ``kept``: the unit has to be there as one of ``profile`` in this same transaction; if somebody changed that since it was
+        looked at, nothing is recorded (``StaleError``).
         """
         if not operation_key or not capability or not target or not dispatch_id:
             raise JournalError("operation_key, capability, target and dispatch_id are required")
@@ -482,6 +493,8 @@ class Journal:
             ).fetchone()
             if existing is not None:
                 return _row(existing), False
+            if kept and unit is not None and (now_kept := self._unit(connection, *unit) or {}).get("profile") != profile:
+                raise StaleError(f"work unit {unit[1]} is of {now_kept.get('profile')} now: look at it again")
             others = self._holders(connection, resource and resource.key)
             operation_id = "op_" + uuid.uuid4().hex
             connection.execute(
@@ -588,9 +601,12 @@ class Journal:
 
     def current(self, operation_id: str) -> tuple[dict[str, Any] | None, int]:
         """An operation and its revision, read together: anything recorded of it, its state, its observation or its calls, changes it."""
-        with self.transaction() as connection:
+        with closing(self._connect()) as connection:
+            connection.execute("begin")  # it only reads, in one moment
             row = connection.execute("select * from operations where operation_id=?", (operation_id,)).fetchone()
-            return (None if row is None else _row(row)), self._revision(connection, operation_id)
+            found = (None if row is None else _row(row)), self._revision(connection, operation_id)
+            connection.execute("rollback")
+            return found
 
     @staticmethod
     def _revision(connection: sqlite3.Connection, operation_id: str) -> int:
@@ -641,13 +657,23 @@ class Journal:
         subject = ResourceRef(row.pop("subject_namespace"), row.pop("subject_kind"), row.pop("subject_id"))
         return {**row, "subject": subject}
 
-    def register_unit(self, unit: WorkUnit, *, locator: str | None = None) -> dict[str, Any]:
-        """Keep a Work Unit. What identifies it never changes afterwards."""
+    def register_unit(self, unit: WorkUnit, *, locator: str | None = None, reference: Mapping[str, Any] | None = None,
+                      unless: tuple[str, str] | None = None) -> dict[str, Any]:
+        """Keep a Work Unit. What identifies it never changes afterwards.
+
+        ``reference``: a resource of it, as ``refer`` takes it, kept in the same transaction. ``unless``: the (dispatch, executor) this
+        prepares the record of; if that is recorded already, nothing is written (``StaleError``).
+        """
         with self.transaction() as connection:
+            if unless is not None and connection.execute(
+                    f"select 1 from operations where dispatch_id=? and {_SCOPE}", (unless[0], unless[1], unless[1])).fetchone():
+                raise StaleError(f"{unless[0]} was recorded meanwhile: look at it again")
             known = self._unit(connection, unit.domain, unit.id)
             if known is not None and (known["subject"], known["goal"]) != (unit.subject, unit.goal):
                 raise JournalError(f"work unit {unit.id} already has another subject or goal")
             self._insert_unit(connection, unit, locator, time.time())
+            if reference is not None:
+                self._refer(connection, unit.domain, unit.id, **reference)
             return self._unit(connection, unit.domain, unit.id)  # type: ignore[return-value]
 
     def unit(self, domain: str, unit_id: str) -> dict[str, Any] | None:
@@ -1183,6 +1209,76 @@ class Journal:
             connection.close()
 
 
+REQUESTED = "requested"
+
+
+class RequestedJournal(Journal):
+    """The journal as one request by name writes in it (SEP-0006, D-CG-4).
+
+    Each transaction that records events of an operation also records one of its own, ``requested``: for which consumer it was asked,
+    by what name, and the kinds that it caused, in order. Neither is there without the other, and the others are as they always were.
+    The file is made only when there is something to write: a request that is refused before leaves no journal, and no folder.
+    """
+
+    def __init__(self, path: Path, *, consumer: str, capability: str):
+        self.path, self._by, self._capability = Path(path), {"consumer": consumer, "assurance": "declared"}, capability
+        self._made = False
+        self._look()
+
+    def _look(self) -> bool:
+        """Whether there is a journal now. Somebody else may make it at any moment: that there was none is never remembered."""
+        if not self._made and (self.path.is_symlink() or self.path.exists()) and (not self.path.is_file() or _found(self.path) != _EMPTY):
+            self._made = True
+            super().__init__(self.path)
+        return self._made
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._look():
+            return super()._connect()
+        empty = sqlite3.connect(":memory:", isolation_level=None)  # what a journal that is not there says
+        _create(empty)
+        empty.row_factory = sqlite3.Row
+        empty.execute("pragma query_only=on")
+        return empty
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        if not self._made:
+            self._made = True
+            super().__init__(self.path)
+        with super().transaction() as connection:
+            last = connection.execute("select coalesce(max(id), 0) from events").fetchone()[0]
+            yield connection
+            caused: dict[str, list[str]] = {}
+            for row in connection.execute("select operation_id, kind from events where id>? order by id", (last,)):
+                caused.setdefault(row["operation_id"], []).append(row["kind"])
+            for operation_id, kinds in caused.items():
+                self._event(connection, operation_id, REQUESTED, {"by": self._by, "capability": self._capability, "of": kinds})
+
+
+def attributed(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any] | None]:
+    """For each event of one operation, in order, for which consumer it was asked by name; None if nothing says so.
+
+    ``requested`` speaks of the ones that are right before it, if they are what it says. Nobody says for whom the others were."""
+    found: list[dict[str, Any] | None] = []
+    kinds: list[str] = []
+    for event in events:
+        kinds.append(event["kind"])
+        found.append(None)
+        if event["kind"] != REQUESTED:
+            continue
+        try:
+            told = json.loads(event["detail"])
+            by, of = told["by"], told["of"]
+            good = (set(by) == {"consumer", "assurance"} and isinstance(by["consumer"], str) and by["assurance"] == "declared"
+                    and isinstance(of, list) and of and REQUESTED not in of and kinds[-1 - len(of):-1] == of)
+        except (TypeError, ValueError, KeyError):
+            continue
+        if good:
+            found[-1 - len(of):] = [dict(by)] * (len(of) + 1)
+    return found
+
+
 class _Kept(sqlite3.Connection):
     """Serves every read of a copy: the methods of the journal close what they open."""
 
@@ -1206,7 +1302,15 @@ class JournalReading(Journal):
         try:
             # A broken link is not the absence of a journal.
             self.exists = self.path.is_symlink() or self.path.exists()
-            self._copy = self._read() if self.exists else self._empty()
+            for attempt in range(5):
+                self._copy = self._read() if self.exists else self._empty()
+                if _format(self._copy) != _EMPTY:
+                    break
+                # The file is there and has nothing yet: somebody may be making it right now. One that stays so is no journal.
+                sqlite3.Connection.close(self._copy)
+                time.sleep(0.05 * (attempt + 1))
+            else:
+                raise FormatError(f"not a journal of format {VERSION}")
         except (sqlite3.Error, OSError, FormatError) as exc:
             self.exists, self.detail, self._copy = True, f"{type(exc).__name__}: {exc}", self._empty()
         self._copy.row_factory = sqlite3.Row
@@ -1242,7 +1346,7 @@ class JournalReading(Journal):
                 source.execute("select count(*) from sqlite_master").fetchone()  # the moment that is read
                 source.backup(copy)
                 source.execute("commit")
-            if _format(copy) != _expected():
+            if _format(copy) not in (_expected(), _EMPTY):
                 raise FormatError(f"not a journal of format {VERSION}")
         except BaseException:
             sqlite3.Connection.close(copy)

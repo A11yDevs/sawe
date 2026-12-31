@@ -2,9 +2,9 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
-## Proposta: 1.4.0 (SEP-0006)
+## Em andamento: 1.4.0 (SEP-0006)
 
-Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Nada está autorizado antes da ratificação.
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está autorizada; as outras PRs esperam a sua vez.
 
 | Arquivo | O que é |
 | --- | --- |
@@ -31,7 +31,7 @@ Capacidades reflexivas e o Capability Toolkit ([SEP-0005](../architecture/sep/se
 | [especificacao-c1.md](sep-0005/especificacao-c1.md) | C1: registro, tipos, reflexão e invocação, em três PRs no repositório do CTK. [Prompt](sep-0005/prompt-c1.md) |
 | [especificacao-c2.md](sep-0005/especificacao-c2.md) | C2: composição de consultas, como dado e por um builder; o que a distingue dos pipes do shell; e o lote JSONL adiado |
 | [especificacao-c3a-1.md](sep-0005/especificacao-c3a-1.md) | C3a, primeira parte: o gate comum da `sawe`, quem é reconhecido, os nomes, o `sawe-role` congelado e a migração do `coordinator-sawe.json` |
-| [papel-por-nome.md](../architecture/papel-por-nome.md) | C3a, primeira parte: a receita para trocar as regras do agente que coordena, provar e voltar |
+| [papel-por-nome.md](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md) | C3a, primeira parte: a receita para trocar as regras do agente que coordena, provar e voltar |
 | [piloto-c3a-1.md](sep-0005/piloto-c3a-1.md) | C3a, primeira parte: o roteiro do piloto supervisionado, com o script que o prepara e relata |
 | [especificacao-c3g.md](sep-0005/especificacao-c3g.md) | C3g: a autorização ligada à configuração em vigor, o que é material e o que acontece quando ela muda; com o [protótipo](sep-0005/prototipo-c3g.patch) |
 | [contratos-c3a-1.md](sep-0005/contratos-c3a-1.md) | C3a, primeira parte: a ficha de cada uma das 18 capacidades e como um contrato experimental muda |

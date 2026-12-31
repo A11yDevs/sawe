@@ -699,8 +699,8 @@ As nove da revisão da [PR 178](https://github.com/A11yDevs/sawe/pull/178) sobre
 | CTK | [ctk #5](https://github.com/A11yDevs/ctk/pull/5), na release [0.3.0](https://github.com/A11yDevs/ctk/releases/tag/v0.3.0) |
 | 1 | [#179](https://github.com/A11yDevs/sawe/pull/179): `sawe.mediation`, sem mudar comportamento |
 | Leitura | Feita em 30/12/2026, uma vez, com a autorização do mantenedor. **A premissa se confirmou** |
-| 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#capacidades-por-nome) |
-| 3 | [#181](https://github.com/A11yDevs/sawe/pull/181): as regras, os testes dos §§ 8.2 e 8.3 e a [receita](../../architecture/papel-por-nome.md) |
+| 2 | [#180](https://github.com/A11yDevs/sawe/pull/180): os nomes na `sawe`, com a [descrição](../../architecture/current.md#consumidores) |
+| 3 | [#181](https://github.com/A11yDevs/sawe/pull/181): as regras, os testes dos §§ 8.2 e 8.3 e a [receita](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md) |
 | Piloto | Feito em 30/12/2026, uma vez, pelo [roteiro](piloto-c3a-1.md) e com a autorização do mantenedor. **As 13 conferências passaram,** e o mantenedor aceitou o tempo medido |
 
 **O que a leitura mostrou,** em um agente do OpenCode 2.6.7 aberto como sessão do Orca, em uma worktree ligada, no macOS:
@@ -727,7 +727,7 @@ A leitura também não anotou o tipo da parte que tem a chamada. O código exige
 
 **Escolhas do lote 3:**
 
-- A [receita](../../architecture/papel-por-nome.md) tem um passo a mais que o §8.4: pôr a `sawe` no `PATH` do agente, porque a leitura mostrou que ela pode não estar.
+- A [receita](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md) tem um passo a mais que o §8.4: pôr a `sawe` no `PATH` do agente, porque a leitura mostrou que ela pode não estar.
 - As linhas de corte (`>`, `;` e as outras) valem para `sawe` seguida de espaço ou do próprio sinal, para não mudar a linha do `sawe-role`.
 - A tabela de nomes passou a `sawe.mediation`, ao lado de `ACTIONS`, para que as regras a leiam sem importar o CTK.
 - As [notas da 1.3.0](../../releases/1.3.0.md) dizem que a SAWE não encontra nem troca uma cópia antiga das regras.

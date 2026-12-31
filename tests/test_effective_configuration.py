@@ -59,9 +59,9 @@ def query(y):
     file.write_text(json.dumps(told))
 
 
-def coordinator(y):
+def consumer(y):
     operations = json.loads((y.path / 'profiles/p.json').read_text())['config']['operations']
-    operations['roles']['coordinator'] = {'profiles': ['x'], 'actions': ['status']}
+    operations['consumers'] = {'coordinator': {'capabilities': ['workflow.status@1']}}
     y.with_config(operations=operations)
 
 
@@ -76,7 +76,7 @@ def other(y): (y.path / 'profiles/another.json').write_text('{}')
 
 MATERIAL = {policy: 'policy', validator: 'profile', limit: 'profile', unknown: 'profile', implementation: 'implementation',
             binding: 'bindings', query: 'policy'}
-SAME = [coordinator, planning, transitions, lifecycle, variants, human_stages, required_checks, other, lambda y: None]
+SAME = [consumer, planning, transitions, lifecycle, variants, human_stages, required_checks, other, lambda y: None]
 name = lambda f: getattr(f, '__name__', None)  # noqa: E731
 
 

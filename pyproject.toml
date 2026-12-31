@@ -23,7 +23,6 @@ dev = [
 
 [project.scripts]
 sawe = "sawe_orca.cli:main"
-sawe-role = "sawe_orca.role_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

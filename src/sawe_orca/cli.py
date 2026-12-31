@@ -10,8 +10,8 @@ from .runtime import OrcaRuntime
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if named(argv):
-        from .caller import answer  # it needs the CTK, and no command does
-        return answer(argv)
+        from sawe import capabilities  # it needs the CTK, and no command does
+        return capabilities.main(argv, runtimes=[OrcaRuntime()])
     return _main(argv, runtimes=[OrcaRuntime()])
 
 

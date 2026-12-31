@@ -1,5 +1,5 @@
-"""``sawe NAME@VERSION`` (SEP-0005, C3a part 1, lot 2), over the example of documents: who is recognized, what a call may reach, what
-is judged and counted, and what is said when a record fails. OpenCode is simulated. The domain of software is in
+"""``sawe NAME@VERSION`` (SEP-0005, C3a part 1, lot 2; SEP-0006, D-CG-1 to 6), over the example of documents: which consumer was declared,
+what a call may reach, what is judged and counted, and what is said when a record fails. The domain of software is in
 ``test_capabilities_software.py``."""
 from __future__ import annotations
 
@@ -18,21 +18,16 @@ from ctk.schema import problem
 from ctk.sdk import Client
 
 from sawe import capabilities, cli, context, mediation
-from sawe.capabilities import ADVICE, CARDS, NAMES, WHY, Host
+from sawe.capabilities import ADVICE, CARDS, WHY, Host
+from sawe.consumers import CAPABILITIES, LOCAL, QUERY, SENSITIVE
 from sawe.engine import Decision
 from sawe.journal import Journal, StaleError
-from sawe.mediation import ACTIONS, LOCAL, QUERY, SENSITIVE
-from sawe_orca import caller
-from sawe_orca.opencode import OpenCode
-from sawe_orca.transcript import RuntimeEvidenceError
+from test_consumers import EVERY, TRACK, Room, codes
 from test_documents import demo, needs_opa
-from test_mediation import imported
-from test_role import Room
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC, CONTRACTS = ((ROOT / "docs/specs/sep-0005" / f"{name}.md").read_text(encoding="utf-8") for name in ("especificacao-c3a-1", "contratos-c3a-1"))
-EVERY = tuple(NAMES.values())
-AGENT = "agent-of-the-role"
+MARK = "consumer-of-the-test"
 
 
 def rows(text, name):
@@ -41,44 +36,28 @@ def rows(text, name):
 
 
 class Desk(Room):
-    """The library, asked by an agent that the host recognized, unless something else is said."""
+    """The library, asked for a consumer that has everything, unless something else is said."""
 
     def __init__(self, path, capsys):
         super().__init__(path, capsys)
-        self.judged, self.ran, self.read, self.said = [], [], 0, (AGENT, None)
-        self.roles({"coordinator": EVERY})
+        self.judged, self.ran = [], []
+        self.declares({"coordinator": EVERY})
 
-    def roles(self, given, profile="documents", agent=AGENT, **config):
-        file = self.path / f"profiles/{profile}.json"
-        told = json.loads((self.path / "profiles/documents.json").read_text(encoding="utf-8"))
-        told["name"] = profile
-        told["config"] |= {"planning": "documents.planning@1", **config}
-        told["config"]["operations"] = {"roles": {n: {"actions": list(a), "profiles": [agent]} for n, a in given.items()}}
-        file.write_text(json.dumps(told), encoding="utf-8")
+    def declares(self, consumers, profile="documents", **config):
+        super().declares(consumers, profile, **{"planning": "documents.planning@1", **config})
 
-    def who(self, argv, given):
-        self.read += 1
-        if isinstance(self.said, BaseException):
-            raise self.said
-        return self.said
-
-    def serve(self, host=None, profile="documents", who=..., **more):
-        return Host(runtimes=[host or self.host], profile=profile, who=self.who if who is ... else who, config_dir=self.path,
+    def serve(self, host=None, profile="documents", consumer="coordinator", **more):
+        return Host(runtimes=[host or self.host], profile=profile, consumer=consumer, config_dir=self.path,
                     state_dir=self.path / "state", **more)
 
-    def ask(self, name, value=None, *, execute=None, host=None, profile="documents", who=...):  # type: ignore[override]
+    def ask(self, name, value=None, *, execute=None, host=None, profile="documents", consumer="coordinator"):  # type: ignore[override]
         """By the command line and by the client. Of what records, only the first."""
-        execute = name in NAMES and ACTIONS[NAMES[name]].kind == LOCAL if execute is None else execute
-        words = [*(["--profile", profile] if profile else []), *(["--mode", "execute"] if execute else []), name, json.dumps(value or {})]
-        self.code = capabilities.main(words, runtimes=[host or self.host], who=self.who if who is ... else who, config_dir=self.path,
-                                      state_dir=self.path / "state")
-        out, self.err = self.capsys.readouterr()
-        answer = json.loads(out)
+        execute = name in CAPABILITIES and CAPABILITIES[name].kind == LOCAL if execute is None else execute
+        self.code, answer = self.call(name, value, allows=None, execute=execute, host=host, profile=profile, consumer=consumer)
         if not execute:
-            judged, ran, read = len(self.judged), len(self.ran), self.read
-            assert Client(self.serve(host, profile, who).service).invoke(name, value or {}) == answer
+            judged, ran = len(self.judged), len(self.ran)
+            assert Client(self.serve(host, profile, consumer).service).invoke(name, value or {}) == answer
             del self.judged[judged:], self.ran[ran:]
-            self.read = read
         return answer
 
 
@@ -109,113 +88,87 @@ def desk(tmp_path, capsys, monkeypatch):
     return found
 
 
-def codes(answer):
-    return [one["code"] for one in (*answer.get("reasons", ()), *([answer["error"]] if "error" in answer else ()))]
+# --- D-CG-2 and 3 · for which consumer it is asked --------------------------------------------------------------------------------
 
-
-# --- 5 · who asks (C3A-01 to 04) ------------------------------------------------------------------------------------------
-
-LINE = """sawe --profile demo workflow.plan@1 '{"target": "a b"}'"""
-ARGV = ["--profile", "demo", "workflow.plan@1", '{"target": "a b"}']
-
-
-@pytest.mark.parametrize("line, good", [
-    (LINE, True), (LINE.replace("'{", '"{').replace("}'", '}"').replace('"target": "a b"', r'\"target\": \"a b\"'), True),
-    (LINE.replace(" --profile", "   --profile"), True), (LINE.replace("demo", "'demo'"), True), (LINE.replace("sawe", '"sawe"', 1), True),
-    (f"cd x && {LINE}", False), (f"{LINE} | head", False), (f"{LINE} 2>&1", False), (f"{LINE} > x", False), (f"{LINE}; ls", False),
-    (f"{LINE} &", False), (f"A=1 {LINE}", False), (f"env {LINE}", False), (f"/usr/bin/{LINE}", False), (f"{LINE} --help", False),
-    (LINE.replace("a b", "a c"), False), (LINE.replace("demo", "dem*"), False), (LINE.replace("demo", "$P"), False),
-    (LINE.replace("workflow", "x.workflow"), False), (f"echo {LINE}", False), (f"{LINE}\n{LINE}", False), ("", False), ("sawe '", False)])
-def test_c3a_02_only_the_same_command_is_the_same(line, good):
-    assert caller.same(line, ARGV) is good
-
-
-def session(*commands, status="running", agent=AGENT, kind="tool", **more):
-    return {"data": [{"type": "assistant", "agent": agent, "content": [
-        {"type": "text", "text": LINE}, *({"type": kind, "state": {"status": status, "input": {"command": c}}} for c in commands)], **more}]}
-
-
-@pytest.mark.parametrize("env, given, answer, said", [
-    ({}, True, None, (None, "NO_SESSION")), ({}, False, None, (None, "NO_SESSION")),
-    ({"OPENCODE_SESSION_ID": "s"}, False, None, (None, "NOT_THIS_COMMAND")),
-    ({"OPENCODE_SESSION_ID": "s"}, True, RuntimeEvidenceError("x"), (None, "UNREADABLE")),
-    *(({"OPENCODE_SESSION_ID": "s"}, True, *case) for case in [
-        ("no json", (None, "UNREADABLE")), ({}, (None, "UNREADABLE")), ({"data": []}, (None, "UNREADABLE")),
-        (session(LINE, agent=None), (None, "UNREADABLE")), ({"data": [{"type": "assistant", "agent": "a"}]}, (None, "UNREADABLE")),
-        (session(), (None, "NOT_THIS_COMMAND")), (session("ls"), (None, "NOT_THIS_COMMAND")),
-        (session(LINE, kind="other"), (None, "NOT_THIS_COMMAND")), (session(LINE, status="completed"), (None, "NOT_THIS_COMMAND")), (session(LINE, LINE), (None, "NOT_THIS_COMMAND")),
-        (session("ls", LINE), (AGENT, None)), (session(LINE), (AGENT, None))])])
-def test_c3a_01_the_host_says_an_agent_only_of_a_running_call(monkeypatch, env, given, answer, said):
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    asked = []
-
-    def runner(args, directory):
-        asked.append(args)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-    assert caller.who(ARGV, given, OpenCode(runner=runner)) == said
-    assert len(asked) == (answer is not None)
-
-
-@pytest.mark.parametrize("profile, said, roles, why, reads", [
-    (None, (AGENT, None), None, "NO_PROFILE", 0), ("documents", (None, "NO_SESSION"), None, "NO_SESSION", 1),
-    ("documents", (None, "NOT_THIS_COMMAND"), None, "NOT_THIS_COMMAND", 1), ("documents", (None, "UNREADABLE"), None, "UNREADABLE", 1),
-    ("documents", ("other", None), None, "NO_ROLE", 1), ("absent", (AGENT, None), None, "NO_ROLE", 1),
-    ("documents", (AGENT, None), {"a": ["no such"]}, "NO_ROLE", 1), ("documents", (AGENT, None), {"a": ["dispatch"]}, "NO_ROLE", 1),
-    ("documents", (AGENT, None), {"a": ["plan"], "b": ["next"]}, "SEVERAL_ROLES", 1),
-    ("documents", (AGENT, None), {"a": ["workflow.plan@1"]}, "NO_ROLE", 1),
-    *(("documents", bad, None, "UNREADABLE", 1) for bad in (None, (None, None), (AGENT, "NO_ROLE"), ("", None), (None, "x"), RuntimeError("x"), SystemExit(0))),
-    ("documents", (AGENT, None), {"a": ["status"]}, None, 1)])
-def test_c3a_01_the_first_line_of_the_table_that_applies_decides(desk, profile, said, roles, why, reads):
-    desk.said = said
-    if roles is not None:
-        desk.roles(roles)
-    told = desk.ask("host.whoami@1", profile=profile)["result"]
-    assert desk.read == reads and told == {"recognized": why is None, "why": why, "role": None if why else "a", "profile": None if why else "documents",
-                                            "assurance": "unknown" if why else "corroborated"}
+@pytest.mark.parametrize("profile, consumer, config, why", [
+    (None, "a", None, "NO_PROFILE"), (None, None, None, "NO_PROFILE"), ("documents", None, None, "NO_CONSUMER"), ("absent", None, None, "NO_CONSUMER"),
+    ("absent", "a", None, "PROFILE_UNREADABLE"), ("documents", "b", None, "UNKNOWN_CONSUMER"), ("documents", "A", None, "UNKNOWN_CONSUMER"),
+    ("documents", "a", {}, "UNKNOWN_CONSUMER"), ("documents", "a", {"consumers": {"a": {"capabilities": []}}}, "CONSUMERS_INVALID"),
+    ("documents", "a", {"consumers": {"a": {"capabilities": ["workflow.status@1"]}}, "roles": {"a": {"actions": ["status"]}}}, "ROLE_ACTIONS"),
+    ("documents", "a", None, None)])
+def test_d_cg_2_whoami_says_the_consumer_or_the_first_reason_that_applies(desk, profile, consumer, config, why):
+    desk.declares({"a": ["workflow.status@1"]})
+    if config is not None:
+        file = desk.path / "profiles/documents.json"
+        told = json.loads(file.read_text(encoding="utf-8"))
+        told["config"]["operations"] = config
+        file.write_text(json.dumps(told), encoding="utf-8")
+    told = desk.ask("host.whoami@1", profile=profile, consumer=consumer)["result"]
+    assert told == {"recognized": why is None, "why": why, "consumer": None if why else "a", "profile": None if why else "documents",
+                    "assurance": "unknown" if why else "declared"}
     assert why is None or desk.err.startswith(f"{why}") and desk.err.count("\n") == 1
     if why:
-        assert codes(desk.ask("workflow.status@1", profile=profile)) == ["UNKNOWN_CAPABILITY"]
-        seen = {c["id"] for c in desk.ask("reflect.list@1", profile=profile)["result"]["capabilities"]}
+        assert codes(desk.ask("workflow.status@1", profile=profile, consumer=consumer)) == ["UNKNOWN_CAPABILITY"]
+        seen = {c["id"] for c in desk.ask("reflect.list@1", profile=profile, consumer=consumer)["result"]["capabilities"]}
         assert {n for n in seen if not n.startswith(("reflect.", "compose."))} == {"host.whoami@1", "planning.verify@1"}
     assert not desk.judged and not desk.ran and not (desk.path / "state").exists()
 
 
-def test_a_host_that_says_nobody_recognizes_nobody(desk):
-    assert desk.ask("host.whoami@1", who=None)["result"]["why"] == "NO_SESSION"
-    assert codes(desk.ask("workflow.next@1", {"target": "report"}, who=None)) == ["UNKNOWN_CAPABILITY"]
+def test_d_cg_2_nothing_else_says_the_consumer(desk, monkeypatch):
+    """Neither the environment, nor the only one that there is, nor the name of the profile, nor the value."""
+    desk.declares({"documents": EVERY})
+    for name in ("SAWE_CONSUMER", "CONSUMER", "OPENCODE_SESSION_ID", "USER"):
+        monkeypatch.setenv(name, "documents")
+    assert desk.ask("host.whoami@1", consumer=None)["result"]["why"] == "NO_CONSUMER"
+    assert codes(desk.ask("workflow.next@1", {"target": "report"}, consumer=None)) == ["UNKNOWN_CAPABILITY"]
+    for name in ("reflect.list@1", "host.whoami@1"):
+        assert codes(desk.ask(name, {"consumer": "documents"}, consumer=None)) == ["INVALID_INPUT"]
 
 
-def test_c3a_03_the_session_is_read_once_and_only_if_the_answer_depends_on_it(desk):
-    plan = CARDS["planning.verify@1"].example
-    for name, value, reads in (("planning.verify@1", plan, 0), ("reflect.describe@1", {"capability": "reflect.list@1"}, 0), ("no.such@1", {}, 0),
-                               ("reflect.list@1", {}, 1), ("workflow.status@1", {}, 1)):
-        desk.read = 0
-        desk.ask(name, value)
-        assert desk.read == reads, name
+def test_cg_01_what_is_not_listed_is_as_what_does_not_exist(desk):
+    """In the answer, in what is said beside it, and in what was read to answer."""
+    desk.declares({"coordinator": ["workflow.status@1"], "other": EVERY})
+    real, read = capabilities.Composition.resolve, []
+
+    def resolve(self, *given):
+        read.append(1)
+        return real(self, *given)
+
+    def told(name, **more):
+        read.clear()
+        answer = desk.call(name, {"target": "report"}, allows=None, **more)
+        return json.dumps(answer).replace(name, "NAME"), desk.err, len(read)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(capabilities.Composition, "resolve", resolve)
+        for more in ({}, {"execute": True}, {"consumer": None}, {"consumer": "maintainer"}, {"profile": None}, {"profile": "absent"}):
+            absent = told("workflow.nosuch@1", **more)
+            for name in ("workflow.next@1", "workflow.plan@1", "workflow.dispatch@1", "workflow.close@1"):
+                assert told(name, **{"execute": False, **more}) == absent, (name, more)
 
 
-def test_c3a_04_nobody_says_who_the_agent_is(desk, monkeypatch):
+def test_the_name_of_a_consumer_is_told_only_by_whoami(desk):
     submitted = desk.submitted()
-    for name, value in (("host.whoami@1", {}), ("reflect.list@1", {}), ("workflow.status@1", {}), ("workflow.track@1", {"operation": submitted}),
-                        ("workflow.next@1", {"target": "report"})):
-        assert AGENT not in json.dumps(desk.ask(name, value)) + desk.err, name
-    with sqlite3.connect(desk.path / "state/journal.db") as db:
-        assert AGENT not in "\n".join(db.iterdump())
-    assert not [w for w in (*WHY, *ADVICE.values()) if "HUMAN" in w or "you are a person" in w.lower()]
+    desk.declares({MARK: EVERY})
+    for name, value in (("reflect.list@1", {}), ("workflow.status@1", {}), ("workflow.context@1", {"target": "report"}), ("profile.show@1", {"name": "documents"}),
+                        ("host.doctor@1", {}), ("workflow.operation@1", {"operation": submitted})):
+        assert MARK not in json.dumps(desk.ask(name, value, consumer=MARK)) + desk.err, name
+    assert desk.ask("host.whoami@1", consumer=MARK)["result"]["consumer"] == MARK
+
+
+def test_no_text_says_that_the_name_proves_anything():
+    said = [*WHY, *ADVICE.values(), capabilities.USAGE, *(c.description for c in CARDS.values())]
+    assert not [w for w in said if any(x in w.lower() for x in ("you are", "authenticat", "identity", "agent"))]
 
 
 # --- 6 · the names, the types and the grammar ------------------------------------------------------------------------------------
 
-def test_c3a_07_each_name_is_one_action_and_the_document_says_the_same():
-    assert {name.strip("`"): action.strip("`") for name, action, _ in rows(SPEC, "names")} == dict(NAMES)
-    assert {name.strip("`"): kind.strip("`") for name, _, kind in rows(SPEC, "names")} == {n: ACTIONS[a].kind for n, a in NAMES.items()}
-    assert sorted(NAMES.values()) == sorted(a for a in ACTIONS if ACTIONS[a].kind != SENSITIVE) and set(CARDS) == set(NAMES)
+def test_c3a_07_each_name_is_one_command_and_the_document_says_the_same():
+    offered = {n: of for n, of in CAPABILITIES.items() if of.kind != SENSITIVE}
+    assert {name.strip("`"): action.strip("`") for name, action, _ in rows(SPEC, "names")} == {n: of.command for n, of in offered.items()}
+    assert {name.strip("`"): kind.strip("`") for name, _, kind in rows(SPEC, "names")} == {n: of.kind for n, of in offered.items()}
+    assert set(CARDS) == set(offered)
     inventory = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
-    assert all(f"`{name}`" in inventory for name in NAMES)
+    assert all(f"`{name}`" in inventory for name in CAPABILITIES)
 
 
 def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
@@ -232,7 +185,7 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
     seen = 0
     for name, kind, takes, gives, _ in rows(CONTRACTS, "cards"):
         name, card = name.strip("`"), CARDS[name.strip("`")]
-        assert kind.startswith(f"`{ACTIONS[NAMES[name]].kind}`") and ("neutra" in kind) == (name == "planning.verify@1")
+        assert kind.startswith(f"`{CAPABILITIES[name].kind}`") and ("neutra" in kind) == (name == "planning.verify@1")
         if name != "planning.verify@1":
             told = {n.rstrip("?"): not n.endswith("?") for n in re.findall(r"`([^`]+)`", takes)}
             assert fields(card.takes) == told and card.extended == ("domínio" in takes) and not problem(dict(card.example), card.takes)
@@ -241,9 +194,9 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
         if name in shown:
             binding, provider = shown[name]
             seen += 1
-            assert binding.neutral is (name == "planning.verify@1") and binding.effect == ACTIONS[NAMES[name]].kind
+            assert binding.neutral is (name == "planning.verify@1") and binding.effect == CAPABILITIES[name].kind
             assert provider.types.get(binding.descriptor["inputType"]) or name == "planning.verify@1"
-    assert seen == 14
+    assert seen == 15
     assert "documents-demo.workflow.check.input@1" in capabilities._mediated(desk.serve()).types
 
 
@@ -256,16 +209,20 @@ def test_the_catalog_is_small_and_a_sensitive_one_is_not_there(desk):
 
 
 PLAN = json.dumps({"target": "report"})
+AS = ("--profile", "documents", "--consumer", "coordinator")
 
 
 @pytest.mark.parametrize("words, code, said", [  # said: a status or a code; None: it is not of the grammar
     (["reflect.list@1", "{}"], 0, "ok"), (["--mode", "observe", "reflect.list@1", "{}"], 0, "ok"),
-    (["--mode", "execute", "--profile", "documents", "workflow.track@1", '{"operation":"no"}'], 1, "UNKNOWN_OPERATION"),
-    (["--profile", "documents", "workflow.context@1", "--format", "human", PLAN], 0, "human"),
-    (["--profile", "documents", "workflow.plan@1", "--help"], 0, "human"),
-    (["--profile", "documents", "workflow.track@1", '{"operation":"no"}'], 2, "EXECUTE_REQUIRED"),
-    (["--profile", "documents", "--mode", "execute", "workflow.context@1", PLAN], 0, "ok"),
+    (["--mode", "execute", *AS, "workflow.track@1", '{"operation":"no"}'], 1, "UNKNOWN_OPERATION"),
+    ([*AS, "workflow.context@1", "--format", "human", PLAN], 0, "human"), ([*AS, "workflow.plan@1", "--help"], 0, "human"),
+    ([*AS, "workflow.track@1", '{"operation":"no"}'], 2, "EXECUTE_REQUIRED"), ([*AS, "--mode", "execute", "workflow.context@1", PLAN], 0, "ok"),
+    (["--consumer", "coordinator", "--profile", "documents", "workflow.context@1", PLAN], 0, "ok"),
+    (["--consumer", "coordinator", "reflect.list@1", "{}"], 0, "ok"),
     *((words, 1, None) for words in (
+        ["--consumer", "a", "--consumer", "b", "reflect.list@1", "{}"], ["--consumer=a", "reflect.list@1", "{}"], ["--consumer", "reflect.list@1", "{}"],
+        *(["--consumer", wrong, "reflect.list@1", "{}"] for wrong in ("", " ", "*", "a b", "../a", "-a", ".a", "a\n", "a@1")),
+        ["reflect.list@1", "--consumer", "a", "{}"], ["--role", "a", "reflect.list@1", "{}"],
         ["--profile", "documents", "--profile", "documents", "reflect.list@1", "{}"], ["--mode", "observe", "--mode", "execute", "reflect.list@1", "{}"],
         ["reflect.list@1", "--value", "--value", "{}"], ["reflect.list@1", "--profile", "documents", "{}"], ["--profile=documents", "reflect.list@1", "{}"],
         ["--config-dir", "x", "reflect.list@1", "{}"], ["--state-dir", "x", "reflect.list@1", "{}"], ["--authorization", "x", "reflect.list@1", "{}"],
@@ -276,7 +233,7 @@ PLAN = json.dumps({"target": "report"})
 def test_c3a_27_the_grammar(desk, monkeypatch, words, code, said):
     if said is None:
         monkeypatch.setattr(Host, "service", property(lambda _: pytest.fail("something was read")))
-    assert capabilities.main(words, runtimes=[desk.host], who=desk.who, config_dir=desk.path, state_dir=desk.path / "state") == code
+    assert capabilities.main(words, runtimes=[desk.host], config_dir=desk.path, state_dir=desk.path / "state") == code
     out, err = desk.capsys.readouterr()
     if said is None:
         assert not out and "usage: sawe" in err
@@ -285,13 +242,10 @@ def test_c3a_27_the_grammar(desk, monkeypatch, words, code, said):
     assert out or said is None
 
 
-def test_the_input_is_only_for_what_is_neutral(desk, monkeypatch):
-    """The JSON in a pipe is data, and nobody is recognized by a line that does not say what was asked for."""
-    monkeypatch.setenv("OPENCODE_SESSION_ID", "s")
-    for words, text, said in ((["reflect.list@1"], "{}", "ok"), (["--profile", "documents", "workflow.status@1"], "{}", "error")):
+def test_the_value_may_come_by_the_input(desk, monkeypatch):
+    for words, text, said in ((["reflect.list@1"], "{}", "ok"), ([*AS, "workflow.context@1"], PLAN, "ok")):
         monkeypatch.setattr(sys, "stdin", io.StringIO(text))
-        capabilities.main(words, runtimes=[desk.host], config_dir=desk.path, state_dir=desk.path / "state",
-                          who=lambda argv, given: caller.who(argv, given, OpenCode(runner=lambda *_: pytest.fail("the session was read"))))
+        capabilities.main(words, runtimes=[desk.host], config_dir=desk.path, state_dir=desk.path / "state")
         assert json.loads(desk.capsys.readouterr().out)["status"] == said
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
     assert capabilities.main(["reflect.list@1", "{}"], runtimes=[desk.host]) == 1 and not desk.capsys.readouterr().out
@@ -299,8 +253,8 @@ def test_the_input_is_only_for_what_is_neutral(desk, monkeypatch):
 
 def test_c3a_27_a_format_asks_nothing_again_and_a_value_is_only_a_result(desk):
     def run(*words):
-        return capabilities.main(["--profile", "documents", *words], runtimes=[desk.host], who=desk.who, config_dir=desk.path, state_dir=desk.path / "state")
-    assert run("workflow.context@1", "--format", "human", PLAN) == 0 and desk.ran == ["context"]
+        return capabilities.main([*AS, *words], runtimes=[desk.host], config_dir=desk.path, state_dir=desk.path / "state")
+    assert run("workflow.context@1", "--format", "human", PLAN) == 0 and desk.ran == ["workflow.context@1"]
     desk.capsys.readouterr()
     assert run("domain.list@1", "--value", "{}") == 0 and json.loads(desk.capsys.readouterr().out) == {"domains": ["documents-demo"]}
     assert run("workflow.check@1", "--value", json.dumps({"target": "report", "capability": "extract_structure"})) == 1
@@ -309,40 +263,34 @@ def test_c3a_27_a_format_asks_nothing_again_and_a_value_is_only_a_result(desk):
 
 
 def test_c3a_06_without_a_name_with_a_version_nothing_changes_and_the_ctk_is_not_imported(desk):
-    assert [cli.named(w) for w in (["status"], ["--config-dir", "a@1", "status"], [], ["--help"], ["next", "a@1"], ["--profile", "p", "plan", "R#1"])] == [False] * 6
-    assert all(cli.named(w) for w in (["a.b@1"], ["--profile", "p", "a.b@1"], ["--config-dir", "x", "a.b@1"], ["--profile=p", "a.b@1"]))
+    assert [cli.named(w) for w in (["status"], ["--config-dir", "a@1", "status"], [], ["--help"], ["next", "a@1"], ["--consumer", "a@1", "status"], ["--profile", "p", "plan", "R#1"])] == [False] * 7
+    assert all(cli.named(w) for w in (["a.b@1"], ["--profile", "p", "a.b@1"], ["--consumer", "c", "a.b@1"], ["--consumer=c", "a.b@1"], ["--config-dir", "x", "a.b@1"], ["--profile=p", "a.b@1"]))
     code = ("import sys; sys.modules['ctk'] = None; sys.argv = ['sawe', '--config-dir', 'x', 'domain', 'list']\n"
             "from sawe_orca.cli import main; print(main()); print('sawe.capabilities' in sys.modules)")
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (0, '{"domains": []}\n0\nFalse\n'), done.stderr
 
 
-def test_c3a_18_it_works_without_the_entry_of_the_role(desk):
-    files = [ROOT / "src/sawe/capabilities.py", ROOT / "src/sawe_orca/caller.py", ROOT / "src/sawe_orca/cli.py", ROOT / "src/sawe/cli.py"]
-    assert not any(imported(f.read_text(encoding="utf-8"), f.parent.name) & {"sawe.role", "sawe_orca.role_cli"} for f in files)
-    code = ("import sys; sys.modules['sawe.role'] = sys.modules['sawe_orca.role_cli'] = None\n"
-            "from sawe_orca.cli import main; main(['host.whoami@1', '{}'])")
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    assert json.loads(done.stdout)["result"]["why"] == "NO_PROFILE", done.stderr
-
-
 # --- 7.1 · one gate (C3A-10 to 12 and 25) ------------------------------------------------------------------------------------------
 
 def asked_for(desk, operation):
-    values = {"domain show": {"name": "documents-demo"}, "profile show": {"name": "documents"}, "check": {"target": "report", "capability": "extract_structure"},
-              "model verify": CARDS["planning.verify@1"].example, "plan": {"target": "report", "ir": True}, "context": {"target": "report"},
-              "next": {"target": "report"}, "step": {"target": "report"}, "operation show": {"operation": operation}, "operation track": {"operation": operation}}
+    values = {"domain.show@1": {"name": "documents-demo"}, "profile.show@1": {"name": "documents"},
+              "workflow.check@1": {"target": "report", "capability": "extract_structure"}, "planning.verify@1": CARDS["planning.verify@1"].example,
+              "workflow.plan@1": {"target": "report", "ir": True}, **dict.fromkeys(("workflow.operation@1", TRACK), {"operation": operation}),
+              **dict.fromkeys(("workflow.context@1", "workflow.next@1", "workflow.propose@1"), {"target": "report"})}
     served = {b.descriptor["id"] for b in capabilities._mediated(desk.serve()).bindings}
-    return {n: values.get(NAMES[n], {}) for n in sorted(served)}
+    values["workflow.register@1"] = {"target": "report", "dispatch": "e1", "purpose": "extract_structure"}
+    return {n: values.get(n, {}) for n in sorted(served)}
 
 
 def test_c3a_10_everything_that_is_not_neutral_goes_once_by_the_gate(desk):
     operation = desk.submitted()
+    desk.host._run("extract_structure", desk.document, "e1")  # somebody else ran it
     everything = asked_for(desk, operation)
     assert {"workflow.track@1", "workflow.next@1", "workflow.propose@1", "workflow.plan@1"} <= set(everything)
     assert "workflow.associate@1" not in everything and "workflow.reconcile@1" not in everything  # this domain has none
     for name, value in everything.items():
-        action, before = NAMES[name], desk.recorded
+        before = desk.recorded
         desk.judged.clear(), desk.ran.clear()
         desk.policy.reasons = ("NO_WAY",)
         answer = desk.ask(name, value)
@@ -351,9 +299,9 @@ def test_c3a_10_everything_that_is_not_neutral_goes_once_by_the_gate(desk):
         desk.judged.clear()
         desk.policy.reasons = ()
         answer = desk.ask(name, value)
-        assert answer["status"] in ("ok", "observed", "blocked", "unknown") or action == "check" and "allowed" in answer["details"], (name, answer)
-        assert "IMPLEMENTATION_FAILED" not in codes(answer) and (ACTIONS[action].kind == LOCAL or desk.recorded == before), name
-        assert desk.judged == [f"role.{action.replace(' --', '.').replace(' ', '.')}"] and desk.ran == [action], name
+        assert answer["status"] in ("ok", "observed", "blocked", "unknown") or name == "workflow.check@1" and "allowed" in answer["details"], (name, answer)
+        assert "IMPLEMENTATION_FAILED" not in codes(answer) and (CAPABILITIES[name].kind == LOCAL or desk.recorded == before), name
+        assert desk.judged == desk.ran == [name], name
 
 
 def test_c3a_10_a_catalog_with_another_that_is_not_neutral_is_refused(desk, monkeypatch):
@@ -372,11 +320,11 @@ def test_c3a_10_a_catalog_with_another_that_is_not_neutral_is_refused(desk, monk
 @needs_opa
 def test_c3a_11_without_a_policy_nothing_answers(tmp_path, capsys, policy):
     desk = Desk(tmp_path, capsys)
-    file = desk.path / "domains/documents-demo/policies/role.rego"
+    file = desk.path / "domains/documents-demo/policies/consumer.rego"
     if policy == "absent":
         file.unlink()
     else:
-        file.write_text("no rego" if policy == "broken" else 'package sawe.role\ndecision := {"allow": true, "reasons": ["X"]}')
+        file.write_text("no rego" if policy == "broken" else 'package sawe.consumer\ndecision := {"allow": true, "reasons": ["X"]}')
     for name, value in asked_for(desk, "x").items():
         if "operation" not in value:
             answer = desk.ask(name, value)
@@ -385,12 +333,10 @@ def test_c3a_11_without_a_policy_nothing_answers(tmp_path, capsys, policy):
 
 
 @needs_opa
-def test_c3a_21_the_policy_of_the_example_lets_the_role_work(tmp_path, capsys):
+def test_c3a_21_the_policy_of_the_example_lets_the_coordinator_work(tmp_path, capsys):
     desk = Desk(tmp_path, capsys)
     assert desk.ask("workflow.next@1", {"target": "report"})["status"] == "ok"
     assert desk.ask("workflow.track@1", {"operation": desk.submitted()})["result"]["state"] == "committed"
-    desk.roles({"another": EVERY})
-    assert codes(desk.ask("workflow.status@1")) == ["ROLE_UNKNOWN"]
 
 
 def test_c3a_25_a_yes_of_the_ctk_is_not_one_of_the_gate(desk, monkeypatch):
@@ -404,10 +350,10 @@ def test_c3a_25_a_yes_of_the_ctk_is_not_one_of_the_gate(desk, monkeypatch):
     assert port.decide(desk.serve().context, shown, {})  # it is of another call
 
 
-def test_a_role_sees_only_what_is_of_it(desk):
-    desk.roles({"coordinator": ["status"]})
+def test_a_consumer_sees_only_what_is_listed_for_it(desk):
+    desk.declares({"coordinator": ["workflow.status@1"]})
     listed = {c["id"] for c in desk.ask("reflect.list@1")["result"]["capabilities"]}
-    assert {n for n in listed if n in NAMES} == {"workflow.status@1", "planning.verify@1"}
+    assert {n for n in listed if n in CAPABILITIES} == {"workflow.status@1", "planning.verify@1"}
     absent = desk.ask("workflow.nosuch@1")
     for name in ("workflow.next@1", "workflow.plan@1"):
         assert {**desk.ask(name, {"target": "report"}), "capability": absent["capability"]} == absent
@@ -419,9 +365,9 @@ def test_a_role_sees_only_what_is_of_it(desk):
 
 @pytest.fixture
 def two(desk):
-    """The operation of ``documents``, and one of ``secret-profile`` over the same document. The agent is only of the first."""
+    """The operation of ``documents``, and one of ``secret-profile`` over the same document. The consumer is asked for only of the first."""
     mine = desk.submitted()
-    desk.roles({"coordinator": EVERY}, "secret-profile", agent="somebody")
+    desk.declares({"coordinator": EVERY}, "secret-profile")
     with sqlite3.connect(desk.path / "state/journal.db") as db:
         columns = [r[1] for r in db.execute("pragma table_info(operations)")]
         row = dict(zip(columns, db.execute("select * from operations").fetchone()))
@@ -560,16 +506,17 @@ def test_c3a_13_what_was_recorded_before_is_never_lost(desk, monkeypatch, case):
                 boom()
             return found
 
-        def role_facts(self, *args):
+        def record_facts(self, *args):
             if times and case == "it fails between":
                 boom()
-            return super().role_facts(*args)
+            return super().record_facts(*args)
     if case == "it is refused":
         evaluate = desk.policy.evaluate
         desk.policy.evaluate = lambda *a: evaluate(*a) if not times else Decision(False, ("NOT_NOW",))
     answer = desk.ask("workflow.track@1", {"operation": operation}, host=Host_(desk.tools))
     told = (answer["status"], codes(answer), answer.get("details"))
-    assert told == {"it ends": ("ok", [], None), "it is refused": ("denied", ["NOT_NOW"], {"prepared": True}),
+    first = {"prepared": True, "operation": {"owner": "sawe", "id": operation, "observe": "workflow.operation@1"}}
+    assert told == {"it ends": ("ok", [], None), "it is refused": ("denied", ["NOT_NOW"], first),
                     "it fails": ("uncertain", ["AFTER_RECORD"], {"prepared": True}), "it fails between": ("uncertain", ["AFTER_RECORD"], {"prepared": True}),
                     "it fails after": ("uncertain", ["AFTER_RECORD"], {"prepared": True, "recorded": "seen"}),
                     "another records": ("uncertain", ["AFTER_RECORD"], {"prepared": True, "recorded": "unknown"})}[case]
@@ -599,7 +546,7 @@ class Registers(demo.DocumentsHost):
     """A domain that also records a dispatch, as the one of software does."""
     fails = None
 
-    def register(self, journal, profile, target, dispatch, purpose, *, authorization):
+    def register(self, journal, profile, target, dispatch, purpose, *, authorization, mediated):
         if self.fails == "before":
             boom()
         if self.fails in ("another", "elsewhere"):
@@ -648,14 +595,14 @@ def test_nothing_is_recorded_without_its_intention_nor_in_a_composition(desk):
     assert desk.recorded == before and not desk.judged
 
 
-def test_c3a_29_a_plan_goes_into_its_verification_and_the_session_is_read_once(desk):
+def test_c3a_29_a_plan_goes_into_its_verification(desk):
     made = compose(step("plan", "workflow.plan@1"), step("verify", "planning.verify@1"), input_type="workflow.plan.input@1",
                    output_type="planning.verify.output@1", limits={"maxCalls": 2, "timeoutMs": 60_000})
     demo.extract(desk.document, "a")
     answer = desk.ask("compose.run@1", {"composition": made.to_definition(), "input": {"target": "report", "ir": True, "goal": "validated"}})
-    assert (answer["status"], answer["result"]["status"], desk.read) == ("ok", "verified", 1)
+    assert (answer["status"], answer["result"]["status"]) == ("ok", "verified")
     plan = desk.ask("workflow.plan@1", {"target": "report", "ir": True, "goal": "validated"})["result"]
-    alone = dict(profile=None, who=None)
+    alone = dict(profile=None, consumer=None)
     assert desk.ask("planning.verify@1", plan, **alone)["status"] == "ok"
     plan["model"]["problem_sha256"] = "0" * 64
     assert desk.ask("planning.verify@1", plan, **alone)["status"] == "refused"
@@ -671,13 +618,14 @@ def test_c3a_16_no_text_of_a_failure_goes_out(desk, monkeypatch):
     operation = desk.submitted()
     for method, name, value in (("context", "workflow.context@1", {"target": "report"}), ("plan", "workflow.plan@1", {"target": "report"}),
                                 ("next", "workflow.next@1", {"target": "report"}), ("track", "workflow.track@1", {"operation": operation}),
-                                ("role_facts", "workflow.track@1", {"operation": operation}), ("role_target", "workflow.next@1", {"target": "report"})):
+                                ("record_facts", "workflow.track@1", {"operation": operation}), ("own_target", "workflow.next@1", {"target": "report"})):
         answer = desk.ask(name, value, host=failing(desk, method, before=boom))
         assert (answer["status"], codes(answer)) == ("error", ["REQUEST_FAILED"]) and "secret-text" not in json.dumps(answer) + desk.err, method
         assert "Traceback" not in desk.err and desk.err.count("\n") == 1
-    desk.said = RuntimeError("secret-text")
-    assert "secret-text" not in json.dumps(desk.ask("host.whoami@1")) + desk.err
-    assert desk.err == "UNREADABLE (RuntimeError): The session could not be read.\n"
+    with monkeypatch.context() as patch:
+        patch.setattr(capabilities.Composition, "resolve", boom)
+        assert "secret-text" not in json.dumps(desk.ask("host.whoami@1")) + desk.err
+        assert desk.err.startswith("PROFILE_UNREADABLE (RuntimeError): ") and desk.err.count("\n") == 1
     with sqlite3.connect(desk.path / "state/journal.db") as db:
         assert "secret-text" not in "\n".join(db.iterdump())
 
@@ -694,7 +642,7 @@ def test_what_a_source_said_and_what_hides_are_not_told():
     told = {"a": {"why": "x", "ok": 1}, "notes": ["x"], "profile": "p", "model": {"detail": "kept"}, "ids": ["h", "k"],
             "resources": [{"id": "h", "path": "x"}, {"id": "k"}], "operations": [{"operation_id": "o", "state": "s", "x": "h"}], "by": {"profile": "q", "n": "h"}, "checks": {"profile": "satisfied"}}
     assert capabilities._cleaned(told, {"o": {}}, {"h"}, {"q"}) == {
-        "a": {"ok": 1}, "profile": "p", "model": {"detail": "kept"}, "ids": ["k"], "resources": [{"id": "k"}],
+        "a": {"ok": 1, "why_withheld": True}, "profile": "p", "model": {"detail": "kept"}, "ids": ["k"], "resources": [{"id": "k"}],
         "operations": [{"operation_id": "o", "state": "s"}], "by": {}, "checks": {"profile": "satisfied"}}
 
 
@@ -719,10 +667,10 @@ def test_what_is_neutral_reads_no_profile(desk, monkeypatch):
 
 
 def test_c3a_16_no_advice_tells_to_run_what_records():
-    known = [*NAMES, *(f"sawe {a}" for a in ACTIONS)]
+    known = {**{n: of.kind for n, of in CAPABILITIES.items()}, **{f"sawe {of.command}": of.kind for of in CAPABILITIES.values()}}
     for code, text in ADVICE.items():
         named = [n for n in known if n in text]
-        assert all(ACTIONS[NAMES.get(n, n.removeprefix("sawe "))].kind == QUERY for n in named), code
+        assert all(known[n] == QUERY for n in named), code
     assert all(ADVICE[c].startswith("Do not repeat it") for c in ("AFTER_RECORD", "IMPLEMENTATION_FAILED"))
     assert set(WHY) <= set(ADVICE)
 
@@ -731,7 +679,7 @@ def test_c3a_16_no_advice_tells_to_run_what_records():
     (["UNKNOWN_OPERATION"], LOCAL, "error", ["UNKNOWN_OPERATION"]), (["NOT_ADMITTED"], LOCAL, "refused", ["NOT_ADMITTED"]),
     (["NOT_MEDIATED"], QUERY, "refused", ["NOT_MEDIATED"]), (["STATE_UNKNOWN"], LOCAL, "unknown", ["STATE_UNKNOWN"]),
     (["CHANGED_MEANWHILE"], LOCAL, "unknown", ["CHANGED_MEANWHILE"]), (["POLICY_UNAVAILABLE"], QUERY, "denied", ["POLICY_UNAVAILABLE"]),
-    (["A", "B"], LOCAL, "denied", ["A", "B"]), (["NOT_OF_ROLE"], QUERY, "error", ["UNKNOWN_CAPABILITY"])])
+    (["A", "B"], LOCAL, "denied", ["A", "B"]), (["UNKNOWN_CAPABILITY"], QUERY, "error", ["UNKNOWN_CAPABILITY"])])
 def test_c3a_14_each_refusal_of_the_gate_has_its_outcome(reasons, kind, status, told):
     outcome = capabilities._refused({"reasons": reasons, "prepared": True, "state": "submitted", "unmet": ["x"], "machine": "m"}, kind)
     assert (outcome.status, [r["code"] for r in outcome.reasons]) == (status, told)
@@ -756,9 +704,10 @@ def test_a_runtime_without_what_a_capability_needs_does_not_have_it(desk):
         host = type("Less", (demo.DocumentsHost,), changes)(desk.tools)
         return {b.descriptor["id"] for b in capabilities._mediated(desk.serve(host)).bindings}
     every = served()
-    assert every - served(role_target=None) == {n for n in every if "target" in CARDS[n].takes["properties"]}
-    assert every - served(supports_guided=False) == {"workflow.propose@1"} and every - served(role_machine=None) == {"workflow.track@1"}
-    assert served(register=lambda *_: None) - every == {"workflow.register@1"}
+    assert every - served(own_target=None) == {n for n in every if "target" in CARDS[n].takes["properties"]}
+    assert every - served(supports_guided=False) == {"workflow.propose@1"} and every - served(record_machine=None) == {"workflow.track@1"}
+    # One that cannot say that the work had to be recorded first is not asked by name.
+    assert every - served(register=lambda *_: None) == every - served(register=None) == {"workflow.register@1"}
 
 
 def test_an_answer_that_is_not_of_its_type_is_no_result(desk):

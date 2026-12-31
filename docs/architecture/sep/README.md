@@ -9,7 +9,7 @@ Uma SEP registra requisitos e decisões de arquitetura ou de escopo que valem pa
 | [SEP-0003](sep-0003-qualificacao-simbolica.md) | Infraestrutura genérica de modelagem e qualificação simbólica | Concluída |
 | [SEP-0004](sep-0004-transicoes-declarativas.md) | Transições declarativas e coordenação contextual | Aceita |
 | [SEP-0005](sep-0005-reflective-composable-capabilities.md) ([pt-BR](sep-0005-reflective-composable-capabilities.pt-br.md)) | Arquitetura reflexiva, tipada e componível de capacidades | Aceita como direção, em parte, inclusive o Capability Toolkit (CTK); alvo da 1.3.0; C0, C1 e C2 concluídas; primeira parte da C3a e C3g concluídas; o resto da C3a e a C3b esperam o isolamento dos agentes ([#170](https://github.com/A11yDevs/sawe/issues/170)) |
-| [SEP-0006](sep-0006-delimitacao-de-responsabilidade.md) | Delimitação de responsabilidade e contrato genérico | Proposta; alvo da 1.4.0; emenda a SEP-0005 (§13.5 dela) |
+| [SEP-0006](sep-0006-delimitacao-de-responsabilidade.md) | Delimitação de responsabilidade e contrato genérico | Aceita em 30/12/2026; alvo da 1.4.0; emenda a SEP-0005 (§13.5 dela) |
 
 ## Regras
 

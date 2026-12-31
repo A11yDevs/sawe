@@ -1,6 +1,6 @@
 # E1-a: o consumidor declarado
 
-**Estado:** proposta. Só começa depois do merge da [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md). **Base:** `main` depois dela. **Anexo:** o [protótipo](prototipo-consumidor.patch), descartável, sobre `4e05609`. [Prompt](prompt-consumidor.md).
+**Estado:** autorizada pelo mantenedor em 30/12/2026, depois do merge da [#188](https://github.com/A11yDevs/sawe/pull/188), que ratificou a [SEP-0006](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md). **Base:** `main` depois dela. **Anexo:** o [protótipo](prototipo-consumidor.patch), descartável, sobre `4e05609`. [Prompt](prompt-consumidor.md).
 
 ## 1. O problema
 
@@ -17,7 +17,7 @@ Em `main`, `sawe NOME@VERSÃO` só reconhece um agente do OpenCode cuja sessão 
 | D-CG-5 | A política do domínio recebe `consumer` no lugar de `role` e `agent`. Ela continua podendo negar o que o perfil abriu, e nunca abre o que ele não listou |
 | D-CG-6 | `why` volta à resposta quando é um código que o domínio enumera. Texto livre de uma falha continua fora, e a resposta diz que há uma razão retida |
 | D-CG-7 | O exemplo documental ganha `register`: o recibo da execução prova que ela existiu; sem recibo, nada é registrado |
-| D-CG-8 | `sawe-role`, `role.py`, `role_cli.py`, `caller.py`, `coordinator-sawe.json` e a receita [papel-por-nome](../../architecture/papel-por-nome.md) saem nesta PR. Os comandos antigos da `sawe` ficam até a E1-d |
+| D-CG-8 | `sawe-role`, `role.py`, `role_cli.py`, `caller.py`, `coordinator-sawe.json` e a receita [papel-por-nome](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md) saem nesta PR. Os comandos antigos da `sawe` ficam até a E1-d |
 
 Os contratos por nome são experimentais, e a mudança de `host.whoami@1` segue as [regras deles](../sep-0005/contratos-c3a-1.md): os cartões mudam no mesmo commit.
 

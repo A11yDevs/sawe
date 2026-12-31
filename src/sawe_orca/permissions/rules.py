@@ -12,14 +12,11 @@ from __future__ import annotations
 
 import functools
 import itertools
-import json
 import os
 import re
 import shlex
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
-
-from sawe.mediation import ACTIONS, LOCAL, NAMES
 
 from .shell import Refused, commands
 
@@ -284,91 +281,9 @@ def rules(given: Mapping[str, Any], directory: str | Path) -> list[dict[str, str
     return found
 
 
-# A role that coordinates (SEP-0004, E3b): it runs its entry and what reads, and nothing else of SAWE, Orca, git or GitHub.
-# Of Orca, what SAWE itself reads with, and what its documentation says that only reads. ``check`` without --peek takes a message.
-_ORCA_READS = tuple(f"orca orchestration {c}" for c in ("run-current", "task-list", "worker-list", "worker-show", "worker-read", "dispatch-show"))
-_ORCA_ONLY = ("orca orchestration check --peek", "orca orchestration check --peek --json")
-_PROGRAMS = ("sawe", "sawe-role", "orca", "orca-ide")
-_MODULES = ("*python* -m sawe*", "*python* -msawe*")
-# By name, and by a path only before the groups: after them, a path would also close ``ls src/sawe``.
-_AFTER = ("sawe*", "orca*", *_MODULES)  # git push is never open, whatever the set says
-_BEFORE = (*_AFTER, "*python* -*m*sawe*", "gh*", *(f"*/{p}{end}" for p in (*_PROGRAMS, "gh", "git") for end in (" *", "\t*", ">*", "<*")))
-_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # neither a wildcard, nor what a shell would need quotes for
-
-
-def problem_of_role(given: Mapping[str, Any], role: str, profile: str) -> str | None:
-    """What the set of a role that coordinates may not have, or what its rules cannot say; None if nothing (E3B-12)."""
-    for name in (role, profile):
-        if not _NAME.fullmatch(name):
-            return f"a rule cannot name it exactly: {json.dumps(name)}"
-    if beyond := sorted(set(given.get("groups", ())) - {"inspect"}):
-        return f"a role that coordinates only has the group inspect: {', '.join(beyond)}"
-    if given.get("write"):
-        return "a role that coordinates writes nothing"
-    for run in given.get("run", ()):
-        for word in run:
-            if os.path.basename(word.rstrip("/")) in (*_PROGRAMS, "git", "gh") or re.match(r"(-\w*m)?sawe(_\w+)?(\.|$)", word):
-                return f"a role that coordinates runs it by its entry or not at all: {shlex.join(run)}"
-    return None
-
-
-# The names of ``sawe`` that say nothing of the state (SEP-0005, C3a part 1): whoever asks may have them.
-_NEUTRAL = ("reflect.list@1", "reflect.describe@1", "reflect.validate@1", "reflect.help@1", "compose.check@1", "compose.run@1",
-            "host.whoami@1", "planning.verify@1")
-
-
-def _say(action: str, told: str, resources: Iterable[str]) -> list[dict[str, str]]:
-    return [{"action": action, "resource": r, "effect": told} for r in dict.fromkeys(resources)]
-
-
-def _by_name(profile: str, actions: Iterable[str]) -> list[dict[str, str]]:
-    """What opens ``sawe NAME@VERSION`` with this profile, for these actions, each name whole: a new one is not opened by itself.
-    Then what closes a line that the shell would read as something else. A { stays: the JSON has it, and a line that the shell
-    changes is not the one that is running, so that nobody is recognized."""
-    if not _NAME.fullmatch(profile):
-        raise ValueError(f"a rule cannot name it exactly: {json.dumps(profile)}")
-    given, entry = set(actions), f"sawe --profile {profile}"
-    names = {name: ACTIONS[action].kind == LOCAL for name, action in NAMES.items() if action in given and name not in _NEUTRAL}
-    return [*_say("shell", "allow", (f"{entry} {'--mode execute ' if records else ''}{name} *" for name, records in {
-                **dict.fromkeys(_NEUTRAL, False), **names}.items())),
-            *_say("shell", "deny", (f"sawe{at}{c}*" for c in (">", "<", "$", "`", ";", "&", "|", "\t", "\n") for at in ("", " *")))]
-
-
-def by_name(profile: str) -> list[dict[str, str]]:
-    """The rules of ``integration/opencode/coordinator-sawe.json``: who coordinates asks by name, and has no command. They go last,
-    over a base of the operator that refuses the rest (D-C3A-13): what comes behind another program (``env sawe ...``) is of it."""
-    return [*_say("shell", "deny", ("sawe", "sawe *", "*/sawe *", *_MODULES)), *_say("shell", "allow", ("sawe --help", "sawe -h")),
-            *_by_name(profile, NAMES.values())]
-
-
-def of_role(given: Mapping[str, Any], directory: str | Path, role: str, profile: str, closed: Sequence[str] = (),
-            actions: Iterable[str] = ()) -> list[dict[str, str]]:
-    """The rules of a set for a role. What it does not run is refused before the groups open what reads, and again after ``run``.
-
-    ``actions``: those of the role. ``closed``: the folders of SAWE, where it edits nothing. A command behind another one (``env orca ...``) is of the rest."""
-    say = _say
-    base, *rest = rules(given, directory)
-    whole, inside, outside = _places(closed, Path(os.path.realpath(directory)))
-    entry = f"sawe-role --role {role} --profile {profile}"
-    opened: list[dict[str, str]] = []
-    for rule in rest:
-        # What the groups leave to the rest again, of what was refused: a gh that they do not read with, and any command with a >.
-        gh = rule["action"] == "shell" and rule["effect"] != "allow" and rule["resource"].startswith("gh")
-        opened.append({**rule, "effect": "deny"} if gh else rule)
-        if rule["action"] == "shell" and rule["resource"] in ("*>*", "*>*>*"):
-            opened += say("shell", "deny", (b.removesuffix(">*") + rule["resource"][1:] for b in _BEFORE))
-    return [base, *say("subagent", "deny", ["*"]), *say("shell", "deny", _BEFORE), *opened,
-            *say("edit", "deny", ["*"] if whole else (x for p in (*inside, *outside) for x in (p, f"{p}/*"))),
-            *say("shell", "deny", _AFTER),
-            *say("shell", "allow", (f"{entry} *", *(f"{c} *" for c in _ORCA_READS), *_ORCA_ONLY)),
-            *say("shell", "deny", (f"{head}*{c}*" for head in ("sawe-role", "orca") for c in (">", "<", "$", "`", "{", "\t", "\n"))),
-            *_by_name(profile, actions)]
-
-
 def of(found: Mapping[str, Any], directory: str | Path) -> list[dict[str, str]]:
-    """The rules of what the profile gives a purpose, or a role."""
-    role = found.get("role")
-    return rules(found["set"], directory) if role is None else of_role(found["set"], directory, role["name"], role["profile"], role["closed"], role["actions"])
+    """The rules of what the profile gives a purpose."""
+    return rules(found["set"], directory)
 
 
 def _hides(run: Sequence[str]) -> bool:
@@ -405,7 +320,7 @@ def in_use(wanted: Sequence[Mapping[str, str]], seen: Sequence[Any]) -> bool:
 
 
 def refused(directory: str | Path, given: Mapping[str, Any], written: Sequence[Mapping[str, str]] | None = None) -> list[str]:
-    """What the set has to allow (``must``) and these rules do not, each with its reason. ``written``: those of a role."""
+    """What the set has to allow (``must``) and these rules do not, each with its reason. ``written``: the rules, if they were already made."""
     written, root, found = rules(given, directory) if written is None else written, Path(os.path.realpath(directory)), []
     for line in given.get("must", ()):
         try:

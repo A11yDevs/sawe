@@ -1,38 +1,40 @@
-"""``sawe NAME@VERSION``: the queries and the local records of SAWE as capabilities of the CTK (SEP-0005, C3a part 1).
+"""``sawe NAME@VERSION``: the queries and the local records of SAWE as capabilities of the CTK (SEP-0005; SEP-0006, D-CG-1 to 7).
 
-Whoever asks is recognized by the host and by the profile, and never by what they say. The CTK shows what the role may ask, and
-checks types and intention. Then ``sawe.mediation`` judges, and is the only one that does: that a capability is visible, or that
-``decide`` has nothing against it, authorizes nothing. It mediates what comes by here, and is no sandbox.
+Whoever asks says for which consumer of the profile it is. That name is a scope, and it proves nothing of who says it. The CTK shows
+what the profile lists for that consumer, and checks types and intention. Then ``sawe.mediation`` judges, and is the only one that
+does: that a capability is visible, or that ``decide`` has nothing against it, authorizes nothing. It mediates what comes by here,
+and is no sandbox.
 
 A host imports this module only for a name with a version (``sawe.cli.named``): it is the one that needs the CTK.
 """
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
-import re
 import sys
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
+from typing import Any, Callable, Collection, Iterable, Mapping, NamedTuple, Sequence
 
 from ctk import Binding, Outcome, Provider, Service, snapshot
 from ctk.cli import main as command
 from ctk.schema import problem
 
-from . import cli, context, mediation, planning, planning_ir
+from . import cli, consumers, context, mediation, planning, planning_ir
 from .composition import Composition, Runtime
+from .consumers import CAPABILITIES, LOCAL, QUERY
 from .domain import Domain
-from .journal import JournalError, JournalReading, StaleError
+from .journal import JournalError, JournalReading, RecordedOtherwise, StaleError, attributed
 from .layout import ConfigLayout, default_state_root
-from .mediation import ACTIONS, EXPECTED, LOCAL, NAMES, QUERY, Asked, Prepared, Seen
-from .profile import ProjectProfile
+from .mediation import Prepared, Seen
+from .profile import ProfileError, ProjectProfile
 
 FAILURES = (Exception, SystemExit)
 NEUTRAL, OBSERVE = "planning.verify@1", "workflow.operation@1"
-PROFILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+PROFILE = consumers.NAME
 
 # --- the types ---
 
@@ -84,9 +86,9 @@ CARDS: Mapping[str, Card] = {
     "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B), {
         "domain": S, "work_unit": S, "profile": S, "now.next": S_OR_NULL, "now.next_kind": S, "snapshot": O, "sources": O, "gaps": A},
         {"target": WORK, "compact": True}, extended=True),
-    OBSERVE: Card("One operation and its events.", OF, {
+    OBSERVE: Card("One operation, and for which consumer each event was asked.", OF, {
         "operation_id": S, "state": S, "capability": S, "target": S, "profile": S_OR_NULL, "domain": S, "unit_id": S,
-        "dispatch_id": S_OR_NULL, "events[].at": NUMBER, "events[].kind": S}, OPERATION),
+        "dispatch_id": S_OR_NULL, "events[].at": NUMBER, "events[].kind": S, "events[].by": {"type": ["object", "null"]}}, OPERATION),
     "workflow.status@1": Card("What is pending.", EMPTY, {
         "journal": O, "pending[].operation_id": S, "pending[].state": S, "pending_elsewhere": {"type": "integer"}}, {}),
     "host.doctor@1": Card("Whether the installation works.", EMPTY, CHECKS, {}, CHECKS),
@@ -101,7 +103,7 @@ CARDS: Mapping[str, Card] = {
     "workflow.propose@1": Card("The next step, only proposed.", _closed("target", **TARGET, **LIMITED), {
         "guided": B, "status": S, "work_unit.domain": S, "work_unit.id": S, "goal": S, "reasons": A, "comparison.result": S},
         {"target": WORK}, {"status": S}, True),
-    "workflow.next@1": Card("Record a work and tell what is next.", _closed("target", **TARGET, compact=B), {
+    "workflow.next@1": Card("Record a work and tell what is next. The record names no consumer.", _closed("target", **TARGET, compact=B), {
         "work_unit": S, "next": S, "next_kind": S}, {"target": WORK, "compact": True}),
     "workflow.register@1": Card("Record a dispatch already made.", _closed("target dispatch purpose", **TARGET, dispatch=S, purpose=S), {
         "created": B, "operation_id": S, "state": S, "target": S},
@@ -111,37 +113,35 @@ CARDS: Mapping[str, Card] = {
         "observation.objective.status": S}, OPERATION),
     "workflow.associate@1": Card("Record what came out of one.", OF, {}, OPERATION, extended=True),
     "workflow.reconcile@1": Card("Record what its executor says.", OF, {"observations": A}, OPERATION)}
-TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["seen", "unknown"]}, state=S_OR_NULL, unmet=A, missing=A),
+TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["seen", "unknown"]}, state=S_OR_NULL, unmet=A, missing=A,
+                          operation=_closed("owner id observe", owner=S, id=S, observe=S)),
          "host.whoami.input@1": EMPTY, "host.whoami.output@1": _closed(
-             "recognized why role profile assurance", recognized=B, why=S_OR_NULL, role=S_OR_NULL, profile=S_OR_NULL,
-             assurance={"enum": ["corroborated", "unknown"]})}
+             "recognized why consumer profile assurance", recognized=B, why=S_OR_NULL, consumer=S_OR_NULL, profile=S_OR_NULL,
+             assurance={"enum": ["declared", "unknown"]})}
 
 # --- who asks ---
 
-# Why nobody was recognized, in the order in which it is decided. None of them says that it is a person.
-WHY = ("NO_PROFILE", "NO_SESSION", "NOT_THIS_COMMAND", "UNREADABLE", "NO_ROLE", "SEVERAL_ROLES")
-# What the host says: the name of the agent whose running call is this very command, or why there is none. It is given the
-# arguments of the process, and whether the value came in them.
-Who = Callable[[Sequence[str], bool], tuple[str | None, str | None]]
+# Why no consumer was recognized, in the order in which it is decided.
+WHY = ("NO_PROFILE", "NO_CONSUMER", "PROFILE_UNREADABLE", consumers.ROLE_ACTIONS, consumers.CONSUMERS, "UNKNOWN_CONSUMER")
 
 
 @dataclass(frozen=True)
 class Caller:
-    """Who asks, once it is known. The name of the agent and its session stay where they were read."""
-    role: str | None = None
-    allows: Mapping[str, Any] = field(default_factory=dict)
+    """The consumer that was declared, if the profile has it, and what is listed for it. It tells a scope, and not who asks."""
+    consumer: str | None = None
+    allows: frozenset[str] = frozenset()
     why: str | None = None
 
 
 @dataclass(frozen=True)
 class Context:
-    """One call, the same for each step of a composition. Nobody is asked about before something depends on it, and then once."""
+    """One call, the same for each step of a composition. The profile is not read before something depends on it, and then once."""
     profile: str | None
-    identify: Callable[[], Caller]
+    find: Callable[[], Caller]
 
     @cached_property
     def caller(self) -> Caller:
-        return self.identify()
+        return self.find()
 
 
 class _Outside(Exception):
@@ -151,16 +151,17 @@ class _Outside(Exception):
 class Host:
     """What one process resolved: the profile, its domain, its policy and the folders, together, once."""
 
-    def __init__(self, *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (), profile: str | None = None, who: Who | None = None,
-                 argv: Sequence[str] = (), given: bool = True, config_dir: Path | None = None, state_dir: Path | None = None):
-        self.composition, self.actions = Composition(runtimes, extensions, cli.COMMANDS), mediation.offered(extensions)
+    def __init__(self, *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (), profile: str | None = None,
+                 consumer: str | None = None, config_dir: Path | None = None, state_dir: Path | None = None):
+        self.composition = Composition(runtimes, extensions, cli.COMMANDS)
         self.layout = ConfigLayout() if config_dir is None else ConfigLayout(Path(config_dir))
         self.state_dir = default_state_root() if state_dir is None else Path(state_dir)
-        self.profile, self._who, self._argv, self._given = profile, who, tuple(argv), given
-        # For a process that answers one of ``NAMES``: only that one is registered, and its answer is the same. The others cost time.
+        self.profile, self.consumer = profile, consumer
+        self._wrong = "PROFILE_UNREADABLE"  # why there is no ``resolved``, once it was looked for
+        # For a process that answers one capability that the consumer has: only that one is registered, and its answer is the same. The others cost time.
         self.only: str | None = None
         self.raised: str | None = None  # the class of the last failure, and nothing else of it
-        self.context = Context(profile, self._identified)
+        self.context = Context(profile, self._declared)
 
     @cached_property
     def resolved(self) -> tuple[ProjectProfile, Domain, Runtime] | None:
@@ -168,31 +169,21 @@ class Host:
             return None
         try:
             return self.composition.resolve(self.layout.profile(self.profile), self.layout.domains_dir)
-        except FAILURES:
-            return None
-
-    def _identified(self) -> Caller:
-        if self.profile is None:
-            return Caller(why="NO_PROFILE")
-        if self._who is None:
-            return Caller(why="NO_SESSION")
-        try:
-            agent, why = self._who(self._argv, self._given)
-            if (agent is None) == (why is None) or not (isinstance(agent, str) and agent or why in WHY):
-                raise ValueError("not an answer")
         except FAILURES as exc:
             self.failed(exc)
-            return Caller(why="UNREADABLE")
-        if agent is None:
-            return Caller(why=why)
-        try:
-            roles = mediation.declared(self.resolved[0].config, self.actions)  # type: ignore[index]
-        except FAILURES:
-            roles = {}
-        found = [name for name, given in roles.items() if agent in given.get("profiles", ())]
-        if len(found) != 1:
-            return Caller(why="SEVERAL_ROLES" if found else "NO_ROLE")
-        return Caller(found[0], roles[found[0]])
+            self._wrong = getattr(exc, "code", None) if isinstance(exc, ProfileError) else None  # type: ignore[assignment]
+            self._wrong = self._wrong or "PROFILE_UNREADABLE"
+            return None
+
+    def _declared(self) -> Caller:
+        if self.profile is None:
+            return Caller(why="NO_PROFILE")
+        if self.consumer is None:
+            return Caller(why="NO_CONSUMER")
+        if self.resolved is None:
+            return Caller(why=self._wrong)
+        listed = consumers.declared(self.resolved[0].config).get(self.consumer)
+        return Caller(why="UNKNOWN_CONSUMER") if listed is None else Caller(self.consumer, listed)
 
     def failed(self, exc: BaseException | None) -> None:
         """Its class, if it is of SAWE or of Python. Its text may have a credential, a path or something of another profile."""
@@ -203,8 +194,8 @@ class Host:
 
     @cached_property
     def service(self) -> Service:
-        # What is neutral needs no profile: if only that is asked for, none is read.
-        providers = [_neutral(self), *([] if self.only == NEUTRAL or self.resolved is None else [_mediated(self)])]
+        # What is neutral needs no profile: if only that is asked for, none is read. Without a consumer nothing else is there.
+        providers = [_neutral(self), *([] if self.only == NEUTRAL or self.context.caller.consumer is None else [_mediated(self)])]
         for provider in providers:
             for binding in provider.bindings:
                 if not binding.neutral and type(binding.run) is not _Judged:
@@ -220,14 +211,13 @@ class _Mediation:
         self._host = host
 
     def visible(self, context: Any, descriptor: Mapping[str, Any]) -> bool:
-        caller = context.caller
-        return caller.role is not None and NAMES[descriptor["id"]] in caller.allows["actions"]
+        return descriptor["id"] in context.caller.allows
 
     def decide(self, context: Any, descriptor: Mapping[str, Any], value: Any) -> tuple[Mapping[str, Any], ...]:
-        host, asked = self._host, ACTIONS[NAMES[descriptor["id"]]]
-        good = (context is host.context and context.caller.role is not None and host.resolved is not None
-                and asked.kind == descriptor["effects"]["class"])
-        return () if good else ({"code": "CONTEXT_INSUFFICIENT", "message": "This call is not of a recognized role"},)
+        host = self._host
+        good = (context is host.context and context.caller.consumer is not None and host.resolved is not None
+                and CAPABILITIES[descriptor["id"]].kind == descriptor["effects"]["class"])
+        return () if good else ({"code": "CONTEXT_INSUFFICIENT", "message": "This call is of no consumer of the profile"},)
 
 
 # --- what each one does ---
@@ -241,10 +231,10 @@ def _shown(name: str, card: Card, kind: str, prefix: str = "", **more: Any) -> d
 def _neutral(host: Host) -> Provider:
     """What says nothing of the state that is managed."""
     def whoami(value: Any, call: Any) -> dict[str, Any]:
-        caller = Caller(why="UNREADABLE") if call.context is None else call.context.caller
-        known = caller.role is not None
-        return {"recognized": known, "why": caller.why, "role": caller.role, "profile": call.context.profile if known else None,
-                "assurance": "corroborated" if known else "unknown"}
+        caller = Caller(why="NO_PROFILE") if call.context is None else call.context.caller
+        known = caller.consumer is not None
+        return {"recognized": known, "why": caller.why, "consumer": caller.consumer, "profile": call.context.profile if known else None,
+                "assurance": "declared" if known else "unknown"}
 
     def verify(value: Any, call: Any) -> Any:
         found = planning_ir.verify(value)
@@ -254,7 +244,7 @@ def _neutral(host: Host) -> Provider:
         return Outcome("unknown" if found["status"] == "incomplete" else "refused", reasons=({"code": code},), details={**found, "code": code})
     card = CARDS[NEUTRAL]
     types, bindings = dict(TYPES), [
-        Binding(_shown("host.whoami@1", Card("Whether you are recognized.", {}, {}, {}), QUERY, examples=[{}]), QUERY, whoami, neutral=True)]
+        Binding(_shown("host.whoami@1", Card("Which consumer was declared.", {}, {}, {}), QUERY, examples=[{}]), QUERY, whoami, neutral=True)]
     if host.only in (None, NEUTRAL, "workflow.plan@1"):  # what one gives is what the other takes
         types |= {"workflow.plan.output@1": _open(PLAN), "planning.verify.output@1": _open(card.gives),
                   "planning.verify.details@1": _open(card.details or {})}
@@ -295,22 +285,30 @@ def _context(ctx: cli.Context) -> Mapping[str, Any]:
     return context.compact(result) if ctx.args.compact else result
 
 
+def _register(ctx: cli.Context) -> Mapping[str, Any]:
+    """As its command, but in two steps, each judged: the work, if it has to be recorded first, and then the execution."""
+    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register",
+                   authorization=ctx.authorization, mediated=True)
+
+
 HANDLERS: Mapping[str, Callable[[cli.Context], Any]] = {
     "domain list": cli._domain, "domain show": cli._domain, "profile list": cli._profile, "profile show": cli._profile,
     "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor, "check": cli._perform,
-    "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": cli._register}
+    "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": _register}
 # What the runtime has to have. One that lacks it does not have the capability.
 NEEDS = {"context": ("context",), "plan": ("plan",), "step": ("plan", "guided_parameters"), "next": ("next", "compact"),
-         "check": ("capability",), "operation register": ("register",), "operation track": ("track", "role_facts"),
-         "operation associate": ("associate", "role_facts"), "reconcile": ("reconcile", "role_facts"),
+         "check": ("capability",), "operation register": ("register",), "operation track": ("track", "record_facts"),
+         "operation associate": ("associate", "record_facts"), "reconcile": ("reconcile", "record_facts"),
          "reconcile --dry-run": ("reconcile",)}
 
 
-def _serves(runtime: Any, action: str, card: Card) -> bool:
-    event, machine = mediation._event(action.partition(" --")[0]), getattr(runtime, "role_machine", None)
+def _serves(runtime: Any, name: str, card: Card) -> bool:
+    action, event, machine = CAPABILITIES[name].command, mediation.event_of(name), getattr(runtime, "record_machine", None)
     return (all(callable(getattr(runtime, name, None)) for name in NEEDS.get(action, ()))
-            and ("target" not in card.takes["properties"] or callable(getattr(runtime, "role_target", None)))
+            and ("target" not in card.takes["properties"] or callable(getattr(runtime, "own_target", None)))
             and (event not in ("track", "associate", "reconcile") or machine is not None and event in machine.events)
+            and (event != "preview" or machine is not None and "reconcile" in machine.events)
+            and (action != "operation register" or "mediated" in inspect.signature(runtime.register).parameters)
             and (action != "step" or getattr(runtime, "supports_guided", False) is True is getattr(runtime, "supports_bindings", False))
             and (action != "reconcile --dry-run" or getattr(runtime, "supports_dry_run", False) is True))
 
@@ -320,13 +318,12 @@ def _mediated(host: Host) -> Provider:
     runtime: Any = host.resolved[2]  # type: ignore[index]
     types, bindings = {}, []
     for name, card in CARDS.items():
-        action = NAMES[name]
-        kind = ACTIONS[action].kind
-        if name == NEUTRAL or host.only not in (None, name) or kind not in (QUERY, LOCAL) or not _serves(runtime, action, card):
+        kind = CAPABILITIES[name].kind
+        if name == NEUTRAL or host.only not in (None, name) or kind not in (QUERY, LOCAL) or not _serves(runtime, name, card):
             continue
         base, takes, example, more = name.split("@")[0], card.takes, dict(card.example), {}
         if card.extended:
-            added = getattr(runtime, "role_inputs", {}).get(action, {})
+            added = getattr(runtime, "inputs", {}).get(name, {})
             takes = _closed(" ".join([*takes["required"], *added.get("required", ())]), **takes["properties"], **added.get("properties", {}))
             example |= added.get("example", {})
         if kind == LOCAL:
@@ -338,7 +335,7 @@ def _mediated(host: Host) -> Provider:
         types[shown["inputType"]] = takes
         if name != "workflow.plan@1":  # that one is also what ``planning.verify@1`` takes
             types[shown["outputType"]] = _open(card.gives)
-        bindings.append(Binding(shown, kind, _Judged(host, action, kind, _open(card.gives))))
+        bindings.append(Binding(shown, kind, _Judged(host, name, kind, _open(card.gives))))
     return Provider(runtime.domain, types, tuple(bindings))
 
 
@@ -356,35 +353,38 @@ class _Mine(mediation._Own):
 class _Query(mediation.Query):
     @cached_property
     def journal(self) -> JournalReading:  # type: ignore[override]
-        kind, of = (_Mine, self.owner) if self.args.cmd == "status" else (JournalReading, ())
+        kind, of = (_Mine, (self.runtime.domain, self.profile.name)) if self.args.cmd == "status" else (JournalReading, ())
         return mediation._read(self.journal_path, kind, *of)
 
 
 class _Judged:
-    """An action of today behind a name: its scope, then the gate, then what may be told of the answer."""
+    """What answers a name: its scope, then the gate, then what may be told of the answer."""
 
-    def __init__(self, host: Host, action: str, kind: str, gives: Mapping[str, Any]):
-        self._host, self._action, self._kind, self._gives = host, action, kind, gives
+    def __init__(self, host: Host, name: str, kind: str, gives: Mapping[str, Any]):
+        self._host, self._name, self._action, self._kind, self._gives = host, name, CAPABILITIES[name].command, kind, gives
 
     def __call__(self, value: Mapping[str, Any], call: Any) -> Any:
         host, caller, watch = self._host, call.context.caller, None
         try:
             profile, domain, runtime = host.resolved  # type: ignore[misc]
             args = self._scoped(value, profile, domain, runtime)
-            ctx = (_Query if self._kind == QUERY else cli.Context)(args, host.composition)
+            ctx = _Query(args, host.composition) if self._kind == QUERY else mediation.Request(
+                args, host.composition, consumer=caller.consumer, capability=self._name)
             ctx._resolved = host.resolved  # type: ignore[misc, assignment]
             if self._kind == LOCAL:
                 watch = _Watch(ctx.journal_path, (runtime.domain, profile.name), value.get("target"), args.operation, value.get("dispatch"))
-            said = mediation.answer(ctx, self._action, caller.role, caller.allows, lambda _: EXPECTED, host.actions,
+            said = mediation.answer(ctx, self._name, caller.consumer, caller.allows,
                                     **({} if watch is None else {"doing": watch.doing}))
             if said["status"] != "done":
-                return _refused(said, self._kind)
+                return _refused(said, self._kind, args.operation)
             told = json.loads(cli._json(self._told(ctx, said["result"])))
             if watch is not None and (wrong := problem(snapshot(told), self._gives)):
                 raise ValueError(f"not of its type, at {wrong.path}")
             return OUTCOMES.get(self._action, lambda told: told)(told)
         except _Outside as exc:
             return _error(exc.args[0])
+        except RecordedOtherwise as exc:
+            return watch.otherwise(exc.operation_id)  # type: ignore[union-attr]
         except FAILURES as exc:
             # A dispatch that is of another profile and one that is not there have to end the same, also in what is said of it.
             if self._action != "operation register":
@@ -407,7 +407,7 @@ class _Judged:
             given["operation"] = record["operation_id"]
         if "target" in given:
             try:
-                runtime.role_target(profile, given["target"])
+                runtime.own_target(profile, given["target"])
             except ValueError:
                 raise _Outside("REQUEST_FAILED") from None
         if "dispatch" in given:
@@ -446,26 +446,41 @@ class _Judged:
         if self._action == "status":
             result = {"journal": result["journal"], "pending": result["pending"],
                       "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
+        if self._action == "operation show":
+            result = {**result, "events": [{**event, "by": by} for event, by in zip(result["events"], attributed(result["events"]))]}
         with closing(mediation._read(ctx.journal_path)) as copy:
             rows = {row["operation_id"]: row for row in copy.every()}
             elsewhere = {*copy.profiles(), *host.layout.list_profiles()} - {profile.name}
         mine = (runtime.domain, profile.name)
         others = {i: row for i, row in rows.items() if (row["domain"], row["profile"]) != mine}
-        hides = getattr(runtime, "role_hidden", lambda row: ())
+        hides = getattr(runtime, "hidden", lambda row: ())
 
         def names(some: Iterable[Mapping[str, Any]]) -> set[Any]:
             return {x for row in some for x in (row["dispatch_id"], *hides(row)) if x}
         hidden = names(others.values()) - names(row for i, row in rows.items() if i not in others)
-        return _cleaned(result, others, hidden, elsewhere)
+        return _cleaned(result, others, hidden, elsewhere, context.REASONS | getattr(runtime, "reasons", frozenset()))
 
 
 # What an answer says in the words of whoever failed. A text of somebody else may have anything in it.
-SAID = frozenset({"detail", "error", "notes", "unread", "why"})
+SAID = frozenset({"detail", "error", "notes", "unread"})
+WITHHELD = "why_withheld"  # true beside what had a reason that is no code of the domain: there is one, and it is not told
 WHOLE = frozenset({"model", "pddl", "proposal"})  # a digest is of each of them, as it is
 OF_ANOTHER = ("operation_id", "id", "state", "recorded_state", "capability")
 
 
-def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere: set[str]) -> Any:
+def _reason(why: Any, known: Collection[str]) -> tuple[Any, bool]:
+    """(what may be told of a reason, whether some of it was withheld): only the codes that the domain has for one (D-CG-6)."""
+    if isinstance(why, (list, tuple)):
+        told = [one for one in why if isinstance(one, str) and one in known]
+        withheld = len(told) != len(why)
+        return told if told or not withheld else None, withheld
+    # A report may have more than one, as ``role_mismatch,pr``.
+    if why is None or isinstance(why, str) and (why in known or set(why.split(",")) <= set(known)):
+        return why, False
+    return None, True
+
+
+def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere: set[str], reasons: Collection[str] = ()) -> Any:
     """An answer without the text of a failure and, of an operation of another profile, with its id, its state and its capability only.
     What is said about one is left out, also under its id, unless it is a reason of the answer: that has its code too.
     ``elsewhere``: the other profiles, by name, because a check may be called ``profile`` too."""
@@ -478,10 +493,17 @@ def _cleaned(value: Any, others: Mapping[str, Any], hidden: set[Any], elsewhere:
             return {k: value[k] for k in ("code", "operation", *OF_ANOTHER[2:]) if k in value}
         if its(value):
             return {k: value[k] for k in OF_ANOTHER if k in value}
-        return {k: v if k in WHOLE else _cleaned(v, others, hidden, elsewhere) for k, v in value.items()
-                if k not in SAID and k not in others and not (isinstance(v, str) and (v in hidden or k == "profile" and v in elsewhere))}
+        told, withheld = {}, False
+        for k, v in value.items():
+            if k == "why":
+                v, withheld = _reason(v, reasons)
+                if v is not None or not withheld:
+                    told[k] = v
+            elif k not in SAID and k not in others and not (isinstance(v, str) and (v in hidden or k == "profile" and v in elsewhere)):
+                told[k] = v if k in WHOLE else _cleaned(v, others, hidden, elsewhere, reasons)
+        return {**told, WITHHELD: True} if withheld else told
     if isinstance(value, (list, tuple)):
-        return [_cleaned(one, others, hidden, elsewhere) for one in value if not (isinstance(one, str) and one in hidden) and not (
+        return [_cleaned(one, others, hidden, elsewhere, reasons) for one in value if not (isinstance(one, str) and one in hidden) and not (
             about(one) and "code" not in one) and not (
             isinstance(one, Mapping) and not its(one) and any(isinstance(v, str) and v in hidden for v in one.values()))]
     return value
@@ -500,18 +522,21 @@ def _error(code: str, **more: Any) -> Outcome:
     return Outcome("error", reasons=({"code": code},), **more)
 
 
-REFUSALS = {**dict.fromkeys(("UNKNOWN_OPERATION", "NOT_FOUND", "REQUEST_FAILED"), "error"),
-            **dict.fromkeys(("NOT_OF_ROLE", "ANOTHER_AGENT", "UNKNOWN_ACTION", "HUMAN_ONLY"), "error"),
+REFUSALS = {**dict.fromkeys(("UNKNOWN_CAPABILITY", "UNKNOWN_OPERATION", "NOT_FOUND", "REQUEST_FAILED"), "error"),
             **dict.fromkeys(("NOT_ADMITTED", "NOT_MEDIATED"), "refused"), **dict.fromkeys(("STATE_UNKNOWN", "CHANGED_MEANWHILE"), "unknown")}
 
 
-def _refused(said: Mapping[str, Any], kind: str) -> Outcome:
+def _observe(operation: str) -> dict[str, str]:
+    return {"owner": "sawe", "id": operation, "observe": OBSERVE}
+
+
+def _refused(said: Mapping[str, Any], kind: str, operation: str | None = None) -> Outcome:
     """A refusal of the gate keeps what it is, also after a record that came first. What the gate did not say itself is of the policy."""
     reasons = [str(code) for code in said["reasons"]]
     status = REFUSALS.get(reasons[0], "denied") if len(reasons) == 1 else "denied"
-    if status == "error":
-        reasons = ["UNKNOWN_CAPABILITY"] if reasons[0] in ("NOT_OF_ROLE", "ANOTHER_AGENT", "UNKNOWN_ACTION", "HUMAN_ONLY") else reasons
     details = {k: said[k] for k in ("prepared", "state", "unmet", "missing") if k in said} if kind == LOCAL else {}
+    if "prepared" in details and operation is not None:
+        details["operation"] = _observe(operation)
     return Outcome(status, reasons=tuple({"code": code} for code in reasons), **({"details": details} if details else {}))
 
 
@@ -592,6 +617,15 @@ class _Watch:
                 self._before = self._now()
             raise
 
+    def otherwise(self, operation: str) -> Outcome:
+        """The execution is recorded in another way, and it was looked at before anything of it was written."""
+        with closing(mediation._read(self._path)) as copy:
+            row = copy.get(operation)
+        if row is None or (row["domain"], row["profile"]) != self._mine:  # somebody else has it since: as one that is not there
+            return self.after()
+        return Outcome("refused", reasons=({"code": OTHERWISE},), details={
+            **({"prepared": True} if self._prepared else {}), "operation": _observe(operation)})
+
     def after(self) -> Outcome:
         """What can be said of a record that failed. An error only if nothing at all changed."""
         made: dict[str, Any] = {"prepared": True} if self._prepared else {}
@@ -607,48 +641,44 @@ class _Watch:
         if not made:
             return _error("REQUEST_FAILED")
         return Outcome("uncertain", reasons=({"code": "AFTER_RECORD"},), details=made, **(
-            {} if named is None else {"operation": {"owner": "sawe", "id": named, "observe": OBSERVE}}))
+            {} if named is None else {"operation": _observe(named)}))
 
 
 # --- the command line ---
 
-LOOK = "Observe it again before asking for it"
+LOOK, OTHERWISE = "Observe it again before asking for it", "RECORDED_OTHERWISE"
 # One fixed line for each code, with what to do next. Nothing that records is ever told to be run.
 ADVICE = {
     "UNKNOWN_CAPABILITY": "See host.whoami@1 and reflect.list@1. A person can use the commands of sawe --help",
     "INVALID_INPUT": "See its type with reflect.describe@1", "EXECUTE_REQUIRED": "What records needs --mode execute before its name",
-    "POLICY_UNAVAILABLE": "Check policies/role.rego of the domain, and that opa is installed",
+    "POLICY_UNAVAILABLE": "Check policies/consumer.rego of the domain, and that opa is installed",
     "NOT_ADMITTED": LOOK, "STATE_UNKNOWN": LOOK, "CHANGED_MEANWHILE": LOOK, "REQUEST_FAILED": LOOK,
     **dict.fromkeys(("AFTER_RECORD", "IMPLEMENTATION_FAILED"), f"Do not repeat it: it may have been recorded. Observe the operation with {OBSERVE}"
-                    " or, if the role may, see workflow.reconcile.preview@1"),
-    "NO_PROFILE": "Give --profile NAME before the name", "NO_SESSION": "Only an agent of a known session is recognized",
-    "NOT_THIS_COMMAND": "Give this command alone, with the JSON as an argument", "UNREADABLE": "The session could not be read",
-    "NO_ROLE": "See the roles of the profile: none that coordinates has this agent",
-    "SEVERAL_ROLES": "See the roles of the profile: more than one that coordinates has this agent"}
-USAGE = "usage: sawe [--profile NAME] [--mode observe|execute] NAME@VERSION [--value] [--format json|human] [JSON]"
+                    " or, if the consumer has it, see workflow.reconcile.preview@1"),
+    OTHERWISE: "That execution is already recorded with another purpose, target or findings, and nothing changed. Observe it with"
+               f" {OBSERVE}",
+    (OTHERWISE, "prepared"): "That execution is already recorded with another purpose, target or findings, and was not changed. The work was"
+                             f" recorded before this was known. Observe the operation with {OBSERVE}",
+    "NO_PROFILE": "Give --profile NAME before the name", "NO_CONSUMER": "Give --consumer NAME before the name, one that the profile declares",
+    "PROFILE_UNREADABLE": "The profile or its domain could not be read. See sawe doctor",
+    "ROLE_ACTIONS": "In the profile, move roles.NAME.actions to operations.consumers.NAME.capabilities, by names as workflow.context@1",
+    "CONSUMERS_INVALID": "See operations.consumers in the profile, and what sawe doctor says of it: none of them is taken",
+    "UNKNOWN_CONSUMER": "The profile declares no consumer of that name"}
+USAGE = "usage: sawe [--profile NAME] [--consumer NAME] [--mode observe|execute] NAME@VERSION [--value] [--format json|human] [JSON]"
 
 
-def _front(argv: Sequence[str]) -> tuple[str | None, bool, list[str]]:
-    """The profile, whether the execution is asked for, and what is left to the CTK. ``ValueError``: it is not of the grammar."""
+def _front(argv: Sequence[str]) -> tuple[str | None, str | None, bool, list[str]]:
+    """The profile, the consumer, whether the execution is asked for, and what is left to the CTK. ``ValueError``: it is not of the grammar."""
     words, found = list(argv), {}
     while words and words[0].startswith("-"):
         option = words.pop(0)
-        if option not in ("--profile", "--mode") or option in found or not words:
-            raise ValueError("before the name go --profile NAME and --mode observe|execute, each once")
+        if option not in ("--profile", "--consumer", "--mode") or option in found or not words:
+            raise ValueError("before the name go --profile NAME, --consumer NAME and --mode observe|execute, each once")
         found[option] = words.pop(0)
-    if "--profile" in found and not PROFILE.fullmatch(found["--profile"]) or found.get("--mode", "observe") not in ("observe", "execute"):
-        raise ValueError("that is no name of a profile, or no mode")
-    return found.get("--profile"), found.get("--mode") == "execute", words
-
-
-def _given(words: Sequence[str]) -> bool:
-    """Whether the value is one of the arguments, or none is needed. The CTK already took these words."""
-    left = list(words[1:])
-    while left and left[0] in ("--value", "--format", "--help"):
-        if left[0] == "--help":
-            return True
-        left = left[2 if left[0] == "--format" else 1:]
-    return bool(left)
+    if any(o in found and not PROFILE.fullmatch(found[o]) for o in ("--profile", "--consumer")) or found.get("--mode", "observe") not in (
+            "observe", "execute"):
+        raise ValueError("that is no name of a profile or of a consumer, or no mode")
+    return found.get("--profile"), found.get("--consumer"), found.get("--mode") == "execute", words
 
 
 class _Listened:
@@ -658,20 +688,21 @@ class _Listened:
         self._host, self.answer = host, {}  # type: ignore[var-annotated]
 
     def invoke(self, name: str, value: Any, *, execute: bool = False) -> dict[str, Any]:
-        self._host.only = name if name in NAMES else None  # a reflection or a composition needs every one
+        # A reflection or a composition needs every one. One that this consumer does not have is looked for as one that does not exist.
+        self._host.only = name if name == NEUTRAL or name in CAPABILITIES and name in self._host.context.caller.allows else None
         self.answer = self._host.service.invoke(name, value, execute=execute)
         return self.answer
 
 
-def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (), who: Who | None = None,
+def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (),
          config_dir: Path | None = None, state_dir: Path | None = None) -> int:
     """Answer ``sawe [context] NAME@VERSION ...``. The folders are of the host, and there is no option for them."""
     try:
-        profile, execute, words = _front(argv)
+        profile, consumer, execute, words = _front(argv)
     except ValueError as exc:
         print(f"{exc}\n{USAGE}", file=sys.stderr)
         return 1
-    host = Host(runtimes=runtimes, extensions=extensions, profile=profile, who=who, argv=argv, given=_given(words),
+    host = Host(runtimes=runtimes, extensions=extensions, profile=profile, consumer=consumer,
                 config_dir=config_dir, state_dir=state_dir)
     listened = _Listened(host)
     code = command(listened, words, execute=execute, prog=USAGE.removeprefix("usage: ").partition(" NAME@")[0])  # type: ignore[arg-type]
@@ -681,6 +712,7 @@ def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterab
         codes = [told["result"]["why"]]
     for one in dict.fromkeys(codes):
         if one in ADVICE and not (one == "IMPLEMENTATION_FAILED" and told["status"] != "uncertain"):
-            failed = f" ({host.raised})" if host.raised and one in ("REQUEST_FAILED", "AFTER_RECORD", "UNREADABLE", "IMPLEMENTATION_FAILED") else ""
-            print(f"{one}{failed}: {ADVICE[one]}.", file=sys.stderr)
+            failed = f" ({host.raised})" if host.raised and one in ("REQUEST_FAILED", "AFTER_RECORD", "PROFILE_UNREADABLE", "IMPLEMENTATION_FAILED") else ""
+            first = "prepared" if (told.get("details") or {}).get("prepared") else None
+            print(f"{one}{failed}: {ADVICE.get((one, first), ADVICE[one])}.", file=sys.stderr)
     return code

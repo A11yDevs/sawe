@@ -5,27 +5,31 @@
   "config": {
     "library": "../library",
     "operations": {
-      "roles": {
+      "consumers": {
         "coordinator": {
-          "actions": [
-            "status",
-            "doctor",
-            "check",
-            "context",
-            "plan",
-            "step",
-            "next",
-            "domain list",
-            "domain show",
-            "profile list",
-            "profile show",
-            "model verify",
-            "operation show",
-            "operation register",
-            "operation track",
-            "operation associate",
-            "reconcile",
-            "reconcile --dry-run"
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "workflow.plan@1",
+            "workflow.propose@1",
+            "workflow.check@1",
+            "planning.verify@1",
+            "host.doctor@1",
+            "domain.list@1",
+            "domain.show@1",
+            "profile.list@1",
+            "profile.show@1",
+            "workflow.next@1",
+            "workflow.register@1",
+            "workflow.track@1"
+          ]
+        },
+        "panel": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1"
           ]
         }
       }

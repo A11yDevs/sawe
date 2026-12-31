@@ -10,14 +10,14 @@
 - **Entrada:** fechada. Perfil, papel, modo, pastas, autorização e confirmação não são campos.
 - **Campos do domínio:** o runtime os acrescenta, e o tipo leva o nome do domínio na frente, como `documents-demo.workflow.register.input@1`. Assim, a entrada de um domínio não serve em outro nem por acaso. O catálogo é montado para o domínio do perfil.
 - **Saída:** exige os campos da tabela, com o seu tipo, e deixa o resto aberto, porque os domínios já acrescentam campos às respostas. Um campo a mais não é contrato até entrar na superfície pública.
-- **`details`** só existe em um resultado que não é `ok`. Nas cinco `local` é sempre `sawe.recording@1`, fechado e com tudo opcional: `prepared` (só `true`), `recorded` (`seen` ou `unknown`), `state`, `unmet` e `missing`. `prepared` sem `recorded`, em uma falha, quer dizer que a leitura não achou nada além do registro prévio. `seen` é um registro novo na operação do pedido; `unknown`, que não se sabe ([especificação, §7.4](especificacao-c3a-1.md#74-quando-algo-falha-depois-de-gravar)).
+- **`details`** só existe em um resultado que não é `ok`. Nas cinco `local` é sempre `sawe.recording@1`, fechado e com tudo opcional: `prepared` (só `true`), `recorded` (`seen` ou `unknown`), `state`, `unmet`, `missing` e `operation` (o ID e a consulta com que observá-la, quando o pedido é recusado depois de gravar algo, ou porque a execução já está registrada de outro modo). `prepared` sem `recorded`, em uma falha, quer dizer que a leitura não achou nada além do registro prévio. `seen` é um registro novo na operação do pedido; `unknown`, que não se sabe ([especificação, §7.4](especificacao-c3a-1.md#74-quando-algo-falha-depois-de-gravar)).
 - **`observed` não é um valor.** Uma proposta e uma decisão de política vão em `details`: não alimentam uma composição nem saem com `--value`.
 
-**Resultados que qualquer uma pode dar,** e que as fichas não repetem: os do CTK ([especificação, §7.3](especificacao-c3a-1.md#73-a-invocação-no-ctk-030)); e, nas 17 não neutras, `denied` com `POLICY_UNAVAILABLE` ou as razões de `role.rego`, e `error` com `REQUEST_FAILED`. Nas cinco `local`, também `uncertain` com `AFTER_RECORD`. Nas que recebem `operation`, também `error` com `UNKNOWN_OPERATION`.
+**Resultados que qualquer uma pode dar,** e que as fichas não repetem: os do CTK ([especificação, §7.3](especificacao-c3a-1.md#73-a-invocação-no-ctk-030)); e, nas 17 não neutras, `denied` com `POLICY_UNAVAILABLE` ou as razões de `consumer.rego`, e `error` com `REQUEST_FAILED`. Nas cinco `local`, também `uncertain` com `AFTER_RECORD`. Nas que recebem `operation`, também `error` com `UNKNOWN_OPERATION`.
 
 ## 2. As fichas
 
-`?` marca o que é opcional. Só `pending_elsewhere` não está na superfície pública: é o campo que o `sawe-role` já usa.
+`?` marca o que é opcional. Só `pending_elsewhere` não está na superfície pública: é o campo que o `sawe-role`, retirado na 1.4.0, já usava.
 
 <!-- c3a:cards:start -->
 | Capacidade | Classe | Entrada | Campos exigidos em `ok` | Outros resultados próprios |
@@ -27,7 +27,7 @@
 | `profile.list@1` | `query` | vazia | `profiles` | — |
 | `profile.show@1` | `query` | `name` | `name`, `domain`, `config_keys` | `error`, `NOT_FOUND` |
 | `workflow.context@1` | `query` | `target`, `compact?` e os do domínio | `domain`, `work_unit`, `profile`, `now.next`, `now.next_kind`, `snapshot`, `sources`, `gaps` | — |
-| `workflow.operation@1` | `query` | `operation` | `operation_id`, `state`, `capability`, `target`, `profile`, `domain`, `unit_id`, `dispatch_id`, `events[].at`, `events[].kind` | — |
+| `workflow.operation@1` | `query` | `operation` | `operation_id`, `state`, `capability`, `target`, `profile`, `domain`, `unit_id`, `dispatch_id`, `events[].at`, `events[].kind`, `events[].by` | — |
 | `workflow.status@1` | `query` | vazia | `journal`, `pending[].operation_id`, `pending[].state`, `pending_elsewhere` | — |
 | `host.doctor@1` | `query` | vazia | `checks[].check`, `checks[].ok` | `blocked`, se uma conferência falha, com `checks` em `details` |
 | `workflow.reconcile.preview@1` | `query` | `operation` | `observations` | `refused`, `NOT_MEDIATED` |
@@ -36,13 +36,15 @@
 | `planning.verify@1` | `query`, neutra | `workflow.plan.output@1` | `status` | `refused` (`invalid`, `mismatch`), `unknown` (`incomplete`), com `status` e `code` em `details` |
 | `workflow.propose@1` | `query` | `target`, `goal?`, `max_depth?`, `max_states?` e os do domínio | `guided`, `status`, `work_unit.domain`, `work_unit.id`, `goal`, `reasons`, `comparison.result` | `observed` (`proposed`), com `proposal` e `proposal_sha256` em `details`; `blocked` ou `unknown`, pela razão |
 | `workflow.next@1` | `local` | `target`, `compact?` | `work_unit`, `next`, `next_kind` | — |
-| `workflow.register@1` | `local` | `target`, `dispatch`, `purpose` e os do domínio | `created`, `operation_id`, `state`, `target` | — |
+| `workflow.register@1` | `local` | `target`, `dispatch`, `purpose` e os do domínio | `created`, `operation_id`, `state`, `target` | `refused`, `RECORDED_OTHERWISE`, se a execução já está registrada com outra finalidade, outro alvo ou outros achados; nada muda. Repetir o mesmo é `ok`, com `created: false` |
 | `workflow.track@1` | `local` | `operation` | `operation_id`, `state`, `observation.worker.status`, `observation.delivery.status`, `observation.objective.status` | `refused`, `NOT_ADMITTED` ou `NOT_MEDIATED`; `unknown`, `STATE_UNKNOWN` ou `CHANGED_MEANWHILE` |
 | `workflow.associate@1` | `local` | `operation` e os do domínio | os do domínio | os de `workflow.track@1` |
 | `workflow.reconcile@1` | `local` | `operation` | `observations` | os de `workflow.track@1` |
 <!-- c3a:cards:end -->
 
 - **`workflow.next@1` com `ok`** não quer dizer que há algo a fazer: `next_kind` diz `waiting`, `reconciliation` ou o que for, e quem consome precisa ler.
+- **`workflow.next@1` não tem atribuição.** Ele guarda a unidade de trabalho, que não tem histórico; os registros de uma operação dizem por quem foram pedidos, em `events[].by`.
+- **`workflow.register@1` confere tudo antes de gravar.** Se a unidade de trabalho ainda não está guardada, ela é a preparação: é gravada, e o pedido é julgado de novo antes de a execução ser adotada. Um runtime cujo `register` não aceita `mediated` não a oferece.
 - **`denied` tem duas origens em `workflow.check@1`.** Com `details`, a resposta é a decisão sobre o efeito, que é o que se perguntou. Sem, a política do papel não deixou perguntar.
 - **`workflow.propose@1` com `unknown`** segue o inventário: `abstention`, e `not_planned` por `abstain` ou `search_limit`. A confirmação e a execução da proposta continuam só no comando atual, por uma pessoa.
 - **Um código que ninguém previu** é `unknown`, e nunca `ok`.

@@ -62,6 +62,11 @@ def source(status: str, why: str | None = None, *, asked: Span | None = None, sc
     return {k: v for k, v in given.items() if v is not None}
 
 
+# The ``why`` of its own that may be told by name (SEP-0006, D-CG-6). A domain says its own in ``reasons``.
+NO_JOURNAL = "there is no journal yet"
+REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable"})
+
+
 def gap(what: str, why: str, needs: str | None = None, **about: Any) -> dict[str, Any]:
     """Something that is not known, why, and who or what could tell."""
     return {"what": what, **about, "why": why, **({"needs": needs} if needs else {})}
@@ -162,7 +167,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
     does not matter to this conclusion; the answer still says they were partly read.
     """
     sources = {"journal": source(READ if journal.available else UNAVAILABLE, journal.detail or (
-        None if journal.exists else "there is no journal yet"), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
+        None if journal.exists else NO_JOURNAL), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
     inputs = {name: sources[name]["status"] for name in ("journal", *needed)}
     missing = [name for name, status in inputs.items() if status in (UNAVAILABLE, NOT_CONSULTED)]
     incomplete = [name for name, status in inputs.items() if status == PARTIAL]
