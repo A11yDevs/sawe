@@ -615,6 +615,7 @@ class DocumentsHost:
         folder = self._folder(profile, target)
         if purpose not in PRODUCES:
             raise ValueError(f"unknown purpose: {purpose}")
+        _rules(profile.config)  # what no query accepts writes nothing
         # Before the journal: whoever ran it by SAWE recorded the attempt before there was a receipt.
         try:
             start, wrong = self._told_by(folder, execution, purpose), None
@@ -707,6 +708,7 @@ class DocumentsHost:
     def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None,
                judged: int | None = None) -> dict[str, Any]:
         """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
+        rules = _rules(profile.config)  # before anything is recorded, also of a receipt
         record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
         if judged is not None and at != judged:
             raise StaleError(f"{operation_id} changed since it was judged ({judged} -> {at})")
@@ -747,7 +749,6 @@ class DocumentsHost:
                             confirmed=[revision] if mine else [], associated=[],
                             consistent=[revision] if there and value is None else [])
         checks = {"executor": SATISFIED if logged else UNKNOWN}
-        rules = _rules(profile.config)
         delivered = content.get("of") if mine else None
         observation = {**assessment, "compliance": comply(checks), "snapshots": {
             "initial": expectation["snapshot"], "delivered": delivered, "current": seen[0]}}

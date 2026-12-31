@@ -15,6 +15,7 @@ import pytest
 
 from acp_fixtures import PR, REPO
 from orca_fixtures import worker, workers_answer
+from test_consumers import EVERY
 from test_context import Room
 from test_managed import ISSUE, TARGET, Desk
 from test_review_receipt import COMMITTED, Press, told, written
@@ -211,6 +212,45 @@ def test_ce_07_an_operation_with_a_contract_is_proven_by_the_call_that_was_recor
     assert plain.ends(dispatch)["state"] == "committed"
 
 
+@pytest.mark.parametrize("key, other", [("runId", "run_2"), ("taskId", "task_other"), ("id", "ctx_other")])
+@pytest.mark.parametrize("published", [True, False])
+def test_an_end_told_of_another_execution_ends_nothing_without_a_contract_either(tmp_path, capsys, key, other, published):
+    """R193-02: what proves an operation does not change whose end it is. The publication is a fact of its own."""
+    desk = Desk(tmp_path, capsys)
+    dispatch = desk.host.dispatch(1, "reviewer")
+    assert "contract" not in desk.register(dispatch, "technical_review")["expectation"]
+    if published:
+        desk.pull.report("technical-review")
+        desk.host.publish(dispatch, desk.pull)
+    desk.host.finish(dispatch, "succeeded" if published else "failed")
+    told = desk.host.workers[dispatch]["dispatch"]
+    was, told[key] = told[key], other
+    for _ in range(2):  # nor once more
+        found = desk.track(dispatch)
+        assert found["state"] == "submitted" and "ended_at" not in found["observation"]["worker"]
+        assert (found["observation"]["worker"]["status"], found["observation"]["worker"]["claimed"]) == ("unknown", None)
+        assert found["observation"]["worker"]["identity"] == "another_execution"
+    told[key] = was
+    found = desk.track(dispatch)
+    assert found["state"] == ("committed" if published else "failed") and "identity" not in found["observation"]["worker"]
+
+
+def test_an_end_that_was_seen_is_not_of_what_is_told_of_another_execution_now(tmp_path, capsys):
+    """It ended without proof, and its report came later: another execution's end does not settle it (R193-02)."""
+    desk = Desk(tmp_path, capsys)
+    dispatch = desk.host.dispatch(1, "reviewer")
+    desk.register(dispatch, "technical_review")
+    desk.host.finish(dispatch)
+    assert desk.track(dispatch)["state"] == "worker_completed"
+    desk.pull.report("technical-review")
+    desk.host.publish(dispatch, desk.pull)
+    told = desk.host.workers[dispatch]["dispatch"]
+    was, told["runId"] = told["runId"], "run_2"
+    assert desk.track(dispatch)["state"] == "worker_completed"
+    told["runId"] = was
+    assert desk.track(dispatch)["state"] == "committed"
+
+
 # --- CE-08 · every configuration of before is refused, and says what to change ------------------------------------------------------
 
 OLD = {
@@ -234,6 +274,50 @@ def test_ce_08_an_old_declaration_of_software_is_refused_by_who_uses_it(tmp_path
                  ("operation", "register", TARGET, "--dispatch", dispatch, "--purpose", "implementation")):
         assert says in desk.run(*argv, "--profile", "p", code=1)["message"], argv
     assert not (tmp_path / "state/journal.db").exists() or "op_" not in "".join(desk.dumped())
+
+
+@pytest.mark.parametrize("target", [TARGET, f"{REPO}#{ISSUE}"], ids=["pull request", "issue without one"])
+@pytest.mark.parametrize("name", OLD)
+def test_ce_08_what_records_refuses_it_before_it_writes(tmp_path, capsys, name, target):
+    """R193-01: by the command and by name, also of an issue that has no PR yet, for which nothing else reads the rules."""
+    where, value, says = OLD[name]
+    desk = Software(tmp_path, capsys)
+    desk.declares({"coordinator": EVERY})
+    kept = desk.host.dispatch(1, "developer")
+    operation = desk.register(kept, target=target)["operation_id"]
+    if target != TARGET:  # the PR that it created would be recorded of it
+        desk.host.say(kept, command="gh pr create", answer=f"https://github.com/{REPO}/pull/{PR}\n")
+    desk.host.finish(kept)
+    new = desk.host.dispatch(2, "developer", directory="/w/pr-2")
+    file = tmp_path / "profiles/p.json"
+    current = file.read_text()
+    desk.configured("operations", *where, value=value)
+    before = desk.dump()
+    asked = [("operation", "register", target, "--dispatch", new, "--purpose", "implementation"), ("operation", "track", operation)]
+    asked += [("operation", "associate", operation, "--pr", str(PR))] if target != TARGET else []
+    for argv in asked:
+        assert says in desk.run(*argv, "--profile", "p", code=1)["message"], argv
+    for ask, given in (("workflow.register@1", {"target": target, "dispatch": new, "purpose": "implementation"}),
+                       ("workflow.track@1", {"operation": operation})):
+        code, answer = desk.call(ask, given, allows=None)
+        assert (code, answer["error"]) == (1, {"code": "REQUEST_FAILED"}), ask  # by name, the text of an error is never told
+    assert desk.dump() == before
+    file.write_text(current)  # it was that, and nothing else
+    assert desk.call("workflow.register@1", {"target": target, "dispatch": new, "purpose": "implementation"}, allows=None)[0] == 0
+    assert desk.call("workflow.track@1", {"operation": operation}, allows=None)[0] == 0
+
+
+@pytest.mark.parametrize("name", ["authorization", "permissions"])
+def test_ce_08_what_records_of_documents_refuses_it_before_it_writes(tmp_path, capsys, name):
+    shelf = Documents(tmp_path, capsys)
+    operation = shelf.fails()
+    shelf.change(operation, "state", "submitted")
+    shelf.configured("compliance", value={"*": {name: ["unknown"]}})
+    before = shelf.dumped()
+    execution = shelf.runs(shelf.kind, "new")
+    for argv in (("operation", "register", "report", "--dispatch", execution, "--purpose", shelf.kind), ("operation", "track", operation)):
+        assert f"compliance.*: take {name} out" in shelf.run(*argv, "--profile", "documents", code=1)["message"], argv
+    assert shelf.dumped() == before
 
 
 @pytest.mark.parametrize("name", ["authorization", "permissions"])

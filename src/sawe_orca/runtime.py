@@ -356,6 +356,7 @@ class OrcaRuntime:
     def _register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, findings: Sequence[str],
                   snapshot: Mapping[str, Any] | None, mediated: bool) -> Mapping[str, Any]:
         spec = purpose_of(profile.config, purpose)
+        self._rules(profile)
         findings = sorted(set(findings))
         repository, number = self.own_target(profile, target)
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
@@ -452,6 +453,7 @@ class OrcaRuntime:
         """Tell which PR came out of an operation that started from an issue. ``revision``: the one of it that was judged;
         on any other nothing is recorded (``StaleError``)."""
         expectation = self.followed(profile, operation)
+        self._rules(profile)
         if expectation["issue"] is None:
             raise ValueError(f"{operation['operation_id']} already started from a PR")
         repository = operation["target"].partition("#")[0]
@@ -497,9 +499,10 @@ class OrcaRuntime:
             return self._track(journal, profile, operation)
 
     def _worker_end(self, operation: Mapping[str, Any], execution: Mapping[str, Any], before: Mapping[str, Any],
-                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None, str | None, dict[str, Any]]:
+                    notes: list[str]) -> tuple[str | None, bool | None, str | None, str | None, dict[str, Any]]:
         """(identity, ended, claimed, effort, dated) of the worker of the identified execution, as Orca tells it. ``dated``:
-        when it ended, if Orca dates it (D-SE-4); None if what it says is no date."""
+        when it ended, if Orca dates it (D-SE-4); None if what it says is no date. What proves an operation does not change whose
+        end it is: it is asked in the same way with a contract and without one (R193-02)."""
         identity = effort = None
         dated = {k: v for k, v in (before.get("worker") or {}).items() if k == "ended_at"}  # of the end it was last seen with
         try:
@@ -509,17 +512,15 @@ class OrcaRuntime:
             dated = {"ended_at": moment(worker["ended_at"])} if "ended_at" in worker else {}
         except OrcaMismatch as exc:
             notes.append(noted(exc))
-            if contracted:  # of another dispatch, or in no form: no end it told before is of now either
-                identity, ended, claimed = "another_execution", None, None
-            else:
-                ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
+            # Of another dispatch, or in no form: no end it told before is of now either.
+            identity, ended, claimed = "another_execution", None, None
         except OrcaError as exc:
             notes.append(noted(exc))
-            identity = "unavailable" if contracted else None
+            identity = "unavailable"
             # It ended, as far as it was last seen. If it was seen otherwise since, it may have resumed: only a new end tells.
             ended, claimed = (before.get("worker") or {}).get("status") == "ended" or None, None
         else:
-            if contracted and not same_execution(worker, execution):
+            if not same_execution(worker, execution):
                 # Orca told of another run or task under this dispatch: nothing of it is of this execution.
                 asked = f"not of {execution['run']} and {execution['task']}"
                 notes.append(Problem(
@@ -531,6 +532,7 @@ class OrcaRuntime:
     def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
                prepared: bool = False, judged: int | None = None) -> Mapping[str, Any]:
         expectation = self.followed(profile, operation)
+        rules = self._rules(profile)  # before anything is recorded, also of the PR that it created
         # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
         contracted = "contract" in expectation
         operation, revision = journal.current(operation["operation_id"])
@@ -549,7 +551,7 @@ class OrcaRuntime:
                          " no end of a worker is of it")
             identity, ended, claimed, effort, dated = "unknown", None, None, None, {}
         else:
-            identity, ended, claimed, effort, dated = self._worker_end(operation, execution, before, contracted, notes)
+            identity, ended, claimed, effort, dated = self._worker_end(operation, execution, before, notes)
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -608,7 +610,6 @@ class OrcaRuntime:
             notes.append(produced["integrity"])
         divergences = managed.divergences(execution, seen, compatibility, effort=effort)
         compliance = comply(managed.checks(expectation, seen, compatibility, divergences))
-        rules = compliance_rules(profile.config, self._names(profile))
         observation = {
             **assessment, "compliance": compliance, "pr": pr,
             "association": None if expectation["issue"] is None or pr is None else unit.get("pr_basis") or "declared",
@@ -646,6 +647,13 @@ class OrcaRuntime:
     def _names(cls, profile: ProjectProfile) -> list[str]:
         """Transitions and stages a compliance rule may name."""
         return [t["name"] for t in cls._default_transitions(profile)] + list(profile.config.get("lifecycle") or ())
+
+    @classmethod
+    def _rules(cls, profile: ProjectProfile) -> dict[str, dict[str, list[str]]]:
+        """The rules of compliance of the profile. Whoever records something asks first, whatever it is recorded of: what no
+        query accepts writes nothing (R193-01)."""
+        resolved_by_substitute(profile.config)
+        return compliance_rules(profile.config, cls._names(profile))
 
     @staticmethod
     def _compatibility(expectation: Mapping[str, Any], seen: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -1144,7 +1152,7 @@ class OrcaRuntime:
 
     def _policy(self, profile: ProjectProfile, transitions: Sequence[str]) -> tuple[dict[str, dict[str, list[str]]], list[str]]:
         """What the project accepts of compliance, and the transitions and stages it is asked for."""
-        return compliance_rules(profile.config, self._names(profile)), [*transitions, *(profile.config.get("lifecycle") or ())]
+        return self._rules(profile), [*transitions, *(profile.config.get("lifecycle") or ())]
 
     def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]], transitions: Sequence[str],
               gone: Mapping[str, Sequence[str]] = MappingProxyType({})) -> dict[str, list[str]]:

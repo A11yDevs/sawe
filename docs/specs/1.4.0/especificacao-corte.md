@@ -97,7 +97,8 @@ Cada uma tem de derrubar um teste: aceitar `DISMISSED` em `stands`; olhar a disp
 
 ## 6.1. O que a implementação mostrou
 
-- **Quando a configuração antiga é recusada:** sempre, também em `workflow.register@1`, antes de gravar. Julgar as regras só quando há operação acompanhada deixaria registrar com um perfil que nenhuma consulta aceita.
+- **Quando a configuração antiga é recusada:** sempre, e antes de gravar, também por quem registra, acompanha ou associa, nos dois domínios, e também numa issue sem PR (R193-01). Por nome, a resposta continua sem texto (`REQUEST_FAILED`): o motivo aparece nos comandos, como `sawe next`.
+- **De quem é o fim observado:** o Orca tem de responder do mesmo despacho, run e tarefa que foram registrados, com contrato ou sem ele. Se não, nada do que ele diz conta, nem o fim visto antes: a operação fica como está, com `another_execution` (R193-02). Antes, só as operações com contrato eram conferidas, e o corte as retira.
 - **Protocolo de tentativas (D-CE-11):** os oráculos dele estavam nos testes do despacho e da recuperação. Passaram a `tests/test_attempts.py`, direto sobre o journal.
 - **Compatibilidade (D-CE-13):** quem escreve os journals antigos são os scripts da própria árvore da 1.3.0. Assim, eles não dependem do que saiu daqui. As regras `sawe.binding` e `sawe.recovery` deixam de existir na candidata.
 
