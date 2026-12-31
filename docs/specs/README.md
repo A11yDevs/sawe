@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: 1.4.0 (SEP-0006)
 
-Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b também ([#190](https://github.com/A11yDevs/sawe/pull/190)), e o merge ratificou as decisões D-SE; a E1-c também ([#193](https://github.com/A11yDevs/sawe/pull/193)), e o merge ratificou as D-CE; a E1-d também ([#195](https://github.com/A11yDevs/sawe/pull/195)), e o merge ratificou as D-UG.
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b também ([#190](https://github.com/A11yDevs/sawe/pull/190)), e o merge ratificou as decisões D-SE; a E1-c também ([#193](https://github.com/A11yDevs/sawe/pull/193)), e o merge ratificou as D-CE; a E1-d também ([#195](https://github.com/A11yDevs/sawe/pull/195)), e o merge ratificou as D-UG. Na E2, o merge da [#194](https://github.com/A11yDevs/sawe/pull/194) ratificou as D-PN, e o da [#198](https://github.com/A11yDevs/sawe/pull/198), as D-IN. A E3 está em andamento.
 
 | Arquivo | O que é |
 | --- | --- |

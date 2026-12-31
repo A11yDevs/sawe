@@ -74,6 +74,7 @@ main() {
     case $wheel in /*.whl|https://*.whl) ;; *) die "SAWE_WHEEL não é um endereço https nem o caminho completo de uma wheel" ;; esac
     [ -n "${SAWE_WHEEL_SHA256:-}" ] || die "falta o SHA-256 da wheel, em SAWE_WHEEL_SHA256"
     [ -z "${SAWE_SOURCE:-}${SAWE_REF:-}" ] || die "SAWE_WHEEL não vai com SAWE_SOURCE nem com SAWE_REF"
+  elif [ -n "${SAWE_WHEEL_SHA256:-}" ]; then die "SAWE_WHEEL_SHA256 sem SAWE_WHEEL: diga também qual é a wheel"
   fi
   for name in curl tar unzip; do command -v "$name" >/dev/null 2>&1 || die "falta o programa $name"; done
   if [ -e "$app" ] && [ ! -f "$app/.sawe-install" ]; then die "$app já existe, e não foi feita por este instalador"; fi
@@ -132,8 +133,9 @@ main() {
   "$uv" venv -q --managed-python --python 3.13 "$new/venv" || die "não consegui instalar o Python"
   "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$needs" || die "não consegui instalar as dependências"
   if [ -n "$wheel" ]; then
-    # With the hash in the address, the environment keeps which wheel it was.
-    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps "sawe-engine @ file://$wheel#sha256=$SAWE_WHEEL_SHA256" || die "não consegui instalar o SAWE"
+    # With the hash in the address, the environment keeps which wheel it was. The folder may have what an address has to escape.
+    wheel=$("$new/venv/bin/python" -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$wheel") || die "o Python não funciona aqui"
+    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps "sawe-engine @ $wheel#sha256=$SAWE_WHEEL_SHA256" || die "não consegui instalar o SAWE"
   else
     "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/build.txt" || die "não consegui instalar o que constrói o SAWE"
     "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --no-build-isolation "$source" || die "não consegui instalar o SAWE"

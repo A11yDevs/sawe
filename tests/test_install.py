@@ -88,6 +88,7 @@ echo "$@" >> "$HOME/uv.log"
 case $1 in venv)
   for last; do :; done
   mkdir -p "$last/bin"
+  ln -s "$(command -v python3)" "$last/bin/python"
 cat > "$last/bin/sawe" <<'SAWE'
 #!/bin/sh
 echo '"check": "rules", "ok": true'
@@ -133,6 +134,14 @@ def test_a_wheel_is_installed_by_its_hash_with_the_dependencies_that_it_lists(wh
     assert code == 1 and "lista das dependências" in said and (whole.bin / "sawe").readlink() == before
 
 
+def test_the_address_of_the_wheel_escapes_what_the_folder_has(whole, tmp_path):
+    wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
+    wheel.write_text("wheel")
+    code, said = whole(SAWE_WHEEL=str(wheel), SAWE_WHEEL_SHA256="abc", SAWE_SOURCE="", XDG_DATA_HOME=str(tmp_path / "a #b%"))
+    asked = (tmp_path / "uv.log").read_text()
+    assert code == 0 and "sawe-engine @ file:///" in asked and "/a%20%23b%25/" in asked, said + asked
+
+
 def test_a_wheel_that_is_not_the_one_that_was_said_is_not_installed(place, tmp_path):
     wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
     wheel.write_text("wheel")
@@ -141,7 +150,8 @@ def test_a_wheel_that_is_not_the_one_that_was_said_is_not_installed(place, tmp_p
 
 
 @pytest.mark.parametrize("more", [{"SAWE_WHEEL": "x.whl", "SAWE_WHEEL_SHA256": "a"}, {"SAWE_WHEEL": "http://x/x.whl", "SAWE_WHEEL_SHA256": "a"},
-                                  {"SAWE_WHEEL": "/x.whl"}, {"SAWE_WHEEL": "/x.whl", "SAWE_WHEEL_SHA256": "a", "SAWE_REF": "main"}])
+                                  {"SAWE_WHEEL": "/x.whl"}, {"SAWE_WHEEL": "/x.whl", "SAWE_WHEEL_SHA256": "a", "SAWE_REF": "main"},
+                                  {"SAWE_WHEEL_SHA256": "a"}, {"SAWE_WHEEL": "", "SAWE_WHEEL_SHA256": "a"}])
 def test_a_wheel_that_is_not_well_said_changes_nothing(place, more):
     code, said = place(**more)
     assert code == 1 and "SAWE_WHEEL" in said and "REACHED" not in said and not place.app.exists()

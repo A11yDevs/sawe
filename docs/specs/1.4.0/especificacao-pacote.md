@@ -1,12 +1,12 @@
 # E2-e: o pacote e a configuração inicial
 
-**Estado:** pedido pelo mantenedor em 31/12/2026, depois de achar a instalação complexa demais no aceite do painel. As decisões D-IN são propostas, e o merge da PR que traz este texto as ratifica. **Base:** `main@6808261`.
+**Estado:** pedido pelo mantenedor em 31/12/2026, depois de achar a instalação complexa demais no aceite do painel. As decisões D-IN foram ratificadas pelo mantenedor em 31/12/2026, no merge da [#198](https://github.com/A11yDevs/sawe/pull/198). **Base:** `main@6808261`.
 
 ## 1. O problema
 
 Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambiente virtual, instalar o OPA e o `gh`, informar caminhos ao painel e escrever domínio, política e perfil à mão. **O pacote nem traz a definição do domínio e a política:** elas só estavam nos testes. Quem vem da 1.3.0 ainda converte cada arquivo.
 
-## 2. Decisões propostas
+## 2. Decisões
 
 | ID | Decisão |
 | --- | --- |
