@@ -86,7 +86,10 @@ cat > "$4/uv" <<'END'
 case $1 in venv)
   for last; do :; done
   mkdir -p "$last/bin"
-  printf '#!/bin/sh\necho "\\"check\\": \\"rules\\", \\"ok\\": true"\n' > "$last/bin/sawe"
+cat > "$last/bin/sawe" <<'SAWE'
+#!/bin/sh
+echo '"check": "rules", "ok": true'
+SAWE
   printf '#!/bin/sh\n' > "$last/bin/sawe-setup"
   chmod +x "$last/bin/sawe" "$last/bin/sawe-setup" ;;
 esac
