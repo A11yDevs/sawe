@@ -19,6 +19,7 @@ Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da 
 
 - A política da pessoa é dela. Na dúvida, não troque.
 - `_apply` resolve os links antes de escrever. Isso serve aos perfis, e não aos arquivos do domínio (D-IE-10).
+- O que se confere depois da pergunta é o que foi lido para decidir (D-IE-12). Um retrato tirado depois de decidir deixaria passar uma mudança. O teste muda os arquivos de dentro do `ask`.
 - Pergunte à política pelo OPA, com os mesmos fatos que `Gate.ask` monta. Não procure o nome no texto do Rego.
 - Falta de `opa` não é aceitação. Sem `--planning`, também não é motivo para parar.
 - `_tried` já experimenta em uma cópia. Use a mesma, sem criar outra.
