@@ -24,12 +24,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from sawe import context as contexts
+from sawe import supersession
 from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
 from sawe.effective import check_configuration
 from sawe.cli import main
 from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
 from sawe.contracts import evaluate as judge
-from sawe.coordination import NotStarted, attempt, held, operation_key, pending_facts, submit
+from sawe.coordination import PLAN, NotStarted, attempt, held, operation_key, pending_facts, released, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
@@ -88,6 +89,8 @@ PLANNING = {
          "effects": {"exported": True, "export_proven": True}},
     ]}
 CHECKS = ("executor", "authorization")
+# The ones a profile may say that a substitute resolves (``resolved_by_substitute``). A grant is of the execution it was given to.
+RESOLVABLE = ("executor",)
 
 
 # --- deterministic tools: each one writes an artifact, says in it who made it, and answers with the receipt ---
@@ -224,6 +227,19 @@ def _own(wrote: Any, artifact: str, attempt_id: str) -> bool:
     return isinstance(revision, str) and bool(revision) and wrote == _receipt(artifact, attempt_id, revision)
 
 
+def _stands(folder: Path, artifact: str, execution: str, left: Any) -> bool | None:
+    """Whether what an execution made is there as it ``left`` it, or was followed by what another execution made. None: it cannot be read."""
+    there, content, revision = _artifact(folder, artifact)
+    if not there:
+        return there
+    by = content.get("producer")
+    if by == execution:
+        return revision in left
+    if not by or Path(by).name != by or by.startswith("."):
+        return False
+    return _execution(folder, by)[0]  # only an execution that has its own record is another one
+
+
 def _seen(folder: Path) -> tuple[dict[str, str | None], dict[str, tuple[bool | None, dict[str, Any], str | None]]]:
     """(the revisions there are, every artifact): each file is read once, so nothing is of two versions of it."""
     artifacts = {name: _artifact(folder, name) for name in ("structure", "validation", "export")}
@@ -327,11 +343,33 @@ class DocumentsHost:
         return [r for r in journal.pending() if (r["domain"], r["unit_id"]) == (DOMAIN, target)]
 
     def _evaluated(self, journal: Journal, profile, target: str, but: str | None = None):
-        """``but`` is the operation being attempted: it does not conflict with itself."""
+        """``but`` is the operation being attempted: it does not conflict with itself. The last of what it answers is what each
+        ended operation is told with, as ``supersession.told``: it is decided here, once for each reading."""
         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
-        facts = {**document_facts(self._folder(profile, target)), **pending_facts(records)}
-        holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
-        return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=holds), records
+        resolves = supersession.resolved_by(profile.config.get("resolved_by_substitute"), RESOLVABLE, "resolved_by_substitute")
+        found = self._superseded(journal, self._folder(profile, target), target, records)
+        gone = released(records, found, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, resolves)
+        facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, gone)}
+        told = {r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in records}
+        return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=self._holds(profile, records, gone)), records, told
+
+    @staticmethod
+    def _holds(profile, records, gone: Mapping[str, Any]) -> dict[str, list[str]]:
+        return held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, gone)
+
+    def _superseded(self, journal: Journal, folder: Path, target: str, records) -> dict[str, dict[str, Any]]:
+        """Which ended operations another one superseded. One clock dates every execution, in its record, so there is no margin."""
+        def told(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
+            first, last = (self._last(journal, r)["attempt_id"] for r in (a, b))
+            log, other = (_execution(folder, one)[1] for one in (first, last))
+            seen = json.loads(b["observation"])
+            of, then = seen["snapshots"]["delivered"] or {}, seen["snapshots"]["current"]
+            return {"same_work": a["target"] == b["target"], "covers": True,  # what it is for is its capability
+                    "current_then": matches(of, {name: then.get(name) for name in of}),
+                    "stands": _stands(folder, PRODUCES[b["capability"]][0], last, seen["delivery"]["confirmed"]),
+                    "began": log.get("started_at"), "other_began": other.get("started_at"), "other_delivered": other.get("ended_at"),
+                    **({"ended": log["ended_at"]} if "ended_at" in log else {})}
+        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events)
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
@@ -340,7 +378,7 @@ class DocumentsHost:
     def _state(self, journal: Journal, profile, target: str) -> dict[str, Any]:
         """What ``next`` answers. It writes nothing."""
         folder = self._folder(profile, target)
-        facts, evaluated, records = self._evaluated(journal, profile, target)
+        facts, evaluated, records, told = self._evaluated(journal, profile, target)
         settled = journal.settled([target])
         proven = any(r["capability"] == "export_document" and r["state"] == "committed" and matches(
             json.loads(r["expectation"])["snapshot"], _revisions(folder)) for r in settled)
@@ -354,7 +392,8 @@ class DocumentsHost:
         return {"work_unit": target, "goal": goal, "next": label,
                 "next_kind": kind, "snapshot": _revisions(folder), "facts": facts, "transitions": evaluated,
                 "decision": {"capability": "export_document", "parameters_digest": self._digest(folder, target)},
-                "operations": [{k: r[k] for k in ("operation_id", "capability", "state")} for r in [*records, *settled]]}
+                "operations": [{**{k: r[k] for k in ("operation_id", "capability", "state")}, **told.get(r["operation_id"], {})}
+                               for r in [*records, *settled]]}
 
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
@@ -386,7 +425,7 @@ class DocumentsHost:
         executions = None if observer is None else stateful_observation.observe(journal, rows, observer)
         now = self._state(journal, profile, target)
         records = self._records(journal, target)
-        holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
+        holds = self._holds(profile, records, {o["operation_id"]: o["releases"] for o in now["operations"] if "releases" in o})
         after, (_, last) = _revisions(folder), _seen(folder)
         unread = sorted(name for name, (found, _, _) in last.items() if found is None)
         reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
@@ -468,6 +507,7 @@ class DocumentsHost:
                 "findings_open": claim(facts["findings_open"], "validation", "structure", "source"),
                 "exported": claim(facts["exported"], "export", "structure", "source"),
                 **{name: claim(facts[name], "journal") for name in ("conflicting_operation_pending", "operation_outcome_unproven")}}
+        by = {o["operation_id"]: o["superseded_by"] for o in now["operations"] if PLAN in o.get("releases", ())}
         # The goal is the export of this document, proven by its operation: being there is not enough.
         proof = next((r for r in reversed(settled) if r["capability"] == "export_document" and r["state"] == "committed"
                       and matches(json.loads(r["expectation"])["snapshot"], now["snapshot"])), None)
@@ -478,7 +518,8 @@ class DocumentsHost:
         else:
             told["export_proven"] = claim(False if facts["exported"] is False else None, "export", "structure", "source")
         return {"domain": DOMAIN, "work_unit": target, "snapshot": after, "sources": sources, "facts": told,
-                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in rows]}
+                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"],
+                                **({"superseded_by": by[r["operation_id"]]} if r["operation_id"] in by else {})} for r in rows]}
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
@@ -490,9 +531,9 @@ class DocumentsHost:
         with asked:
             artifacts = _seen(folder)[1]
         unread = sorted(name for name, (found, _, _) in artifacts.items() if found is None)
-        operations = []
+        operations, told = [], {o["operation_id"]: {k: o[k] for k in supersession.FIELDS if k in o} for o in now["operations"]}
         for row in contexts.operations(journal, DOMAIN, [target]):
-            view = contexts.recorded(journal, row)
+            view = {**contexts.recorded(journal, row), **told.get(row["operation_id"], {})}
             if row["state"] in ACTIVE:
                 last = self._last(journal, row)["attempt_id"]
                 view["observed_now"] = executor(last, lambda: self._logged(folder, last)) if last else None
@@ -591,7 +632,7 @@ class DocumentsHost:
 
     def _observed(self, journal: Journal, profile, name: str, target: str, authorization: Mapping[str, Any],
                   but: str | None = None) -> dict[str, Any]:
-        _, evaluated, _ = self._evaluated(journal, profile, target, but)
+        evaluated = self._evaluated(journal, profile, target, but)[1]
         return {"eligible": any(t["eligible"] for t in evaluated if t["capability"] == name),
                 "authorized": self._authorized(profile, target, name, authorization)}
 
@@ -616,16 +657,17 @@ class DocumentsHost:
         return self._run(name, folder, attempt_id)
 
     def _run(self, name: str, folder: Path, attempt_id: str) -> dict[str, Any]:
-        """The executor: it keeps its own record of each execution, and claims an outcome."""
+        """The executor: it keeps its own record of each execution, with when it began and ended, and claims an outcome."""
         log = folder / "executions" / f"{attempt_id}.json"
         log.parent.mkdir(exist_ok=True)
-        log.write_text(json.dumps({"execution": attempt_id, "outcome": None}))
+        began = {"started_at": time.time()}
+        log.write_text(json.dumps({"execution": attempt_id, "outcome": None, **began}))
         outcome = "failed"
         try:
             wrote = self.tools[name](folder, attempt_id)
             outcome = "succeeded"
         finally:
-            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **(
+            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **began, "ended_at": time.time(), **(
                 {"wrote": wrote} if outcome == "succeeded" and _own(wrote, PRODUCES[name][0], attempt_id) else {})}))
         return {"execution": attempt_id, "outcome": outcome}
 
