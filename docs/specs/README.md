@@ -17,6 +17,7 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [especificacao-painel.md](1.4.0/especificacao-painel.md) | E2, obrigatória: o painel só de leitura, em outro repositório. [Prompt](1.4.0/prompt-painel.md) |
 | [especificacao-pacote.md](1.4.0/especificacao-pacote.md) | E2-e: o instalador e o `sawe-setup`, que cria ou converte a configuração |
 | [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
+| [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
 ## Publicada: 1.3.0 (SEP-0005)
 
@@ -148,7 +149,7 @@ Valem para a #103. O registro completo está na [#93](https://github.com/A11yDev
 
 ## Qualificação da wheel
 
-Os scripts usados na `1.0.0rc1`, na `1.0.0` e na `1.1.0`, sem mudança. A ordem e os critérios estão na [preparação da 1.0.0](anteriores/v1-preparacao-release.md), §5.
+Os scripts usados desde a `1.0.0rc1`. Na 1.4.0, o `wheel_checks.py` trocou o passo guiado, que saiu, por um registro por nome, e confere também a configuração que vai na wheel. A ordem e os critérios estão na [preparação da 1.0.0](anteriores/v1-preparacao-release.md), §5.
 
 | Script | Uso |
 | --- | --- |

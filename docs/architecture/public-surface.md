@@ -1,6 +1,6 @@
 # SAWE — O que se pode pedir por nome
 
-**Desde a 1.4.0 (em desenvolvimento), experimental.** Há uma só forma de pedir algo à `sawe`: um nome com versão e um JSON ([SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md), D-SEP6-05; [especificação da E1-d](../specs/1.4.0/especificacao-gramatica.md)). Esta página diz o que cada nome recebe e responde.
+**Desde a 1.4.0, experimental.** Há uma só forma de pedir algo à `sawe`: um nome com versão e um JSON ([SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md), D-SEP6-05; [especificação da E1-d](../specs/1.4.0/especificacao-gramatica.md)). Esta página diz o que cada nome recebe e responde.
 
 A promessa de estabilidade da 1.x, com os seus comandos, opções e campos, **termina na 1.3.0**. Ela está na [versão desta página na tag `v1.3.0`](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/public-surface.md). Nenhum daqueles comandos existe mais, nem com outro nome.
 
