@@ -2,6 +2,8 @@
 
 **Estado:** proposta. Só documentação: o código não começou. Depende da P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)) e, como ela, **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
 
+**Mudou em 31/12/2026, com a revisão da #201:** a política que é um link (R201-01) e o `planner` que já existe (R201-06). Os dois foram reproduzidos no protótipo anterior e corrigidos no atual.
+
 ## 1. O problema
 
 Depois da P3-a, o SAWE sabe avaliar um plano, mas ninguém consegue pedir isso:
@@ -23,6 +25,7 @@ Sobre a base, com OPA real, GitHub e Orca simulados e pastas temporárias:
 | O que ligar o catálogo muda em `workflow.next@1`? | Um campo, no detalhe: `capability` da transição `request_reassessment` passa de `null` a `dispatch_architect`. O próximo passo é o mesmo |
 | Um perfil com transições próprias, sem uma das do catálogo? | `next` funciona, e o plano responde `INVALID_MODEL`. Ligar sem conferir deixaria a pessoa com um planejamento quebrado |
 | **Voltar para a 1.4.0 com o perfil novo?** | **Todos os consumidores são recusados** (`CONSUMERS_INVALID`), porque a 1.4.0 não conhece `workflow.plan.check@1` |
+| A troca da política atravessa um link? | Atravessava: com o arquivo, a pasta `policies` ou a pasta do domínio como link, o arquivo de fora era trocado. No protótipo atual, não. Com a pasta inteira da configuração atrás de um link, a troca continua a funcionar |
 
 O protótipo não pergunta à política, não confere o catálogo e não mexe na skill. A suíte inteira não foi rodada sobre ele.
 
@@ -30,15 +33,17 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 
 | ID | Decisão |
 | --- | --- |
-| D-IE-1 | **A política que a pessoa não mudou é trocada pela nova,** ao rodar o `sawe-setup`, com a cópia de segurança e a pergunta de sempre. "Não mudou" quer dizer: o SHA-256 é o de uma versão já distribuída. Qualquer outra fica como está |
+| D-IE-1 | **A política que a pessoa não mudou é trocada pela nova,** ao rodar o `sawe-setup`, com a cópia de segurança e a pergunta de sempre. "Não mudou" quer dizer: o SHA-256 é o de uma versão já distribuída. Qualquer outra fica como está, e **também a que se alcança por um link** (D-IE-10) |
 | D-IE-2 | **As versões distribuídas ficam em um arquivo de dados** do pacote, com o SHA-256 e a versão do SAWE, a atual inclusive. Um teste falha se a política muda sem que a nova entre ali |
 | D-IE-3 | **Ligar o planejamento é um pedido:** `sawe-setup --planning`. Sem a opção, nenhum perfil existente muda. O `sawe-setup` diz, em uma linha, que ela existe, se algum perfil de software não planeja. A conversão de um perfil de antes da 1.4.0, que recebe os consumidores do perfil inicial, sem a opção os recebe sem `planner` e sem as consultas de plano |
-| D-IE-4 | **A opção só acrescenta,** em cada perfil de software: `planning`, se não houver; o consumidor `planner`, se não houver; e as consultas que faltam em `coordinator` e em `panel`, se eles existirem. Um catálogo já escolhido fica. Nada sai |
-| D-IE-5 | **Listas:** `planner` tem `workflow.context@1`, `workflow.plan@1` e `workflow.plan.check@1`. `coordinator` ganha as duas últimas. `panel` ganha só `workflow.plan@1`, já para a P4, e assim a pessoa não precisa migrar de novo. São todas consultas |
+| D-IE-4 | **A opção só acrescenta,** em cada perfil de software: `planning`, se não houver; o consumidor `planner`, se não houver; e as consultas que faltam em `planner`, `coordinator` e `panel`, quando já existem. Um catálogo já escolhido fica. Nada sai |
+| D-IE-5 | **Listas:** `planner` tem, novo ou de antes, `workflow.context@1`, `workflow.plan@1` e `workflow.plan.check@1`. `coordinator` ganha as duas últimas. `panel` ganha só `workflow.plan@1`, já para a P4, e assim a pessoa não precisa migrar de novo. São todas consultas |
 | D-IE-6 | **O catálogo é `dev.review-cycle@2`,** porque liga cada ação à capacidade e à finalidade, e a avaliação confere as duas |
 | D-IE-7 | **Tudo ou nada, também aqui** (D-IN-7). Com `--planning`, o resultado é experimentado na cópia: o catálogo tem de valer para as transições do perfil, e a política tem de aceitar cada consulta acrescentada. Se não, nada é escrito, e a mensagem diz o perfil ou o consumidor, e o que mudar |
 | D-IE-8 | **Um perfil novo já nasce com o planejamento.** Os de `integration/profiles` também o ganham |
 | D-IE-9 | **Voltar para a 1.4.0 pede a cópia da configuração.** O `sawe-setup` diz isso ao ligar o planejamento, com o caminho da cópia, e as notas da 1.5.0 repetem. O journal não muda e serve às duas |
+| D-IE-10 | **O `sawe-setup` nunca escreve no domínio através de um link.** Um arquivo do domínio só é trocado ou criado se o seu caminho real for o lugar dele dentro da configuração, isto é, se nem ele nem uma pasta entre ele e a raiz da configuração for um link. A própria raiz pode ser: é onde a pessoa escolheu guardar tudo. Com link, a política existente fica como está, e o `sawe-setup` diz isso, e aponta o arquivo real; se faltar um arquivo, ele para. A conferência é repetida logo antes de escrever, depois da pergunta |
+| D-IE-11 | **Um perfil que é link continua a ser escrito no arquivo real,** como na 1.4.0 (IN-08), porque ali a mudança é o que a pessoa pediu. O aviso passa a dizer o caminho real antes da pergunta |
 
 **Por que a D-IE-1 não pede a opção:** trocar uma política intocada não abre nada, porque o perfil é que diz o que cada consumidor pode pedir. E sem ela, a próxima capacidade cairia no mesmo problema.
 
@@ -52,14 +57,17 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 | Mudada, e recusa alguma | Nada | Para. Diz qual consulta, de qual consumidor, e o código da recusa. Se for `UNSUPPORTED_CAPABILITY`, diz a linha a acrescentar em `queries` |
 | Ilegível para o OPA, ou sem `opa` | Nada | Para, e diz qual dos dois |
 | Ausente | Cria, como hoje | Cria, e liga |
+| **Alcançada por um link,** com qualquer conteúdo | Nada. Se for a da 1.4.0, diz que não a trocou, por ser um link, e o caminho real | Pergunta a ela, como a uma mudada: se aceita, liga; se recusa, para, com o que acrescentar |
+| Ausente, com o link quebrado ou a pasta sendo um link | Para, e diz o caminho | Para, e diz o caminho |
 
 | Perfil | Com `--planning` |
 | --- | --- |
 | De software, sem `planning` | Recebe o que falta |
 | Com outro catálogo oferecido, como `@1` | O catálogo fica; os consumidores recebem o que falta |
 | Já completo | Nada |
+| Com um `planner` de antes, como o que só tinha `workflow.plan@1` | Recebe as consultas que faltam, no fim da lista. As que tinha ficam |
 | Com transições próprias que o catálogo não aceita | Para, com o nome do perfil e a transição |
-| Sem `coordinator` ou `panel` | Só `planner` entra; os outros não são criados |
+| Sem `coordinator` ou `panel` | Só `planner` entra, se não havia; os outros não são criados |
 | De outro domínio | Não é tocado |
 | De antes da 1.4.0 | Convertido e ligado, na mesma pergunta. Sem a opção, só convertido, como hoje |
 
@@ -70,14 +78,15 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 | IE-01 | As duas tabelas do §3 |
 | IE-02 | Uma instalação da 1.4.0 passa a planejar com um comando: depois de `sawe-setup --planning`, o `planner` recebe um plano e uma avaliação `valid` dele |
 | IE-03 | Rodar de novo, com ou sem a opção, não muda nenhum arquivo e não faz cópia |
-| IE-04 | Uma política mudada pela pessoa fica igual, byte a byte, em todos os casos |
+| IE-04 | Uma política mudada pela pessoa, ou alcançada por um link, fica igual, byte a byte, em todos os casos |
 | IE-05 | Sem confirmação, com `--dry-run` ou quando para, nada é escrito. `--yes` vale para a opção: ela não encerra nem deixa aberta operação nenhuma |
 | IE-06 | Tudo o que entra em um consumidor é consulta (`QUERY`). Um teste confere pela classe, e não pelos nomes |
 | IE-07 | O que já estava no perfil continua igual: a diferença são só acréscimos |
 | IE-08 | A política atual está no arquivo de versões; a da 1.4.0 também, com o SHA-256 da wheel **publicada** |
 | IE-09 | O perfil inicial e os de `integration/profiles` planejam e avaliam, na mesma fixture |
 | IE-10 | A skill diz como pedir um plano e uma avaliação, o que cada resposta pede, e que `valid` não autoriza. Os comandos dela rodam em teste, como os que já estão lá |
-| IE-11 | Um arquivo que é link continua link, também a política |
+| IE-11 | Nenhum arquivo fora da configuração é criado ou mudado por causa do domínio: com o link no arquivo, na pasta `policies` e na pasta do domínio, com a política presente e ausente, com e sem `--planning`. O link continua link. Com a raiz da configuração atrás de um link, tudo funciona como sem ele |
+| IE-12 | Um `planner` que já existia, com qualquer lista, recebe um plano e uma avaliação depois de `--planning` |
 
 ### A skill
 
@@ -85,6 +94,7 @@ Na tabela de comandos entram "Ask for a plan" e "Ask whether your plan holds". U
 
 - Peça o plano antes de propor outro. Leve o `base.sha256` dele em `based_on`.
 - O que fazer com cada resposta: `valid`, leve ao coordenador, ou, se for você, confira o passo no workflow antes de despachar; `stale`, peça o plano de novo; `unknown`, diga o que falta, e não trate como recusa; `inadmissible`, não siga; leia `reasons`; `invalid_proposal` e `limit`, corrija os passos.
+- `goal_satisfied` é um plano sem passos: não há o que propor. `search_limit` e `abstain` também vêm sem passos, e não são um plano: não os devolva como proposta.
 - Só o primeiro passo fala de agora. Os outros dependem de efeitos que ainda não aconteceram.
 - Registre com `workflow.register@1`, como antes. Um plano não registra nada.
 
@@ -103,7 +113,11 @@ Cada uma tem de derrubar um teste:
 7. acrescentar um registro, como `workflow.next@1`, ao `planner`;
 8. criar `coordinator` ou `panel` onde a pessoa os tirou;
 9. mudar a política sem registrar a versão;
-10. tratar a falta do `opa` como aceitação.
+10. tratar a falta do `opa` como aceitação;
+11. conferir o link só no arquivo, e não nas pastas acima dele;
+12. conferir o link só antes da pergunta;
+13. recusar também a raiz atrás de um link;
+14. deixar como está um `planner` que já existia.
 
 ## 6. Gates
 

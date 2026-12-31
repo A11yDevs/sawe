@@ -24,11 +24,13 @@ Não toque em nada que a candidata use: versão, notas, pin do CTK, `docs/specs/
 - "Não sei" não é "não". Um fato contrário no mesmo passo ganha.
 - A ordem do §3 importa: malformada, limite, desatualizada, leitura, passos, objetivo.
 - Só `valid` é `ok`.
-- `workflow.plan@1` ganha só `base`. `tests/test_planning_ir.py` compara a resposta inteira com a de um `main` antigo: ajuste a comparação, e não o golden.
+- `workflow.plan@1` ganha `base`, e passa a dizer "previsto" como a avaliação diz. `tests/test_planning_ir.py` compara a resposta inteira com a de um `main` antigo: ajuste a comparação, e não o golden.
+- `base` é opcional no schema da saída, porque `planning.verify@1` recebe esse mesmo tipo. `contratos-c3a-1.md` é da 1.4.0 e não muda: o teste que o compara com as fichas diz, à parte, o que a 1.5.0 acrescentou.
+- As fontes e a identidade vêm da leitura qualificada (`planning_basis.observed`), e o perfil vem do domínio. `sawe.planning` só as recebe. `test_planning_basis.py` compara um plano com e sem leitura: a base passa a ser a única diferença.
 - A política existe em mais de um lugar: a do pacote, a do exemplo e a de `tests/fixtures`. Rode `opa check` e `opa test` nas duas pastas do `AGENTS.md`.
 - `sawe` não pode ganhar palavra de domínio: `test_packaging` recusa.
 - Não copie o protótipo sem ler o §8 da especificação.
 
 **Limites:** nenhum worker real, nenhuma escrita no GitHub fora da sua PR, nada em `~/.config/sawe` ou `~/.local/state/sawe`. Não mude o CTK nem o painel. Se a realidade diferir da especificação, pare e relate.
 
-**No relatório da PR:** cada VP com o teste que falha sem ele; as dez mutações com o teste que cada uma derruba; as decisões D-VP que o merge ratifica; as medidas do §7; linhas a mais e a menos; o que não foi provado.
+**No relatório da PR:** cada VP com o teste que falha sem ele; as catorze mutações com o teste que cada uma derruba; as decisões D-VP que o merge ratifica; as medidas do §7; linhas a mais e a menos; o que não foi provado.

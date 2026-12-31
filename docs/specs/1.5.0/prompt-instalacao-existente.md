@@ -18,6 +18,7 @@ Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da 
 **Pontos em que é fácil errar:**
 
 - A política da pessoa é dela. Na dúvida, não troque.
+- `_apply` resolve os links antes de escrever. Isso serve aos perfis, e não aos arquivos do domínio (D-IE-10).
 - Pergunte à política pelo OPA, com os mesmos fatos que `Gate.ask` monta. Não procure o nome no texto do Rego.
 - Falta de `opa` não é aceitação. Sem `--planning`, também não é motivo para parar.
 - `_tried` já experimenta em uma cópia. Use a mesma, sem criar outra.
@@ -28,4 +29,4 @@ Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da 
 
 **Limites:** nenhum worker real, nenhuma escrita no GitHub fora da sua PR, e **nada em `~/.config/sawe` ou `~/.local/state/sawe`**, nem para experimentar. Não mude o painel, o CTK, `install.sh` ou `docs/specs/1.4.0`. Se a realidade diferir da especificação, pare e relate.
 
-**No relatório da PR:** cada IE com o teste que falha sem ele; as dez mutações com o teste que cada uma derruba; as decisões D-IE que o merge ratifica; o que o `sawe-setup --planning --dry-run` diz sobre uma instalação da 1.4.0, com caminhos trocados; linhas a mais e a menos; o que não foi provado.
+**No relatório da PR:** cada IE com o teste que falha sem ele; as catorze mutações com o teste que cada uma derruba; as decisões D-IE que o merge ratifica; o que o `sawe-setup --planning --dry-run` diz sobre uma instalação da 1.4.0, com caminhos trocados; linhas a mais e a menos; o que não foi provado.
