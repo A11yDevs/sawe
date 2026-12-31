@@ -20,8 +20,8 @@ A documentação e o código do Orca `v1.4.326` dizem que as APIs abaixo existem
 | OR-3 | Comparar `workspace.list` com o caminho e a máquina que o Orca dá ao worktree | O mesmo caminho e a mesma máquina, em todos | Não sugerir por caminho; manter a escolha manual |
 | OR-4 | Pedir um endereço `https` com um clique, e outro sem clique | O primeiro pede confirmação e abre; o segundo é recusado | Só copiar o endereço |
 | OR-5 | Copiar um texto com um clique | O texto chega à área de transferência | Mostrar o texto selecionável |
-| OR-6 | Fechar o painel e esperar 10 minutos, com e sem item na barra de estado | Com o item, o worker continua; sem ele, pode ser encerrado | Não oferecer aviso com o painel fechado |
-| OR-7 | Uma notificação nativa, com o Orca em foco e fora de foco | A API diz se entregou | Avisos só dentro do painel |
+| OR-6 | Fechar o painel e esperar 10 minutos, com e sem item na barra de estado | Com o item, o worker continua; sem ele, pode ser encerrado. Se os dois continuam, não se sabe se foi o item: não testado | Não oferecer aviso com o painel fechado |
+| OR-7 | Uma notificação nativa, com o Orca em foco e fora de foco | A API diz se entregou. Pede `notifications:show`, só com esta pergunta | Avisos só dentro do painel |
 | OR-8 | Reiniciar o worker no meio de um pedido | O painel recebe erro, e não uma resposta antiga | Identificar o worker em cada resposta, como na PN-04 |
 | OR-9 | Abrir duas janelas do Orca em workspaces diferentes, com o painel nas duas, e alternar o foco | Cada painel recebe o workspace da sua janela | Mostrar o workspace lido e não atualizar um painel com o foco da outra janela; se não der para distinguir, declarar o limite |
 

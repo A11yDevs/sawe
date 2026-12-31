@@ -115,4 +115,6 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge
 
 **Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
 
+**Defeito achado na 1.4.0 publicada.** Se a pasta `domains` da configuração é um link e há nela um domínio de antes da 1.4.0, o `sawe-setup` apaga a pasta desse domínio no lugar para onde o link aponta, com o que houver nela. A cópia de segurança é feita antes. Foi reproduzido com a wheel publicada, em pasta temporária. Por decisão do mantenedor, em 31/12/2026, a correção sai com a 1.5.0, sem uma 1.4.1. Ela está na P3-b (D-IE-10), [#207](https://github.com/A11yDevs/sawe/pull/207). As notas da 1.5.0 precisam dizê-la; as da 1.4.0 não mudam.
+
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
