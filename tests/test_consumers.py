@@ -359,6 +359,20 @@ def test_e3a_14_the_policy_is_a_file_of_the_domain_and_of_no_other_place(room, t
 
 
 @needs_opa
+def test_the_panel_of_the_example_may_ask_why_a_tool_is_missing(room):
+    code, out = room.call("host.doctor@1", allows=None, consumer="panel")
+    assert code == 0 and out["result"]["checks"], out
+    (room.path / "state").mkdir(exist_ok=True)
+    (room.path / "state/journal.db").write_bytes(b"no journal" * 500)
+    code, out = room.call("host.doctor@1", allows=None, consumer="panel")
+    assert (code, out["status"], codes(out)) == (1, "blocked", ["CHECK_FAILED"])
+    assert [c["check"] for c in out["details"]["checks"] if not c["ok"]] == ["journal"]
+    # Without the policy, or without opa, this too is denied: whoever asks learns it from the code, and not from a check.
+    (room.path / "domains/documents-demo/policies/consumer.rego").unlink()
+    assert codes(room.call("host.doctor@1", allows=None, consumer="panel")[1]) == ["POLICY_UNAVAILABLE"]
+
+
+@needs_opa
 def test_d_cg_5_the_policy_closes_what_the_profile_opened_and_opens_nothing(room):
     room.declares({"panel": EVERY})
     before = room.recorded
