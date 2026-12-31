@@ -5,7 +5,8 @@
 It is small and deterministic on purpose. Only what documents mean is here:
 which revisions matter, what each activity must produce and what a human has to
 see before an export. Reservation, attempts, uncertainty, the assessment of
-results, transitions, policy and authorization are the kernel's.
+results and transitions are the kernel's. The tools run apart from SAWE (``run.py``):
+it records an execution that somebody else made, and tells what it proves.
 
 Try it on a copy, because it writes next to the source:
 
@@ -13,6 +14,10 @@ Try it on a copy, because it writes next to the source:
     python documents_demo.py --config-dir . --state-dir state next report --profile documents
     python documents_demo.py --config-dir . --state-dir state context report --profile documents
     python documents_demo.py --config-dir . document inspect report --profile documents
+    python run.py library/report extract_structure run-1
+    python documents_demo.py --config-dir . --state-dir state operation register report --profile documents \\
+        --dispatch run-1 --purpose extract_structure
+    python documents_demo.py --config-dir . --state-dir state operation track run-1 --profile documents
 """
 from __future__ import annotations
 
@@ -21,21 +26,18 @@ import json
 from contextlib import closing
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Collection, Mapping
 
 from sawe import context as contexts
 from sawe import supersession
-from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
-from sawe.effective import check_configuration
 from sawe.cli import main
-from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
+from sawe.contracts import SHOWN, WITNESSES, bind, requirements, witnesses
 from sawe.contracts import evaluate as judge
-from sawe.coordination import OUTCOME, PLAN, NotStarted, attempt, held, holding, operation_key, pending_facts, released, submit
-from sawe.engine import Action, Capability
-from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
-from sawe import planning, planning_basis, planning_binding, stateful_observation
-from sawe.machine import ADMITTED, Machine
-from sawe.managed import CONDITIONAL, SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
+from sawe.coordination import OUTCOME, PLAN, held, holding, pending_facts, released
+from sawe.journal import ACTIVE, Journal, JournalReading, RecordedOtherwise, StaleError
+from sawe import planning, planning_basis, stateful_observation
+from sawe.machine import Machine
+from sawe.managed import SATISFIED, UNKNOWN, assess, comply, next_state, unaccepted
 from sawe.mediation import Prepared
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
@@ -65,12 +67,8 @@ TRANSITIONS = (
     {"name": "correct", "capability": "correct_structure", "requires": {"validated": True, "findings_open": True}},
     {"name": "decide_export", "capability": "export_document", "human_only": True, "requires": {"exported": False}},
 )
-# Which open operations are told to be tracked, in the answer of a guided step.
-FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
-# Whether what an execution did may be recorded when it is asked for by name. It looks at the document, and ``step`` does not ask it.
+# Whether what an execution did may be recorded when it is asked for by name. It looks at the document.
 TRACK = Machine.load(Path(__file__).parent / "machines" / "track.jsonc")
-# The version of each tool, for ``plan --bindings`` (S-2b). The observer of its executions says its own (``binding``).
-IMPLEMENTATIONS = {("local", name): f"documents.{name}@1" for name in PRODUCES}
 # What a human has to see proven before deciding on an export.
 HUMAN = {"validated": True, "findings_open": False}
 # Planning in shadow mode (F06), for the profiles that opt in to it with ``"planning": "documents.planning@1"``.
@@ -88,9 +86,26 @@ PLANNING = {
         {"transition": "decide_export", "contract": "documents.export@1",
          "effects": {"exported": True, "export_proven": True}},
     ]}
-CHECKS = ("executor", "authorization")
-# The ones a profile may say that a substitute resolves (``resolved_by_substitute``). A grant is of the execution it was given to.
-RESOLVABLE = ("executor",)
+CHECKS = ("executor",)  # and what a profile may say that a substitute resolves (``resolved_by_substitute``)
+
+
+def _resolves(config: Mapping[str, Any]) -> tuple[str, ...]:
+    return supersession.resolved_by(config.get("resolved_by_substitute"), CHECKS, "resolved_by_substitute")
+
+
+def _rules(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The answers that the project accepts of each check, by transition; ``*`` stands for all of them. Who takes a profile asks
+    first, before it reads or records anything: what is wrong here, or in what a substitute resolves, is refused by all."""
+    _resolves(config)
+    rules = config.get("compliance") or {}
+    if not isinstance(rules, dict) or not all(isinstance(accepted, dict) for accepted in rules.values()):
+        raise ValueError("compliance: expected {transition: {check: [answers]}}")
+    for name, accepted in rules.items():
+        if gone := sorted({"authorization", "permissions"} & set(accepted)):
+            raise ValueError(f"compliance.{name}: take {' and '.join(gone)} out: SAWE does not check it any more")
+        if unknown := sorted(set(accepted) - set(CHECKS)):
+            raise ValueError(f"compliance.{name}: unknown {', '.join(unknown)}; known: {', '.join(CHECKS)}")
+    return rules
 
 
 # --- deterministic tools: each one writes an artifact, says in it who made it, and answers with the receipt ---
@@ -144,6 +159,22 @@ Tool = Callable[[Path, str], Mapping[str, Any] | None]
 TOOLS: Mapping[str, Tool] = {
     "extract_structure": extract, "validate_structure": validate,
     "correct_structure": correct, "export_document": export}
+
+
+def run(folder: Path, name: str, execution: str, tools: Mapping[str, Tool] = TOOLS) -> dict[str, Any]:
+    """The executor, which is not SAWE: it keeps its own record of each execution, with when it began and ended, and claims an outcome."""
+    log = folder / "executions" / f"{execution}.json"
+    log.parent.mkdir(exist_ok=True)
+    began = {"started_at": time.time()}
+    log.write_text(json.dumps({"execution": execution, "outcome": None, **began}))
+    outcome = "failed"
+    try:
+        wrote = tools[name](folder, execution)
+        outcome = "succeeded"
+    finally:
+        log.write_text(json.dumps({"execution": execution, "outcome": outcome, **began, "ended_at": time.time(), **(
+            {"wrote": wrote} if outcome == "succeeded" and _own(wrote, PRODUCES[name][0], execution) else {})}))
+    return {"execution": execution, "outcome": outcome}
 
 
 # --- observation: absent is False, unreadable is None ---
@@ -309,31 +340,13 @@ def look(folder: Path, binding: Mapping[str, Any], leaf: Mapping[str, Any], log:
 
 
 class DocumentsHost:
-    """Composition of this domain with local files. ``tools`` is the explicit registry of what can run."""
+    """Composition of this domain with local files. It reads them, and runs nothing."""
 
     domain = DOMAIN
-    code = {"documents_demo": Path(__file__)}  # what a grant that names its configuration is of (C3g)
-    # ``plan`` takes the capabilities the domain declares, and checks the bindings of its actions (S-2a).
-    supports_bindings = True
-    # ``step`` proposes and, with human confirmation, dispatches the first planned action (G-1).
-    supports_guided = True
 
-    def __init__(self, tools: Mapping[str, Tool] = TOOLS, execution_observer: Any = None):
-        self.tools = dict(tools)
+    def __init__(self, execution_observer: Any = None):
         # What reads, and only reads, the state of a recorded execution for ``plan``: installed in code, or none.
         self.execution_observer = execution_observer
-        self.capabilities = {("local", name) for name in self.tools if name in PRODUCES}
-
-    def binding_registries(self) -> dict[str, Any]:
-        """What this host declares of its tools to ``plan --bindings`` (S-2b, D-S2b-3), in one place: the version of
-        each one installed, whether the installed F03 could judge each contract, and the observer, by the version it
-        says itself (``binding``), if there is one that says one."""
-        installed, observer = self.capabilities, getattr(self.execution_observer, "binding", None)
-        return {"implementations": {pair: v for pair, v in IMPLEMENTATIONS.items() if pair in installed},
-                "verifiers": {f"{c['id']}@{c['version']}": definition_unsupported(
-                    {k: c[k] for k in ("id", "version", "requires")}, EFFECTS, rules=RULES.versions)
-                    for c in CONTRACTS.values()},
-                "observers": {} if observer is None else {pair: observer for pair in installed}}
 
     # What a target means.
 
@@ -354,8 +367,8 @@ class DocumentsHost:
         """``but`` is the operation being attempted: it does not conflict with itself. The last two of what it answers are what each
         ended operation is told with, as ``supersession.told``, and what was read for it: it is decided here, once for each reading."""
         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
-        resolves = supersession.resolved_by(profile.config.get("resolved_by_substitute"), RESOLVABLE, "resolved_by_substitute")
-        holds = holding(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
+        resolves = _resolves(profile.config)
+        holds = holding(records, _rules(profile.config), [t["name"] for t in TRANSITIONS], CHECKS)
         found, consulted = self._superseded(journal, self._folder(profile, target), target, records, holds, resolves)
         gone = released(records, found, holds, resolves)
         facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, gone)}
@@ -364,7 +377,7 @@ class DocumentsHost:
 
     @staticmethod
     def _holds(profile, records, gone: Mapping[str, Any]) -> dict[str, list[str]]:
-        return held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, gone)
+        return held(records, _rules(profile.config), [t["name"] for t in TRANSITIONS], CHECKS, gone)
 
     def _superseded(self, journal: Journal, folder: Path, target: str, records, holds, resolves) -> tuple[
             dict[str, dict[str, Any]], tuple[dict[str, Reading], set[str]]]:
@@ -393,6 +406,7 @@ class DocumentsHost:
                                        holds=holds, resolves=resolves), (logs, artifacts)
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
+        _rules(profile.config)
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
         return {k: v for k, v in self._state(journal, profile, target).items() if k != "consulted"}
 
@@ -412,33 +426,21 @@ class DocumentsHost:
         goal = {"name": GOAL, "proven": proven and facts["exported"] is True, **({"was_proven": True} if proven and not facts["exported"] else {})}
         return {"work_unit": target, "goal": goal, "next": label,
                 "next_kind": kind, "snapshot": _revisions(folder), "facts": facts, "transitions": evaluated,
-                "decision": {"capability": "export_document", "parameters_digest": self._digest(folder, target)},
                 "operations": [{**{k: r[k] for k in ("operation_id", "capability", "state")}, **told.get(r["operation_id"], {})}
                                for r in [*records, *settled]], "consulted": consulted}
 
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
 
-    def plan(self, journal: JournalReading, profile, target: str, *, declared: Mapping[str, str],
-             goal: str | None = None, limits: planning.Limits = planning.Limits(),
-             bindings: bool = False, include_qualified: bool = False) -> dict[str, Any]:
+    def plan(self, journal: JournalReading, profile, target: str, *, declared: Collection[str],
+             goal: str | None = None, limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
         """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
 
-        ``declared``: the adapter the domain declares for each capability (``planning_binding.declared_of``).
-        ``bindings`` (S-2a): check each action, before anything is read, against the tools this host has;
-        what ``PRODUCES`` describes is not a tool.
+        ``declared``: the capabilities that the domain names.
         """
+        _rules(profile.config)
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
         contracts = {f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()}
-        checked = None
-        if bindings:
-            try:
-                checked = planning_binding.check(data, TRANSITIONS, capabilities=set(declared), contracts=contracts,
-                                                 declared=declared, installed=set(self.capabilities),
-                                                 **self.binding_registries())
-            except planning.PlanningError as exc:
-                return {"domain": DOMAIN, "work_unit": target, "profile": profile.name,
-                        **planning.invalid_model(exc, data, goal=goal)}
         folder = self._folder(profile, target)
         before, (_, first) = _revisions(folder), _seen(folder)
         rows = planning_basis.journal_rows(journal, targets=[target], unit=(DOMAIN, target))
@@ -462,25 +464,8 @@ class DocumentsHost:
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=set(declared), contracts=contracts,
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
-            include_qualified=include_qualified,
-            **({} if checked is None else {"checked": checked}))
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
-
-    def guided_parameters(self, step: Mapping[str, Any], answer: Mapping[str, Any], profile,
-                          target: str) -> tuple[str, dict[str, Any]]:
-        """Translate a planned step into ``(capability, parameters)`` for ``sawe step`` (D-G1-4)."""
-        action, capability = step.get("action"), step.get("capability")
-        expected = next((t["capability"] for t in TRANSITIONS if t["name"] == action), None)
-        if (not isinstance(capability, str) or expected is None or capability != expected
-                or ("local", capability) not in self.capabilities):
-            raise ValueError(f"capability {capability!r} does not match step {action!r}")
-        return capability, {"snapshot": dict(answer["snapshot"])}
-
-    def guided_operations(self, journal: JournalReading, operations: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        """Whether each open operation is told to be tracked is for the machine of this domain. Other commands stay as they are."""
-        return [{**op, "commands": [c for c in op["commands"] if c != "operation track"
-                                    or FOLLOW.decide(op["state"], "track", {}).kind == ADMITTED]} for op in operations]
 
     @staticmethod
     def _reading(folder: Path, target: str, now: Mapping[str, Any], journal, first, last) -> dict[str, Any]:
@@ -553,6 +538,7 @@ class DocumentsHost:
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
+        _rules(profile.config)
         folder, asked = self._folder(profile, target), contexts.Span()
         with asked:
             now = self._state(journal, profile, target)
@@ -608,48 +594,7 @@ class DocumentsHost:
                 # Of another revision, they would say nothing of this one.
                 "findings": validation.get("findings", []) if facts["validated"] else None}
 
-    # Who may do it.
-
-    @staticmethod
-    def _material(folder: Path, target: str) -> dict[str, Any]:
-        return {"document": target, **_revisions(folder)}
-
-    def _digest(self, folder: Path, target: str) -> str:
-        return parameters_digest(self._material(folder, target))
-
-    def _authorized(self, profile, target: str, capability: str, authorization: Mapping[str, Any]) -> bool:
-        try:
-            check_binding(authorization, profile=profile.name, target=target, capability=capability,
-                          material=self._material(self._folder(profile, target), target))
-            check_configuration(authorization, profile.configuration)
-        except AuthorizationError:
-            return False
-        return valid_at(authorization, time.time())
-
-    # Doing it.
-
-    def capability(self, adapter: str, name: str, spec, *, profile, authorization, parameters, journal) -> Capability:
-        if (adapter, name) not in self.capabilities:
-            raise ValueError(f"unsupported capability: {adapter}/{name}")
-
-        def observe(action: Action) -> dict[str, Any]:
-            return self._observed(journal, profile, name, action.target, authorization)
-
-        def execute(action: Action) -> dict[str, Any]:
-            target, folder = action.target, self._folder(profile, action.target)
-            start = _revisions(folder)
-            if "snapshot" in action.parameters and start != action.parameters["snapshot"]:
-                raise JournalError("another revision")
-            journal.register_unit(self._unit(target, profile))
-            key = operation_key(name, target, {"domain": DOMAIN, **start})
-            return submit(journal, key=key, capability=name, target=target, parameters={"snapshot": start},
-                          recheck=lambda: self._recheck(journal, profile, journal.by_key(key), authorization),
-                          start=lambda attempt_id: self._start(name, folder, attempt_id, profile, authorization),
-                          identify=lambda receipt: receipt.get("execution"), profile=profile.name, executor=EXECUTOR,
-                          resource=ResourceRef(NAMESPACE, "document", target), unit=(DOMAIN, target),
-                          authority_id=authorization.get("authority_id") if name == "export_document" else None,
-                          expectation=self._expected(name, target, profile, start), basis=action.basis)
-        return Capability(observe, execute)
+    # What somebody did of it.
 
     @staticmethod
     def _expected(name: str, target: str, profile, start: Mapping[str, Any]) -> dict[str, Any]:
@@ -660,58 +605,7 @@ class DocumentsHost:
                                                    "attempt": None, "snapshot": start}, rules=RULES.versions)
         return {"effects": [leaf["id"] for leaf in requirements(contract["requires"])], "snapshot": start, "contract": contract}
 
-    def _observed(self, journal: Journal, profile, name: str, target: str, authorization: Mapping[str, Any],
-                  but: str | None = None) -> dict[str, Any]:
-        evaluated = self._evaluated(journal, profile, target, but)[1]
-        return {"eligible": any(t["eligible"] for t in evaluated if t["capability"] == name),
-                "authorized": self._authorized(profile, target, name, authorization)}
-
-    def _recheck(self, journal: Journal, profile, record: Mapping[str, Any],
-                 authorization: Mapping[str, Any]) -> list[str]:
-        """What no longer holds, right before any attempt."""
-        name, target = record["capability"], record["target"]
-        facts = self._observed(journal, profile, name, target, authorization, but=record["operation_id"])
-        start = json.loads(record["expectation"])["snapshot"]
-        return [problem for problem, wrong in (
-            ("another revision", _revisions(self._folder(profile, target)) != start),
-            ("preconditions not proven", not facts["eligible"]),
-            ("not authorized", name == "export_document" and not facts["authorized"])) if wrong]
-
-    def _start(self, name: str, folder: Path, attempt_id: str, profile, authorization: Mapping[str, Any]) -> dict[str, Any]:
-        """The executor, unless the configuration of the grant changed since the last check: only what needs a grant asks it."""
-        if name == "export_document":
-            try:
-                check_configuration(authorization, profile.configuration)
-            except AuthorizationError as exc:
-                raise NotStarted(str(exc), {"source": "sawe", "reason": "configuration_changed"}, recorded="configuration_changed") from None
-        return self._run(name, folder, attempt_id)
-
-    def _run(self, name: str, folder: Path, attempt_id: str) -> dict[str, Any]:
-        """The executor: it keeps its own record of each execution, with when it began and ended, and claims an outcome."""
-        log = folder / "executions" / f"{attempt_id}.json"
-        log.parent.mkdir(exist_ok=True)
-        began = {"started_at": time.time()}
-        log.write_text(json.dumps({"execution": attempt_id, "outcome": None, **began}))
-        outcome = "failed"
-        try:
-            wrote = self.tools[name](folder, attempt_id)
-            outcome = "succeeded"
-        finally:
-            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **began, "ended_at": time.time(), **(
-                {"wrote": wrote} if outcome == "succeeded" and _own(wrote, PRODUCES[name][0], attempt_id) else {})}))
-        return {"execution": attempt_id, "outcome": outcome}
-
-    def retry(self, journal: Journal, profile, operation_id: str, reason: str,
-              authorization: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """Another attempt of an operation known to have failed, under the same conditions."""
-        record = journal.reopen(operation_id, reason)
-        folder = self._folder(profile, record["target"])
-        return attempt(journal, operation_id, recheck=lambda: self._recheck(journal, profile, record, authorization or {}),
-                       start=lambda attempt_id: self._start(record["capability"], folder, attempt_id, profile, authorization or {}),
-                       identify=lambda receipt: receipt.get("execution"), generation=record["generation"])
-
-    def register(self, journal: Journal, profile, target: str, execution: str, purpose: str, *,
-                 authorization: Mapping[str, Any] | None = None, mediated: bool = False) -> dict[str, Any]:
+    def register(self, journal: Journal, profile, target: str, execution: str, purpose: str, *, mediated: bool = False) -> dict[str, Any]:
         """Record an execution of a tool that somebody else already made. Its receipt proves that there was one, and nothing else.
 
         ``purpose`` is what it was for, in the names of the capabilities. Nothing is written before all that can refuse it was looked at.
@@ -727,6 +621,7 @@ class DocumentsHost:
         raise AssertionError("unreachable")
 
     def _register(self, journal: Journal, profile, target: str, execution: str, purpose: str, mediated: bool) -> dict[str, Any]:
+        _rules(profile.config)  # what no query accepts writes nothing
         folder = self._folder(profile, target)
         if purpose not in PRODUCES:
             raise ValueError(f"unknown purpose: {purpose}")
@@ -822,6 +717,7 @@ class DocumentsHost:
     def _track(self, journal: Journal, profile, operation_id: str, prepared: str | None = None,
                judged: int | None = None) -> dict[str, Any]:
         """``prepared``: the attempt whose receipt this track recovered, before it read the operation again."""
+        rules = _rules(profile.config)  # before anything is recorded, also of a receipt
         record, at = journal.current(operation_id)  # at: the revision of the operation it is judged on
         if judged is not None and at != judged:
             raise StaleError(f"{operation_id} changed since it was judged ({judged} -> {at})")
@@ -861,10 +757,7 @@ class DocumentsHost:
         assessment = assess(ended=ended, claimed=log.get("outcome"), effects={effect: value}, evaluation=evaluation,
                             confirmed=[revision] if mine else [], associated=[],
                             consistent=[revision] if there and value is None else [])
-        checks = {"executor": SATISFIED if logged else UNKNOWN,
-                  "authorization": SATISFIED if record["authority_id"] or record["capability"] != "export_document"
-                  else CONDITIONAL}
-        rules = profile.config.get("compliance") or {}
+        checks = {"executor": SATISFIED if logged else UNKNOWN}
         delivered = content.get("of") if mine else None
         observation = {**assessment, "compliance": comply(checks), "snapshots": {
             "initial": expectation["snapshot"], "delivered": delivered, "current": seen[0]}}
@@ -881,25 +774,19 @@ class DocumentsHost:
         return {"executor": EXECUTOR}
 
     def doctor(self, layout) -> list[dict[str, Any]]:
-        return [{"check": "tools", "ok": set(self.tools) == set(PRODUCES)}]
+        return [{"check": "tools", "ok": set(TOOLS) == set(PRODUCES)}]
 
 
 class DocumentCommands:
     """``sawe document``: what only documents have. Each command delegates; none decides."""
 
-    namespace, help, domain = "document", "inspect and export documents", DOMAIN
+    namespace, help, domain = "document", "inspect documents", DOMAIN
 
     def register_commands(self, commands, parents) -> None:
-        for name, handler, text in (
-                ("inspect", lambda ctx: ctx.runtime.inspect(ctx.profile, ctx.args.document), "structure and findings"),
-                ("export", lambda ctx: ctx.perform("export_document", ctx.args.document, live=ctx.args.live),
-                 "evaluate an export and, with --live and an authorization, do it")):
-            command = commands.add_parser(name, parents=parents, help=text)
-            command.set_defaults(handler=handler)
-            command.add_argument("document")
-            command.add_argument("--profile", required=True, help="project profile name")
-            if name == "export":
-                command.add_argument("--live", action="store_true", help="operator-only; default is observe")
+        command = commands.add_parser("inspect", parents=parents, help="structure and findings")
+        command.set_defaults(handler=lambda ctx: ctx.runtime.inspect(ctx.profile, ctx.args.document))
+        command.add_argument("document")
+        command.add_argument("--profile", required=True, help="project profile name")
 
 
 if __name__ == "__main__":

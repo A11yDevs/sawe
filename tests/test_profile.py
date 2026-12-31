@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 from sawe import ConfigLayout, ProfileError, load_profile, resolve_domain
-from sawe_orca.runtime import OrcaRuntime
 
 ROOT = Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"
@@ -24,30 +23,24 @@ def test_layout_discovers_domains_and_profiles():
     layout = ConfigLayout(EXAMPLES)
     assert layout.list_domains() == ["files-demo"]
     assert layout.list_profiles() == ["demo-a", "demo-b"]
-    assert layout.authorization_file == EXAMPLES / "pilot.json"
 
 
 def test_resolves_domain_by_relative_path(tmp_path):
     domain = tmp_path / "my-domain"
-    (domain / "policies").mkdir(parents=True)
-    (domain / "policies/guard.rego").write_text("package x\n")
-    (domain / "domain.json").write_text(json.dumps({
-        "schema_version": 1, "name": "my-domain",
-        "policy": {"file": "policies/guard.rego", "query": "data.x.decision"},
-        "capabilities": {"act": {"adapter": "local"}},
-    }))
+    domain.mkdir()
+    (domain / "domain.json").write_text(json.dumps({"schema_version": 2, "name": "my-domain", "capabilities": ["act"]}))
     profile = tmp_path / "profiles/p.json"
     profile.parent.mkdir()
     profile.write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "../my-domain", "config": {}}))
     assert resolve_domain(load_profile(profile), tmp_path / "domains").name == "my-domain"
 
 
-@pytest.mark.parametrize("key", ["approved", "expires_at", "single_launch_within_global_limit"])
+@pytest.mark.parametrize("key", ["approved", "expires_at"])
 def test_rejects_authorization_in_profile(tmp_path, key):
     path = tmp_path / "p.json"
     path.write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "d", "config": {key: True}}))
     with pytest.raises(ProfileError, match="authorization"):
-        load_profile(path, OrcaRuntime.attestations)
+        load_profile(path)
 
 
 def test_rejects_unknown_key(tmp_path):

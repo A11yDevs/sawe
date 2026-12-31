@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from urllib.parse import quote
 
-from .guided import BASIS_EVENT, MAX_BASIS_BYTES, canonical as _canonical_basis
 from .work_unit import ResourceRef, WorkUnit
 
 VERSION = 1
@@ -344,8 +343,7 @@ class Journal:
                 authority_id: str | None = None, capacity_limit: int | None = None,
                 observed_dispatch_ids: tuple[str, ...] = (), executor: str = "",
                 unit: tuple[str, str] | None = None,
-                expectation: Mapping[str, Any] | None = None,
-                basis: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], bool]:
+                expectation: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], bool]:
         """Atomically reserve a semantic unit, a worker slot and an exclusive resource.
 
         Occupied slots are the union of the dispatch identities observed in the
@@ -354,8 +352,7 @@ class Journal:
         A resource not known which cannot be reserved, and whoever may still act on
         one of its kind without it being known which keeps all of them busy.
         ``unit`` is the (domain, id) of the Work Unit this is done for,
-        ``expectation`` what it should achieve, from which state, and ``basis``,
-        if given, the guided basis recorded as ``guided_basis`` in the same transaction.
+        and ``expectation`` what it should achieve, from which state.
         One created now says its ``generation``, for ``release``.
         """
         if not operation_key or not capability or not target:
@@ -363,29 +360,6 @@ class Journal:
         if resource is not None and resource.identifier is None:
             raise JournalError(f"cannot reserve a resource without knowing which: {resource.key}")
         encoded = json.dumps(dict(parameters or {}), sort_keys=True, ensure_ascii=False)
-        encoded_basis = None
-        if basis is not None:
-            if not isinstance(basis, Mapping):
-                raise JournalError("basis must be an object")
-            basis_copy = dict(basis)
-            # Reconcile basis.authorization with the authority_id actually applied by the host (R95-01).
-            if authority_id is None:
-                if "authorization" in basis_copy:
-                    basis_copy["authorization"] = None
-            else:
-                auth = basis_copy.get("authorization")
-                if not isinstance(auth, Mapping) or auth.get("authority_id") != authority_id:
-                    raise JournalError(
-                        f"guided basis authorization does not match reserved authority_id {authority_id!r}"
-                    )
-            try:
-                encoded_basis = _canonical_basis(basis_copy)
-            except (TypeError, ValueError) as exc:
-                raise JournalError(f"invalid guided basis: {exc}") from None
-            if len(encoded_basis.encode("utf-8")) > MAX_BASIS_BYTES:
-                raise JournalError(
-                    f"guided basis exceeds {MAX_BASIS_BYTES} bytes ({len(encoded_basis.encode('utf-8'))})"
-                )
         now = time.time()
         with self.transaction() as connection:
             existing = connection.execute(
@@ -422,28 +396,9 @@ class Journal:
             )
             self._event(connection, operation_id, "intended",
                         {"target": target, "resource": resource and resource.key, "profile": profile})
-            if encoded_basis is not None:
-                connection.execute(
-                    "insert into events(operation_id, at, kind, detail) values (?,?,?,?)",
-                    (operation_id, now, BASIS_EVENT, encoded_basis),
-                )
             return {**_row(connection.execute(
                 "select * from operations where operation_id=?", (operation_id,)
             ).fetchone()), "generation": self._generation(connection, operation_id)}, True
-
-    def by_guided_proposal(self, digest: str) -> str | None:
-        """The latest operation reserved with a ``guided_basis`` event naming ``digest``."""
-        with closing(self._connect()) as connection:
-            for row in connection.execute(
-                "select operation_id, detail from events where kind=? order by id desc", (BASIS_EVENT,)
-            ):
-                if row["detail"]:
-                    try:
-                        if json.loads(row["detail"]).get("proposal_sha256") == digest:
-                            return row["operation_id"]
-                    except ValueError:
-                        continue
-        return None
 
     @staticmethod
     def _holders(connection: sqlite3.Connection, key: str | None, but: str = "") -> list[str]:
@@ -1049,14 +1004,6 @@ class Journal:
                            evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The same of an attempt that is known to have started nothing: ``not_committed``. ``evidence``: who says it."""
         return self._ended(operation_id, attempt_id, "not_committed", detail, evidence)
-
-    def record_seen(self, operation_id: str, attempt_id: str, dispatch_id: str) -> None:
-        """What the executor was seen to have made, after an attempt that failed. It proves nothing and changes no state."""
-        with self.transaction() as connection:
-            attempt = connection.execute("select operation_id from attempts where attempt_id=?", (attempt_id,)).fetchone()
-            if attempt is None or attempt["operation_id"] != operation_id:
-                raise JournalError("unknown operation or attempt")
-            self._event(connection, operation_id, "dispatch_seen", {"attempt_id": attempt_id, "dispatch_id": dispatch_id})
 
     def _ended(self, operation_id: str, attempt_id: str, state: str, detail: str,
                evidence: Mapping[str, Any] | None = None) -> dict[str, Any]:

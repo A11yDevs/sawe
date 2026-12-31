@@ -2,7 +2,7 @@
 
 ``technical_review``, ``architectural_review`` and ``reassessment`` measure only that their own report was
 published (``report_published`` 1), by the receipt of their one call and by reading it again. One report never
-stands for another. T1 to T9 of the issue; the transport that writes is simulated, and nothing reaches GitHub.
+stands for another. T1 to T9 of the issue; the call is the one that 1.3.0 recorded (``before_140``), and nothing reaches GitHub.
 """
 import hashlib
 import importlib.util
@@ -17,16 +17,10 @@ from sawe.effect_verification import unsupported as check
 from sawe.journal import Journal, StaleError
 from sawe_dev import effects
 from sawe_dev.effect_verification import reviews
-from sawe_orca import cli as default_cli
-from sawe_orca.review_transport import ReviewTransport, TransportRefused
-from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import hall_profile
 from test_clips_attribution import OLD, PILOT, rebound
-from test_documents import needs_opa
 from test_managed import OPERATIONS, TARGET
 from test_reconciliation import another_writes, reader
-from test_review_pilot import GOOD, PATH, TOKEN, Wire
-from test_review_pilot_host import Host
 from test_review_receipt import COMMITTED, Press, told, written
 
 ALL = ['technical_review', 'architectural_review', 'reassessment']
@@ -54,7 +48,8 @@ class Desk(Press):
 
     def __init__(self, path, capsys, contracts=ALL, **operations):
         super().__init__(path, capsys)
-        configure(self, **{**OPERATIONS, 'contracts': list(contracts), **operations})
+        self.contracts = list(contracts)
+        configure(self, **{**OPERATIONS, **operations})
 
     def starts(self, number=1, purpose='technical_review', runtime='opencode'):
         dispatch = self.host.dispatch(number, OWN[purpose][2], runtime=runtime)
@@ -75,10 +70,10 @@ def calls(press, dispatch):
     return press.journal.calls(press.operation(dispatch)['operation_id'])
 
 
-# T1: a contract only when asked, and only for what it asks ---------------------------------------------
+# T1: a contract as it was recorded ---------------------------------------------
 
 @pytest.mark.parametrize('purpose', ALL)
-def test_T1_the_contract_is_frozen_only_when_the_project_asks_for_it(tmp_path, capsys, purpose):
+def test_T1_a_recorded_contract_is_of_its_own_purpose(tmp_path, capsys, purpose):
     asked = Desk(tmp_path / 'asked', capsys)
     contract = asked.contract(asked.starts(purpose=purpose))
     assert (contract['id'], contract['version']) == (reviews.CONTRACTS[purpose]['id'], 1)
@@ -88,22 +83,6 @@ def test_T1_the_contract_is_frozen_only_when_the_project_asks_for_it(tmp_path, c
     legacy = Desk(tmp_path / 'legacy', capsys, contracts=others)
     dispatch = legacy.starts(purpose=purpose)
     assert 'contract' not in json.loads(legacy.operation(dispatch)['expectation'])
-
-
-@pytest.mark.parametrize('purpose', NEW)
-@pytest.mark.parametrize('broken', ['reports', 'effects'])
-def test_T1_a_purpose_that_does_not_ask_for_what_its_contract_does_is_refused(tmp_path, capsys, purpose, broken):
-    changed = json.loads(json.dumps(OPERATIONS))
-    changed['purposes'][purpose][broken] = ['technical-review'] if broken == 'reports' else ['head_advanced', 'report_published']
-    desk = Desk(tmp_path, capsys, purposes=changed['purposes'])
-    out = desk.register(desk.host.dispatch(1, OWN[purpose][2]), purpose, code=1)
-    assert out['type'] == 'ValueError' and 'does not ask for what its contract does' in out['message']
-
-
-def test_T1_a_contract_for_a_purpose_that_has_none_is_refused(tmp_path, capsys):
-    desk = Desk(tmp_path, capsys, contracts=['architectural_review', 'correction'])
-    out = desk.register(desk.host.dispatch(1, 'architect'), 'architectural_review', code=1)
-    assert out['type'] == 'ValueError' and 'operations.contracts' in out['message']
 
 
 # T2: track by the rules, with compliance said by the project ------------------------------------------
@@ -132,7 +111,8 @@ def test_T2_without_a_transcript_compliance_unknown_is_accepted_only_when_the_pr
     assert told(result) == COMMITTED and result['observation']['compliance']['status'] == 'unknown'
     operations = {k: v for k, v in OPERATIONS.items() if k != 'compliance'}
     silent = Press(tmp_path / 'silent', capsys)
-    configure(silent, **{**operations, 'contracts': ALL})
+    silent.contracts = ALL
+    configure(silent, **operations)
     dispatch = silent.host.dispatch(1, OWN[purpose][2], runtime='antigravity')
     silent.register(dispatch, purpose)
     silent.publishes(dispatch, report(purpose))
@@ -145,15 +125,13 @@ def test_T2_without_a_transcript_compliance_unknown_is_accepted_only_when_the_pr
 
 @pytest.mark.parametrize('purpose', ALL)
 @pytest.mark.parametrize('kind', [own[0] for own in OWN.values()])
-def test_T3_only_its_own_report_is_published_or_counts(tmp_path, capsys, purpose, kind):
+def test_T3_only_its_own_report_counts(tmp_path, capsys, purpose, kind):
     desk = Desk(tmp_path, capsys)
     dispatch = desk.starts(purpose=purpose)
-    out = desk.publishes(dispatch, written(kind))
     if kind == OWN[purpose][0]:
-        assert out['status'] == 'submitted' and told(desk.ends(dispatch)) == COMMITTED
+        desk.publishes(dispatch, written(kind))
+        assert told(desk.ends(dispatch)) == COMMITTED
         return
-    assert out == {'status': 'denied', 'reasons': ['report_admissible']}
-    assert desk.posted == [] and calls(desk, dispatch) == []
     desk.pull.report(kind, channel='review')  # published by somebody else: still not this operation's report
     assert told(desk.ends(dispatch)) == ('worker_completed', 'unmet', False, 'none') and desk.posted == []
 
@@ -162,109 +140,23 @@ def test_T3_only_its_own_report_is_published_or_counts(tmp_path, capsys, purpose
 def test_T3_its_report_written_by_another_role_does_not_count(desk, purpose):
     other = 'architect' if OWN[purpose][1] == 'reviewer' else 'reviewer'
     dispatch = desk.starts(purpose=purpose)
-    out = desk.publishes(dispatch, report(purpose, role=other))
-    assert out == {'status': 'denied', 'reasons': ['report_admissible']}
-    assert desk.posted == [] and calls(desk, dispatch) == []
-    assert told(desk.ends(dispatch))[:3] == ('worker_completed', 'unmet', False)
+    desk.pull.post(report(purpose, role=other), 'review')
+    result = desk.ends(dispatch)
+    assert result['state'] == 'worker_completed' and result['observation']['evaluation']['satisfaction'] is not True
 
 
 # T4: what the validator refuses is no report -------------------------------------------------------------
 
-def test_T4_a_reassessment_the_validator_rejects_is_not_published_and_satisfies_nothing(desk):
+def test_T4_a_reassessment_the_validator_rejects_satisfies_nothing(desk):
     desk.validate = lambda found: found['report_type'] != 'architectural-reassessment'
     dispatch = desk.starts(purpose='reassessment')
-    out = desk.publishes(dispatch, report('reassessment'))
-    assert out == {'status': 'denied', 'reasons': ['report_admissible']}
-    assert desk.posted == [] and calls(desk, dispatch) == []
     desk.pull.report('architectural-reassessment', channel='review')
     result = desk.ends(dispatch)
     assert result['state'] == 'worker_completed' and result['observation']['evaluation']['satisfaction'] is not True
     assert desk.posted == []
 
 
-@pytest.mark.parametrize('validate', [lambda found: None, lambda found: False])
-def test_T4_unverified_or_rejected_alike_publish_nothing(desk, validate):
-    desk.validate = validate
-    dispatch = desk.starts(purpose='reassessment')
-    assert desk.publishes(dispatch, report('reassessment'))['status'] == 'denied'
-    assert desk.posted == [] and calls(desk, dispatch) == []
-
-
-# T5: the host of the pilot, through the real command line ---------------------------------------------------
-
-class PilotHost(Host):
-    def ready(self, number=1, purpose='architectural_review', **change):
-        configure(self.press, **{**OPERATIONS, 'contracts': ALL})
-        dispatch = self.press.host.dispatch(number, OWN[purpose][2])
-        self.press.register(dispatch, purpose)
-        body = report(purpose)
-        self.body.write_text(body, encoding='utf-8')
-        self.authorize(dispatch, body, **change)
-        return dispatch, body
-
-
-@pytest.fixture
-def pilot(tmp_path, capsys):
-    return PilotHost(Press(tmp_path, capsys), tmp_path)
-
-
-def journal_bytes(pilot):
-    return hashlib.sha256((pilot.press.path / 'state/journal.db').read_bytes()).hexdigest()
-
-
-@needs_opa
-@pytest.mark.parametrize('purpose', NEW)
-def test_T5_observe_publish_once_and_refuse_again(pilot, purpose):
-    dispatch, _ = pilot.ready(purpose=purpose)
-    code, out, _ = pilot.publish(dispatch, live=False)
-    assert (code, out) == (0, {'status': 'observed', 'allowed': True}) and pilot.press.posted == [] and pilot.calls(dispatch) == []
-    code, out, captured = pilot.publish(dispatch)
-    assert code == 0 and out['status'] == 'submitted' and out['receipt']['outcome'] == 'answered'
-    assert len(pilot.press.posted) == 1 and pilot.wire.sent[0][3]['event'] == 'COMMENT'
-    assert pilot.calls(dispatch)[0]['answer']['publisher'] == 'github-review@1'
-    assert TOKEN not in captured.out + captured.err
-    assert TOKEN.encode() not in (pilot.press.path / 'state/journal.db').read_bytes()
-    code, out, _ = pilot.publish(dispatch)
-    assert (code, out) == (2, {'status': 'denied', 'reasons': ['ALREADY_CALLED']}) and len(pilot.press.posted) == 1
-    assert told(pilot.press.ends(dispatch)) == COMMITTED and len(pilot.press.posted) == 1
-
-
-@needs_opa
-@pytest.mark.parametrize('purpose', NEW)
-def test_T5_the_negative_controls_post_nothing_and_reserve_nothing(pilot, purpose):
-    dispatch, body = pilot.ready(purpose=purpose)
-    before = journal_bytes(pilot)
-    pilot.body.write_text(body[:-2] + ('X' if body[-2] != 'X' else 'Y') + body[-1], encoding='utf-8')
-    code, out, _ = pilot.publish(dispatch)
-    assert code == 2 and 'UNAUTHORIZED_PUBLICATION' in out['reasons']
-    pilot.body.write_text(body, encoding='utf-8')
-    code, out, _ = pilot.publish(dispatch, '--state-dir', str(pilot.dir))
-    assert (code, out['type']) == (1, 'Refused')
-    code, out, _ = pilot.publish(dispatch, repository='other/repo')
-    assert (code, out) == (2, {'status': 'denied', 'reasons': ['PUBLISHER_OUT_OF_SCOPE']})
-    assert pilot.press.posted == [] and pilot.calls(dispatch) == [] and journal_bytes(pilot) == before
-
-
 # T6: what does not change ---------------------------------------------------------------------------------
-
-def test_T6_the_default_composition_does_not_publish(capsys):
-    assert set(OrcaRuntime().capabilities) == {('orca', 'dispatch_developer')}
-    with pytest.raises(SystemExit):
-        default_cli.main(['review', 'publish', TARGET, '--profile', 'p', '--operation', 'x', '--body-file', 'f'])
-    assert 'invalid choice' in capsys.readouterr().err
-    source = Path(default_cli.__file__).read_text()
-    assert 'review_pilot' not in source and 'publisher' not in source
-
-
-@pytest.mark.parametrize('payload', [
-    {**GOOD, 'comments': [{'path': 'a.py', 'line': 1, 'body': 'inline'}]},
-    {**GOOD, 'event': 'APPROVE'}, {**GOOD, 'event': 'REQUEST_CHANGES'}])
-def test_T6_the_payload_stays_closed_and_only_comments(payload):
-    wire = Wire(answer=(201, b'{}'))
-    with pytest.raises(TransportRefused):
-        ReviewTransport(REPO, lambda: TOKEN, send=wire)(PATH, payload)
-    assert wire.sent == []
-
 
 def test_T6_the_domain_judges_no_relation_of_the_protocol():
     source = ''.join(p.read_text() for p in Path(reviews.__file__).parent.rglob('*') if p.suffix in ('.py', '.clp'))
@@ -386,6 +278,5 @@ def test_T3_a_purpose_served_by_another_role_does_not_take_the_report_of_the_arc
     desk = Desk(tmp_path, capsys, purposes=changed['purposes'])
     dispatch = desk.host.dispatch(1, 'reviewer')
     desk.register(dispatch, purpose)
-    out = desk.publishes(dispatch, report(purpose))
-    assert out == {'status': 'denied', 'reasons': ['report_admissible']}
-    assert desk.posted == [] and calls(desk, dispatch) == []
+    desk.pull.post(report(purpose), 'review')
+    assert desk.ends(dispatch)['state'] != 'committed'

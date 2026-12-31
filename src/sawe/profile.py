@@ -1,18 +1,17 @@
 """Project profiles: configuration that references a domain.
 
-A profile never carries authorization, approval or attestation fields; those
-belong to the authorization file. Two profiles may reference the same domain
+A profile never carries authorization or approval fields: SAWE authorizes nothing
+outside it. Two profiles may reference the same domain
 with different configuration.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
 from . import consumers
-from .authorization import GRANTS
 from .domain import Domain, DomainError, load_domain
 
 SCHEMA_VERSION = 1
@@ -28,12 +27,9 @@ class ProjectProfile:
     file: Path
     domain: str
     config: Mapping[str, Any]
-    # What it was resolved to, for the grants that name it (``sawe.effective``); None if nobody resolved it.
-    configuration: Any = field(default=None, compare=False, repr=False)
 
 
-def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile:
-    """``attestations``: what the host only accepts from the authorization file."""
+def load_profile(path: Path) -> ProjectProfile:
     path = Path(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -56,10 +52,10 @@ def load_profile(path: Path, attestations: Iterable[str] = ()) -> ProjectProfile
     config = data.get("config", {})
     if not isinstance(config, dict):
         raise ProfileError("profile: config must be an object")
-    overlap = sorted((GRANTS | set(attestations)) & set(config))
+    overlap = sorted(({"approved", "expires_at"}) & set(config))
     if overlap:
         raise ProfileError(
-            "profile: authorization fields belong to the authorization file: " + ", ".join(overlap)
+            "profile: SAWE takes no authorization: " + ", ".join(overlap)
         )
     try:
         consumers.declared(config)

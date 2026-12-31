@@ -53,10 +53,8 @@ RESERVED = frozenset({"code", "path", "message"})
 
 
 def invalid_model(exc: PlanningError, data: Any, proposal: Mapping[str, Any] | None = None, *,
-                  goal: str | None = None, snapshot: Any = None, checked: Any = None) -> dict[str, Any]:
+                  goal: str | None = None, snapshot: Any = None) -> dict[str, Any]:
     """The answer for what cannot be planned with: said where, with nothing planned. The one place it is built.
-
-    ``checked``: the bindings already checked (``planning_binding.check``), joined to the answer.
     """
     found = data if isinstance(data, Mapping) else {}
     result = {"shadow": True, "catalog": {"id": found.get("id"), "version": found.get("version")},
@@ -65,25 +63,6 @@ def invalid_model(exc: PlanningError, data: Any, proposal: Mapping[str, Any] | N
               "comparison": {"result": "abstain",
                              "propose": {k: (proposal or {}).get(k) for k in ("label", "kind", "transition")},
                              "reasons": [{"code": "plan_not_conclusive", "status": "invalid_model"}]}}
-    return _joined(result, checked)
-
-
-def binding_key(action: Any, transition: Mapping[str, Any]) -> tuple[Any, ...]:
-    """What a binding of ``action`` is: its name, capability, ``human_only``, contract and the ``requires`` of its
-    transition, as sorted pairs. Not its stage: the reading may name the stage of a default transition otherwise."""
-    return (action.name, action.capability, action.human_only, action.contract,
-            tuple(sorted((transition.get("requires") or {}).items())),
-            *((action.purpose,) if action.purpose is not None else ()))
-
-
-def _bound(built: Catalog) -> list[tuple[Any, ...]]:
-    """What a binding is checked on, by action (``binding_key``)."""
-    return [binding_key(a, t) for a, t in zip(built.actions, built.transitions)]
-
-
-def _joined(result: dict[str, Any], checked: Any) -> dict[str, Any]:
-    if checked is not None:
-        result.update(checked.summary())
     return result
 
 
@@ -480,39 +459,30 @@ def enabled(config: Mapping[str, Any], offered: Mapping[str, Any]) -> Any:
 
 
 def abstention(data: Mapping[str, Any], proposal: Mapping[str, Any], reasons: Sequence[Mapping[str, Any]], *,
-               goal: str | None = None, limits: Limits = Limits(), snapshot: Any = None,
-               checked: Any = None) -> dict[str, Any]:
+               goal: str | None = None, limits: Limits = Limits(), snapshot: Any = None,) -> dict[str, Any]:
     """The answer when the domain has nothing a plan could start from, such as finished work.
 
-    ``checked``: as ``shadow`` takes it; the bindings do not depend on what was read, and are joined here too.
     """
     result = {"shadow": True, "catalog": {"id": data.get("id"), "version": data.get("version")},
               "goal": {"name": goal or data.get("default_goal")},
               "limits": {"max_depth": limits.max_depth, "max_states": limits.max_states}, "snapshot": snapshot,
               "status": "abstain", "steps": [], "reasons": [dict(r) for r in reasons]}
     result["comparison"] = compare(result, proposal)
-    return _joined(result, checked)
+    return result
 
 
 def shadow(data: Any, transitions: Iterable[Mapping[str, Any]], facts: Mapping[str, Any],
            proposal: Mapping[str, Any], *, capabilities: Iterable[str] | None = None,
-           contracts: Mapping[str, str | None] | None = None, checked: Any = None,
+           contracts: Mapping[str, str | None] | None = None,
            **how: Any) -> dict[str, Any]:
     """The query a host answers: validate the catalog, ``plan`` and ``compare``. It writes nothing.
-
-    ``checked``, in the queries that opt in to bindings (S-2a): what ``planning_binding.check`` answered,
-    before anything was read. Its bindings are joined to the answer and never change what is planned. The
-    catalog is built here, from the transitions as read, and has to bind each action as the checked one did.
     """
     try:
         built = catalog(data, transitions, capabilities=capabilities, contracts=contracts)
-        if checked is not None and _bound(built) != _bound(checked.catalog):
-            raise PlanningError("bindings_changed", "catalog.actions",
-                                "the transitions read bind an action otherwise than those checked")
     except PlanningError as exc:
-        return invalid_model(exc, data, proposal, goal=how.get("goal"), snapshot=how.get("snapshot"), checked=checked)
+        return invalid_model(exc, data, proposal, goal=how.get("goal"), snapshot=how.get("snapshot"))
     result = plan(built, facts, **how)
     result["actions"] = [{"name": a.name, "stage": a.stage, "capability": a.capability, "human_only": a.human_only,
                           "contract": a.contract} for a in built.actions]
     result["comparison"] = compare(result, proposal)
-    return _joined(result, checked)
+    return result

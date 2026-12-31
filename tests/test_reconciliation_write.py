@@ -23,7 +23,7 @@ from sawe.journal import Journal, JournalError, JournalReading
 from sawe.rules import Rules
 from sawe.work_unit import ResourceRef
 from sawe_orca import reconciliation as orca_reconciliation
-from sawe_orca.adapter import reconcile_operations
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.orca import Orca
 from sawe_orca.runtime import OrcaRuntime
@@ -164,7 +164,7 @@ def test_s1b2_03_c15_a_change_between_the_judgment_and_the_writing_is_journal_ch
 # --- S1B2-04 · track: no end of an earlier attempt is the end of the current one --------------------------------------
 
 def test_s1b2_04_track_does_not_take_the_end_of_an_earlier_attempt(yard):
-    dispatch = yard.reviewed()
+    dispatch = yard.dispatched()
     op = yard.record(dispatch)["operation_id"]
     journal = yard.journal
     journal.mark(op, "failed", detail="attempt 1 failed")
@@ -485,12 +485,11 @@ def test_s1b2_17_after_reconcile_plan_writes_nothing_and_abstains(tmp_path, caps
 
 # --- S1B2-18 · E1.1: reconciled, then tracked until proven ------------------------------------------------------------
 
-@pytest.mark.usefixtures("needs_opa_or_skip")
 def test_s1b2_18_e1_reconciled_and_then_tracked_until_proven(yard):
-    from test_dispatch_contracts_and_pilot import COMMITTED, told, written
-    dispatch = yard.reviewed()
-    code, out = yard.publish(dispatch, written())  # as in T3: the review is published while the worker runs
-    assert code == 0 and out["receipt"]["outcome"] == "answered"
+    from test_review_receipt import COMMITTED, told, written
+    dispatch = yard.dispatched()
+    out = yard.publishes(dispatch, written())  # as in T3: the review is published while the worker runs
+    assert out["receipt"]["outcome"] == "answered"
     yard.host.finish(dispatch, "succeeded")
     [seen] = [o for o in reconcile_operations(yard.journal, Orca(runner=yard.orca)) if o["dispatch_id"] == dispatch]
     assert seen["reconciled"] == "worker_completed" and yard.record(dispatch)["state"] == "worker_completed"
@@ -507,12 +506,12 @@ def test_e1_2_rc1_scenario_keeps_the_barrier(tmp_path):
 
 def test_e1_3_documents_reconciled_then_tracked(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
-    out = docs.run("dispatch", "report", "--profile", "documents", "--capability", "extract_structure", "--live")
+    demo.run(docs.path / "library/report", "extract_structure", "run-1")
     path = docs.path / "state/journal.db"
-    op = out["receipt"]["operation_id"] if "operation_id" in out.get("receipt", {}) else Journal(path).pending()[0]["operation_id"]
+    op = docs.run("operation", "register", "report", "--profile", "documents", "--dispatch", "run-1", "--purpose", "extract_structure")["operation_id"]
     seen = core(Journal(path), Observer("ended", scope="report"))[op]
     assert seen["row"] == "O13" and Journal(path).get(op)["state"] == "worker_completed"
-    tracked = docs.run("operation", "track", out["receipt"]["execution"], "--profile", "documents")
+    tracked = docs.run("operation", "track", "run-1", "--profile", "documents")
     assert tracked["state"] == "committed"
 
 
@@ -728,7 +727,7 @@ def test_s1b2_15_the_core_on_a_copy_decides_and_writes_nothing(tmp_path):
 
 @pytest.fixture
 def yard(tmp_path, capsys):
-    from test_dispatch_contracts_and_pilot import Yard
+    from test_native_operations import Yard
     return Yard(tmp_path, capsys)
 
 
@@ -791,9 +790,8 @@ def test_s1b2_32_a_locked_journal_at_the_writing_is_an_error_of_that_operation(t
 
 # --- S1B2-29 to S1B2-34 · R80-01 to R80-05 ------------------------------------------------------------------------------
 
-@pytest.mark.usefixtures("needs_opa_or_skip")
 def test_s1b2_29_c23_another_run_under_the_bound_dispatch_is_not_its_end_for_reconcile_nor_track(yard):
-    dispatch = yard.reviewed()
+    dispatch = yard.dispatched()
     bound = json.loads(yard.record(dispatch)["expectation"])["execution"]
     yard.host.workers[dispatch]["dispatch"]["runId"] = "run_other"  # Orca tells of another run under this dispatch
     yard.host.finish(dispatch, "succeeded")
@@ -819,12 +817,11 @@ def test_s1b2_31_the_revision_covers_the_run():
     assert orca_reconciliation.revision(one) != orca_reconciliation.revision({**one, "run": "r2"})
 
 
-@pytest.mark.usefixtures("needs_opa_or_skip")
 def test_s1b2_33_without_identity_track_records_nothing_proven(yard):
-    from test_dispatch_contracts_and_pilot import written
-    dispatch = yard.reviewed()
-    code, out = yard.publish(dispatch, written())  # attempt 1 published its review
-    assert code == 0 and out["receipt"]["outcome"] == "answered"
+    from test_review_receipt import written
+    dispatch = yard.dispatched()
+    out = yard.publishes(dispatch, written())  # attempt 1 published its review
+    assert out["receipt"]["outcome"] == "answered"
     op = yard.record(dispatch)["operation_id"]
     journal = yard.journal
     journal.mark(op, "failed", detail="attempt 1 failed")
@@ -842,6 +839,6 @@ def test_s1b2_34_after_reconcile_the_plan_still_says_the_effect_awaits_its_verdi
     op, _ = submitted(path)
     core(Journal(path), Observer("ended"))
     assert Journal(path).get(op)["state"] == "worker_completed"
-    result = docs.plan("--goal", "validated", host=demo.DocumentsHost(docs.tools(), execution_observer=Observer("ended")))
+    result = docs.plan("--goal", "validated", host=demo.DocumentsHost(execution_observer=Observer("ended")))
     assert any(r["code"] == "reconciliation_required" and r["operation"] == op for r in result["reasons"])
     assert result["execution_observation"][0]["state"] == "worker_completed"  # the end is recorded

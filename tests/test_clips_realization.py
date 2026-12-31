@@ -238,9 +238,7 @@ def test_rules_that_give_no_one_answer_settle_nothing_and_track_recovers_without
     assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', 'rules_failed', None)
     assert evaluation['last']['requirements'] == proven['requirements']  # what was known stays, as history
     assert result['observation']['worker']['status'] == 'ended' and len(press.posted) == 1
-    from test_clips_attribution import PR
-    refused = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'rules_failed' in refused['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    assert press.operation(dispatch)['state'] == 'worker_completed'
     monkeypatch.undo()
     assert told(press.track(dispatch)) == COMMITTED
     operation = press.operation(dispatch)
@@ -337,9 +335,7 @@ def test_rules_that_conclude_what_has_no_place_settle_nothing_and_track_recovers
     evaluation = result['observation']['evaluation']
     assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', 'rules_failed', None)
     assert evaluation['last']['requirements'] == proven['requirements'] and len(press.posted) == 1
-    from test_clips_attribution import PR
-    refused = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'rules_failed' in refused['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    assert press.operation(dispatch)['state'] == 'worker_completed'
     monkeypatch.undo()
     assert told(press.track(dispatch)) == COMMITTED
     operation = press.operation(dispatch)

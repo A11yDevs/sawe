@@ -196,14 +196,14 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
             seen += 1
             assert binding.neutral is (name == "planning.verify@1") and binding.effect == CAPABILITIES[name].kind
             assert provider.types.get(binding.descriptor["inputType"]) or name == "planning.verify@1"
-    assert seen == 15
-    assert "documents-demo.workflow.check.input@1" in capabilities._mediated(desk.serve()).types
+    assert seen == 13
+    assert "documents-demo.workflow.register.input@1" in capabilities._mediated(desk.serve()).types
 
 
 def test_the_catalog_is_small_and_a_sensitive_one_is_not_there(desk):
     listed = json.dumps(desk.ask("reflect.list@1"))
     assert len(listed.encode()) <= 4096
-    for name in ("workflow.dispatch@1", "workflow.close@1", "workflow.recover@1", "workflow.step@1", "no.such@1"):
+    for name in ("workflow.dispatch@1", "workflow.close@1", "workflow.recover@1", "workflow.step@1", "workflow.check@1", "workflow.propose@1", "no.such@1"):
         answer = desk.ask(name)
         assert codes(answer) == ["UNKNOWN_CAPABILITY"] and desk.err.startswith("UNKNOWN_CAPABILITY: See host.whoami@1")
 
@@ -257,9 +257,9 @@ def test_c3a_27_a_format_asks_nothing_again_and_a_value_is_only_a_result(desk):
     assert run("workflow.context@1", "--format", "human", PLAN) == 0 and desk.ran == ["workflow.context@1"]
     desk.capsys.readouterr()
     assert run("domain.list@1", "--value", "{}") == 0 and json.loads(desk.capsys.readouterr().out) == {"domains": ["documents-demo"]}
-    assert run("workflow.check@1", "--value", json.dumps({"target": "report", "capability": "extract_structure"})) == 1
+    assert run("workflow.plan@1", "--value", json.dumps({"target": "report", "max_depth": 1})) == 1
     out, err = desk.capsys.readouterr()
-    assert not out and '"observed"' in err
+    assert not out and '"unknown"' in err
 
 
 def test_c3a_06_without_a_name_with_a_version_nothing_changes_and_the_ctk_is_not_imported(desk):
@@ -275,9 +275,9 @@ def test_c3a_06_without_a_name_with_a_version_nothing_changes_and_the_ctk_is_not
 
 def asked_for(desk, operation):
     values = {"domain.show@1": {"name": "documents-demo"}, "profile.show@1": {"name": "documents"},
-              "workflow.check@1": {"target": "report", "capability": "extract_structure"}, "planning.verify@1": CARDS["planning.verify@1"].example,
+              "planning.verify@1": CARDS["planning.verify@1"].example,
               "workflow.plan@1": {"target": "report", "ir": True}, **dict.fromkeys(("workflow.operation@1", TRACK), {"operation": operation}),
-              **dict.fromkeys(("workflow.context@1", "workflow.next@1", "workflow.propose@1"), {"target": "report"})}
+              **dict.fromkeys(("workflow.context@1", "workflow.next@1"), {"target": "report"})}
     served = {b.descriptor["id"] for b in capabilities._mediated(desk.serve()).bindings}
     values["workflow.register@1"] = {"target": "report", "dispatch": "e1", "purpose": "extract_structure"}
     return {n: values.get(n, {}) for n in sorted(served)}
@@ -285,9 +285,9 @@ def asked_for(desk, operation):
 
 def test_c3a_10_everything_that_is_not_neutral_goes_once_by_the_gate(desk):
     operation = desk.submitted()
-    desk.host._run("extract_structure", desk.document, "e1")  # somebody else ran it
+    demo.run(desk.document, "extract_structure", "e1")  # somebody else ran it
     everything = asked_for(desk, operation)
-    assert {"workflow.track@1", "workflow.next@1", "workflow.propose@1", "workflow.plan@1"} <= set(everything)
+    assert {"workflow.track@1", "workflow.next@1", "workflow.plan@1"} <= set(everything)
     assert "workflow.associate@1" not in everything and "workflow.reconcile@1" not in everything  # this domain has none
     for name, value in everything.items():
         before = desk.recorded
@@ -299,7 +299,7 @@ def test_c3a_10_everything_that_is_not_neutral_goes_once_by_the_gate(desk):
         desk.judged.clear()
         desk.policy.reasons = ()
         answer = desk.ask(name, value)
-        assert answer["status"] in ("ok", "observed", "blocked", "unknown") or name == "workflow.check@1" and "allowed" in answer["details"], (name, answer)
+        assert answer["status"] in ("ok", "observed", "blocked", "unknown"), (name, answer)
         assert "IMPLEMENTATION_FAILED" not in codes(answer) and (CAPABILITIES[name].kind == LOCAL or desk.recorded == before), name
         assert desk.judged == desk.ran == [name], name
 
@@ -389,7 +389,7 @@ def test_c3a_24_what_is_of_another_profile_is_as_what_is_not_there(two):
             ("workflow.operation@1", "operation", ["op_other", "secret-dispatch"], "op_no", "UNKNOWN_OPERATION"),
             ("workflow.track@1", "operation", ["op_other", "secret-dispatch"], "op_no", "UNKNOWN_OPERATION"),
             *((name, "target", ["../secret", ".hidden"], "../nothing", "REQUEST_FAILED") for name in (
-                "workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.propose@1", "workflow.check@1"))):
+                "workflow.next@1", "workflow.context@1", "workflow.plan@1"))):
         expected, told = two.ask(name, {field: absent}), two.err
         assert (expected["status"], codes(expected)) == ("error", [said]), name
         for value in of_another:
@@ -408,7 +408,7 @@ def test_c3a_24_of_another_only_two_things_are_told(two):
     status = two.ask("workflow.status@1")["result"]
     assert set(status) == {"journal", "pending", "pending_elsewhere"}
     assert (status["journal"], [o["operation_id"] for o in status["pending"]], status["pending_elsewhere"]) == ({"submitted": 1}, [two.mine], 1)
-    for name in ("workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.propose@1", "workflow.operation@1", "profile.list@1", "domain.list@1",
+    for name in ("workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.operation@1", "profile.list@1", "domain.list@1",
                  "host.doctor@1", "profile.show@1", "domain.show@1"):
         text = json.dumps(two.ask(name, asked_for(two, two.mine)[name])) + two.err
         assert "secret" not in text and str(two.path) not in text.replace("source.txt", ""), name
@@ -435,7 +435,7 @@ def failing(desk, method, before=None, after=None, answer=...):
             after()
         return found if answer is ... else answer
     setattr(Fails, method, run)
-    return Fails(desk.tools)
+    return Fails()
 
 
 def boom(*_):
@@ -546,7 +546,7 @@ class Registers(demo.DocumentsHost):
     """A domain that also records a dispatch, as the one of software does."""
     fails = None
 
-    def register(self, journal, profile, target, dispatch, purpose, *, authorization, mediated):
+    def register(self, journal, profile, target, dispatch, purpose, *, mediated):
         if self.fails == "before":
             boom()
         if self.fails in ("another", "elsewhere"):
@@ -564,7 +564,7 @@ class Registers(demo.DocumentsHost):
     (None, "ok", None, False), ("before", "error", None, False), ("after", "uncertain", {"recorded": "seen"}, True),
     ("another", "uncertain", {"recorded": "unknown"}, False), ("elsewhere", "uncertain", {"recorded": "unknown"}, False)])
 def test_c3a_26_only_the_operation_of_the_same_dispatch_is_of_the_request(desk, fails, status, details, named):
-    host = Registers(desk.tools)
+    host = Registers()
     host.fails = fails
     value = {"target": "report", "dispatch": "d1", "purpose": "p"}
     answer = desk.ask("workflow.register@1", value, host=host)
@@ -689,23 +689,18 @@ def test_c3a_14_each_refusal_of_the_gate_has_its_outcome(reasons, kind, status, 
 @pytest.mark.parametrize("make, answer, status", [
     *((capabilities._planned, {"status": s, "reasons": [{"code": "c"}]}, o) for s, o in (
         ("unsolvable_in_model", "blocked"), ("search_limit", "unknown"), ("abstain", "unknown"), ("invalid_model", "error"), ("new", "unknown"))),
-    (capabilities._proposed, {"status": "proposed"}, "observed"), (capabilities._proposed, {"status": "new", "reasons": []}, "unknown"),
-    *((capabilities._proposed, {"status": "blocked", "reasons": r}, o) for r, o in (
-        ([{"code": "human_only"}], "blocked"), ([{"code": "abstention"}], "unknown"), ([{"code": "not_planned", "status": "abstain"}], "unknown"),
-        ([{"code": "not_planned", "status": "search_limit"}], "unknown"), ([{"code": "not_planned", "status": "unsolvable_in_model"}], "blocked"))),
-    (capabilities._checked, {"status": "observed", "allowed": True}, "observed"), (capabilities._checked, {"status": "denied", "reasons": ["X"]}, "denied"),
-    (capabilities._checked, {"status": "new"}, "unknown"), (capabilities._examined, {"checks": [{"check": "a", "ok": False}]}, "blocked")])
+    (capabilities._examined, {"checks": [{"check": "a", "ok": False}]}, "blocked")])
 def test_c3a_14_an_answer_of_today_that_is_no_result_is_never_ok(make, answer, status):
     assert make(answer).status == status
 
 
 def test_a_runtime_without_what_a_capability_needs_does_not_have_it(desk):
     def served(**changes):
-        host = type("Less", (demo.DocumentsHost,), changes)(desk.tools)
+        host = type("Less", (demo.DocumentsHost,), changes)()
         return {b.descriptor["id"] for b in capabilities._mediated(desk.serve(host)).bindings}
     every = served()
     assert every - served(own_target=None) == {n for n in every if "target" in CARDS[n].takes["properties"]}
-    assert every - served(supports_guided=False) == {"workflow.propose@1"} and every - served(record_machine=None) == {"workflow.track@1"}
+    assert every - served(record_machine=None) == {"workflow.track@1"}
     # One that cannot say that the work had to be recorded first is not asked by name.
     assert every - served(register=lambda *_: None) == every - served(register=None) == {"workflow.register@1"}
 

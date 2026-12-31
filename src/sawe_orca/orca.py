@@ -83,15 +83,13 @@ def known_code(code: Any) -> str | None:
 class OrcaError(RuntimeError):
     """Orca is unavailable or answered without confirmation. ``code`` is the one it gave, if any.
 
-    ``untouched``: it refused, and said itself that the command changed nothing. ``recorded``: all that the journal keeps
-    of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14),
+    ``recorded``: all that the journal keeps of it besides its type, in words made here. The message may have what somebody else wrote: it is only shown (R124-14),
     unless whoever raises it says that every word of it is ``ours``."""
 
-    def __init__(self, message: str, code: str | None = None, *, untouched: bool = False, recorded: str | None = None,
-                 ours: bool = False):
+    def __init__(self, message: str, code: str | None = None, *, recorded: str | None = None, ours: bool = False):
         super().__init__(message)
         self.ours = ours
-        self.code, self.untouched = code, untouched
+        self.code = code
         self.recorded = known_code(code) if recorded is None else recorded
 
 
@@ -191,12 +189,6 @@ def _part(found: Any, name: str) -> Mapping[str, Any]:
     """An object inside another; an empty one if it came in any other form."""
     part = found.get(name) if isinstance(found, Mapping) else None
     return part if isinstance(part, Mapping) else {}
-
-
-def _untouched(answer: Any) -> bool:
-    """Whether an answer of Orca is a refusal that says that nothing changed: only the ``false`` of JSON says it."""
-    return (isinstance(answer, Mapping) and answer.get("ok") is False
-            and _part(_part(answer, "error"), "data").get("effectsApplied") is False)
 
 
 # A dispatch never materialized holds nothing only once it ended without running.
@@ -310,11 +302,10 @@ class Orca:
         except UnicodeDecodeError:
             raise OrcaMismatch("Orca answered what is not text", ours=True) from None
         if proc.returncode != 0:
-            code, detail, untouched = None, shown_text(proc.stderr), False
+            code, detail = None, shown_text(proc.stderr)
             try:  # the same envelope tells why; of what it answered, only its code and message are said
                 payload = json.loads(proc.stdout)
                 error = payload.get("error") if isinstance(payload, dict) else None
-                untouched = _untouched(payload)
                 if isinstance(error, dict):
                     if isinstance(error.get("code"), str) and error["code"]:
                         code = error["code"]
@@ -323,7 +314,7 @@ class Orca:
                 pass
             asked, ended = " ".join(args[1:3]), f"exited {proc.returncode}"
             raise OrcaError(f"{os.path.basename(args[0])} {asked} {ended}{f' ({shown_text(code)})' if code else ''}: {detail or ''}",
-                            code, untouched=untouched, recorded=f"{asked} {ended}{f' ({known_code(code)})' if code else ''}")
+                            code, recorded=f"{asked} {ended}{f' ({known_code(code)})' if code else ''}")
         return proc.stdout
 
     def _json(self, args: list[str], runner: Runner | None = None) -> dict[str, Any]:
@@ -337,8 +328,7 @@ class Orca:
             code = error.get("code") if isinstance(error, dict) else None
             why = shown_text(error.get("message")) if isinstance(error, dict) else None  # as with any other exit code (R124-16)
             raise OrcaError(": ".join(["unconfirmed Orca response", *([shown_text(str(code))] if code else []), *([why] if why else [])]),
-                            code, untouched=_untouched(data),
-                            recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
+                            code, recorded=f"{' '.join(args[:2])} refused{f' ({known_code(code)})' if code else ''}")
         if not isinstance(data, dict) or data.get("ok") is not True or not isinstance(data.get("result"), dict):
             raise OrcaMismatch("Orca answered in no form a confirmation or an error has", ours=True)
         return data["result"]
@@ -454,30 +444,6 @@ class Orca:
                  "effort": launched.get("effort"),
                  **({"ended_at": record["completedAt"]} if record.get("completedAt") is not None else {})}, dispatch)
 
-    def dispatched(self, task: str) -> dict[str, Any] | None:
-        """The dispatch Orca has of a task, as it recorded it; None only if it says that there is none."""
-        result = self._json(["orchestration", "dispatch-show", "--task", task, "--json"])
-        if "dispatch" not in result:
-            raise OrcaMismatch(f"Orca does not say whether {task} has a dispatch")
-        if result["dispatch"] is None:
-            return None
-        found = _part(result, "dispatch")
-        if not isinstance(found.get("id"), str) or not found["id"]:
-            raise OrcaMismatch(f"Orca answered of the dispatch of {task} in no form one has")
-        if found.get("task_id", task) != task:
-            raise OrcaMismatch(f"Orca answered with the dispatch of another task than {task}")
-        return dict(found)
-
-    def ending(self, dispatch: str) -> dict[str, Any]:
-        """How far the worker of a dispatch got: its state, liveness and stage, and the error it ended with, as Orca says them."""
-        result = self._json(["orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json"])
-        record, worker, projection = (_part(result, name) for name in ("dispatch", "worker", "projection"))
-        identified(record, dispatch, "id")
-        if any(part.get("dispatchId", dispatch) != dispatch for part in (result, worker, projection)):
-            raise OrcaMismatch(f"Orca answered with another dispatch than {dispatch}", ours=True)
-        return {"task": record.get("taskId"), "state": worker.get("state"), "stage": worker.get("stage"),
-                "liveness": _part(projection, "liveness").get("verdict"), "error": worker.get("lastError")}
-
     def _shown(self, selector: str) -> dict[str, Any]:
         found = self._json(["worktree", "show", "--worktree", selector, "--json"]).get("worktree")
         return found if isinstance(found, dict) else {}
@@ -503,65 +469,3 @@ class Orca:
             raise OrcaError(f"{selector}: Orca answered with another worktree", "another_resource")
         return {"id": found["id"], "branch": branch, "head": found.get("head"),
                 "linked": {"issue": issue, "pr": found.get("linkedPR")}}
-
-    def worktree(self, selector: str) -> dict[str, str]:
-        """The host and directory a selector names now, if every identifier Orca gives agrees."""
-        found = self.worktree_info(selector)
-        return {"host": found["host"], "directory": found["directory"]}
-
-    def worktree_info(self, selector: str) -> dict[str, str]:
-        """The same, with the id Orca gives the worktree: ``<repo>::<path>``."""
-        found = self._shown(selector)
-        host, path, identity = found.get("hostId"), found.get("path"), found.get("identity") or {}
-        if not all(isinstance(v, str) and v for v in (host, path, found.get("id"))) or directory(found["id"]) != path:
-            raise OrcaError(f"{selector} does not name one worktree")
-        form, _, asked = selector.partition(":")
-        named = {"id": found["id"], "identity": identity.get("key")}.get(form)
-        if named != asked or (identity and identity.get("executionHostId") != host):
-            raise OrcaError(f"{selector}: Orca answered with another worktree")
-        return {"id": found["id"], "host": host, "directory": path}
-
-    def agents(self) -> list[dict[str, Any]]:
-        result = self._json(["agent", "list", "--json"])
-        return result.get("agents") or result.get("sessions") or []
-
-    def terminals(self) -> list[dict[str, Any]]:
-        result = self._json(["terminal", "list", "--json"])
-        return result.get("terminals") or []
-
-    def current_run(self) -> str | None:
-        """The Run that the calling terminal is bound to, as ``worker-start`` would find it; None only if Orca says none."""
-        result = self._json(["orchestration", "run-current", "--json"])
-        if "runId" not in result:
-            raise OrcaMismatch("Orca does not say whether this terminal has a Run")
-        run = result["runId"]
-        if run is not None and (not isinstance(run, str) or not run):
-            raise OrcaMismatch("Orca answered of the Run of this terminal in no form one has")
-        return run
-
-    def has_task(self, task: str, run: str) -> bool:
-        """Whether ``run``, that of the calling terminal, has a task. What is not known raises.
-
-        The list has to say that it is of that very Run, before anything of it is believed. Orca 1.4.322 answers it with no
-        ``page``, and its command has no limit: only then a task that is not there is not of the Run. Orca does not say that
-        the list is whole."""
-        result = self._json(["orchestration", "task-list", "--json"])
-        tasks = result.get("tasks")
-        if not isinstance(result.get("runId"), str) or result["runId"] != run:
-            raise OrcaMismatch("Orca does not say that the tasks it listed are those of the Run of this terminal")
-        if not isinstance(tasks, list) or not all(isinstance(t, Mapping) and isinstance(t.get("id"), str) and t["id"] for t in tasks):
-            raise OrcaMismatch("Orca listed the tasks in a form that is not known")
-        if any(t["id"] == task for t in tasks):
-            return True
-        if "page" in result:
-            raise OrcaMismatch("Orca listed the tasks in pages, and the task may be in another one")
-        return False
-
-    def worker_start(self, *, task: str, worktree: str, agent: str, model: str | None = None) -> dict[str, Any]:
-        args = ["orchestration", "worker-start", "--task", task, "--worktree", worktree, "--agent", agent]
-        if model:
-            args += ["--model", model]
-        result = self._json([*args, "--full", "--json"])
-        if not isinstance(result.get("dispatchId"), str) or not result["dispatchId"]:
-            raise OrcaError("invalid dispatch receipt: dispatchId missing")
-        return result

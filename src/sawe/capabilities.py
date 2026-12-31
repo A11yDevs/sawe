@@ -80,7 +80,7 @@ WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
 RECORDING = "sawe.recording@1"
 CARDS: Mapping[str, Card] = {
     "domain.list@1": Card("The domain of the profile.", EMPTY, {"domains": A}, {}),
-    "domain.show@1": Card("The domain, and what it can do.", NAMED, {"name": S, "version": S, "capabilities": O}, {"name": "demo"}),
+    "domain.show@1": Card("The domain, and what it can do.", NAMED, {"name": S, "version": S, "capabilities": A}, {"name": "demo"}),
     "profile.list@1": Card("The profile in use.", EMPTY, {"profiles": A}, {}),
     "profile.show@1": Card("The profile, without its values.", NAMED, {"name": S, "domain": S, "config_keys": A}, {"name": "demo"}),
     "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B), {
@@ -93,16 +93,11 @@ CARDS: Mapping[str, Card] = {
         "journal": O, "pending[].operation_id": S, "pending[].state": S, "pending_elsewhere": {"type": "integer"}}, {}),
     "host.doctor@1": Card("Whether the installation works.", EMPTY, CHECKS, {}, CHECKS),
     "workflow.reconcile.preview@1": Card("What a reconcile would record.", OF, {"observations": A}, OPERATION),
-    "workflow.check@1": Card("Whether an effect would be allowed.", _closed("target", **TARGET, capability=S), {}, {"target": WORK},
-                             {"allowed": B}, True),
-    "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B, bindings=B), PLAN,
+    "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B), PLAN,
                             {"target": WORK, "ir": True}, {"status": S}),
     "planning.verify@1": Card("Whether a plan has the model it says.", {}, {"status": S}, {
         "shadow": True, "domain": "demo", "work_unit": "report", "profile": "demo", "status": "abstain", "reasons": [], "steps": [],
         "comparison": {"result": "abstain"}}, {"status": S, "code": S}),
-    "workflow.propose@1": Card("The next step, only proposed.", _closed("target", **TARGET, **LIMITED), {
-        "guided": B, "status": S, "work_unit.domain": S, "work_unit.id": S, "goal": S, "reasons": A, "comparison.result": S},
-        {"target": WORK}, {"status": S}, True),
     "workflow.next@1": Card("Record a work and tell what is next. The record names no consumer.", _closed("target", **TARGET, compact=B), {
         "work_unit": S, "next": S, "next_kind": S}, {"target": WORK, "compact": True}),
     "workflow.register@1": Card("Record a dispatch already made.", _closed("target dispatch purpose", **TARGET, dispatch=S, purpose=S), {
@@ -287,17 +282,16 @@ def _context(ctx: cli.Context) -> Mapping[str, Any]:
 
 def _register(ctx: cli.Context) -> Mapping[str, Any]:
     """As its command, but in two steps, each judged: the work, if it has to be recorded first, and then the execution."""
-    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register",
-                   authorization=ctx.authorization, mediated=True)
+    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register", mediated=True)
 
 
 HANDLERS: Mapping[str, Callable[[cli.Context], Any]] = {
     "domain list": cli._domain, "domain show": cli._domain, "profile list": cli._profile, "profile show": cli._profile,
-    "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor, "check": cli._perform,
-    "plan": cli._plan, "step": cli._step, "next": cli._next, "operation register": _register}
+    "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor,
+    "plan": cli._plan, "next": cli._next, "operation register": _register}
 # What the runtime has to have. One that lacks it does not have the capability.
-NEEDS = {"context": ("context",), "plan": ("plan",), "step": ("plan", "guided_parameters"), "next": ("next", "compact"),
-         "check": ("capability",), "operation register": ("register",), "operation track": ("track", "record_facts"),
+NEEDS = {"context": ("context",), "plan": ("plan",), "next": ("next", "compact"),
+         "operation register": ("register",), "operation track": ("track", "record_facts"),
          "operation associate": ("associate", "record_facts"), "reconcile": ("reconcile", "record_facts"),
          "reconcile --dry-run": ("reconcile",)}
 
@@ -309,7 +303,6 @@ def _serves(runtime: Any, name: str, card: Card) -> bool:
             and (event not in ("track", "associate", "reconcile") or machine is not None and event in machine.events)
             and (event != "preview" or machine is not None and "reconcile" in machine.events)
             and (action != "operation register" or "mediated" in inspect.signature(runtime.register).parameters)
-            and (action != "step" or getattr(runtime, "supports_guided", False) is True is getattr(runtime, "supports_bindings", False))
             and (action != "reconcile --dry-run" or getattr(runtime, "supports_dry_run", False) is True))
 
 
@@ -423,10 +416,10 @@ class _Judged:
             runtime.options(" ".join(words), parser)
         return argparse.Namespace(**{
             "operation": None, "compact": False, "goal": None, "max_depth": planning.Limits.max_depth,
-            "max_states": planning.Limits.max_states, "pddl": False, "ir": False, "bindings": False, "capability": None,
+            "max_states": planning.Limits.max_states, "pddl": False, "ir": False,
             **{a.dest: a.default for a in parser._actions}, **given,
-            "cmd": words[0], f"{words[0]}_cmd": words[-1], "handler": HANDLERS.get(self._action), "profile": host.profile, "live": False,
-            "confirm": None, "config_dir": host.layout.root, "state_dir": host.state_dir, "authorization": None, "config": None})
+            "cmd": words[0], f"{words[0]}_cmd": words[-1], "handler": HANDLERS.get(self._action), "profile": host.profile,
+            "config_dir": host.layout.root, "state_dir": host.state_dir})
 
     def _told(self, ctx: cli.Context, result: Any) -> Any:
         """What may be told of the answer. A query may have read the whole installation; the profile sees its own part."""
@@ -464,7 +457,7 @@ class _Judged:
 # What an answer says in the words of whoever failed. A text of somebody else may have anything in it.
 SAID = frozenset({"detail", "error", "notes", "unread"})
 WITHHELD = "why_withheld"  # true beside what had a reason that is no code of the domain: there is one, and it is not told
-WHOLE = frozenset({"model", "pddl", "proposal"})  # a digest is of each of them, as it is
+WHOLE = frozenset({"model", "pddl"})  # a digest is of each of them, as it is
 OF_ANOTHER = ("operation_id", "id", "state", "recorded_state", "capability")
 
 
@@ -551,29 +544,11 @@ def _planned(told: Mapping[str, Any]) -> Any:
     return _error("INVALID_MODEL", details=told) if status == "error" else Outcome(status, reasons=_codes(told.get("reasons", ())), details=told)
 
 
-def _proposed(told: Mapping[str, Any]) -> Any:
-    if told["status"] == "goal_satisfied":
-        return told
-    if told["status"] == "proposed":
-        return Outcome("observed", details=told)
-    lacking = told["status"] != "blocked" or any(one["code"] == "abstention" or one["code"] == "not_planned" and one.get("status") in (
-        "abstain", "search_limit") for one in told["reasons"])
-    return Outcome("unknown" if lacking else "blocked", reasons=_codes(told["reasons"]), details=told)
-
-
-def _checked(told: Mapping[str, Any]) -> Outcome:
-    if told["status"] == "observed":
-        return Outcome("observed", details={"allowed": told["allowed"]})
-    if told["status"] == "denied":
-        return Outcome("denied", reasons=_codes(told["reasons"]), details={"allowed": False})
-    return Outcome("unknown", reasons=({"code": "UNKNOWN_ANSWER"},))
-
-
 def _examined(told: Mapping[str, Any]) -> Any:
     return told if all(c["ok"] for c in told["checks"]) else Outcome("blocked", reasons=({"code": "CHECK_FAILED"},), details=told)
 
 
-OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"plan": _planned, "step": _proposed, "check": _checked, "doctor": _examined}
+OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"plan": _planned, "doctor": _examined}
 
 
 class _Marks(NamedTuple):

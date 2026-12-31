@@ -56,7 +56,7 @@ def recorded(path):
 
 
 def observed_plan(docs, observer, *extra):
-    return docs.plan("--goal", "validated", *extra, host=demo.DocumentsHost(docs.tools(), execution_observer=observer))
+    return docs.plan("--goal", "validated", *extra, host=demo.DocumentsHost(execution_observer=observer))
 
 
 def bare(result):
@@ -391,7 +391,7 @@ def test_s1b_13_without_an_observer_the_answer_is_that_of_s1a(docs, goal):
     assert "execution_observation" not in result
     observer = Observer("running")
     with_one = observed_plan(docs, observer, "--pddl") if goal == "validated" else docs.plan(
-        "--goal", goal, "--pddl", host=demo.DocumentsHost(docs.tools(), execution_observer=observer))
+        "--goal", goal, "--pddl", host=demo.DocumentsHost(execution_observer=observer))
     assert bare(with_one) == result and with_one["execution_observation"] == [] and observer.calls == []
 
 

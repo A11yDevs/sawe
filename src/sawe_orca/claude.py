@@ -45,9 +45,6 @@ class ClaudeCode:
             raise RuntimeEvidenceError(f"unreadable Claude session: {type(exc).__name__}", ours=True) from None
         return found[0] if len(found) == 1 else None
 
-    def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> None:
-        return None
-
 
 def _message(entry: Any) -> Mapping[str, Any] | None:
     """The message of an entry of the worker's own conversation, if it is one."""

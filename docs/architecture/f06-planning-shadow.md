@@ -175,6 +175,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="s2a"></a>
 ## Vínculo das ações planejáveis (S-2a)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 **Em `main` desde [#79](https://github.com/A11yDevs/sawe/pull/79) (`472b101`), na tag `v0.9.0`.** O catálogo já liga cada ação, pelo nome, à transição declarada, de onde vêm `requires`, estágio, capability e `human_only`; não tem precondições próprias. A S-2a confere o resto da cadeia contra o que o host compôs em código: transição → capability declarada → par `(adapter, capability)` instalado → contrato nomeado.
 
 - **Opt-in diagnóstico.** `sawe plan --bindings` liga a conferência numa consulta. Antes de qualquer execução guiada consumir vínculos, a ativação deve migrar para o perfil ou ficar sempre ligada (**proposta**, não implementada). Um runtime diz que a oferece com `supports_bindings = True`; o CLI recusa `--bindings` a outro com "does not support --bindings", antes de ler qualquer coisa.
@@ -218,6 +220,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="s1b3"></a>
 ## Recuperação de recibo (S-1b3)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 **Em `main` desde [#82](https://github.com/A11yDevs/sawe/pull/82), na tag `v0.9.0`.** Uma tentativa fica `uncertain` sem recibo quando o `worker-start` cai ou dá timeout depois que o Orca pode ter aceitado a chamada. Até a S-1b3, essa operação não tinha saída: `begin_attempt` e `reopen` a recusam, `track` e `sawe reconcile` não perguntam nada sem identidade, e `close` exige um fim que nunca é observado. Ela segurava o recurso para sempre. O `worker-start` não aceita token do cliente, então nada gravado antes da chamada identifica a execução. A S-1b3 dá a saída sem atribuir por coincidência: o SAWE lista e julga os candidatos, e só um humano nomeia um.
 
 - **Só um humano nomeia** (D-S1b3-1, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). `sawe operation recover <operação>` lista os dispatches da tarefa da operação, cada um com a linha da tabela C. Um candidato único é só listado. Para gravar, é preciso `--dispatch`, `--reason` e uma autorização humana `recover_receipt`.
@@ -225,7 +229,7 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 - **Janela de início** (D-S1b3-3, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). O candidato tem de ter iniciado entre o início da tentativa menos 120 s e o momento em que ela ficou `uncertain` mais 210 s (o timeout do `worker-start`, 90 s, mais a tolerância de relógio, 120 s). As constantes ficam em `sawe_orca.recovery`.
 - **Uma transição nova, local** (D-S1b3-4, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). `Journal.recover_receipt` leva a operação e a tentativa de `uncertain` a `submitted`, numa transação, com a revisão conferida, sem outra operação com o mesmo dispatch, e com o evento `receipt_recovered` (evidência e autoridade). `_TRANSITIONS` não muda: `mark` continua sem poder levar `uncertain` a `submitted`.
 - **A expectativa vem do que foi gravado** (D-S1b3-5, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). Uma única função pura, `adapter.bound_expectation`, vincula a expectativa preliminar da reserva ao que o Orca diz que lançou, no despacho e na recuperação. O contrato é vinculado do propósito, da Work Unit, da PR e das revisões congeladas que a reserva gravou; nada lido da PR agora entra nele. Uma expectativa sem o que o contrato precisa é `unbindable` (K07).
-- **Julgamento em CLIPS** (D-S1b3-6, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). O módulo `sawe.recovery` 1 conclui as tabelas C e K, cada conclusão com a linha. As tabelas são o oráculo, em [`tests/fixtures/recovery/tables.json`](../../tests/fixtures/recovery/tables.json), com paridade nas 144 + 288 combinações. O oráculo foi revisado pelo Arquiteto em 21/12: K05 conclui `list` (era `report`, palavra do domínio de software que as regras do núcleo não podem ter).
+- **Julgamento em CLIPS** (D-S1b3-6, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). O módulo `sawe.recovery` 1 conclui as tabelas C e K, cada conclusão com a linha. As tabelas são o oráculo, em [`tests/fixtures/recovery/tables.json`](https://github.com/A11yDevs/sawe/blob/v1.3.0/tests/fixtures/recovery/tables.json), com paridade nas 144 + 288 combinações. O oráculo foi revisado pelo Arquiteto em 21/12: K05 conclui `list` (era `report`, palavra do domínio de software que as regras do núcleo não podem ter).
 - **Tabela C (um candidato).** C01 leitura incompleta (`unverifiable`), C02 dispatch já de outra operação, C03 tarefa ou workspace diferentes, C04 já estava no inventário pré-chamada, C05 iniciou antes da tentativa, C06 iniciou depois da janela (todas `refuted`), C07 identidade desconhecida e C08 início desconhecido (`unverifiable`), C09 `precall` desconhecido com o resto conferindo (`candidate`, evidência mais fraca, dita na saída e no evento) e C10 tudo confere (`candidate`). A leitura é completa só com o inventário completo e duas leituras `--full` iguais em dispatch, run, task, workspace e início.
 - **Tabela K (a operação).** K01 terminal, K02 outra ativa (`intended`, `submitted`, `worker_completed`) e K03 `uncertain` com recibo dão `not_recoverable`; K04 revisão mudada, `abstain`; K05 nenhum dispatch nomeado, `list`; K06 o nomeado não é candidato, K07 expectativa não vinculável e K09 sem autorização que cubra, `refused`; K08 `--dry-run`, `would_recover`; K10 `recover`. Com vários candidatos, o nomeado é gravado e os outros ficam em `alternatives` no evento.
 - **Autorização.** Humana, exata, por `check_binding`, como a de `abandon_operation`; uma concessão `scoped` nunca cobre, e sem `authority_id` não cobre. O que ela autoriza é o alvo da operação e o que o Orca diz que o dispatch nomeado lançou (tarefa, workspace, agente e modelo).
@@ -236,6 +240,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 
 <a id="nao-iniciou"></a>
 ### Encerrar uma tentativa sem recibo (desde a 1.2.0)
+
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
 
 É o contrário da recuperação ([#114](https://github.com/A11yDevs/sawe/issues/114), A-20 a A-31): não há recibo a nomear. Há dois encerramentos. Os dois exigem a leitura do Orca **e** uma autorização exata (D-120-3); nenhuma das duas substitui a outra, e um motivo sozinho não encerra nada.
 
@@ -254,6 +260,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="sem-resposta"></a>
 ### Encerrar uma operação com publicação sem resposta (desde a 1.2.0)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 Uma chamada que falhou depois de enviada pode ter publicado, e o SAWE não a repete. Sem resposta, nada liga um parecer a ela, e nenhuma evidência encerra a operação, que fica em `worker_completed` e impede qualquer plano daquela PR. Desde a `1.2.0rc4`, uma pessoa pode encerrá-la com `sawe operation close OP --unanswered CHAMADA --reason TEXTO`.
 
 - **O que se exige.** O worker acabou; a chamada é a única sem resposta, e foi feita há mais de 10 minutos; os comentários e os pareceres da PR foram lidos inteiros; e nenhum parecer pode ser o dela.
@@ -265,10 +273,12 @@ Uma chamada que falhou depois de enviada pode ter publicado, e o SAWE não a rep
 <a id="s2b"></a>
 ## Implementações, verificadores e observadores no vínculo (S-2b)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 **Em `main` desde [#81](https://github.com/A11yDevs/sawe/pull/81), na tag `v0.9.0`.** A S-2b estende o `sawe plan --bindings` da [S-2a](#s2a) com três elos da cadeia de cada ação: a versão da implementação instalada do par, se o F03 instalado consegue julgar o contrato que a ação nomeia, e se uma execução da ação pode ser observada. Ela também paga o R79-09 e o R79-10. Nada é escrito, executado ou instanciado para responder.
 
 - **Registros do host** (D-S2b-3, **ratificada pelo mantenedor no merge da #81 (21/12/2026)**). Além de `declared` e `installed`, o host declara em código, num único lugar perto de `capabilities` (`binding_registries`): `implementations` (`{(adapter, capability): "id@versão"}`), `verifiers` (`{"contrato@versão": null | código}`, calculado por `sawe.contracts.definition_unsupported`) e `observers` (`{(adapter, capability): "id@versão"}`). Nada disso vai para o `domain.json`. Uma entrada para um par não instalado é ignorada; uma malformada é `invalid_model` com `type` e o caminho, antes de qualquer leitura.
-- **Julgamento em CLIPS** (D-S2b-2, **ratificada pelo mantenedor no merge da #81 (21/12/2026)**). Python calcula seis fatos por ação (`capability`, `installed`, `implementation`, `contract`, `verifier`, `observer`), e o módulo `sawe.binding` 1 (`planning_binding/rules/binding.clp`) conclui, numa execução para o catálogo inteiro, o `status` com a linha da tabela V e o `observable` com a linha da tabela Q. As tabelas são o oráculo, em [`tests/fixtures/binding/tables.json`](../../tests/fixtures/binding/tables.json), com paridade nas 216 combinações, uma a uma e todas num catálogo só.
+- **Julgamento em CLIPS** (D-S2b-2, **ratificada pelo mantenedor no merge da #81 (21/12/2026)**). Python calcula seis fatos por ação (`capability`, `installed`, `implementation`, `contract`, `verifier`, `observer`), e o módulo `sawe.binding` 1 (`planning_binding/rules/binding.clp`) conclui, numa execução para o catálogo inteiro, o `status` com a linha da tabela V e o `observable` com a linha da tabela Q. As tabelas são o oráculo, em [`tests/fixtures/binding/tables.json`](https://github.com/A11yDevs/sawe/blob/v1.3.0/tests/fixtures/binding/tables.json), com paridade nas 216 combinações, uma a uma e todas num catálogo só.
 - **Tabela V (status).** V01 `no_direct_capability` (sem capability), V02 `capability_undeclared`, V03 `capability_not_installed`, V04 `adapter_mismatch`, V05 `implementation_unversioned` (par exato sem versão de implementação), V06 `contract_verifier_missing` (contrato sem verificador), V07 `contract_not_supported` (o F03 instalado não o julga, com `why`), V08 `bound` (com contrato julgável) e V09 `bound` (sem contrato). Com toda implementação versionada e nenhum contrato não suportado, V é a S-2a.
 - **Tabela Q (observabilidade)** (D-S2b-4, **ratificada pelo mantenedor no merge da #81 (21/12/2026)**). Q01: sem capability, `observable: null`; Q02: com observador para o par, `true`; Q03: sem, `false`. A observabilidade nunca muda `status` nem `bindings_status`. O resumo diz `observability_status`, `complete` ou `partial`.
 - **Entrada e resumo.** Cada ação ganha `row`, `implementation`, `verification` (`null` sem contrato, ou `{"contract", "status", "why"?}`), `observable`, `observer` e `observable_row`. O resumo ganha `observability_status` e `binding_rules` (as versões e o digest de `binding.clp`). `action_bindings_sha256` cobre a entrada inteira, os campos novos incluídos.

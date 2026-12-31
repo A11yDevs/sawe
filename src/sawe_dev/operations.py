@@ -43,6 +43,23 @@ def _names(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
 
 
+def _current(rules: Mapping[str, Any]) -> None:
+    """Refuse what only had a meaning while SAWE dispatched and published (SEP-0006, E1-c), and say what to do of it."""
+    if "contracts" in rules:
+        raise ValueError("operations.contracts: take it out: SAWE publishes nothing any more, and an assessment is proven by the"
+                         " publication of whoever was dispatched")
+    roles = rules.get("roles")
+    for name, role in roles.items() if isinstance(roles, Mapping) else ():
+        if isinstance(role, Mapping) and "requires" in role:
+            raise ValueError(f"operations.roles.{name}: take requires out: SAWE does not check permissions any more")
+    if "permission_sets" in rules:
+        raise ValueError("operations.permission_sets: take it out: SAWE does not say what an agent may do any more, the platform does")
+    purposes = rules.get("purposes")
+    for name, spec in purposes.items() if isinstance(purposes, Mapping) else ():
+        if isinstance(spec, Mapping) and "permissions" in spec:
+            raise ValueError(f"operations.purposes.{name}: take permissions out: SAWE does not say what an agent may do any more")
+
+
 def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
     """What ``name`` means in this project: role, capability, reports and effects."""
     rules = config.get("operations")
@@ -55,15 +72,11 @@ def purpose(config: Mapping[str, Any], name: str) -> dict[str, Any]:
     role = rules["roles"].get(spec.get("role"))
     if not isinstance(role, Mapping) or not isinstance(role.get("capability"), str) or not _names(role.get("profiles")):
         raise ValueError(f"purpose {name} needs a role with a capability and profiles")
-    requires = role.get("requires", [])
-    if not isinstance(requires, list) or not all(
-            isinstance(r, Mapping) and set(r) == {"action", "resource"}
-            and all(isinstance(v, str) for v in r.values()) for r in requires):
-        raise ValueError(f"role {spec['role']}: requires must list {{action, resource}}")
+    _current(rules)
     if not _names(spec.get("reports")) or not _names(spec.get("effects")) or not set(spec["effects"]) <= set(EFFECTS):
         raise ValueError(f"purpose {name} needs reports and effects ({', '.join(EFFECTS)})")
     return {"purpose": name, "role": spec["role"], "capability": role["capability"],
-            "profiles": list(role["profiles"]), "requires": [dict(r) for r in requires],
+            "profiles": list(role["profiles"]),
             "writes": role.get("writes") is True, "reports": list(spec["reports"]), "effects": list(spec["effects"])}
 
 
@@ -209,17 +222,21 @@ def effects(expectation: Mapping[str, Any], *, current: str | None, delivered: s
     return {name: values[name] for name in expectation["effects"]}
 
 
-CHECKS = ("profile", "permissions", "runtime", "model", "authorization")
+CHECKS = ("profile", "runtime", "model")
+GONE = frozenset({"authorization", "permissions"})  # what SAWE does not check any more: the platform does (SEP-0006)
 
 
 def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[str, dict[str, list[str]]]:
     """Answers the project accepts, by transition or stage; ``*`` stands for all of them."""
+    _current(config.get("operations") or {})
     rules = (config.get("operations") or {}).get("compliance", {})
     if not isinstance(rules, Mapping):
         raise ValueError("operations.compliance must be an object")
     for name, accepted in rules.items():
         if name != "*" and name not in names:
             raise ValueError(f"operations.compliance: unknown transition {name}; known: {', '.join(names)}")
+        if isinstance(accepted, Mapping) and (gone := sorted(GONE & set(accepted))):
+            raise ValueError(f"operations.compliance.{name}: take {' and '.join(gone)} out: SAWE does not check it any more")
         if not isinstance(accepted, Mapping) or not set(accepted) <= set(CHECKS) or not all(
                 _names(v) and set(v) <= {SATISFIED, CONDITIONAL, UNKNOWN, VIOLATED} for v in accepted.values()):
             raise ValueError(f"operations.compliance.{name}: expected {{{', '.join(CHECKS)}}} with lists of answers")
@@ -228,8 +245,7 @@ def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[st
     return {name: dict(accepted) for name, accepted in rules.items()}
 
 
-# The ones a profile may say that a substitute resolves. A grant and the permissions are of the execution they were given to.
-RESOLVABLE = tuple(check for check in CHECKS if check not in ("authorization", "permissions"))
+RESOLVABLE = CHECKS  # the ones a profile may say that a substitute resolves
 
 
 # Why a publication that is there witnesses nothing, when what is missing is only that somebody tells it.

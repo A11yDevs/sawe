@@ -2,9 +2,13 @@
 
 **Válida a partir da 1.0.0.** Define a superfície pública estável exigida pela [SEP-0001 §6.1](sep/sep-0001-escopo-1.0.0.md#61-superfície-pública-v1-d1) ([#91](https://github.com/A11yDevs/sawe/issues/91), épico [#88](https://github.com/A11yDevs/sawe/issues/88), meta V1-01).
 
-A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página e contra invocações reais por `tests/test_public_surface.py` e contra a wheel instalada por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). A decisão D-SP-2 foi **decidida pelo mantenedor em 22/12/2026**; as demais (D-SP-1 e D-SP-3 a D-SP-8) foram **ratificadas pelo mantenedor no merge da #99 (22/12/2026)**.
+A fonte canônica das tabelas abaixo é `tests/fixtures/public_surface/surface-1.json` (verificada contra esta página por `tests/test_public_surface.py`; o que resta dela, contra invocações reais e contra a wheel instalada, por `tests/wheel_surface.py`). Nada fora desta página é estável (D-SP-1). A decisão D-SP-2 foi **decidida pelo mantenedor em 22/12/2026**; as demais (D-SP-1 e D-SP-3 a D-SP-8) foram **ratificadas pelo mantenedor no merge da #99 (22/12/2026)**.
 
 > **Decidido para a 1.4.0.** Pela [SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md) (D-SEP6-05), ratificada em 30/12/2026, a promessa desta página termina na 1.3.0: a gramática de comandos sai, sem alias, e fica só a interface por nome, `NOME@VERSÃO`. Até a PR que faz a troca, esta página diz o que está em `main`. Os contratos por nome continuam experimentais na 1.4.0: mudam entre releases só com aviso nas notas, e uma promessa nova de estabilidade pede decisão própria.
+
+<!-- public-surface:went:start -->
+> **O que já saiu (1.4.0, em desenvolvimento, [E1-c](../specs/1.4.0/especificacao-corte.md)).** O SAWE não executa mais. Saíram os comandos `check`, `dispatch`, `step`, `operation close` e `operation recover`, e as opções `--authorization`, `--config` e `--bindings`: cada um responde erro de uso, com código `1`. Em `domain show`, `capabilities` é uma lista de nomes. Saíram também `worker`, `review publish` e `python -m sawe_orca.grants`, que eram experimentais, e o que o contrato em Python tinha para executar: de `Runtime`, `capabilities`, `capability`, `attestations`, `close`, `recover`, `settling`, `not_started`, `undelivered`, `unanswered`, `guided_parameters`, `guided_operations`, `supports_bindings` e `supports_guided`; `Context.perform`; e `sawe.guided`. O resto desta página ainda responde como está aqui, até a E1-d. O texto e as tabelas abaixo são o registro da 1.x.
+<!-- public-surface:went:end -->
 
 ## O que "estável" significa na 1.x (D-SP-3)
 

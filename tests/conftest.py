@@ -3,8 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from sawe_orca import review_transport
-from sawe_orca.antigravity import Antigravity
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
@@ -23,16 +21,14 @@ def _no_operational_state(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_services(monkeypatch):
-    """Nor ask the Orca, the GitHub, the OpenCode or the agy of whoever runs it: a test says what they answer (B-13)."""
-    for service in (Orca, GitHub, OpenCode, Antigravity):
+    """Nor ask the Orca, the GitHub or the OpenCode of whoever runs it: a test says what they answer (B-13)."""
+    for service in (Orca, GitHub, OpenCode):
         _, *rest = service.__init__.__defaults__
         monkeypatch.setattr(service.__init__, '__defaults__', ('/nonexistent', *rest))
-    # Nor connect to GitHub to publish: where it would, nobody listens, and no name is asked of anybody (A-18).
-    monkeypatch.setattr(review_transport, 'HOST', '127.0.0.1:1')
 
 
 # S3A-03: every rendering of the planning suites is the PDDL main@58d36dc would have written (S-3a).
-_SWEPT = ("test_planning", "test_planning_basis", "test_planning_binding", "test_binding_chain", "test_planning_ir")
+_SWEPT = ("test_planning", "test_planning_basis", "test_planning_ir")
 SWEEP = {"domains": 0, "problems": 0}
 
 

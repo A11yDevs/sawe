@@ -2,7 +2,6 @@
 
     <config>/sawe/domains/<name>/domain.json   domain definitions and policies
     <config>/sawe/profiles/<name>.json         project profiles
-    <config>/sawe/pilot.json                   authorization (human-owned)
     <state>/sawe/journal.db                    durable operation journal
 
 Loading this layout reads nothing and grants nothing.
@@ -13,7 +12,6 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-AUTHORIZATION_FILE = "pilot.json"
 
 
 def default_config_root() -> Path:
@@ -37,10 +35,6 @@ class ConfigLayout:
     @property
     def profiles_dir(self) -> Path:
         return self.root / "profiles"
-
-    @property
-    def authorization_file(self) -> Path:
-        return self.root / AUTHORIZATION_FILE
 
     def domain(self, name: str) -> Path:
         return self.domains_dir / name

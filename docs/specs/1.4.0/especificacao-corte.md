@@ -1,6 +1,6 @@
 # E1-c: o corte da execução
 
-**Estado:** autorizada pelo mantenedor em 31/12/2026, depois do merge da [#190](https://github.com/A11yDevs/sawe/pull/190). As decisões D-CE abaixo são propostas, e o merge da PR que as implementa as ratifica. Revista depois do [parecer da #191](https://github.com/A11yDevs/sawe/pull/191#issuecomment-8245953079) (R191-01 a R191-06). A entrega é uma pilha de PRs, e só entra em `main` junta, de baixo para cima. **Base:** `main@8f89949`. **Anexo:** [prompt](prompt-corte.md).
+**Estado:** autorizada pelo mantenedor em 31/12/2026, depois do merge da [#190](https://github.com/A11yDevs/sawe/pull/190). As decisões D-CE abaixo são propostas, e o merge da PR que as implementa as ratifica. Revista depois do [parecer da #191](https://github.com/A11yDevs/sawe/pull/191#issuecomment-8245953079) (R191-01 a R191-06). A entrega é uma pilha de PRs, de baixo para cima: a especificação ([#191](https://github.com/A11yDevs/sawe/pull/191)), a evidência contestada ([#192](https://github.com/A11yDevs/sawe/pull/192)) e o corte. As duas primeiras podem entrar em `main` antes do corte, porque nenhuma retira algo de que ele depende. **Base:** `main@8f89949`. **Anexo:** [prompt](prompt-corte.md).
 
 ## 1. O problema
 
@@ -94,6 +94,13 @@ Duas lacunas da E1-b, achadas ao compará-la com a SEP, entram junto.
 ## 6. Mutações focais
 
 Cada uma tem de derrubar um teste: aceitar `DISMISSED` em `stands`; olhar a dispensa só depois de `witness`, ou só na primeira prova, ou só entre os pareceres aceitos; fazer `DISMISSED` desfazer a conclusão de B; olhar todas as checagens gravadas; tratar checagem ausente como satisfeita; criar contrato em `register`; dar operação com contrato por provada só pela publicação; comparar operações com contrato em software; escolher o domínio pelas capacidades; aceitar em silêncio cada configuração antiga, também no exemplo documental; deixar um comando retirado no parser; dar ao Orca ou ao GitHub um argumento que escreve.
+
+## 6.1. O que a implementação mostrou
+
+- **Quando a configuração antiga é recusada:** sempre, e antes de ler ou gravar qualquer coisa, por todos os que recebem um perfil: `next`, contexto, plano, `register`, `track` e `associate`, nos dois domínios. Vale também numa issue sem PR, e quando o GitHub não responde (R193-01, R193-04 e R193-05). Por nome, a resposta continua sem texto (`REQUEST_FAILED`): o motivo aparece nos comandos, como `sawe next`.
+- **De quem é o fim observado:** o Orca tem de responder do mesmo despacho, run e tarefa que foram registrados, com contrato ou sem ele. Se não, nada do que ele diz conta, nem o fim visto antes: a operação fica como está, com `another_execution` (R193-02). Antes, só as operações com contrato eram conferidas, e o corte as retira.
+- **Protocolo de tentativas (D-CE-11):** os oráculos dele estavam nos testes do despacho e da recuperação. Passaram a `tests/test_attempts.py`, direto sobre o journal.
+- **Compatibilidade (D-CE-13):** quem escreve os journals antigos são os scripts da própria árvore da 1.3.0. Assim, eles não dependem do que saiu daqui. As regras `sawe.binding` e `sawe.recovery` deixam de existir na candidata.
 
 ## 7. Limites
 

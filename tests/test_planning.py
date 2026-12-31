@@ -377,7 +377,7 @@ class Documents:
 
     def run(self, *args, code=0, host=None):
         got = main(["--config-dir", str(self.path), "--state-dir", str(self.path / "state"), *args],
-                   runtimes=[host or demo.DocumentsHost(self.tools())], extensions=[demo.DocumentCommands()])
+                   runtimes=[host or demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out
@@ -394,8 +394,11 @@ class Documents:
         return self.run("plan", "report", "--profile", "documents", *extra, code=code, host=host)
 
     def dispatch(self, capability):
-        out = self.run("dispatch", "report", "--profile", "documents", "--capability", capability, "--live")
-        return self.run("operation", "track", out["receipt"]["execution"], "--profile", "documents")
+        """Somebody runs a tool, and tells SAWE of it, which looks at what came out."""
+        execution = f"run-{len(self.calls) + 1}"
+        demo.run(self.path / "library/report", capability, execution, self.tools())
+        self.run("operation", "register", "report", "--profile", "documents", "--dispatch", execution, "--purpose", capability)
+        return self.run("operation", "track", execution, "--profile", "documents")
 
 
 needs_opa = pytest.mark.skipif(shutil.which("opa") is None and not os.environ.get("SAWE_REQUIRE_OPA"),
@@ -446,16 +449,7 @@ def test_a03_documents_goal_proven_by_its_operation(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
     for capability in ("extract_structure", "validate_structure", "correct_structure", "validate_structure"):
         docs.dispatch(capability)
-    out = docs.run("next", "report", "--profile", "documents")
-    decision = docs.path / "decision.json"
-    from datetime import datetime, timedelta, timezone
-    decision.write_text(json.dumps({
-        "approved": True, "authority_id": "human-1", "profile": "documents", "target": "report",
-        "capabilities": ["export_document"], "parameters_digest": out["decision"]["parameters_digest"],
-        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}))
-    exported = docs.run("--authorization", str(decision), "dispatch", "report", "--profile", "documents",
-                        "--capability", "export_document", "--live")
-    docs.run("operation", "track", exported["receipt"]["execution"], "--profile", "documents")
+    docs.dispatch("export_document")
     result = docs.plan()
     assert result["status"] == "goal_satisfied" and result["steps"] == []
     # Exported but not by a proven operation of this document: the goal is not satisfied.
@@ -479,7 +473,7 @@ def test_a08_documents_pending_operation_abstains(tmp_path, capsys):
 
 def test_a09_documents_snapshot_changed_during_the_reading_abstains(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
-    host = demo.DocumentsHost(docs.tools())
+    host = demo.DocumentsHost()
     original = host._state
 
     def moved(journal, profile, target):
@@ -554,9 +548,9 @@ class Software:
         define_domain(path, **({"capabilities": capabilities} if capabilities is not None else {}))
         (path / "profiles").mkdir()
         config = {**PROFILE, **({"planning": planning_ref} if planning_ref else {})}
-        (path / "profiles/p.json").write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "d",
+        (path / "profiles/p.json").write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "software-development",
                                                           "config": config}))
-        self.profile = ProjectProfile(name="p", file=path / "profiles/p.json", domain="d", config=config)
+        self.profile = ProjectProfile(name="p", file=path / "profiles/p.json", domain="software-development", config=config)
 
     def runtime(self):
         from sawe_orca.github import GitHub

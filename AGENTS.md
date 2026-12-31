@@ -8,8 +8,8 @@ This file is where a new session starts. What is implemented is in [current.md](
 - Put what issues, PRs, reviews and merges mean in `sawe_dev`, which imports no integration; put concrete operations and formats in integration packages (`sawe_orca`).
 - A new domain must not need a change in `sawe`. `examples/documents` is the test of that.
 - Do not infer execution success or retry an uncertain side effect. Unknown never becomes false, and an expected effect is not an observed fact.
-- Keep the pilot default read-only; never launch live workers from tests or CI.
-- Supervised single-step guided execution (`sawe step`, G-1 in `examples/documents` and G-2 in software via `dispatch_pilot.guided_main` in fixtures) is in `main` and in `v1.0.0`. Its cycle with real workers ran only on a replayed PR (V1-05a, [#93](https://github.com/A11yDevs/sawe/issues/93)); the live pilot (G-3) on ongoing work ([#103](https://github.com/A11yDevs/sawe/issues/103)), persistent workflow state, bot dispatch and authorization enforcement are future increments. No automatic merge or cleanup.
+- Never launch live workers from tests or CI.
+- SAWE observes, records and verifies: nothing in the packages starts a worker, writes on GitHub or reads an authorization ([SEP-0006](docs/architecture/sep/sep-0006-delimitacao-de-responsabilidade.md), `tests/test_cut.py`). No automatic merge or cleanup.
 - The planning golden (`tests/fixtures/planning/golden/`) changes only by a decision, through its `regenerate.py`.
 
 ## Gates
@@ -18,7 +18,7 @@ Run before submitting changes, with OPA 1.x in the `PATH`:
 
 ```sh
 SAWE_REQUIRE_OPA=1 python -m pytest -q
-(set -e; for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
+(set -e; for policies in tests/fixtures/domains/software-development/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
 git diff --check
 ```
 

@@ -240,8 +240,6 @@ def decisions(result: Mapping[str, Any] | None, records: Sequence[Mapping[str, A
             found.append({"decision": "merge", "ready": result["merge_ready"], "recommended_by": asked})
         if waiting := result["required_checks"]["awaiting_approval"]:
             found.append({"decision": "allow_checks", "workflows": waiting})
-    found += [{"decision": "abandon_operation", "operation": o["id"]} for o in operations
-              if o["recorded_state"] == "worker_completed" and o["recorded"]["objective"] != "proven" and "superseded_by" not in o]
     if result is not None and (result["merged"] or result["state"] == "CLOSED"):
         found += [{"decision": "cleanup", "resource": r["id"]} for r in resources if r["answer"] == FOUND]
     # A finding nobody has to correct before the merge. It is not an issue, and none is known to exist.

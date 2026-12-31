@@ -7,6 +7,16 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
 TYPES = {"string": str, "boolean": bool, "object": dict, "array": list}
+# What 1.4.0 took out of the surface of the 1.x (SEP-0006, D-CE-5 to D-CE-7). The file of that surface stays as it was: it is history.
+WENT = ("operation close", "operation recover", "check", "dispatch", "step")
+WENT_OPTIONS = ("--authorization", "--config", "--bindings")
+# Every invocation of what went, with what it needed: each is a usage error now, wherever it is written.
+REFUSED = (
+    ["dispatch", "a/b#1", "--profile", "p", "--live"], ["check", "a/b#1", "--profile", "p"], ["step", "a/b#1", "--profile", "p"],
+    ["operation", "close", "op_1", "--profile", "p", "--reason", "r"], ["operation", "recover", "op_1", "--profile", "p"],
+    ["worker", "dispatch", "a/b#1"], ["worker", "permissions", "show"], ["review", "publish", "a/b#1"], ["permissions", "show"],
+    ["--authorization", "grant.json", "status"], ["--config", "grant.json", "status"], ["status", "--authorization", "grant.json"],
+    ["plan", "a/b#1", "--profile", "p", "--bindings"])
 KIND = {"string": "texto", "boolean": "booleano", "integer": "inteiro", "number": "número", "object": "objeto", "array": "lista"}
 
 
@@ -87,6 +97,17 @@ def problems(surface: Mapping[str, Any], command: str, answer: Any, code: int,
             found.append((row["name"], f"code {code}"))
         found += missing(answer, {**row["fields"], **(row.get("software", {}) if software else {})})
     return found
+
+
+def left(table: Mapping[str, Any]) -> dict[str, Any]:
+    """What of the surface of the 1.x is still there until ``surface-2`` (D-CE-12): it answers as it did, but for the capabilities of
+    a domain, which are a list of names (D-CE-5)."""
+    commands = json.loads(json.dumps({name: spec for name, spec in table["commands"].items() if name not in WENT}))
+    for spec in commands.values():
+        spec["options"] = [o for o in spec["options"] if o not in WENT_OPTIONS]
+        spec["answers"] = [row for row in spec["answers"] if not set(row.get("when") or ()) & set(WENT_OPTIONS)]
+    commands["domain show"]["answers"][0]["fields"]["capabilities"] = "array"
+    return {"error": table["error"], "global_options": [o for o in table["global_options"] if o not in WENT_OPTIONS], "commands": commands}
 
 
 # --- Markdown table rendering for docs/architecture/public-surface.md -------------------------------------------

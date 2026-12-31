@@ -21,14 +21,11 @@ ROLES = {'implementation-report': 'developer', 'correction-report': 'developer',
          'architectural-reassessment': 'architect'}
 
 
-def define_domain(config, name='d', capabilities=(('orca', 'dispatch_developer'),)):
-    """The definition a profile refers to, with a policy that allows nothing."""
+def define_domain(config, name='software-development', capabilities=('dispatch_developer',)):
+    """The definition a profile refers to: the name of who serves it, and the activities of its work."""
     directory = config / 'domains' / name
     directory.mkdir(parents=True)
-    (directory / 'guard.rego').write_text('package t\ndecision := {"allow": false, "reasons": ["NO"]}\n')
-    (directory / 'domain.json').write_text(json.dumps({
-        'schema_version': 1, 'name': name, 'policy': {'file': 'guard.rego', 'query': 'data.t.decision'},
-        'capabilities': {capability: {'adapter': adapter} for adapter, capability in capabilities}}))
+    (directory / 'domain.json').write_text(json.dumps({'schema_version': 2, 'name': name, 'capabilities': list(capabilities)}))
 
 
 PASSED = [{'name': 'tests', 'status': 'COMPLETED', 'conclusion': 'SUCCESS'}]
@@ -210,7 +207,7 @@ class Observer:
 
     def __init__(self, pull, path: Path, **config):
         self.pull, self.path = pull, path
-        self.profile = ProjectProfile(name='p', file=path / 'p.json', domain='d', config={**PROFILE, **config})
+        self.profile = ProjectProfile(name='p', file=path / 'p.json', domain='software-development', config={**PROFILE, **config})
 
     @property
     def journal(self):

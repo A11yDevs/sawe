@@ -170,15 +170,14 @@ def test_C0_01_nor_the_address_of_what_was_told_in_two_ways(place, monkeypatch, 
     unmarked(place)
 
 
-@pytest.mark.parametrize('asked', ['session', 'permissions'])
-def test_C0_01_what_a_runtime_says_of_its_failure_is_shown_and_not_recorded(tmp_path, capsys, monkeypatch, text, asked):
+def test_C0_01_what_a_runtime_says_of_its_failure_is_shown_and_not_recorded(tmp_path, capsys, monkeypatch, text):
     """One that is not of this package, which says nothing of what may be kept."""
     desk = Desk(tmp_path, capsys)
     dispatch = begun(desk)
 
     def fails(*_):
         raise RuntimeEvidenceError(text)
-    monkeypatch.setattr(OpenCode, asked, fails)
+    monkeypatch.setattr(OpenCode, 'session', fails)
     shown(next(n for n in desk.track(dispatch)['observation']['notes'] if 'MARKERTWO' in n))
     assert 'RuntimeEvidenceError: not known' in recorded(desk, dispatch)['notes']
     unmarked(desk)
@@ -221,24 +220,9 @@ def test_C0_03_a_gap_is_recorded_and_nothing_is_given_up_on_it(tmp_path, capsys,
         for observation in (result['observation'], kept):
             state, why = admitted('abandon', 'worker_completed', observation)
             assert state == 'worker_completed' and why.startswith('not all was read: comments: ')
-        refused = press.close(dispatch, code=1, bound=('pr', PR))['message']
-        assert refused.startswith('operation not abandoned: not all was read: comments: ') and 'token=***' in refused
-        assert 'MARKERONE' not in refused and press.operation(dispatch)['state'] == 'worker_completed'
+        assert press.operation(dispatch)['state'] == 'worker_completed'
     unmarked(press)
     assert press.track(dispatch)['state'] == 'failed'  # once it is read
-
-
-def test_C0_03_close_compares_what_it_judged_with_what_is_recorded(tmp_path, capsys, monkeypatch, text):
-    """A text that is only in the answer is no other observation: what may be given up is."""
-    desk = Desk(tmp_path, capsys)
-    dispatch = begun(desk)
-    desk.host.finish(dispatch)
-
-    def fails(*_):
-        raise RuntimeEvidenceError(text)
-    monkeypatch.setattr(OpenCode, 'session', fails)
-    assert desk.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
-    unmarked(desk)
 
 
 def test_C0_03_a_note_of_sawe_stays_as_it_is(place):

@@ -14,7 +14,7 @@ from sawe_dev.findings import NO_PRIOR, PRIOR, PRIOR_UNKNOWN
 from sawe_dev.published import COMMENT, REVIEW, Page, Published, gather
 from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.acp import classified
-from sawe_orca.adapter import reconcile_operations
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.orca import Orca, OrcaError, observed
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import (READ, SimulatedGitHub, SimulatedOrca, comment, confirmed_review, gaps, hall,  # noqa: F401
@@ -446,19 +446,6 @@ def test_M13_reading_neither_writes_nor_takes_back(hall, what):
     else:
         hall.lose('comments')
         assert outcome(ends(hall, dispatch)) == ('committed', 'ended', True)
-
-
-@pytest.mark.parametrize('what', ['whole', 'no_authority', 'partial'])
-def test_M14_giving_up_needs_an_authority_and_the_whole_list(hall, what):
-    dispatch = reviewer(hall)
-    assert ends(hall, dispatch)['state'] == 'worker_completed'
-    if what == 'partial':
-        hall.lose('reviews')
-    if what == 'whole':
-        assert hall.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
-    else:
-        hall.close(dispatch, code=1, bound=('pr', PR), **({'authority_id': None} if what == 'no_authority' else {}))
-        assert hall.run('operation', 'show', dispatch)['state'] == 'worker_completed'
 
 
 # What a review that stands nowhere is worth ------------------------------------------------------------

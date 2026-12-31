@@ -1,35 +1,24 @@
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 
-from sawe import Action, Capability, Engine, DomainError, load_domain
-from sawe.opa import OPA
+from sawe import DomainError, load_domain
 
 ROOT = Path(__file__).parents[1]
-FIXTURE = ROOT / "tests/fixtures/domains/orca-pilot"
+FIXTURE = ROOT / "tests/fixtures/domains/software-development"
 
 
 def write_domain(directory: Path, **overrides) -> Path:
-    data = {
-        "schema_version": 1,
-        "name": "sample",
-        "policy": {"file": "policies/guard.rego", "query": "data.sawe.sample.decision"},
-        "capabilities": {"act": {"adapter": "local"}},
-    }
-    data.update(overrides)
-    (directory / "policies").mkdir(parents=True, exist_ok=True)
-    (directory / "policies/guard.rego").write_text("package sawe.sample\nimport rego.v1\ndefault allow := true\ndecision := {\"allow\": allow, \"reasons\": []}\n")
+    data = {"schema_version": 2, "name": "sample", "capabilities": ["act"], **overrides}
     (directory / "domain.json").write_text(json.dumps(data))
     return directory
 
 
 def test_loads_fixture_domain():
     domain = load_domain(FIXTURE)
-    assert domain.name == "orca-pilot"
-    assert domain.policy.query == "data.sawe.pilot.decision"
-    assert domain.capabilities["dispatch_developer"]["adapter"] == "orca"
+    assert (domain.name, domain.directory) == ("software-development", FIXTURE)
+    assert "dispatch_developer" in domain.capabilities
 
 
 def test_rejects_unknown_key(tmp_path):
@@ -38,28 +27,29 @@ def test_rejects_unknown_key(tmp_path):
         load_domain(tmp_path)
 
 
-def test_rejects_schema_version(tmp_path):
-    write_domain(tmp_path, schema_version=2)
-    with pytest.raises(DomainError, match="schema_version"):
+@pytest.mark.parametrize("version", [0, 3, "2", True, None])
+def test_rejects_schema_version(tmp_path, version):
+    write_domain(tmp_path, schema_version=version)
+    with pytest.raises(DomainError, match="unsupported schema_version"):
         load_domain(tmp_path)
 
 
-def test_rejects_missing_policy(tmp_path):
-    write_domain(tmp_path)
-    (tmp_path / "policies/guard.rego").unlink()
-    with pytest.raises(DomainError, match="missing"):
+def test_ce_08_the_form_of_before_1_4_0_is_refused_and_says_what_to_change(tmp_path):
+    write_domain(tmp_path, schema_version=1, capabilities={"act": {"adapter": "local"}},
+                 policy={"file": "policies/guard.rego", "query": "data.x.decision"})
+    with pytest.raises(DomainError, match="write 2, leave out policy, and list the names of the capabilities"):
         load_domain(tmp_path)
 
 
-@pytest.mark.parametrize("path", ["../outside.rego", "/etc/guard.rego"])
-def test_rejects_escaping_policy(tmp_path, path):
-    write_domain(tmp_path, policy={"file": path, "query": "data.x.decision"})
-    with pytest.raises(DomainError):
+def test_ce_08_a_policy_is_an_unknown_key(tmp_path):
+    write_domain(tmp_path, policy={"file": "policies/guard.rego", "query": "data.x.decision"})
+    with pytest.raises(DomainError, match="unknown keys: policy"):
         load_domain(tmp_path)
 
 
-def test_rejects_empty_capabilities(tmp_path):
-    write_domain(tmp_path, capabilities={})
+@pytest.mark.parametrize("capabilities", [[], {}, {"act": {"adapter": "local"}}, "act", ["act", "act"], ["Act"], [1], None])
+def test_capabilities_are_a_list_of_different_names(tmp_path, capabilities):
+    write_domain(tmp_path, capabilities=capabilities)
     with pytest.raises(DomainError, match="capabilities"):
         load_domain(tmp_path)
 
@@ -73,35 +63,3 @@ def test_rejects_invalid_name(tmp_path):
 def test_missing_descriptor(tmp_path):
     with pytest.raises(DomainError, match="missing domain.json"):
         load_domain(tmp_path)
-
-
-def _policy(directory: Path, package: str, condition: str) -> Path:
-    (directory / "policies").mkdir(parents=True)
-    file = directory / "policies/guard.rego"
-    file.write_text(
-        f"package {package}\nimport rego.v1\n"
-        f"default allow := false\nallow if {{ input.action.name == \"act\"; {condition} }}\n"
-        "decision := {\"allow\": allow, \"reasons\": []}\n"
-    )
-    (directory / "domain.json").write_text(json.dumps({
-        "schema_version": 1, "name": package.split(".")[-1],
-        "policy": {"file": "policies/guard.rego", "query": f"data.{package}.decision"},
-        "capabilities": {"act": {"adapter": "local"}},
-    }))
-    return directory
-
-
-@pytest.mark.skipif(shutil.which("opa") is None, reason="OPA not installed")
-def test_same_engine_executes_two_domains(tmp_path):
-    first = load_domain(_policy(tmp_path / "first", "sawe.first", "input.facts.ready == true"))
-    second = load_domain(_policy(tmp_path / "second", "sawe.second", "input.facts.count > 0"))
-
-    def run(domain, facts):
-        engine = Engine(OPA(domain.policy.file, domain.policy.query), {
-            "act": Capability(lambda _: facts, lambda _: {"done": domain.name})})
-        return engine.run(Action("act", "target"), execute=True)
-
-    assert run(first, {"ready": True}) == {"status": "submitted", "receipt": {"done": "first"}}
-    assert run(second, {"count": 2}) == {"status": "submitted", "receipt": {"done": "second"}}
-    assert run(first, {"ready": False})["status"] == "denied"
-    assert run(second, {"count": 0})["status"] == "denied"

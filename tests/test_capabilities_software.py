@@ -48,7 +48,7 @@ def test_the_target_of_another_repository_is_refused_before_anything_is_read(des
         with pytest.raises(ValueError):
             OrcaRuntime.own_target(profile, target)
     runtime = OrcaRuntime(orca=object(), github=object())  # any reading would fail with another class
-    for name in ("workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.check@1", "workflow.register@1"):
+    for name in ("workflow.next@1", "workflow.context@1", "workflow.plan@1", "workflow.register@1"):
         more = {"dispatch": "d", "purpose": "implementation"} if name == "workflow.register@1" else {}
         code, answer = desk.named(name, {"target": "other/repo#1", **more}, runtime=runtime)
         assert (code, codes(answer), desk.err.split(":")[0]) == (1, ["REQUEST_FAILED"], "REQUEST_FAILED"), name
@@ -59,7 +59,7 @@ def test_this_domain_serves_all_of_them_with_its_own_fields_and_a_small_catalog(
     code, answer = desk.named("reflect.list@1", {})
     assert code == 0 and len(json.dumps(answer).encode()) <= 4096
     ids = {c["id"] for c in answer["result"]["capabilities"]}
-    assert set(EVERY) - ids == {"workflow.propose@1"}  # which is of the runtime that guides, and not of this one
+    assert set(EVERY) <= ids
     of = {n: desk.named("reflect.describe@1", {"capability": n})[1]["result"]["capability"] for n in ids if n in EVERY}
     for name, shown in of.items():
         assert shown["inputType"].startswith("software-development.") == CARDS[name].extended, name

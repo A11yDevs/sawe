@@ -240,7 +240,7 @@ class Hall(Room):
 
     def reading(self):
         return OrcaRuntime(**self.transports(), validator=self.validate).read(
-            ProjectProfile(name='p', file=self.path / 'p.json', domain='d', config={'repository': REPO}), PR, REPO)
+            ProjectProfile(name='p', file=self.path / 'p.json', domain='software-development', config={'repository': REPO}), PR, REPO)
 
     def prior(self, reference):
         read = self.reading()
@@ -303,7 +303,7 @@ def test_two_transports_give_the_same_facts_admissibility_and_references(hall):
 
 
 def hall_profile(hall):
-    return ProjectProfile(name='p', file=hall.path / 'p.json', domain='d',
+    return ProjectProfile(name='p', file=hall.path / 'p.json', domain='software-development',
                           config=json.loads((hall.path / 'profiles/p.json').read_text())['config'])
 
 
@@ -601,7 +601,6 @@ def test_nothing_published_is_not_said_of_what_was_not_read(hall):
     hall.lose('reviews')
     result = hall.track(dispatch)
     assert result['state'] == 'worker_completed' and result['observation']['objective']['effects'] == {'report_published': None}
-    assert 'not all was read: reviews: HTTP 502' in hall.close(dispatch, code=1)['message']
     hall.recover()
     assert hall.track(dispatch)['observation']['objective']['effects'] == {'report_published': False}
 
@@ -1075,9 +1074,8 @@ def test_a_dispatch_is_registered_as_running_only_if_it_is_known_to_be(hall, liv
     expectation = hall.register(dispatch, 'technical_review')['expectation']
     assert expectation['configuration']['running'] is running and expectation['snapshot'] == {
         'head': H1 if running else None, 'base': BASE if running else None, 'source': source}
-    result = hall.track(dispatch)['observation']['compatibility']
-    assert (result['timely'], result['status'], result['reason']) == (
-        (True, 'compatible', None) if running else (False, 'unverified', 'permissions_observed_later'))
+    result = hall.track(dispatch)['observation']['compatibility']  # its session says its profile whenever it is read
+    assert (result['status'], result['identity']) == ('compatible', 'expected')
 
 
 def test_what_was_declared_or_had_no_pr_does_not_depend_on_it(hall):

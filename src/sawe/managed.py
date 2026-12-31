@@ -13,44 +13,18 @@ from __future__ import annotations
 
 from typing import Any, Collection, Iterable, Mapping, Sequence
 
-COMPATIBLE, INCOMPATIBLE, CONDITIONAL, UNVERIFIED = "compatible", "incompatible", "conditional", "unverified"
+COMPATIBLE, INCOMPATIBLE, UNVERIFIED = "compatible", "incompatible", "unverified"
 PROVEN, UNMET, UNPROVEN, PENDING = "proven", "unmet", "unproven", "pending"
-SATISFIED, VIOLATED = "satisfied", "violated"
-# What a configuration says about one action; the absence of a rule is ``unknown``.
-ALLOWED, DENIED, ASKS, UNKNOWN = "allowed", "denied", "conditional", "unknown"
+SATISFIED, VIOLATED, CONDITIONAL, UNKNOWN = "satisfied", "violated", "conditional", "unknown"
 OPEN_STATES = ("submitted", "uncertain", "worker_completed")
 
 
-def compatibility(expected: Sequence[str], observed: Iterable[str] | None,
-                  permissions: Mapping[str, str] | None, *, timely: bool) -> dict[str, Any]:
-    """Whether the observed agent profile can act in the requested role.
-
-    ``permissions`` maps each required action to what the configuration says about
-    it. ``timely``: that configuration was read while the worker was running. One
-    read later does not prove, either way, what applied to the operation.
-    """
+def compatibility(expected: Sequence[str], observed: Iterable[str] | None) -> dict[str, Any]:
+    """Whether the observed agent profile is of those the requested role may have."""
     observed = sorted(set(observed or ()))
     identity = "unknown" if not observed else "another" if set(observed) - set(expected) else "expected"
-    effects = set((permissions or {}).values())
-    if identity == "unknown":
-        status, reason = UNVERIFIED, "profile_not_observed"
-    elif identity == "another":
-        status, reason = INCOMPATIBLE, "another_profile"
-    elif permissions is None:
-        status, reason = UNVERIFIED, "permissions_not_observed"
-    elif not timely:
-        status, reason = UNVERIFIED, "permissions_observed_later"
-    elif DENIED in effects:
-        status, reason = INCOMPATIBLE, "required_action_denied"
-    elif effects - {ALLOWED, ASKS}:
-        status, reason = UNVERIFIED, "permission_unknown"
-    elif ASKS in effects:
-        status, reason = CONDITIONAL, "required_action_conditional"
-    else:
-        status, reason = COMPATIBLE, None
-    return {"status": status, "reason": reason, "identity": identity, "expected": sorted(expected),
-            "observed": observed, "timely": timely,
-            "permissions": None if permissions is None else dict(permissions)}
+    status = {"expected": COMPATIBLE, "another": INCOMPATIBLE}.get(identity, UNVERIFIED)
+    return {"status": status, "identity": identity, "expected": sorted(expected), "observed": observed}
 
 
 def comply(checks: Mapping[str, str]) -> dict[str, Any]:
@@ -130,7 +104,6 @@ def next_state(state: str, assessment: Mapping[str, Any], accepted: bool) -> str
     if nothing and assessment["delivery"]["status"] == "none" and gave_up:
         return "failed"  # it says so, and nothing observed contradicts it
     return "worker_completed"
-
 
 
 def admitted(action: str, state: str, observation: Mapping[str, Any], *, accepted: bool = True,

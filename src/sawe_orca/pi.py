@@ -33,9 +33,6 @@ class Pi:
             raise RuntimeEvidenceError(f"unreadable Pi session: {type(exc).__name__}", ours=True) from None
         return found[0] if len(found) == 1 else None
 
-    def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> None:
-        return None
-
 
 def _session(entries: Sequence[Any], directory: str, dispatch: str) -> Session | None:
     if not entries or not isinstance(entries[0], Mapping) or entries[0].get("cwd") != directory:

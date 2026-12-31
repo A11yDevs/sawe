@@ -356,7 +356,7 @@ def test_o07_documents_validation_is_predicted_and_findings_stay_unknown(tmp_pat
 def test_o05_documents_artifact_changed_during_the_reading_abstains(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
     docs.dispatch("extract_structure")
-    host = demo.DocumentsHost(docs.tools())
+    host = demo.DocumentsHost()
     original = host._state
 
     def moved(journal, profile, target):
@@ -373,7 +373,7 @@ def test_o05_documents_artifact_changed_during_the_reading_abstains(tmp_path, ca
 
 def moving(docs, change):
     """A documents host that runs ``change`` in the middle of the query, after the copy of the journal was read."""
-    host = demo.DocumentsHost(docs.tools())
+    host = demo.DocumentsHost()
     original = host._state
 
     def state(journal, profile, target):
@@ -430,15 +430,7 @@ def test_o08_documents_export_proven_by_its_committed_operation(tmp_path, capsys
     docs = Documents(tmp_path, capsys)
     for capability in ("extract_structure", "validate_structure", "correct_structure", "validate_structure"):
         docs.dispatch(capability)
-    out = docs.run("next", "report", "--profile", "documents")
-    from datetime import datetime, timedelta, timezone
-    (docs.path / "decision.json").write_text(json.dumps({
-        "approved": True, "authority_id": "human-1", "profile": "documents", "target": "report",
-        "capabilities": ["export_document"], "parameters_digest": out["decision"]["parameters_digest"],
-        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}))
-    done = docs.run("--authorization", str(docs.path / "decision.json"), "dispatch", "report", "--profile", "documents",
-                    "--capability", "export_document", "--live")
-    docs.run("operation", "track", done["receipt"]["execution"], "--profile", "documents")
+    docs.dispatch("export_document")
     result = docs.plan()
     assert result["status"] == "goal_satisfied"
     assert result["observation_basis"]["facts"]["export_proven"] == {
@@ -467,7 +459,7 @@ def old_software(software):
     return planning.shadow(
         planned.CATALOG, basis["transitions"], basis["facts"],
         planning.proposal_of(result["transitions"], result["next"], result["next_kind"], snapshot),
-        capabilities={name for _, name in runtime.capabilities}, guards={k: v for k, v in GUARDS.items() if k in basis["facts"]},
+        capabilities={"dispatch_developer"}, guards={k: v for k, v in GUARDS.items() if k in basis["facts"]},
         human=MERGE_READINESS, waived=basis["waived"], held=basis["held"], prevented=basis["prevented"],
         holds=planned.HOLDS, snapshot=snapshot, coverage={"complete": not untold, "gaps": sorted(untold.values())})
 
@@ -692,7 +684,7 @@ def qualified_case(case, tmp_path, capsys):
     if case.startswith("documents"):
         docs = Documents(tmp_path, capsys)
         return docs.plan(*(("--goal", "validated") if case == "documents-validated" else ()), "--pddl")
-    v2_caps = (("orca", "dispatch_developer"), ("orca", "dispatch_architect"))
+    v2_caps = ("dispatch_developer", "dispatch_architect")
     if case == "software-v2-correction":
         pull, _ = reviewed()
         return Software(tmp_path, capsys, pull, planning_ref="dev.review-cycle@2", capabilities=v2_caps).plan(

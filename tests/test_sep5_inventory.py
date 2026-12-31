@@ -1,4 +1,6 @@
-"""The inventory of SEP-0005 (slice C0) leaves out nothing of the public surface, and says of it what the code says."""
+"""The inventory of SEP-0005 (slice C0) leaves out nothing of the public surface of its time, and says of what is still there what the code says.
+
+It is a portrait of 1.2.0, and 1.4.0 took out what executes (SEP-0006, E1-c): what went is told here by name, and the rest has to be there."""
 from __future__ import annotations
 
 import json
@@ -9,13 +11,14 @@ import pytest
 
 from sawe import cli
 from sawe.consumers import CAPABILITIES, SENSITIVE
-from sawe_orca.dispatch_pilot import GuidedRuntime
+from sawe_orca.runtime import OrcaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
 COMMANDS = json.loads((ROOT / "tests/fixtures/public_surface/surface-1.json").read_text(encoding="utf-8"))["commands"]
+WENT = ("check", "dispatch", "step", "operation close", "operation recover")  # in 1.4.0
 NOT_DONE = {"operation close": ("abstain", "refused"), "operation recover": ("abstain", "refused", "not_recoverable")}  # the surface says ``*``
-CLASSES = {of.command: of.kind for of in CAPABILITIES.values()}
+CLASSES = {of.command: of.kind for of in CAPABILITIES.values() if of.kind != SENSITIVE}
 OUTCOMES = {"ok", "observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error"}
 
 
@@ -38,7 +41,10 @@ def wrong(page: str = PAGE) -> list[str]:
         if spec is None or option and f"--{option}" not in spec["options"]:
             found.append(f"not of the surface: {form}")
             continue
-        if today != (SENSITIVE if option == "live" else CLASSES.get(form) or CLASSES[command]):
+        if command in WENT:
+            if command in CLASSES or identity in CAPABILITIES and CAPABILITIES[identity].kind != SENSITIVE:
+                found.append(f"it is still there: {form}")
+        elif today != (CLASSES.get(form) or CLASSES.get(command)):
             found.append(f"another class: {form}")
         if own != today and form != "dispatch":  # without --live it is ``check``
             found.append(f"the class of the ID is not the one of today: {form}")
@@ -65,12 +71,14 @@ def test_what_is_wrong_in_the_table_is_found(was, becomes, found):
     assert found in wrong(PAGE.replace(was, becomes))
 
 
-def test_every_binding_is_in_the_code():
+def test_every_binding_is_in_the_code_and_none_of_what_went_is():
+    kept = {name for form, *_, binding in forms() if not form.startswith(WENT) for name in re.findall(r"`([^`]+)`", binding)}
     for form, *_, binding in forms():
         names = re.findall(r"`([^`]+)`", binding)
         assert names, form
-        for name in names:
-            assert callable(getattr(GuidedRuntime, name.removeprefix("Runtime.")) if name.startswith("Runtime.") else getattr(cli, name)), name
+        for name in {*names} - (kept if form.startswith(WENT) else set()):
+            there = getattr(OrcaRuntime, name.removeprefix("Runtime."), None) if name.startswith("Runtime.") else getattr(cli, name, None)
+            assert (there is None) if form.startswith(WENT) else callable(there), (form, name)
 
 
 def answers() -> dict[tuple[str, str], set[int]]:

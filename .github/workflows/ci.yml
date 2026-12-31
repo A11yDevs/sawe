@@ -36,7 +36,7 @@ jobs:
       - name: The policies, one domain at a time
         run: |
           set -e
-          for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do
+          for policies in tests/fixtures/domains/software-development/policies examples/documents/domains/documents-demo/policies; do
             opa check --strict $policies
             opa test $policies -v
           done
@@ -110,8 +110,8 @@ jobs:
               shown = witness("w", realization=True, reference=True, attribution=attribution, applicability="current")
               assert evaluate(contract, effects, lambda leaf: ([shown], True, None))["satisfaction"] is expected
           EOF
-      - name: Verify 1.0.0 public surface on installed wheel
-        run: python -I tests/wheel_surface.py tests/fixtures/public_surface/surface-1.json examples/documents
+      - name: Ask the installed wheel for what it offers, and for what it does not any more
+        run: python -I tests/wheel_surface.py examples/documents
       - run: sawe demo README.md
       - uses: actions/upload-artifact@v4
         with:

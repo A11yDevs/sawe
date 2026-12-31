@@ -1,6 +1,6 @@
 """The extended state machine of the kernel (SEP-0004, E2-01 to E2-03 and E2-08): what is one, and what it answers.
 
-What each owner decides with its own is for ``test_follow``."""
+What each owner decides with its own is for its own tests."""
 from __future__ import annotations
 
 import itertools
@@ -15,7 +15,7 @@ from sawe.machine import ADMITTED, REFUSED, UNKNOWN, Machine, MachineError, pars
 
 ROOT = Path(__file__).parents[1]
 FORM = Draft202012Validator(json.loads((ROOT / "tests/fixtures/machines/machine.schema.json").read_text(encoding="utf-8")))
-MACHINES = [ROOT / "src/sawe_orca/machines/follow.jsonc", ROOT / "examples/documents/machines/follow.jsonc"]
+MACHINES = [ROOT / "src/sawe_orca/machines/follow.jsonc", ROOT / "examples/documents/machines/track.jsonc"]
 
 
 def base(**change):

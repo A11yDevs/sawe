@@ -260,13 +260,6 @@ def test_s3a_09_the_same_query_is_the_same_ir():
     assert planning_ir.digest(rebuilt) == first["model"]["domain_sha256"]
 
 
-def test_s3a_09_the_order_of_the_registries_of_a_host_changes_nothing():
-    from test_planning_binding import INSTALLED, VERSIONS, bound, shadow
-    answers = {shadow(bindings=bound(installed=list(order), implementations=dict(sorted(VERSIONS.items(), reverse=r))))
-               ["model"]["domain_sha256"] for r, order in ((False, sorted(INSTALLED)), (True, sorted(INSTALLED, reverse=True)))}
-    assert answers == {shadow()["model"]["domain_sha256"]}
-
-
 # --- S3A-10, S3A-11 · the kernel, and what did not change -----------------------------------------------------------
 
 def test_s3a_10_planning_ir_imports_nothing_of_a_domain_or_of_the_other_slices():
@@ -276,15 +269,12 @@ def test_s3a_10_planning_ir_imports_nothing_of_a_domain_or_of_the_other_slices()
     assert imported <= {"__future__", "hashlib", "json", "typing"}
 
 
-# The rules and tables of the S-1b2, S-2b and S-1b3, as they are in main@58d36dc (SHA-256, first 16).
+# The rules and tables of the S-1b2, as they are in main@58d36dc (SHA-256, first 16). Those of the S-2b and S-1b3 left with
+# what executes (SEP-0006, E1-c).
 PINNED = {
     "src/sawe/reconciliation/rules/reconciliation.clp": "eeded7593dcac66c",
     "src/sawe_orca/rules/reconciliation.clp": "3151138da026a132",
-    "src/sawe/planning_binding/rules/binding.clp": "b58549dc2b611145",
-    "src/sawe/recovery/rules/recovery.clp": "d2f2f6b7ed9a7953",
-    "tests/fixtures/reconciliation/tables.json": "f5e32804515c48aa",
-    "tests/fixtures/binding/tables.json": "7b1d8b30cd8aa33f",
-    "tests/fixtures/recovery/tables.json": "00dc2abe0e375942"}
+    "tests/fixtures/reconciliation/tables.json": "f5e32804515c48aa"}
 
 
 def test_s3a_11_the_rules_and_tables_of_the_earlier_slices_are_main_s():
