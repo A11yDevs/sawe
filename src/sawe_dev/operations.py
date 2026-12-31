@@ -294,6 +294,20 @@ def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], art
     return told, min(dates) if dates and None not in dates else None
 
 
+def current_then(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]]) -> bool | None:
+    """Whether what proved an operation was of the revision that was current when it was judged. None if nobody can tell.
+
+    A worker may push again after it published its report. The HEAD it delivered is then known from git, and no report says of which
+    base: it is the one that the reports that proved this same operation say it worked on, if they say one, and only one."""
+    snapshots = json.loads(record["observation"]).get("snapshots") or {}
+    applies, delivered, current = snapshots.get("applies_to_current"), snapshots.get("delivered") or {}, snapshots.get("current") or {}
+    if applies is not None or delivered.get("source") != "git" or delivered.get("base") is not None:
+        return applies
+    published = deliveries(json.loads(record["expectation"]), accepted)
+    bases = {(published.get(report) or {}).get("base") for report in json.loads(record["observation"])["delivery"]["confirmed"]}
+    return matches({"head": delivered.get("head"), "base": bases.pop()}, current) if len(bases) == 1 else None
+
+
 def bound(artifact: Mapping[str, Any], repository: str, pr: int) -> dict[str, Any]:
     """Which publication something was proven of, and which text it had."""
     return {"repository": repository, "pr": pr, **{k: artifact.get(k) for k in ("kind", "number", "node", "version")}}

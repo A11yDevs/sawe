@@ -1,8 +1,8 @@
 # E3: a candidata da 1.4.0
 
-**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA são propostas, e o merge da PR que traz este texto as ratifica. O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
+**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 é proposta, e o merge da PR que a traz a ratifica. O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
 
-## 1. Decisões propostas
+## 1. Decisões
 
 | ID | Decisão |
 | --- | --- |
@@ -14,7 +14,7 @@
 
 ## 2. Qualificação
 
-Sobre o commit do merge desta PR.
+Sobre o commit do merge da PR que mudou o pacote por último.
 
 | ID | Checagem | Exigido |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Sobre o commit do merge desta PR.
 
 | Passo | Quem |
 | --- | --- |
-| 1. Mesclar esta PR | Mantenedor |
+| 1. Mesclar a PR da candidata | Mantenedor |
 | 2. Qualificar a wheel e registrar o SHA-256 | Arquiteto |
 | 3. Instalar a candidata no Mac. A configuração já foi convertida pelo `sawe-setup`, e as pendências antigas continuam abertas (D-IN-10) | Agente, com a autorização do mantenedor |
 | 4. Conferir o resto do [corte](plano.md#6-o-corte-na-sua-máquina): regras antigas nos worktrees, autorizações abertas, cópia do journal e a wheel da 1.3.0 guardada | Agente, só lendo; o que mudar algo é perguntado |
@@ -49,3 +49,15 @@ SAWE_WHEEL=/caminho/sawe_engine-1.4.0-py3-none-any.whl SAWE_WHEEL_SHA256=... sh 
 ```
 
 O instalador guarda no ambiente qual wheel instalou. Para voltar à `main`, basta rodá-lo sem as duas variáveis. O journal e a configuração não mudam.
+
+## 5. A segunda candidata
+
+A primeira saiu de `db607e7`, com o SHA-256 `4057bcddb3c2a3b7cfdd4bc31afc645ab0f7bfcc08ffc3284035d5e8c88d169d`. Foi qualificada e passou nos 17 passos do aceite do painel, mas não será publicada: o caso real mostrou um defeito.
+
+**O defeito.** O primeiro despacho falhou, e o segundo entregou. Mesmo assim, a primeira tentativa continuou segurando o trabalho, com `not_current_then`. O segundo worker tinha publicado o relatório, enviado mais um commit e publicado um `correction-report` antes de terminar. O SAWE sabia pelo git qual era o HEAD entregue, mas nenhum relatório esperado falava dele, e a base ficou desconhecida. "Não sei" foi tratado como "não era a revisão atual", e `workflow.next@1` pedia uma pessoa sem necessidade.
+
+| ID | Decisão proposta |
+| --- | --- |
+| D-CA-6 | **Quando o HEAD entregue é conhecido pelo git e a base não, vale a base que os relatórios que provaram a própria operação declaram, se declaram uma só.** Ela é comparada com a revisão gravada quando a operação foi julgada. Base diferente, HEAD de outra pessoa ou base não declarada continuam sem superar. Nada é gravado de outro jeito, e a operação que já está no journal é solta sem novo `workflow.track@1` |
+
+Pela D-CA-2, a correção faz outra candidata. Ela repete a qualificação inteira. No Mac, confere-se a instalação, o que o painel mostra da primeira tentativa e o caso real, que ficou parado à espera dela. Os outros passos do aceite não são repetidos: só mudou a regra acima.

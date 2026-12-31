@@ -281,6 +281,48 @@ def test_aj_04_what_was_delivered_on_a_revision_that_was_not_the_one_of_then(she
         desk.change(b, "state", "abandoned")
 
 
+def again(desk, *, base=None, changed=None, mine=True):
+    """The real case of 1.4.0: the worker that replaces the first publishes its report, pushes again, says so in another, and ends."""
+    a = desk.fails(target=f"{REPO}#{ISSUE}")
+    b, execution = desk.starts(None, target=f"{REPO}#{ISSUE}")
+    desk.open_pull(execution)
+    desk.deliver(execution)
+    desk.pull.head = H3
+    desk.commits.append(H3)
+    if mine:
+        desk.host.push(execution, H3)
+        desk.pull.report("correction-report")
+        desk.host.publish(execution, desk.pull)
+    desk.pull.base = base or desk.pull.base
+    desk.host.finish(execution)
+    assert desk.track(b)["state"] == "committed"
+    return a, b
+
+
+def test_e3_one_that_pushed_again_after_its_report_supersedes(desk):
+    a, b = again(desk)
+    seen = desk.told(b)["snapshots"]
+    assert (seen["delivered"], seen["applies_to_current"]) == ({"head": H3, "base": None, "source": "git"}, None)
+    desk.lets_go(a, b)  # by what was recorded before: nobody has to follow it again
+    desk.pull.head = H1
+    desk.lets_go(a, b)  # and a new revision does not bring it back
+
+
+@pytest.mark.parametrize("how", [{"base": "e" * 40}, {"mine": False}])
+def test_e3_nor_if_the_base_moved_or_the_last_push_is_of_somebody_else(desk, how):
+    a, _ = again(desk, **how)
+    desk.holds(a, "not_current_then")
+
+
+def test_e3_a_head_that_is_not_known_from_git_or_of_then_is_no_answer(desk):
+    a, b = again(desk)
+    told = desk.told(b)["snapshots"]
+    desk.change(b, "observation", "snapshots", "delivered", "source", "report")
+    desk.holds(a, "not_current_then")
+    desk.change(b, "observation", "snapshots", {**told, "current": None})
+    desk.holds(a, "not_current_then")
+
+
 @pytest.mark.parametrize("path", [("purpose", "reassessment"), ("findings", [])])
 def test_aj_04_aj_09_in_software_another_purpose_or_fewer_findings(desk, path):
     a, b = desk.fails(), desk.proves()
