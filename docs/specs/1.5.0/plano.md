@@ -17,7 +17,7 @@
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12. **Implementada em PR de rascunho**; as D-VP se ratificam no merge |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
-| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-8 respondidas |
+| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
 | **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) | P1-0; painel da 1.4.0 aceito | Aceite em instalação nova e existente |
 | **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) | P1 | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
@@ -29,7 +29,7 @@
 
 ### O que a P3-b precisa resolver
 
-O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O mesmo vale para o catálogo e as listas do perfil, sempre mostrados antes de gravar.
+O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O catálogo e as listas do perfil só mudam a pedido, sempre mostrados antes de gravar. O detalhe está na [especificação da P3-b](especificacao-instalacao-existente.md).
 
 ## 3. A 1.4.0 não é tocada
 
@@ -87,3 +87,28 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 ## 7. O caso real
 
 Segue o molde do [piloto da 1.4.0](../1.4.0/piloto.md): uma issue que já seria feita, autorizada pelo mantenedor, com a candidata e o painel qualificados. Observa também: quantas propostas foram avaliadas e com que resposta; se alguma recusa mudou uma decisão; comandos, trocas de janela e tempo até achar um impedimento. Se nenhuma recusa ocorrer, o relato diz isso. Nada é provocado.
+
+## 8. O que o caso real da 1.4.0 já mostrou
+
+Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no provedor do modelo, comparando o painel 0.1.0 com a CLI. É um relato parcial, recebido enquanto o caso corre; o relato final da 1.4.0 vale mais que este resumo. Painel e CLI concordaram. **Nada disto muda a 1.4.0.**
+
+| O que se viu | O que falta | Onde entra |
+| --- | --- | --- |
+| O painel diz só "terminou, sem prova"; a CLI diz que a tentativa parou sem entregar | Mostrar o que a resposta já traz | P4, UX-06 |
+| Só a CLI mostra modelo e agente de cada tentativa, a operação de cada lacuna de autoria e a PR candidata | O mesmo | P4, UX-06 |
+| Só a CLI mostra worktree, branch e título da issue | O mesmo. O título é texto de terceiro: aparece como texto | P1, UX-02, para a pessoa reconhecer o trabalho |
+| `not_proven`, `not_tracked_yet` e os nomes dos eventos aparecem em inglês | Traduzir, com o código ao lado (D-PN-10). Um teste compara os códigos que o SAWE declara com os que o painel traduz | P1, porque é pequeno e independente |
+| **Nem o painel nem o contexto dizem por que a tentativa falhou** (HTTP 410 do provedor) | Falta no contrato, e não só no painel. Conferir se a plataforma informa o motivo ao SAWE. Se informa, levá-lo como relato dela, e não como causa provada; se não, dizer "motivo não informado" | SAWE, junto da P3-c, com especificação própria |
+| Associar com um clique o trabalho pendente do perfil funcionou bem | Conservar | P1, UX-02 |
+| O OpenCode do coordenador negava a `sawe` e a skill, e isso só apareceu na hora de usar | O SAWE não lê nem gera permissões da plataforma (SEP-0006), e o painel não o detectaria: ele chama a `sawe` por outro caminho. O que cabe é um passo de conferência: o próprio agente chama `host.whoami@1` ao começar, antes de precisar | P1, no roteiro de configuração da UX-01 |
+| **Ao passar do workspace do coordenador para o do worker, o painel pareceu ter perdido o acompanhamento.** Ele estava certo: a associação é por workspace | Em um workspace sem associação, dizer isso, e que as outras continuam guardadas, com o nome do trabalho anterior e um caminho até ele. Se uma operação pendente traz o worktree deste workspace, sugerir o trabalho dela, com confirmação | P1, UX-02. É o primeiro caso de aceite: coordenador, worker e volta |
+| Quem acompanha um trabalho passa por mais de um workspace | Os trabalhos escolhidos continuam à vista, qualquer que seja o workspace em foco | P2, UX-03 e UX-04 |
+| Ao voltar ao primeiro workspace, o painel fica vazio até a leitura nova chegar, porque guarda só a última leitura do workspace atual | Guardar em memória a última leitura de cada contexto, com limite de quantidade, e mostrá-la com a hora enquanto a nova não chega. Continua sem gravar em disco (D-PN-9) e sem mostrar a leitura de outro contexto | P2, UX-03 |
+| O painel pergunta ao Orca por um só workspace ativo. Duas janelas em workspaces diferentes podem confundir. **Não testado** | Ver o que o Orca responde com duas janelas e mostrar sempre o nome do workspace lido | Roteiro, OR-9; depois P1 |
+| Um workspace sem associação não oferece os trabalhos já associados em outros | Oferecê-los na escolha, marcados com o workspace de origem. A pessoa confirma | P1, UX-02 |
+| A segunda tentativa provou o efeito, mas não valia pela primeira. O contexto traz `not_superseded_by`; o painel pede só "uma pessoa" | Dizer que a outra tentativa provou o efeito e por que ela não supera esta, com o código ao lado (D-PN-10). O painel não decide a superação: só mostra o que o SAWE concluiu | P4, UX-06 |
+| O painel não mostra a PR que entrega a issue, a etapa pendente, `required_checks` nem o HEAD avaliado | Mostrá-los, com o HEAD ao lado das checagens a que se refere. O que não foi lido aparece como desconhecido | P4, UX-06 |
+
+**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Ela pede uma nova candidata, e o merge deste plano e da P3-a espera por ela. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
+
+A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
