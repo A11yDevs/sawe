@@ -1,6 +1,6 @@
 # E2: o painel do Orca
 
-**Estado:** a E2 passou a ser obrigatória na 1.4.0 por pedido do mantenedor em 31/12/2026, para que o piloto seja mais útil e ergonômico. As decisões D-PN abaixo são propostas, e o merge da PR que traz este texto as ratifica. **A implementação ainda não está autorizada.** **Base:** `main@db1383d`. **Anexo:** [prompt](prompt-painel.md). A prova da API do Orca está em [plugin-orca.md](plugin-orca.md); onde o recorte dela (§3) divergir daqui, vale este texto.
+**Estado:** a E2 passou a ser obrigatória na 1.4.0 por pedido do mantenedor em 31/12/2026, para que o piloto seja mais útil e ergonômico. As decisões D-PN abaixo são propostas, e o merge da PR que traz este texto as ratifica. **O lote E2-a foi autorizado em 31/12/2026;** os outros, não. **Base:** `main@db1383d`. **Anexo:** [prompt](prompt-painel.md). A prova da API do Orca está em [plugin-orca.md](plugin-orca.md); onde o recorte dela (§3) divergir daqui, vale este texto.
 
 ## 1. O problema
 
@@ -25,7 +25,12 @@ O contrato de `main` foi chamado com um ambiente limpo: no exemplo documental, p
 | Como achar o trabalho deste workspace? | O Orca dá id, branch e caminho, e a `sawe` pede `DONO/REPO#N`. Nada na resposta liga um ao outro com certeza. `workflow.status@1` lista o alvo de cada operação pendente, e serve de sugestão |
 | Toda saída da `sawe` é uma resposta do contrato? | **Não.** Um erro de uso sai em outro JSON, sem `protocol`, com código 1 |
 
-O `PATH` do worker do Orca é menor que o do terminal: a prova de 30/12 já não achou a `sawe` nele. Uma [descrição de terceiros do código do Orca](https://www.greptile.com/grepository/stablyai/orca/docs/plugin-lifecycle-and-contributions) diz que o ambiente do worker é uma lista fechada, sem credenciais, e que um worker parado por cinco minutos é encerrado. O lote A mede isso na versão instalada.
+**O que a documentação e o código do Orca 1.4.326 dizem,** lidos na tag em 31/12/2026, e ainda não vistos em um Orca aberto:
+
+- O worker recebe uma lista fechada de variáveis. `PATH`, `HOME` e `USER` passam. `GH_TOKEN`, `GITHUB_TOKEN`, `XDG_CONFIG_HOME` e `XDG_STATE_HOME` não: quem depende delas precisa do `gh auth login`, ou de um programa que as defina e chame a `sawe`.
+- As preferências declaradas no manifesto (`contributes.settings`) aparecem no Settings do Orca, que as guarda.
+- Um pedido do painel ao worker espera 30 s por padrão e 120 s no máximo, e é cancelado se o painel fecha. A resposta tem até 1 MiB. Um worker pode ser encerrado a qualquer momento, e o que está na memória dele se perde.
+- `workspace.changed` diz ao painel quando o workspace em foco muda.
 
 ## 2. Decisões propostas
 
@@ -113,8 +118,8 @@ A E2-a pode correr junto com a E1-d: usa só `NOME@VERSÃO`, que a E1-d conserva
 | --- | --- |
 | `host.whoami@1` e um `workflow.context@1` real, pelo worker | Parar e relatar. Sem isso não há painel |
 | Que variáveis o worker tem, só pelos nomes, e se `gh` e `orca` funcionam nele | Se o `gh` só tiver a credencial em uma variável, o painel diz isso e indica `gh auth login`. Ele não copia o token |
-| Preferências do plugin: quem as edita e se ficam depois de reiniciar o Orca | A configuração passa para uma tela do próprio painel |
-| Tempo de três contextos reais e o limite de um pedido do painel ao worker | O worker responde logo que começou, e o painel pergunta depois se acabou |
+| Preferências do plugin: se o Settings as mostra e se ficam depois de reiniciar o Orca | A configuração passa para uma tela do próprio painel |
+| Tempo de três contextos reais, contra o limite de 120 s de um pedido | O worker responde logo que começou, e o painel pergunta depois se acabou |
 | Fechar o painel no meio da consulta, e voltar | O mesmo |
 
 ## 7. Aceite no Orca
@@ -129,6 +134,6 @@ Registrar, acompanhar ou associar pelo painel; despachar, publicar ou mesclar; n
 
 ## 9. O que não está provado
 
-- O ambiente real do worker, as preferências do plugin, os limites de tempo e a credencial do `gh`: é o que a E2-a mede. A documentação do Orca não foi relida para este texto; valem a leitura e a prova de 30/12/2026.
+- O ambiente real do worker, as preferências do plugin, os limites de tempo e a credencial do `gh`: é o que a E2-a mede. O que se leu no código do Orca vale para a 1.4.326.
 - Um contexto de software com GitHub e Orca de verdade chamado pelo worker.
 - Que o painel economiza trabalho. O relato do piloto descreve o que aconteceu, sem medir ganho.

@@ -1,6 +1,6 @@
 # Prompt para o agente Developer: 1.4.0, E2
 
-**Só use depois da autorização do mantenedor e da criação de `A11yDevs/sawe-orca-plugin`.** Faça um lote por vez, cada um em uma PR. Comece pelo **E2-a**.
+Um lote por vez, cada um em uma PR de `A11yDevs/sawe-orca-plugin`, e só depois de o mantenedor autorizar aquele lote. O **E2-a** foi autorizado em 31/12/2026.
 
 Você é o Developer do painel do SAWE para o Orca. Faça o que a [especificação da E2](especificacao-painel.md) pede para o seu lote, e nada além.
 
@@ -8,7 +8,7 @@ Você é o Developer do painel do SAWE para o Orca. Faça o que a [especificaç�
 
 **E2-a, em ordem:**
 
-1. Manifesto, licença igual à do SAWE, `AGENTS.md` curto e CI com `node --test`.
+1. Manifesto, com a licença do repositório, `AGENTS.md` curto e CI com `node --test`.
 2. O cliente da `sawe`, sem nada do Orca: monta os argumentos, inicia o processo, corta por tempo e tamanho, e separa resposta do contrato de qualquer outra saída.
 3. O teste dele sobre o exemplo documental do SAWE, em um commit fixo. O exemplo é servido por um host próprio, e não pela `sawe` instalada: veja como `tests/test_consumers.py` monta o de `consumer_client.py`.
 4. O worker e uma tela mínima, com as cores do Orca.
