@@ -64,7 +64,7 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
 | E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
 | E1-c | [Corte da execução](especificacao-corte.md): despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
-| E1-d | [Uma só gramática](especificacao-gramatica.md): comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
+| E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
 | E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d | R6-06 e R6-07 |
 
