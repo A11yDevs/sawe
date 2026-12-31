@@ -1,6 +1,6 @@
 # Caso real da 1.4.0
 
-**Estado:** roteiro proposto. Só roda com a candidata qualificada e com a sua autorização. É um relato exploratório de **um** caso: não compara, não mede ganho e não generaliza.
+**Estado:** seguido em 31/12/2026, com a autorização do mantenedor. O [relato](caso-real.md) diz o que aconteceu e o que falta. É um relato exploratório de **um** caso: não compara, não mede ganho e não generaliza.
 
 ## O caso
 
