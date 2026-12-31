@@ -181,7 +181,9 @@ def pending_facts(records: Sequence[Mapping[str, Any]], released: Mapping[str, C
 
 
 def _checked(record: Mapping[str, Any], checks: Iterable[str]) -> Mapping[str, str]:
-    return (json.loads(record["observation"] or "{}").get("compliance") or {}).get("checks") or dict.fromkeys(checks, UNKNOWN)
+    """What was recorded of the checks that the domain makes now. One it does not make any more is no requirement (SEP-0006, §6)."""
+    found = (json.loads(record["observation"] or "{}").get("compliance") or {}).get("checks") or {}
+    return {check: found.get(check) or UNKNOWN for check in checks}
 
 
 def held(records: Sequence[Mapping[str, Any]], rules: Mapping[str, Mapping[str, Sequence[str]]],

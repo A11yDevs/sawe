@@ -1568,7 +1568,8 @@ class OrcaRuntime:
 
         def told(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
             asked, other = (json.loads(r["expectation"]) for r in (a, b))
-            there, delivered = stands(b, read.accepted, repository, pr, whole=not read.published.missing)
+            there, delivered = stands(b, read.accepted, read.published.artifacts, repository, pr,
+                                      whole=not read.published.missing)
             worker = json.loads(a["observation"])["worker"]
             return {"same_work": asked["purpose"] == other["purpose"] and (
                         a["target"] == b["target"] or a["unit_id"] == link["unit"] and {a["target"], b["target"]} == linked),

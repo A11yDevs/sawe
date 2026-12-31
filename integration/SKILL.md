@@ -86,7 +86,7 @@ Registering and tracking are records. They never dispatch, and they do not autho
    | `effects_not_proven`, `not_covered` | The other proved less than was asked of this one. What is missing, the effects or the findings, has to be asked of another attempt |
    | `another_work` | It has another purpose or target, or the PR is not proven to be of the issue. If the PR should close the issue, make it say so |
    | `not_current_then` | What it delivered was of a revision that was no longer the current one when it was judged. The work has to be done again on the current one |
-   | `evidence_contradicted` | What proved it was edited, taken away or is not admissible now. Do not edit a report: another attempt has to prove the objective |
+   | `evidence_contradicted` | What proved it was edited, taken away, dismissed on GitHub or is not admissible now. Do not edit a report: another attempt has to prove the objective |
    | `evidence_not_read` | Not all that proves it was read. Ask again later; nothing is wrong yet |
    | `not_after` | It is of before this one, whenever it was registered. It replaces nothing |
    | `order_unknown` | A date is missing, or is none. Another attempt, with this one already tracked, settles it |

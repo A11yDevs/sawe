@@ -554,6 +554,118 @@ def test_se_a_a_publication_that_is_edited_or_taken_away_supersedes_nothing_unti
     desk.lets_go(a, b)
 
 
+def reviewed(desk, publishes=True):
+    """An assessment that the worker published as a review, as whoever is dispatched for one does."""
+    operation, execution = desk.starts(None if publishes else "2026-01-02 10:00:00", role="reviewer")
+    if publishes:
+        desk.pull.report("technical-review")
+        desk.host.publish(execution, desk.pull)
+    desk.host.finish(execution)
+    assert desk.track(operation)["state"] == ("committed" if publishes else "worker_completed")
+    return operation
+
+
+def test_ce_05_a_review_that_was_dismissed_supersedes_nothing_until_it_is_back(desk):
+    """D-CE-1: evidence that is contested does not stand, and what was published was published all the same."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    review = desk.pull.reviews[-1]
+    was, recorded = review["state"], desk.dumped(b)
+    for state in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED"):
+        review["state"] = state
+        desk.lets_go(a, b)
+    review["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+    assert desk.track(b)["state"] == "committed" and desk.dumped(b) == recorded
+    desk.pull.head = H3  # a new revision neither brings the first back nor makes this one stand
+    desk.holds(a, "evidence_contradicted")
+    review["state"] = was
+    desk.lets_go(a, b)
+
+
+def test_ce_05_what_was_dismissed_before_it_was_followed_is_still_what_was_published(desk):
+    """The operation did what it was asked for, and its evidence does not stand for another."""
+    desk.kind = "technical_review"
+    a = reviewed(desk, publishes=False)
+    operation, execution = desk.starts(None, role="reviewer")
+    desk.pull.report("technical-review")
+    desk.host.publish(execution, desk.pull)
+    desk.host.finish(execution)
+    desk.pull.reviews[-1]["state"] = "DISMISSED"
+    assert desk.track(operation)["state"] == "committed"
+    desk.holds(a, "evidence_contradicted")
+
+
+@pytest.mark.parametrize("unknown", [{"includesCreatedEdit": None}, {"commit": None}])
+def test_ce_05_a_dismissal_is_seen_also_when_the_rest_of_the_review_is_not_known(desk, unknown):
+    """R191-05: what is not known of it would be ``evidence_not_read``; that it was dismissed is known."""
+    desk.kind = "technical_review"
+    a, _ = reviewed(desk, publishes=False), reviewed(desk)
+    review = desk.pull.reviews[-1]
+    review.update(unknown)
+    desk.holds(a, "evidence_not_read")
+    review["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+
+
+def test_ce_05_a_dismissal_is_seen_also_when_nobody_judged_the_report(desk):
+    """R192-01."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    desk.validate = None
+    entry = next(o for o in desk.run("next", TARGET, "--profile", "p")["operations"] if o["operation_id"] == a)
+    assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_not_read"}]
+    desk.pull.reviews[-1]["state"] = "DISMISSED"
+    entry = next(o for o in desk.run("next", TARGET, "--profile", "p")["operations"] if o["operation_id"] == a)
+    assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_contradicted"}]
+
+
+def twice(desk, b, first):
+    """The report that proved it, published once more, with a proof of each; ``first``: whether the new one comes first."""
+    one = desk.pull.reviews[-1]
+    desk.pull.post(one["body"], "review")
+    twin = desk.pull.reviews[-1]
+    twin.update({k: v for k, v in one.items() if k not in ("id", "fullDatabaseId", "url")})
+    proof, = desk.told(b)["delivery"]["proofs"]
+    other = {**proof, "publication": {**proof["publication"], "number": int(twin["id"].partition("_")[2]), "node": twin["id"]}}
+    desk.change(b, "observation", "delivery", "proofs", [proof, other][::-1 if first else 1])
+    return twin
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
+    """R191-05: the same report was published twice, both prove it, and only one was dismissed."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    twin = twice(desk, b, first)
+    desk.lets_go(a, b)
+    twin["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+
+
+@pytest.mark.parametrize("text", ["No report here.", ""])
+@pytest.mark.parametrize("first", [0, 1])
+def test_ce_05_a_dismissal_is_seen_also_when_the_text_is_no_report_any_more(desk, first, text):
+    """R192-04: what was contested is the publication, whatever is read in it now; the other copy does not stand for it."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    twin = twice(desk, b, first)
+    twin.update(body=text, includesCreatedEdit=True)
+    desk.lets_go(a, b)  # the one that was edited proves nothing now, and nobody contested the other
+    twin["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+    twin["state"] = "COMMENTED"
+    desk.lets_go(a, b)
+
+
+@pytest.mark.parametrize("state, why", [("PENDING", "evidence_contradicted"), (None, "evidence_not_read"), ("NEW", "evidence_not_read")])
+def test_ce_05_a_review_that_nobody_sees_or_in_a_state_that_is_not_known(desk, state, why):
+    desk.kind = "technical_review"
+    a, _ = reviewed(desk, publishes=False), reviewed(desk)
+    desk.pull.reviews[-1]["state"] = state
+    desk.holds(a, why)
+
+
 @pytest.mark.parametrize("channel", ["comments", "reviews"])
 def test_se_a_what_was_not_all_read_says_nothing_of_the_evidence(desk, channel):
     a, b = desk.fails(), desk.proves()
