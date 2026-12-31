@@ -75,6 +75,10 @@ LIMITED = {"goal": S, "max_depth": COUNT, "max_states": COUNT}
 PLAN = {"shadow": B, "domain": S, "work_unit": S_OR_NULL, "profile": S, "status": S, "reasons[].code": S, "comparison.result": S,
         "steps[].action": S, "steps[].capability": S_OR_NULL, "steps[].stage": S, "steps[].human_only": B, "steps[].expected_only": B,
         "steps[].predicted_only": B}
+STEP = _closed("action", action=S, capability=S, purpose=S)
+# What is said of a proposal that is not ``valid``: up to the step that ended it, if any was looked at.
+JUDGED = {"status": S, "base": {"type": ["object", "null"]}, "reasons[].code": S, "steps[].action": S,
+          "steps[].admitted": {"type": ["boolean", "null"]}}
 CHECKS = {"checks[].check": S, "checks[].ok": B}
 WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
 RECORDING = "sawe.recording@1"
@@ -95,6 +99,11 @@ CARDS: Mapping[str, Card] = {
     "workflow.reconcile.preview@1": Card("What a reconcile would record.", OF, {"observations": A}, OPERATION),
     "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B), PLAN,
                             {"target": WORK, "ir": True}, {"status": S}),
+    "workflow.plan.check@1": Card("Whether proposed steps are admitted now. It authorizes nothing.", _closed(
+        "target steps", **TARGET, steps={"type": "array", "minItems": 1, "maxItems": planning.MAX_DEPTH, "items": STEP},
+        goal=S, catalog=S, based_on={**S, "description": "base.sha256 of the plan or of the answer that they were thought on"}), {
+        **{k: v for k, v in PLAN.items() if k != "comparison.result"}, "steps[].admitted": B, "base.sha256": S},
+        {"target": WORK, "steps": [{"action": "validate"}]}, JUDGED),
     "planning.verify@1": Card("Whether a plan has the model it says.", {}, {"status": S}, {
         "shadow": True, "domain": "demo", "work_unit": "report", "profile": "demo", "status": "abstain", "reasons": [], "steps": [],
         "comparison": {"result": "abstain"}}, {"status": S, "code": S}),
@@ -293,9 +302,11 @@ def _register(ctx: requests.Context) -> Mapping[str, Any]:
 HANDLERS: Mapping[str, Callable[[requests.Context], Any]] = {
     "domain.list@1": requests.domains, "domain.show@1": requests.domain, "profile.list@1": requests.profiles, "profile.show@1": requests.profile,
     "workflow.context@1": _context, "workflow.operation@1": requests.operation, "workflow.status@1": requests.status,
-    "host.doctor@1": requests.doctor, "workflow.plan@1": requests.plan, "workflow.next@1": requests.next_of, "workflow.register@1": _register}
+    "host.doctor@1": requests.doctor, "workflow.plan@1": requests.plan, "workflow.plan.check@1": requests.check,
+    "workflow.next@1": requests.next_of, "workflow.register@1": _register}
 # What the runtime has to have. One that lacks it does not have the capability.
-NEEDS = {"workflow.context@1": ("context",), "workflow.plan@1": ("plan",), "workflow.next@1": ("next", "compact"),
+NEEDS = {"workflow.context@1": ("context",), "workflow.plan@1": ("plan",), "workflow.plan.check@1": ("plan",),
+         "workflow.next@1": ("next", "compact"),
          "workflow.register@1": ("register",), "workflow.track@1": ("track", "record_facts"),
          "workflow.associate@1": ("associate", "record_facts"), "workflow.reconcile@1": ("reconcile", "record_facts"),
          "workflow.reconcile.preview@1": ("reconcile",)}
@@ -308,6 +319,7 @@ def _serves(runtime: Any, name: str, card: Card) -> bool:
             and (event not in ("track", "associate", "reconcile") or machine is not None and event in machine.events)
             and (event != "preview" or machine is not None and "reconcile" in machine.events)
             and (name != "workflow.register@1" or "mediated" in inspect.signature(runtime.register).parameters)
+            and (name != "workflow.plan.check@1" or "proposed" in inspect.signature(runtime.plan).parameters)
             and (name != "workflow.reconcile.preview@1" or getattr(runtime, "supports_dry_run", False) is True))
 
 
@@ -545,11 +557,21 @@ def _planned(told: Mapping[str, Any]) -> Any:
     return _error("INVALID_MODEL", details=told) if status == "error" else Outcome(status, reasons=_codes(told.get("reasons", ())), details=told)
 
 
+def _checked(told: Mapping[str, Any]) -> Any:
+    """Only ``valid`` is ``ok``: who looks at nothing but how it ended takes no refusal for a yes."""
+    if told["status"] == "valid":
+        return told
+    if told["status"] == "invalid_model":
+        return _error("INVALID_MODEL", details=told)
+    status = {"invalid_proposal": "refused", "limit": "refused", "inadmissible": "blocked"}.get(told["status"], "unknown")
+    return Outcome(status, reasons=_codes(told["reasons"]), details=told)
+
+
 def _examined(told: Mapping[str, Any]) -> Any:
     return told if all(c["ok"] for c in told["checks"]) else Outcome("blocked", reasons=({"code": "CHECK_FAILED"},), details=told)
 
 
-OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"workflow.plan@1": _planned, "host.doctor@1": _examined}
+OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"workflow.plan@1": _planned, "workflow.plan.check@1": _checked, "host.doctor@1": _examined}
 
 
 class _Marks(NamedTuple):

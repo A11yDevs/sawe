@@ -201,7 +201,8 @@ def test_s3a_07_the_answer_is_main_s_and_model(tmp_path, capsys, name):
         pytest.skip("opa is not installed")
     result = qualified_case(name, tmp_path, capsys)
     if name.startswith("documents"):
-        assert sorted(k for k in result if k != "model") == MAIN_KEYS["documents"]
+        assert sorted(k for k in result if k not in ("model", "base")) == MAIN_KEYS["documents"]
+    assert set(result["base"]) == {"snapshot", "sha256"} and result["base"]["snapshot"] == result["snapshot"]  # since 1.5.0 (VP-11)
     assert set(result["pddl"]) == {"domain", "problem", "domain_sha256", "problem_sha256"}
     assert (result["pddl"]["domain_sha256"][:12], result["pddl"]["problem_sha256"][:12]) == STABLE[name]
 

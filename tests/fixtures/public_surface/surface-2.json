@@ -197,6 +197,35 @@
         "steps[].predicted_only": "boolean"
       }
     },
+    "workflow.plan.check@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "target": "string",
+        "steps[].action": "string",
+        "steps[].capability?": "string",
+        "steps[].purpose?": "string",
+        "goal?": "string",
+        "catalog?": "string",
+        "based_on?": "string"
+      },
+      "gives": {
+        "shadow": "boolean",
+        "domain": "string",
+        "work_unit": "string or null",
+        "profile": "string",
+        "status": "string",
+        "reasons[].code": "string",
+        "steps[].action": "string",
+        "steps[].capability": "string or null",
+        "steps[].stage": "string",
+        "steps[].human_only": "boolean",
+        "steps[].expected_only": "boolean",
+        "steps[].predicted_only": "boolean",
+        "steps[].admitted": "boolean",
+        "base.sha256": "string"
+      }
+    },
     "planning.verify@1": {
       "class": "query",
       "neutral": true,

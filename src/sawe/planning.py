@@ -15,6 +15,10 @@ Guards and the facts the domain holds to the snapshot are never changed by a pla
 
 The result is a hypothesis. Eligible is not authorized, and nothing here executes,
 records or asks anybody for anything.
+
+A sequence that somebody else proposes is judged by the same model over the same
+facts, step by step, with no search. A plan and a judgement say what they rest on:
+the ``base``, which is the same for any goal, and changes with what was read.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ import re
 from collections import deque
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from . import planning_ir
 from .transitions import GUARDS, NOT_ACCEPTED, evaluate, validate_transitions
@@ -262,7 +266,8 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
          guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None, waived: Iterable[str] = (),
          held: Mapping[str, Any] | None = None, prevented: Mapping[str, Sequence[str]] | None = None,
          holds: Mapping[str, bool] | None = None, abstain: Iterable[Mapping[str, Any]] = (),
-         snapshot: Any = None, coverage: Mapping[str, Any] | None = None) -> dict[str, Any]:
+         snapshot: Any = None, coverage: Mapping[str, Any] | None = None,
+         proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Plan for one goal over what was observed. Writes nothing and returns plain data.
 
     ``guards``, ``human``, ``waived``, ``held`` and ``prevented`` are those the domain
@@ -270,6 +275,8 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
     domain needs at these values before anything is planned, such as no reconciliation
     being required. ``abstain`` are reasons the domain already has not to plan.
     ``coverage`` says how much was read; one that is not complete is a reason too.
+    ``proposed``: ``steps`` of somebody else, with the ``catalog`` and the base (``based_on``) they were
+    thought on, if told. Then nothing is searched: the answer is whether the model admits them.
     """
     human, waived = dict(human or {}), tuple(sorted(set(waived)))
     holds = dict(holds or {})
@@ -279,10 +286,12 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
         "coverage": dict(coverage or {"complete": True}), "steps": [], "reasons": []}
     try:
         chosen = catalog.goal(goal)
+        result["goal"] = {"name": chosen.name, "facts": dict(chosen.facts)}
     except PlanningError as exc:
-        return {**result, "goal": {"name": goal}, "status": "invalid_model",
-                "reasons": [_reason(exc.code, path=exc.path, message=str(exc))]}
-    result["goal"] = {"name": chosen.name, "facts": dict(chosen.facts)}
+        result["goal"] = {"name": goal}
+        if proposed is None:
+            return {**result, "status": "invalid_model", "reasons": [_reason(exc.code, path=exc.path, message=str(exc))]}
+        chosen = catalog.goal(None)  # the proposal is refused below, and is told the base, which is of no goal
     bound = {**guards, **holds}
     # One vocabulary for both files: every fact the problem may state is a predicate of the domain, the
     # holds included. A hold is in it only to be stated: no action has it as effect, and it is still
@@ -334,6 +343,14 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
                       "domain_sha256": _digest(domain_text), "problem_sha256": _digest(problem_text)}
     result["model"] = {"ir": planning_ir.REF, "domain_sha256": planning_ir.digest(domain),
                        "problem_sha256": planning_ir.digest(problem), "domain": domain, "problem": problem}
+    result["base"] = _base(catalog, facts, requirements, vocabulary, allowed, snapshot)
+    if proposed is not None:
+        refused = _refused(catalog, goal, limits, proposed)
+        if refused is None and proposed.get("based_on") not in (None, result["base"]["sha256"]):
+            refused = {"status": "stale", "reasons": [
+                _reason("base_changed", told=proposed["based_on"], now=result["base"]["sha256"])]}
+        if refused is not None:
+            return {**result, **refused}
     result["observation"] = {"facts": dict(sorted(state.items()))}
     result["blocked_at_snapshot"] = {name: reasons for name, reasons in sorted(blocked.items()) if reasons}
 
@@ -343,7 +360,10 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
     reasons += [_reason("guard_unproven", fact=f, expected=v, observed=state.get(f))
                 for f, v in sorted(bound.items()) if state.get(f) is not v]
     if reasons:
-        return {**result, "status": "abstain", "reasons": reasons}
+        return {**result, "status": "abstain" if proposed is None else "unknown", "reasons": reasons}
+    if proposed is not None:
+        return {**result, **_judged(catalog, chosen, state, proposed["steps"], requirements, blocked, lambda now: evaluate(
+            now, catalog.transitions, guards=guards, human=human, waived=waived, held=held, prevented=prevented))}
     satisfied = lambda s: all(s.get(f) is v for f, v in chosen.facts)  # noqa: E731
     if satisfied(state):
         return {**result, "status": "goal_satisfied"}
@@ -407,6 +427,72 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
             "reasons": [_reason("exhausted", states=len(parents), facts=len(vocabulary))]}
 
 
+def _base(catalog: Catalog, facts: Mapping[str, Any], requirements: Mapping[str, Mapping[str, bool]],
+          vocabulary: Sequence[str], allowed: Sequence[str], snapshot: Any) -> dict[str, Any]:
+    """What a plan rests on, whatever its goal: the facts of every goal of the catalog are in it, and no goal is."""
+    every = sorted({*vocabulary, *(f for g in catalog.goals for f, _ in g.facts)})
+    return {"snapshot": snapshot, "sha256": planning_ir.digest({
+        "snapshot": snapshot, "domain": planning_ir.domain_ir(catalog, requirements, every), "allowed": list(allowed),
+        "init": [{"fact": f, "value": facts[f]} for f in every if type(facts.get(f)) is bool]})}
+
+
+def _refused(catalog: Catalog, goal: str | None, limits: Limits, proposed: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Why steps that somebody proposes are not judged at all, whatever was read: they are not of the catalog, or too many."""
+    if proposed.get("catalog") not in (None, catalog.ref):
+        return {"status": "invalid_proposal", "reasons": [_reason("another_catalog", told=proposed["catalog"], catalog=catalog.ref)]}
+    known, wrong = {a.name: a for a in catalog.actions}, []
+    if goal is not None and goal not in {g.name for g in catalog.goals}:
+        wrong.append(_reason("unknown_goal", goal=goal))
+    for i, step in enumerate(proposed["steps"]):
+        action = known.get(step["action"])
+        if action is None:
+            wrong.append(_reason("unknown_action", step=i, action=step["action"]))
+            continue
+        wrong += [_reason("another_binding", step=i, action=action.name, field=k, told=step[k], declared=getattr(action, k))
+                  for k in ("capability", "purpose") if k in step and step[k] != getattr(action, k)]
+    if wrong:
+        return {"status": "invalid_proposal", "reasons": wrong}
+    if len(proposed["steps"]) > limits.max_depth:
+        return {"status": "limit", "reasons": [_reason("too_many_steps", steps=len(proposed["steps"]), max_depth=limits.max_depth)]}
+    return None
+
+
+def _judged(catalog: Catalog, goal: Goal, state: Mapping[str, Any], steps: Sequence[Mapping[str, Any]],
+            requirements: Mapping[str, Mapping[str, bool]], blocked: Mapping[str, Sequence[str]],
+            evaluated: Callable[[Mapping[str, Any]], Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+    """The steps in their order, over a simulated copy, up to the first that is not admitted; and then the goal.
+
+    A fact that an earlier step touches is predicted from there on, also when its value is the one that was read. One
+    proven to be otherwise decides; one that is unknown only leaves it undecided.
+    """
+    by_name, now, touched, told = {a.name: a for a in catalog.actions}, dict(state), set(), []
+    for i, step in enumerate(steps):
+        action = by_name[step["action"]]
+        needs, why = requirements[action.name], list(blocked[action.name])
+        found = next(t for t in evaluated(now) if t["name"] == action.name)
+        relies = sorted(touched & set(needs))
+        view = {"action": action.name, "stage": action.stage, "capability": action.capability, "human_only": action.human_only,
+                "expected_only": True, "predicted_only": bool(relies), **({"relies_on_predicted": relies} if relies else {})}
+        if not found["eligible"]:
+            unmet = sorted(f for f in found["unmet"] if f in needs)
+            contrary = [f for f in unmet if now.get(f) is not None]
+            certain = bool(contrary or why)
+            reasons = [_reason("requirement_unmet" if certain else "requirement_unknown", step=i, action=action.name, fact=f,
+                               expected=needs[f], found=now.get(f), predicted=f in touched) for f in (contrary if certain else unmet)]
+            if why:
+                reasons.append(_reason("not_allowed_at_snapshot", step=i, action=action.name, because=why))
+            return {"status": "inadmissible" if certain else "unknown", "reasons": reasons,
+                    "steps": [*told, {**view, "admitted": False if certain else None}]}
+        told.append({**view, "admitted": True})
+        now.update(action.effects)
+        touched.update(f for f, _ in action.effects)
+    short = [(f, v) for f, v in goal.facts if now.get(f) is not v]
+    contrary = [(f, v) for f, v in short if now.get(f) is not None]
+    return {"status": "inadmissible" if contrary else "unknown" if short else "valid", "steps": told, "reasons": [
+        _reason("goal_not_reached" if contrary else "goal_unknown", fact=f, expected=v, found=now.get(f), predicted=f in touched)
+        for f, v in contrary or short]}
+
+
 def compare(result: Mapping[str, Any], proposal: Mapping[str, Any]) -> dict[str, Any]:
     """The first planned action against the recommendation of ``propose`` on the same snapshot.
 
@@ -459,14 +545,24 @@ def enabled(config: Mapping[str, Any], offered: Mapping[str, Any]) -> Any:
 
 
 def abstention(data: Mapping[str, Any], proposal: Mapping[str, Any], reasons: Sequence[Mapping[str, Any]], *,
-               goal: str | None = None, limits: Limits = Limits(), snapshot: Any = None,) -> dict[str, Any]:
+               goal: str | None = None, limits: Limits = Limits(), snapshot: Any = None,
+               proposed: Mapping[str, Any] | None = None, transitions: Iterable[Mapping[str, Any]] = (),
+               capabilities: Iterable[str] | None = None) -> dict[str, Any]:
     """The answer when the domain has nothing a plan could start from, such as finished work.
 
+    Steps that somebody proposes are still refused for what they are, by the ``transitions`` and ``capabilities`` that the
+    domain declares; otherwise it is unknown whether they are admitted. There is no base, because nothing was evaluated.
     """
     result = {"shadow": True, "catalog": {"id": data.get("id"), "version": data.get("version")},
               "goal": {"name": goal or data.get("default_goal")},
               "limits": {"max_depth": limits.max_depth, "max_states": limits.max_states}, "snapshot": snapshot,
-              "status": "abstain", "steps": [], "reasons": [dict(r) for r in reasons]}
+              "base": None, "status": "abstain", "steps": [], "reasons": [dict(r) for r in reasons]}
+    if proposed is not None:
+        try:
+            built = catalog(data, transitions, capabilities=capabilities)
+        except PlanningError as exc:
+            return invalid_model(exc, data, proposal, goal=goal, snapshot=snapshot)
+        result.update(_refused(built, goal, limits, proposed) or {"status": "unknown"})
     result["comparison"] = compare(result, proposal)
     return result
 

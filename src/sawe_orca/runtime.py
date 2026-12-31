@@ -893,6 +893,7 @@ class OrcaRuntime:
         result["pending_operations"] = tuple(r["operation_id"] for r in related)
         if evaluated_with:  # what a shadow plan reads of the journal for this work, to read it again
             result["journal_scope"] = sorted(targets)
+            result["declared_transitions"] = transitions  # also when none was evaluated: a proposal is of them
         untold = {"checks": checks_detail} if checks_detail else {}
         if paths is None and profile.config.get("variants") is not None:
             untold["classification"] = "the files of the PR are not fully known"
@@ -901,12 +902,14 @@ class OrcaRuntime:
         return result, normalized, untold
 
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Iterable[str],
-             goal: str | None = None, limits: planning.Limits = planning.Limits()) -> Mapping[str, Any]:
+             goal: str | None = None, limits: planning.Limits = planning.Limits(),
+             proposed: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
         """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
 
         Nothing is registered, followed, associated, dispatched or published: the Work Unit
         is not recorded, as ``next`` does, and the journal is a copy. ``declared``: the
-        capabilities that the domain names; the catalog knows those.
+        capabilities that the domain names; the catalog knows those. ``proposed``: steps of
+        somebody else, judged over the same reading instead.
         """
         self._rules(profile)
         planning.enabled(profile.config, planned.OFFERED)  # before anything is read
@@ -939,7 +942,7 @@ class OrcaRuntime:
                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities=set(declared), goal=goal, limits=limits,
-                                records=rows, sources=sources, executions=assessed)
+                                records=rows, sources=sources, executions=assessed, proposed=proposed)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str) -> Mapping[str, Any]:

@@ -433,10 +433,10 @@ class DocumentsHost:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
 
     def plan(self, journal: JournalReading, profile, target: str, *, declared: Collection[str],
-             goal: str | None = None, limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
+             goal: str | None = None, limits: planning.Limits = planning.Limits(), proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
 
-        ``declared``: the capabilities that the domain names.
+        ``declared``: the capabilities that the domain names. ``proposed``: steps of somebody else, judged over the same reading instead.
         """
         _rules(profile.config)
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
@@ -464,7 +464,7 @@ class DocumentsHost:
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=set(declared), contracts=contracts,
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed, proposed=proposed)
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod
