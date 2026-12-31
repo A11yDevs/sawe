@@ -17,7 +17,8 @@ and the plan abstains. So does it for a source that is no longer current, or
 whose currency is unknown, for an operation that may still be running, whose
 outcome is uncertain or unresolved, and for a recommendation calculated on
 another snapshot. An operation that has not ended for good (``worker_completed``
-included) holds the plan too: its effect is not settled, unless the host says by which other one it is.
+included) holds the plan too: its effect is not settled, unless the host says by which other one it is,
+and this reading has that one, once and concluded. Whether that one proves it is for the host to judge.
 
 A source is current when, read again at the end of the query, it was still at the
 revision the facts were read at. That holds for the window of the query only, and
@@ -229,10 +230,13 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
             reasons.append({"code": "source_stale", "source": source.id, "revision": source.revision})
         elif source.current is None:
             reasons.append({"code": "freshness_unknown", "source": source.id})
+    states: dict[str, list[str]] = {}
+    for o in read.operations:
+        states.setdefault(o.id, []).append(o.state)
     for o in read.operations:
         if o.state == "uncertain":
             reasons.append({"code": "operation_uncertain", "operation": o.id, "attempt": o.attempt})
-        elif o.state in ACTIVE and o.superseded_by is None:  # a worker that ended has not settled its effect either
+        elif o.state in ACTIVE and states.get(o.superseded_by) != ["committed"]:  # a worker that ended has not settled its effect either
             reasons.append({"code": "operation_pending", "operation": o.id, "state": o.state})
     facts: dict[str, bool | None] = {}
     basis: dict[str, Any] = {}

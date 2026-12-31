@@ -53,7 +53,7 @@ Nada disso cria comando, capacidade, evento, tabela, grant ou despacho.
 | `same_work` | Mesma finalidade, e mesmo alvo; ou um é a issue e o outro a PR da mesma unidade, com associação verificada (`units.VERIFIED`) | Mesmo documento |
 | `covers` | Os achados de B contêm os de A | Sim: a capacidade é a finalidade |
 | `current_then` | `snapshots.applies_to_current` gravado em B é verdadeiro | O que B entregou é da revisão vista quando foi julgada |
-| `stands` | Cada publicação confirmada de B ainda testemunha, por `witness`, sobre a leitura **de agora**. Se as publicações não foram todas lidas, não sei | O artefato de B está lá como ela o deixou, ou o que está lá é de outra execução. Editado, retirado ou ilegível: não, não, não sei |
+| `stands` | Cada publicação confirmada de B ainda testemunha, por `witness`, sobre a leitura **de agora**. Se as publicações não foram todas lidas, não sei | O artefato de B está lá como ela o deixou, ou o que está lá é de outra execução, cujo registro tem o recibo deste mesmo conteúdo: artefato, produtor e hash. Editado, retirado, sem registro ou com recibo de outra coisa: não. Ilegível, ou de uma execução que não falhou e ainda não disse o que escreveu: não sei |
 
 `stands` é o que faz a superação cair quando a evidência é contradita. Revisão nova não a derruba.
 
@@ -116,13 +116,17 @@ Cada linha é um teste escrito à mão, nos dois domínios quando se aplica. A p
 | AJ-08 | A e B sobrepostas, com o fim de A conhecido antes da prova de B | Não |
 | AJ-08 | Sobrepostas, com o fim de A conhecido só depois | Sim |
 | AJ-08 | A acompanhada depois de B, mas com data de fim do executor anterior à prova | Não |
-| AJ-08 | Datas ausentes, malformadas ou dentro da folga | Sim |
+| AJ-08 | Datas ausentes, malformadas, fora da faixa ou dentro da folga | Sim |
 | AJ-08 | O worker de A foi visto rodando depois de `ended` | Conta o fim novo |
 | AJ-09 | B corrigiu parte dos achados de A | Sim |
 | AJ-09 | B provou só parte dos efeitos pedidos a A | Sim |
 | AJ-10 | Cada linha acima, por `next`, `workflow.context@1` e `workflow.plan@1` | A mesma resposta |
 | SE-A | Publicação de B editada, retirada ou inadmissível; artefato mudado ou ausente | Sim; volta a soltar se a evidência volta |
+| SE-A | O artefato diz ser de outra execução, e o registro dela não tem o recibo deste conteúdo (R190-03) | Sim |
+| SE-A | Outra execução escreveu o artefato, com o recibo, registrada no SAWE ou não | Não |
 | SE-A | Revisão nova depois de B | Não |
+| SE-04 | O plano recebe `superseded_by` de uma operação que não está na mesma leitura, uma só vez e `committed` (R190-04) | Sim |
+| SE-04 | No exemplo, um registro de execução usado na superação muda durante o plano (R190-05) | O plano se abstém, por `source_stale` ou `freshness_unknown` |
 
 **Sobre o CLIPS.** O plano pedia que ele desse a mesma resposta. As regras de hoje julgam uma operação por vez e nenhuma calcula `operation_outcome_unproven`: não há resposta a comparar, e nenhum arquivo `.clp` muda.
 

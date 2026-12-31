@@ -10,6 +10,7 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -442,7 +443,8 @@ def test_aj_08_overlapping_it_is_the_end_of_the_first_that_counts(shelf):
 
 
 @pytest.mark.parametrize("dates, why", [({"started_at": None}, "order_unknown"), ({"started_at": "yesterday"}, "order_unknown"),
-                                        ({"ended_at": "today"}, "order_unknown"), ({"ended_at": 5}, "order_unknown"), ({"ended_at": None}, None)])
+                                        ({"ended_at": "today"}, "order_unknown"), ({"ended_at": 5}, "order_unknown"),
+                                        ({"started_at": 10**400}, "order_unknown"), ({"ended_at": 10**400}, "order_unknown"), ({"ended_at": None}, None)])
 def test_aj_08_a_date_that_is_not_there_or_is_none_is_not_known(shelf, dates, why):
     a, b = shelf.fails(), shelf.proves()
     shelf.dated(a, **dates)
@@ -602,6 +604,64 @@ def test_se_a_an_artifact_that_was_changed_or_is_gone_supersedes_nothing_until_i
         shelf.lets_go(a, b)
     shelf.runs("extract_structure", "later")  # another execution did it again: nothing of the second is denied
     shelf.lets_go(a, b)
+
+
+def test_r190_03_what_says_it_is_of_another_execution_is_so_only_by_the_receipt_of_this_content(shelf):
+    a, b = shelf.fails(), shelf.proves()
+    file, record = shelf.document / "structure.json", shelf.document / "executions/other.json"
+    row, args = shelf.dumped(a), (shelf.profile, "validate_structure", "report", {})
+    file.write_text(json.dumps({**json.loads(file.read_text()), "blocks": [], "producer": "other"}))
+    receipt = {"artifact": "structure", "producer": "other", "revision": sha256(file.read_bytes()).hexdigest()}
+    log = {"execution": "other", "outcome": "succeeded", "wrote": receipt}
+    for told, why in ((None, "evidence_contradicted"), ({"execution": "other", "outcome": "failed"}, "evidence_contradicted"),
+                      *(({**log, "wrote": {**receipt, **wrong}}, "evidence_contradicted") for wrong in (
+                          {"artifact": "validation"}, {"producer": b}, {"revision": "0" * 64}, {"revision": None})),
+                      ({**log, "wrote": {}}, "evidence_contradicted"),
+                      ({"execution": "other", "outcome": None}, "evidence_not_read"),  # it may not have ended
+                      ({"execution": "other", "outcome": "succeeded"}, "evidence_not_read"),
+                      ({**log, "execution": "another"}, "evidence_not_read"), ([], "evidence_not_read")):
+        record.unlink(missing_ok=True) if told is None else record.write_text(json.dumps(told))
+        shelf.holds(a, why)
+        assert shelf.host._observed(shelf.journal, *args)["eligible"] is False, told
+        record.write_text(json.dumps(log))  # and one that did write it, that nobody registered
+        shelf.lets_go(a, b)
+        assert shelf.host._observed(shelf.journal, *args)["eligible"] is True
+    assert shelf.dumped(a) == row
+
+
+@pytest.mark.parametrize("which", ["first", "second", "later"])
+@pytest.mark.parametrize("change, code", [(lambda f: f.write_text(json.dumps({**json.loads(f.read_text()), "ended_at": 9e9})), "source_stale"),
+                                          (lambda f: f.unlink(), "source_stale"), (lambda f: (f.unlink(), f.mkdir()), "freshness_unknown")])
+def test_r190_05_a_record_that_changed_while_it_was_planned_is_no_basis(shelf, monkeypatch, which, change, code):
+    a, b = shelf.fails(), shelf.proves()
+    shelf.runs(shelf.kind, "later")
+    execution = "later" if which == "later" else shelf.journal.get({"first": a, "second": b}[which])["dispatch_id"]
+    names = {f"execution:{one}" for one in ("later", *(shelf.journal.get(o)["dispatch_id"] for o in (a, b)))}
+    plan = shelf.run("plan", "report", "--profile", "documents")
+    basis = plan["observation_basis"]
+    assert {s["id"] for s in basis["sources"] if s["id"].startswith("execution:")} == names
+    assert all(s["current"] is True and s["revision"] for s in basis["sources"])
+    assert set(basis["facts"][OUTCOME]["sources"]) == {"journal", "structure", *names}
+    assert basis["facts"]["conflicting_operation_pending"]["sources"] == ["journal"]
+    assert "consulted" not in shelf.next()
+
+    real = demo.DocumentsHost._state
+
+    def moved(*args):
+        found = real(*args)
+        change(shelf.document / f"executions/{execution}.json")
+        return found
+    monkeypatch.setattr(demo.DocumentsHost, "_state", moved)
+    plan = shelf.run("plan", "report", "--profile", "documents")
+    assert plan["status"] == "abstain" and [(r["code"], r["source"]) for r in plan["reasons"] if "source" in r] == [(code, f"execution:{execution}")]
+
+
+def test_r190_05_no_record_is_read_if_there_is_nothing_to_tell(shelf, monkeypatch):
+    shelf.fails()
+    read, real = [], demo._execution
+    monkeypatch.setattr(demo, "_execution", lambda *args: read.append(args) or real(*args))
+    basis = shelf.run("plan", "report", "--profile", "documents")["observation_basis"]
+    assert read == [] and [s["id"] for s in basis["sources"]] == ["source", "structure", "validation", "export", "journal"]
 
 
 def test_se_a_a_new_revision_does_not_bring_it_back(shelf, desk):

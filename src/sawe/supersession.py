@@ -41,7 +41,10 @@ def _status(seen: Mapping[str, Any], name: str) -> Any:
 
 
 def _date(value: Any) -> float | None:
-    return value if type(value) in (int, float) and math.isfinite(value) else None
+    try:
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+    except OverflowError:  # an integer that no clock tells
+        return None
 
 
 def _over(record: Record) -> bool:

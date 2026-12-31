@@ -6,6 +6,7 @@ import pytest
 
 from sawe import planning, planning_basis, supersession
 from sawe.coordination import held, holding, pending_facts, released
+from sawe.journal import STATES
 from sawe.profile import ProfileError
 
 CHECKS = ("executor", "paper")
@@ -332,17 +333,28 @@ def test_se_09_an_invalid_declaration_is_an_error_of_the_profile(value):
         supersession.resolved_by(value, CHECKS, "x")
 
 
-def reading(**operation):
+def reading(*others, **operation):
     return {"domain": "d", "work_unit": "u", "snapshot": {"r": "1"}, "facts": {}, "coverage": {"complete": True},
             "sources": [{"id": "s", "kind": "journal", "revision": "1", "scope": "u", "current": True}],
-            "operations": [{"id": "A", "attempt": 1, "state": "worker_completed", **operation}]}
+            "operations": [{"id": "A", "attempt": 1, "state": "worker_completed", **operation}, *others]}
+
+
+ANOTHER = {"id": "B", "attempt": 1, "state": "committed"}
 
 
 def test_the_plan_abstains_for_an_ended_operation_unless_it_is_told_by_which_it_was_superseded():
     _, reasons, summary = planning_basis.qualify(planning_basis.reading(reading()))
     assert [r["code"] for r in reasons] == ["operation_pending"] and "superseded_by" not in summary["operations"][0]
-    _, reasons, summary = planning_basis.qualify(planning_basis.reading(reading(superseded_by="B")))
-    assert reasons == [] and summary["operations"] == [{"id": "A", "attempt": 1, "state": "worker_completed", "superseded_by": "B"}]
+    _, reasons, summary = planning_basis.qualify(planning_basis.reading(reading(ANOTHER, superseded_by="B")))
+    assert reasons == [] and summary["operations"] == [{"id": "A", "attempt": 1, "state": "worker_completed", "superseded_by": "B"}, ANOTHER]
+
+
+@pytest.mark.parametrize("others, by", [
+    ((), "B"), ((ANOTHER,), "A"), ((ANOTHER,), "C"), ((ANOTHER, ANOTHER), "B"), ((ANOTHER, {**ANOTHER, "state": "failed"}), "B"),
+    *((({**ANOTHER, "state": state},), "B") for state in STATES if state != "committed")])
+def test_r190_04_the_plan_abstains_unless_the_one_that_supersedes_is_in_the_reading_once_and_concluded(others, by):
+    _, reasons, _ = planning_basis.qualify(planning_basis.reading(reading(*others, superseded_by=by)))
+    assert {"code": "operation_pending", "operation": "A", "state": "worker_completed"} in reasons
 
 
 @pytest.mark.parametrize("wrong", [{"state": "submitted", "superseded_by": "B"}, {"state": "uncertain", "superseded_by": "B"},
