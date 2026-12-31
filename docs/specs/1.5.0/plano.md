@@ -14,7 +14,7 @@
 | Lote | Onde | Entrega | Depende de | Pronto quando |
 | --- | --- | --- | --- | --- |
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
-| **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13 |
+| **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
@@ -61,7 +61,7 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 
 **Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
 
-**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP só se ratificam no merge da P3-a.
+**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0.
 
 **À parte:** o destino da #103 (D-SEP7-10). A ratificação não a encerra.
 
@@ -113,6 +113,6 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge
 | A operação que sai da resposta por tamanho aparece só como "Mais 1 terminada", sem dizer que é a revisão | Dizer a etapa de cada operação omitida, ou dar o caminho para ler a operação inteira. Se a resposta reduzida não traz a etapa, falta no contrato | P4, UX-06; o contrato, com a P3-c |
 | `sawe CAPACIDADE` sem o JSON espera a entrada padrão em silêncio, e parece travada | Em um terminal, ela já recusa na hora e diz o que falta (CTK 0.3.0). O silêncio vem de uma entrada que não é terminal e fica aberta sem dados, como a do shell de um agente. A skill passa a dizer: o JSON sempre como argumento, com `</dev/null`. Um aviso em `stderr` depois de alguns segundos caberia ao CTK, fora do escopo | P3-b, na skill |
 
-**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. O merge da P3-a espera a publicação da 1.4.0. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
+**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.

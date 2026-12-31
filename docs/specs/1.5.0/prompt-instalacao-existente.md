@@ -2,9 +2,9 @@
 
 Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da P3-b](especificacao-instalacao-existente.md) pede, e nada além. **Título:** `feat: sawe-setup brings planning to who already has SAWE`.
 
-**Antes de começar, confira** que o mantenedor autorizou o código da P3-b, e se a 1.4.0 já foi publicada. Se não foi, a PR fica em **rascunho** e ninguém a mescla.
+**Antes de começar, confira** que o mantenedor autorizou o código da P3-b.
 
-**De onde partir:** de `main`, se a [#202](https://github.com/A11yDevs/sawe/pull/202) já foi mesclada. Se não, do ramo dela, e a sua PR aponta para ele. Não envie nada para os ramos da #201 e da #202.
+**De onde partir:** de `main`, que já tem a [#202](https://github.com/A11yDevs/sawe/pull/202).
 
 **Leia antes, nesta ordem:** `AGENTS.md`; a especificação, que vale mais que este prompt; as D-IN da [E2-e](../1.4.0/especificacao-pacote.md); `src/sawe_orca/setup.py` e `tests/test_setup.py`; `_policy` e `Gate.ask` em `src/sawe/mediation.py`; `integration/SKILL.md`.
 

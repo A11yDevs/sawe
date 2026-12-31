@@ -1,6 +1,6 @@
 # P3-b: a avaliação de plano chega a quem usa
 
-**Estado:** proposta. Só documentação: o código não começou. Depende da P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)) e, como ela, **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
+**Estado:** proposta. Só documentação: o código não começou. A P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)), de que ela depende, já está em `main`, e a 1.4.0 foi publicada. Falta a autorização do mantenedor para o código. **Base:** a prova foi feita sobre `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
 
 **Mudou em 31/12/2026, com a revisão da #201:** a política que é um link (R201-01) e o `planner` que já existe (R201-06). Depois, o que muda enquanto o comando espera a resposta (D-IE-12). Os três foram reproduzidos no protótipo anterior e corrigidos no atual.
 
