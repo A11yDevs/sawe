@@ -121,7 +121,7 @@ Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a m
 | R6-04 | E1-a a E1-c | Oráculos e mutações: retirar a validação, a revisão, a proteção contra repetição ou a distinção entre fim e efeito tem de ser detectado |
 | R6-05 | E0 e E2 | [Resultado da prova](plugin-orca.md#resultado); [aceite do painel](especificacao-painel.md#7-aceite-no-orca) |
 | R6-06 | E3 | Relato do caso real, com o que não foi observado dito como tal |
-| R6-07 | E3 | Gates, wheel qualificada com SHA-256, CTK fixado, corte abaixo seguido, com o destino de cada pendência (AJ-01 a AJ-03) |
+| R6-07 | E3 | Gates, wheel qualificada com SHA-256, CTK fixado, [aceite do painel](especificacao-painel.md#7-aceite-no-orca) refeito com essa wheel e com as versões registradas, corte abaixo seguido, com o destino de cada pendência (AJ-01 a AJ-03) |
 
 Gates de cada PR: os do [AGENTS.md](../../../AGENTS.md#gates). TLC quando `Kernel.tla`, `Mediation.tla` ou o que eles descrevem mudar. Goldens não mudam sem decisão. Os IDs AJ são os oráculos da revisão da PR 188: AJ-01 a 03 no §6, AJ-04 a 10 no §4.1, AJ-11 a 16 na [especificação da E1-a](especificacao-consumidor.md#4-oráculo).
 

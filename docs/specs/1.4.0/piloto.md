@@ -23,7 +23,7 @@ O [painel](especificacao-painel.md) é usado nos passos 2, 4 e 5, e o que nele f
 
 ## O relato
 
-Uma página: versões, modelo e plataforma, escopo, etapas, resultados verificados e lacunas. E as respostas a:
+Uma página: versão e commit do SAWE com o SHA-256 da wheel, pin do CTK, versão e commit do plugin, versão do Orca, modelo e plataforma, escopo, etapas, resultados verificados e lacunas. E as respostas a:
 
 - A tarefa atingiu os critérios? Que condições ficaram desconhecidas?
 - O SAWE ajudou a escolher a próxima ação, ver um impedimento ou recuperar o contexto? Onde atrapalhou?

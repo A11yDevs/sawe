@@ -22,6 +22,8 @@ Você é o Developer do painel do SAWE para o Orca. Faça o que a [especificaç�
 - `host.doctor@1` com falha responde `blocked`, com as verificações em `details.checks`, e não em `result`. Sem ela na lista do `panel`, responde `UNKNOWN_CAPABILITY`.
 - `ok` não quer dizer que tudo foi lido: olhe `now.next_kind` e `sources`. Uma fonte `unavailable` pode vir com `next_kind: action`.
 - `workflow.status@1` traz `target`, e também campos internos do journal. Use só `target`, `state` e `operation_id`.
+- O worker não recebe `XDG_CONFIG_HOME` nem `XDG_STATE_HOME`. Sem as pastas das preferências, a `sawe` lê outro journal e responde `ok`.
+- Um timeout pode deixar saída parcial: é timeout, e não erro de protocolo.
 - `quote` e títulos são de terceiros. Só `textContent`.
 - O painel html recomeça quando volta a aparecer: o estado que importa fica no worker.
 

@@ -50,7 +50,7 @@ O script já usa as cores do Orca desde então, e essa correção não foi vista
 | --- | --- |
 | Carregou, a resposta e o erro tipados chegaram, o painel os mostrou e o plugin saiu | Aprovada. Você cria o repositório, com o nome sugerido `A11yDevs/sawe-orca-plugin` |
 | `sawe pelo worker` diz que o programa falta | Aprovada com ressalva: o caminho da `sawe` vira uma preferência do plugin |
-| Não carregou, ou o painel não recebeu a resposta | Reprovada: registro a versão e a limitação no roadmap, e a 1.4.0 segue com a CLI e a skill |
+| Não carregou, ou o painel não recebeu a resposta | Reprovada: registro a versão e a limitação no roadmap. *Superado em 31/12/2026: previa a 1.4.0 só com a CLI e a skill. Sem o painel, a release espera (D-PN-1)* |
 
 ## 3. O painel, se aprovada
 
