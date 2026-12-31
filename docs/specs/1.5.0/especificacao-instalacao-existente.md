@@ -1,0 +1,116 @@
+# P3-b: a avaliação de plano chega a quem usa
+
+**Estado:** proposta. Só documentação: o código não começou. Depende da P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)) e, como ela, **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
+
+## 1. O problema
+
+Depois da P3-a, o SAWE sabe avaliar um plano, mas ninguém consegue pedir isso:
+
+1. **A política instalada recusa o nome novo.** Ela tem uma lista fechada, e o `sawe-setup` não toca em uma política que já existe, porque pode ser da pessoa.
+2. **Nenhum perfil liga o planejamento.** Nem os de `integration/profiles`, nem o inicial do `sawe-setup`.
+3. **A skill não o cita.** O agente não sabe que pode perguntar, nem que a resposta não autoriza.
+
+### O que se provou
+
+Sobre a base, com OPA real, GitHub e Orca simulados e pastas temporárias:
+
+| Pergunta | Resultado |
+| --- | --- |
+| A política da 1.4.0 aceita `workflow.plan@1`? E `workflow.plan.check@1`? | Sim; e não, com `UNSUPPORTED_CAPABILITY` |
+| Dá para saber se a pessoa mudou a política? | Sim, pelo SHA-256: a 1.4.0 é a primeira versão que a distribui, e há uma só |
+| E se mudou, dá para saber se ela ainda aceita o nome? | Sim, perguntando a ela pelo OPA, sem ler o Rego: com um comentário a mais, recusa; com o nome acrescentado, aceita; com sintaxe errada, falha |
+| O perfil inicial com o catálogo `dev.review-cycle@2` planeja e avalia? | Sim: o plano concorda com `next`, e a avaliação dele é `valid` |
+| O que ligar o catálogo muda em `workflow.next@1`? | Um campo, no detalhe: `capability` da transição `request_reassessment` passa de `null` a `dispatch_architect`. O próximo passo é o mesmo |
+| Um perfil com transições próprias, sem uma das do catálogo? | `next` funciona, e o plano responde `INVALID_MODEL`. Ligar sem conferir deixaria a pessoa com um planejamento quebrado |
+| **Voltar para a 1.4.0 com o perfil novo?** | **Todos os consumidores são recusados** (`CONSUMERS_INVALID`), porque a 1.4.0 não conhece `workflow.plan.check@1` |
+
+O protótipo não pergunta à política, não confere o catálogo e não mexe na skill. A suíte inteira não foi rodada sobre ele.
+
+## 2. Decisões
+
+| ID | Decisão |
+| --- | --- |
+| D-IE-1 | **A política que a pessoa não mudou é trocada pela nova,** ao rodar o `sawe-setup`, com a cópia de segurança e a pergunta de sempre. "Não mudou" quer dizer: o SHA-256 é o de uma versão já distribuída. Qualquer outra fica como está |
+| D-IE-2 | **As versões distribuídas ficam em um arquivo de dados** do pacote, com o SHA-256 e a versão do SAWE, a atual inclusive. Um teste falha se a política muda sem que a nova entre ali |
+| D-IE-3 | **Ligar o planejamento é um pedido:** `sawe-setup --planning`. Sem a opção, nenhum perfil existente muda. O `sawe-setup` diz, em uma linha, que ela existe, se algum perfil de software não planeja. A conversão de um perfil de antes da 1.4.0, que recebe os consumidores do perfil inicial, sem a opção os recebe sem `planner` e sem as consultas de plano |
+| D-IE-4 | **A opção só acrescenta,** em cada perfil de software: `planning`, se não houver; o consumidor `planner`, se não houver; e as consultas que faltam em `coordinator` e em `panel`, se eles existirem. Um catálogo já escolhido fica. Nada sai |
+| D-IE-5 | **Listas:** `planner` tem `workflow.context@1`, `workflow.plan@1` e `workflow.plan.check@1`. `coordinator` ganha as duas últimas. `panel` ganha só `workflow.plan@1`, já para a P4, e assim a pessoa não precisa migrar de novo. São todas consultas |
+| D-IE-6 | **O catálogo é `dev.review-cycle@2`,** porque liga cada ação à capacidade e à finalidade, e a avaliação confere as duas |
+| D-IE-7 | **Tudo ou nada, também aqui** (D-IN-7). Com `--planning`, o resultado é experimentado na cópia: o catálogo tem de valer para as transições do perfil, e a política tem de aceitar cada consulta acrescentada. Se não, nada é escrito, e a mensagem diz o perfil ou o consumidor, e o que mudar |
+| D-IE-8 | **Um perfil novo já nasce com o planejamento.** Os de `integration/profiles` também o ganham |
+| D-IE-9 | **Voltar para a 1.4.0 pede a cópia da configuração.** O `sawe-setup` diz isso ao ligar o planejamento, com o caminho da cópia, e as notas da 1.5.0 repetem. O journal não muda e serve às duas |
+
+**Por que a D-IE-1 não pede a opção:** trocar uma política intocada não abre nada, porque o perfil é que diz o que cada consumidor pode pedir. E sem ela, a próxima capacidade cairia no mesmo problema.
+
+## 3. O que acontece em cada caso
+
+| Política instalada | Sem opção | Com `--planning` |
+| --- | --- | --- |
+| A da 1.4.0, sem mudança | Troca pela nova | Troca, e liga nos perfis |
+| A atual | Nada | Liga nos perfis |
+| Mudada, e aceita as consultas | Nada | Liga nos perfis, sem tocar nela |
+| Mudada, e recusa alguma | Nada | Para. Diz qual consulta, de qual consumidor, e o código da recusa. Se for `UNSUPPORTED_CAPABILITY`, diz a linha a acrescentar em `queries` |
+| Ilegível para o OPA, ou sem `opa` | Nada | Para, e diz qual dos dois |
+| Ausente | Cria, como hoje | Cria, e liga |
+
+| Perfil | Com `--planning` |
+| --- | --- |
+| De software, sem `planning` | Recebe o que falta |
+| Com outro catálogo oferecido, como `@1` | O catálogo fica; os consumidores recebem o que falta |
+| Já completo | Nada |
+| Com transições próprias que o catálogo não aceita | Para, com o nome do perfil e a transição |
+| Sem `coordinator` ou `panel` | Só `planner` entra; os outros não são criados |
+| De outro domínio | Não é tocado |
+| De antes da 1.4.0 | Convertido e ligado, na mesma pergunta. Sem a opção, só convertido, como hoje |
+
+## 4. Requisitos
+
+| ID | Requisito |
+| --- | --- |
+| IE-01 | As duas tabelas do §3 |
+| IE-02 | Uma instalação da 1.4.0 passa a planejar com um comando: depois de `sawe-setup --planning`, o `planner` recebe um plano e uma avaliação `valid` dele |
+| IE-03 | Rodar de novo, com ou sem a opção, não muda nenhum arquivo e não faz cópia |
+| IE-04 | Uma política mudada pela pessoa fica igual, byte a byte, em todos os casos |
+| IE-05 | Sem confirmação, com `--dry-run` ou quando para, nada é escrito. `--yes` vale para a opção: ela não encerra nem deixa aberta operação nenhuma |
+| IE-06 | Tudo o que entra em um consumidor é consulta (`QUERY`). Um teste confere pela classe, e não pelos nomes |
+| IE-07 | O que já estava no perfil continua igual: a diferença são só acréscimos |
+| IE-08 | A política atual está no arquivo de versões; a da 1.4.0 também, com o SHA-256 da wheel **publicada** |
+| IE-09 | O perfil inicial e os de `integration/profiles` planejam e avaliam, na mesma fixture |
+| IE-10 | A skill diz como pedir um plano e uma avaliação, o que cada resposta pede, e que `valid` não autoriza. Os comandos dela rodam em teste, como os que já estão lá |
+| IE-11 | Um arquivo que é link continua link, também a política |
+
+### A skill
+
+Na tabela de comandos entram "Ask for a plan" e "Ask whether your plan holds". Uma seção curta diz:
+
+- Peça o plano antes de propor outro. Leve o `base.sha256` dele em `based_on`.
+- O que fazer com cada resposta: `valid`, leve ao coordenador, ou, se for você, confira o passo no workflow antes de despachar; `stale`, peça o plano de novo; `unknown`, diga o que falta, e não trate como recusa; `inadmissible`, não siga; leia `reasons`; `invalid_proposal` e `limit`, corrija os passos.
+- Só o primeiro passo fala de agora. Os outros dependem de efeitos que ainda não aconteceram.
+- Registre com `workflow.register@1`, como antes. Um plano não registra nada.
+
+E os exemplos por papel, com as listas do [parecer, §4](parecer-p0.md#4-quem-consulta-o-quê). Só `planner` e `coordinator` vêm prontos; os outros três são exemplo para a pessoa copiar.
+
+## 5. Mutações focais
+
+Cada uma tem de derrubar um teste:
+
+1. trocar uma política mudada pela pessoa;
+2. deixar de trocar a da 1.4.0;
+3. ligar o planejamento sem a opção;
+4. trocar um catálogo já escolhido;
+5. escrever o perfil quando a política recusa;
+6. escrever quando o catálogo não vale para o perfil;
+7. acrescentar um registro, como `workflow.next@1`, ao `planner`;
+8. criar `coordinator` ou `panel` onde a pessoa os tirou;
+9. mudar a política sem registrar a versão;
+10. tratar a falta do `opa` como aceitação.
+
+## 6. Gates
+
+Os do [AGENTS.md](../../../AGENTS.md#gates), e o workflow `Installer`. Nada roda na configuração real: os testes usam as pastas temporárias de `tests/test_setup.py`.
+
+**Antes do merge:** conferir o SHA-256 da política na wheel publicada da 1.4.0. Hoje, em `db607e7`, é `7f8979c9…1484da`. Se a 1.4.0 sair de outro commit com outra política, o arquivo de versões muda.
+
+## 7. Fora do escopo
+
+Mudar o painel (P4), o estado das etapas (P3-c), o CTK ou o instalador; desligar o planejamento por comando; remover consultas; juntar a política da pessoa com a nova; perfis prontos para desenvolvedor, revisor e arquiteto; migrar um domínio que não é de software.

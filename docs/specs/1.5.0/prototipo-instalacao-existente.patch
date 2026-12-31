@@ -1,0 +1,91 @@
+diff --git a/src/sawe_orca/setup.py b/src/sawe_orca/setup.py
+index d35148a..5cd3fae 100644
+--- a/src/sawe_orca/setup.py
++++ b/src/sawe_orca/setup.py
+@@ -8,6 +8,7 @@ from __future__ import annotations
+ 
+ import argparse
+ import copy
++import hashlib
+ import json
+ import os
+ import re
+@@ -33,6 +34,11 @@ HERE = Path(__file__).parent
+ DOMAIN = OrcaRuntime.domain
+ DEFINITION, NEW = HERE / "domains" / DOMAIN, HERE / "profiles" / "new.json"
+ REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
++POLICY = Path("policies/consumer.rego")
++# The policies that were distributed before this one, by SHA-256: one of them was not changed by the person.
++BEFORE = {"7f8979c90707c51fa8c0666453cfc371bc6c2e948a48845458b4025e291484da": "1.4.0"}
++CATALOG, PLANS = "dev.review-cycle@2", ("workflow.plan@1", "workflow.plan.check@1")
++PLANNER = ["workflow.context@1", *PLANS]
+ PLUGIN = "A11yDevs/sawe-orca-plugin"
+ 
+ 
+@@ -116,7 +122,13 @@ def _domain(layout: ConfigLayout, changes: Changes) -> None:
+             changes.unsolved.append(f"domínio {DOMAIN}: {exc}")
+             return
+         # One that is read is of the person, who may have changed it: only what is not there is added.
++        there = mine / POLICY
++        digest = hashlib.sha256(there.read_bytes()).hexdigest() if there.is_file() else None
++        fresh = shipped[POLICY]
+         shipped = {name: text for name, text in shipped.items() if not (mine / name).exists()}
++        if digest in BEFORE:
++            changes.files[there] = fresh
++            changes.told.append(f"domínio {DOMAIN}: trocar a política da {BEFORE[digest]}, que você não mudou, pela desta versão")
+         if shipped:
+             changes.told.append(f"domínio {DOMAIN}: acrescentar {', '.join(map(str, shipped))}")
+     changes.files.update({mine / name: text for name, text in shipped.items()})
+@@ -131,7 +143,25 @@ def _old_domains(layout: ConfigLayout, changes: Changes) -> None:
+             changes.converts = True
+ 
+ 
+-def _profile(layout: ConfigLayout, name: str, changes: Changes) -> None:
++def planned(new: dict[str, Any]) -> list[str]:
++    """Turn planning on in a profile: only what is not there is added."""
++    config, told = new["config"], []
++    if "planning" not in config:
++        config["planning"] = CATALOG
++        told.append(f"entra planning ({CATALOG})")
++    consumers = config["operations"]["consumers"]
++    if "planner" not in consumers:
++        consumers["planner"] = {"capabilities": list(PLANNER)}
++        told.append("entra o consumidor planner")
++    for name, more in (("coordinator", PLANS), ("panel", PLANS[:1])):
++        has = consumers.get(name, {}).get("capabilities")
++        if isinstance(has, list) and (missing := [c for c in more if c not in has]):
++            has.extend(missing)
++            told.append(f"{name} passa a poder pedir {', '.join(missing)}")
++    return told
++
++
++def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool = False) -> None:
+     path, where = layout.profile(name), f"perfil {name}"
+     data = _read(path)
+     if not isinstance(data, dict) or not isinstance(data.get("domain"), str) or not isinstance(data.get("config", {}), dict):
+@@ -153,6 +183,8 @@ def _profile(layout: ConfigLayout, name: str, changes: Changes) -> None:
+     if before and reference != DOMAIN:
+         new["domain"] = DOMAIN
+         told.insert(0, f"domínio {reference} passa a {DOMAIN}")
++    if planning:
++        told += planned(new)
+     changes.converts |= before or any(t.startswith("sai ") for t in told)
+     if told:
+         changes.files[path] = _written(new)
+@@ -288,7 +320,7 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
+     _domain(layout, changes)
+     _old_domains(layout, changes)
+     for name in layout.list_profiles():
+-        _profile(layout, name, changes)
++        _profile(layout, name, changes, arguments.planning)
+     repository = arguments.repository
+     if not repository and not layout.list_profiles():
+         if ask is None:
+@@ -331,6 +363,7 @@ def main(argv: Sequence[str] | None = None, *, composition: Composition | None =
+         prog="sawe-setup", allow_abbrev=False,
+         description="Cria a configuração do SAWE, ou converte a de antes da 1.4.0. Mostra o que vai mudar e pergunta antes de escrever.")
+     parser.add_argument("--repository", metavar="DONO/REPO", help="cria um perfil para este repositório, se nenhum for dele")
++    parser.add_argument("--planning", action="store_true", help="liga o planejamento nos perfis de software")
+     parser.add_argument("--dry-run", action="store_true", help="só mostra o que mudaria")
+     parser.add_argument("--yes", action="store_true", help="escreve sem perguntar; não vale para deixar operações abertas")
+     parser.add_argument("--keep-pending", metavar="OPERAÇÃO", action="append", default=[],

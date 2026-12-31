@@ -29,7 +29,7 @@
 
 ### O que a P3-b precisa resolver
 
-O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O mesmo vale para o catálogo e as listas do perfil, sempre mostrados antes de gravar.
+O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O catálogo e as listas do perfil só mudam a pedido, sempre mostrados antes de gravar. O detalhe está na [especificação da P3-b](especificacao-instalacao-existente.md).
 
 ## 3. A 1.4.0 não é tocada
 

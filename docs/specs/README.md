@@ -29,6 +29,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [plano.md](1.5.0/plano.md) | Lotes, ordem, isolamento da 1.4, critérios e riscos |
 | [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
 | [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que falta ver em um Orca aberto antes de especificar o painel, e o que cada resultado muda |
+| [especificacao-instalacao-existente.md](1.5.0/especificacao-instalacao-existente.md) | P3-b, proposta: o `sawe-setup` leva o planejamento a quem já instalou, com perfis e skill. O código não começou. [Prompt](1.5.0/prompt-instalacao-existente.md) e [protótipo](1.5.0/prototipo-instalacao-existente.patch), descartável |
 
 ## Publicada: 1.3.0 (SEP-0005)
 
