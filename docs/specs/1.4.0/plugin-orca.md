@@ -1,6 +1,6 @@
 # Painel do Orca: prova da API e recorte
 
-**Estado:** prova **aprovada com ressalva** em 30/12/2026, na máquina do mantenedor (Orca 1.4.326, API 1.10). O painel é viável. Ele só começa depois da E1-a e da criação do repositório pelo mantenedor (D-SEP6-07).
+**Estado:** prova **aprovada com ressalva** em 30/12/2026, na máquina do mantenedor (Orca 1.4.326, API 1.10). O painel é viável. Desde 31/12/2026 ele é obrigatório na 1.4.0, e a [especificação da E2](especificacao-painel.md) o detalha e vale mais que o §3 daqui. Ele só começa com a autorização do mantenedor e a criação do repositório (D-SEP6-07).
 
 ## 1. O que a documentação diz
 

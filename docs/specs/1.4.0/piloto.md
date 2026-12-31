@@ -17,7 +17,7 @@ Uma issue aberta do Acessília Core ou da Toolbox, que já seria feita de qualqu
 | 5. Revisão e correções, se houver, do mesmo modo | Agentes e coordenador | Impedimentos apontados e o que os resolveu |
 | 6. Decidir o merge | Você | A decisão, e se o SAWE concordava |
 
-Se o painel existir, ele é usado nos passos 2, 4 e 5. Se não, a ausência é registrada. Se houver interrupção, a retomada é descrita como aconteceu.
+O [painel](especificacao-painel.md) é usado nos passos 2, 4 e 5, e o que nele falhar ou for contornado pela CLI é registrado. Se houver interrupção, a retomada é descrita como aconteceu.
 
 **Parar e relatar, sem contornar,** se um registro sair `uncertain`, se uma operação sem prova prender o trabalho sem substituta, se for preciso uma operação sensível, ou se o SAWE e o GitHub discordarem sobre um fato. O trabalho pode seguir pelo fluxo normal; o caso é que fica incompleto.
 
@@ -27,7 +27,7 @@ Uma página: versões, modelo e plataforma, escopo, etapas, resultados verificad
 
 - A tarefa atingiu os critérios? Que condições ficaram desconhecidas?
 - O SAWE ajudou a escolher a próxima ação, ver um impedimento ou recuperar o contexto? Onde atrapalhou?
-- Quantos comandos e intervenções foram necessários? Com o painel, o que dispensou mudar de janela?
+- Quantos comandos e intervenções foram necessários? O que o painel dispensou de mudar de janela, e o que ele não mostrou?
 - Tempo, tokens e latência, só se forem lidos de uma fonte. Senão, "não disponível".
 
 Sem caminhos, contas, tokens nem conteúdo do journal: o repositório é público. A [#103](https://github.com/A11yDevs/sawe/issues/103) não é fechada por este caso. Se nenhum caso puder terminar, isso é dito, e você decide entre adiar a release ou lançá-la com a ressalva escrita.
