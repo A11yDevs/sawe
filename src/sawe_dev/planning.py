@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from sawe import planning, planning_basis
+from sawe.coordination import PLAN
 
 from .findings import GUARDS, MERGE_READINESS
 
@@ -75,12 +76,14 @@ def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Seque
         facts[fact] = [{"value": value, "origin": "observed",
                         **({"gap": "not established by what was read"} if value is None else
                            {"evidence": [{"source": s, "revision": sources[s][0]} for s in cited]})}]
+    by = {o["operation_id"]: o["superseded_by"] for o in result.get("operations") or () if PLAN in o.get("releases", ())}
     return {
         "domain": "dev", "work_unit": unit, "snapshot": snapshot,
         "sources": [{"id": name, "kind": kind, "revision": sources[name][0], "scope": unit, "current": sources[name][1]}
                     for name, kind in SOURCES.items()],
         "facts": facts, "coverage": {"complete": not untold, "gaps": sorted(untold.values())},
-        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in records]}
+        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"],
+                        **({"superseded_by": by[r["operation_id"]]} if r["operation_id"] in by else {})} for r in records]}
 
 
 def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping[str, Any], *,

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from sawe.supersession import FIELDS
+
 from .findings import SETTLED, count_states
 
 
@@ -41,7 +43,7 @@ def compact(result: Mapping[str, Any]) -> dict[str, Any]:
                      for item in facts.get("items") or () if item["state"] not in SETTLED},
         "gaps": facts.get("gaps"),
         "operations": [o["operation_id"] for o in result.get("operations") or ()],
-        "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "compliance")}
+        "followed": {o["operation_id"]: {k: o[k] for k in ("purpose", "worker", "delivery", "objective", "compliance", *FIELDS) if k in o}
                      for o in result.get("operations") or () if "purpose" in o},
         # Who else may be writing where an operation of this PR may be, whatever it works on.
         "resource_conflicts": result.get("resource_conflicts"),

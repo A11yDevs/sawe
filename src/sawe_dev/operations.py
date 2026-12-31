@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe import supersession
 from sawe.journal import SLOT_STATES
 from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
 from sawe.snapshot import matches
@@ -224,6 +225,44 @@ def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[st
         if VIOLATED in accepted.get("profile", ()):
             raise ValueError(f"operations.compliance.{name}: another profile is never accepted")
     return {name: dict(accepted) for name, accepted in rules.items()}
+
+
+# The ones a profile may say that a substitute resolves. A grant and the permissions are of the execution they were given to.
+RESOLVABLE = tuple(check for check in CHECKS if check not in ("authorization", "permissions"))
+
+
+# Why a publication that is there witnesses nothing, when what is missing is only that somebody tells it.
+_UNTOLD = frozenset({"edition_unknown", "publication_ambiguous", "review_submission_unknown", "review_commit_unknown"})
+
+
+def resolved_by_substitute(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """The checks of an operation that the one that superseded it resolves in this project (``sawe.supersession``)."""
+    rules = config.get("operations")
+    return supersession.resolved_by(rules.get("resolved_by_substitute") if isinstance(rules, Mapping) else None, RESOLVABLE,
+                                    "operations.resolved_by_substitute")
+
+
+def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], repository: str, pr: int, *,
+           whole: bool) -> tuple[bool | None, float | None]:
+    """(whether every delivery that proved an operation still witnesses it, when the first of them was published), by a reading of
+    now. None if that does not tell: it is not ``whole``, what proved it is of another PR, or it is there and nobody could judge it."""
+    delivery = json.loads(record["observation"])["delivery"]
+    if not whole or not delivery["confirmed"]:
+        return None, None
+    published, unjudged = deliveries(json.loads(record["expectation"]), accepted), {r["report_id"] for r in accepted if r.get("unverified")}
+    told, dates = True, []
+    for report in delivery["confirmed"]:
+        proofs = [p for p in recorded_proofs(delivery) if p["report"] == report]
+        found = [witness(p, published, repository, pr) for p in proofs]
+        there = next((artifact for artifact, _ in found if artifact is not None), None)
+        if there is not None:
+            dates.append(moment(there["snapshot"]))
+        elif report in unjudged or any(why in _UNTOLD for _, why in found) or any(
+                (p["publication"] or {}).get("pr") not in (None, pr) for p in proofs):
+            told = None
+        else:
+            return False, None
+    return told, min(dates) if dates and None not in dates else None
 
 
 def bound(artifact: Mapping[str, Any], repository: str, pr: int) -> dict[str, Any]:
