@@ -102,6 +102,8 @@ O fim é julgado pela mesma função que hoje admite encerrar uma operação (`m
 | D-SEP6-09 | MCP (C4), operação sensível por nome (C3b), C5, C6, eventos e escrita no plugin ficam para depois da 1.4.0. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
 | D-SEP6-10 | Superação por evidência (§6), como regra do kernel, com as quatro condições, sem comando nem autoridade nova. Solta só a falta de prova do objetivo; a conformidade independente continua julgada pela sua regra. | Ratificada pelo mantenedor, 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188) |
 
+**Emenda de 31/12/2026, à D-SEP6-07.** A prova da API passou, com ressalva, e o mantenedor pediu que o painel seja obrigatório na 1.4.0. A saída "a 1.4.0 segue sem plugin" deixa de valer. O resto da decisão fica: repositório próprio, só de leitura, e o SAWE não depende dele nem exige o Orca para ser usado. Vale com o merge da PR que traz a [especificação da E2](../../specs/1.4.0/especificacao-painel.md).
+
 ## 8. Conclusão
 
-Esta SEP é concluída quando os critérios R6-01 a R6-07 tiverem evidência. Eles, e a PR que atende cada um, estão no [plano](../../specs/1.4.0/plano.md#5-critérios-de-saída). A prova da API do Orca pode terminar em adiamento registrado, sem impedir a conclusão. A [#103](https://github.com/A11yDevs/sawe/issues/103) conserva os critérios dela e não é fechada por esta SEP.
+Esta SEP é concluída quando os critérios R6-01 a R6-07 tiverem evidência. Eles, e a PR que atende cada um, estão no [plano](../../specs/1.4.0/plano.md#5-critérios-de-saída). Desde a emenda de 31/12/2026, isso inclui o painel do Orca, sem adiamento automático. A [#103](https://github.com/A11yDevs/sawe/issues/103) conserva os critérios dela e não é fechada por esta SEP.

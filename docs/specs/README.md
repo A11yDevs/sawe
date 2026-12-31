@@ -13,6 +13,7 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [especificacao-superacao.md](1.4.0/especificacao-superacao.md) | E1-b: a tentativa sem prova é superada por evidência. [Prompt](1.4.0/prompt-superacao.md) e [protótipo](1.4.0/prototipo-superacao.patch), descartável |
 | [especificacao-corte.md](1.4.0/especificacao-corte.md) | E1-c: o SAWE deixa de executar, e o domínio é escolhido pelo nome. [Prompt](1.4.0/prompt-corte.md) |
 | [plugin-orca.md](1.4.0/plugin-orca.md) | A prova da API do Orca, com o [script](1.4.0/poc-orca.py), e o recorte do painel só de leitura |
+| [especificacao-painel.md](1.4.0/especificacao-painel.md) | E2, obrigatória: o painel só de leitura, em outro repositório. [Prompt](1.4.0/prompt-painel.md) |
 | [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
 
 ## Publicada: 1.3.0 (SEP-0005)

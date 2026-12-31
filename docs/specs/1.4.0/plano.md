@@ -56,7 +56,7 @@ Impacto geral: quem usa a 1.3.0 precisa trocar perfil, política, `domain.json`,
 
 ## 4. PRs
 
-Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a primeira está especificada: as outras dependem do que ela mostrar.
+Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Cada especificação é escrita quando chega a vez dela, com o que a anterior mostrou; as que existem estão ligadas na tabela.
 
 | PR | Responsabilidade | Depende de | Pronta quando |
 | --- | --- | --- | --- |
@@ -65,10 +65,10 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
 | E1-c | [Corte da execução](especificacao-corte.md): despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
-| E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
-| E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d | R6-06 e R6-07 |
+| E2 | [Painel do Orca](especificacao-painel.md), em outro repositório. **Obrigatória** desde 31/12/2026 | E1-d e o repositório; a prova da API já passou, com ressalva | Requisitos PN da especificação, e o painel visto em um workspace real |
+| E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d e E2 | R6-06 e R6-07 |
 
-E2 não bloqueia nenhuma outra. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
+A E2 bloqueia a E3: a 1.4.0 não sai sem o painel, por decisão do mantenedor em 31/12/2026. O primeiro lote dela pode correr junto com a E1-d. Usar o SAWE continua sem exigir o painel. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
 
 ### 4.1 O recorte da E1-b
 
@@ -119,9 +119,9 @@ Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a m
 | R6-02 | E1-a, E1-c, E1-d | Inventário acima conferido contra a wheel; negativas dos caminhos retirados; notas com as quebras |
 | R6-03 | E1-a | Cliente sem Orca nem OpenCode, em processo separado, sobre a wheel |
 | R6-04 | E1-a a E1-c | Oráculos e mutações: retirar a validação, a revisão, a proteção contra repetição ou a distinção entre fim e efeito tem de ser detectado |
-| R6-05 | E0 e E2 | [Resultado da prova](plugin-orca.md#resultado); painel testado ou adiamento registrado |
+| R6-05 | E0 e E2 | [Resultado da prova](plugin-orca.md#resultado); [aceite do painel](especificacao-painel.md#7-aceite-no-orca) |
 | R6-06 | E3 | Relato do caso real, com o que não foi observado dito como tal |
-| R6-07 | E3 | Gates, wheel qualificada com SHA-256, CTK fixado, corte abaixo seguido, com o destino de cada pendência (AJ-01 a AJ-03) |
+| R6-07 | E3 | Gates, wheel qualificada com SHA-256, CTK fixado, [aceite do painel](especificacao-painel.md#7-aceite-no-orca) refeito com essa wheel e com as versões registradas, corte abaixo seguido, com o destino de cada pendência (AJ-01 a AJ-03) |
 
 Gates de cada PR: os do [AGENTS.md](../../../AGENTS.md#gates). TLC quando `Kernel.tla`, `Mediation.tla` ou o que eles descrevem mudar. Goldens não mudam sem decisão. Os IDs AJ são os oráculos da revisão da PR 188: AJ-01 a 03 no §6, AJ-04 a 10 no §4.1, AJ-11 a 16 na [especificação da E1-a](especificacao-consumidor.md#4-oráculo).
 
@@ -153,6 +153,7 @@ Só na E3, e feito por você. O roteiro pronto vem com a candidata; os passos s�
 | O journal novo esconder um impedimento antigo | O §6: adiar o que for afetado ou desconhecido. Ignorar uma pendência na classificação é o erro a procurar na revisão do roteiro da E3 |
 | Uma violação metodológica antiga segurar para sempre | A política declara o que a resolve (§4.1). O que ela não declarar segura, e a decisão é sua |
 | O consumidor declarado ser lido como prova de identidade | `assurance: declared` em cada resposta de `whoami` e no registro; nada sensível oferecido |
+| A E2 atrasar a release, por depender do Orca | O primeiro lote mede no Orca real antes do resto. Se ela não puder terminar, o mantenedor decide de novo |
 | Uma operação sem prova e sem substituta prender o caso real | O contexto continua legível; o piloto para, registra e você decide. É o primeiro candidato à C3b |
 | A E1-d mexer em muitos testes que usam a gramática antiga | Só a entrada muda; um auxiliar de teste traduz o pedido, e as asserções ficam |
 | `register` no domínio de software depender do Orca | Dito na skill. Um despacho que o Orca não conhece não é registrado; o contrato genérico é provado no exemplo documental |
