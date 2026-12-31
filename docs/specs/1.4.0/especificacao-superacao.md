@@ -1,6 +1,6 @@
 # E1-b: a superação por evidência
 
-**Estado:** autorizada pelo mantenedor em 30/12/2026, depois do merge da [#189](https://github.com/A11yDevs/sawe/pull/189). A regra é a [D-SEP6-10](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md#6-operação-que-terminou-sem-prova), já ratificada, com as quatro condições. As decisões D-SE abaixo são propostas, e o merge da PR as ratifica. **Base:** `main@a4380dd`. **Anexos:** [prompt](prompt-superacao.md) e [protótipo](prototipo-superacao.patch), descartável.
+**Estado:** autorizada pelo mantenedor em 30/12/2026, depois do merge da [#189](https://github.com/A11yDevs/sawe/pull/189). A regra é a [D-SEP6-10](../../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md#6-operação-que-terminou-sem-prova), já ratificada, com as quatro condições. As decisões D-SE abaixo são propostas, e o merge da PR que as implementa as ratifica. **Base:** `main@a4380dd`. **Anexos:** [prompt](prompt-superacao.md) e [protótipo](prototipo-superacao.patch), descartável.
 
 ## 1. O problema
 

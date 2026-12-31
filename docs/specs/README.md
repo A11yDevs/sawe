@@ -4,7 +4,7 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: 1.4.0 (SEP-0006)
 
-Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b está autorizada; as outras PRs esperam a sua vez.
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b está implementada, na PR que traz esta especificação; as outras PRs esperam a sua vez.
 
 | Arquivo | O que é |
 | --- | --- |

@@ -92,7 +92,7 @@ Uma função no kernel responde **se a falta de prova de uma operação foi supe
 | As duas podem ter se sobreposto: B entregou depois de A começar, e a prova de B foi julgada com o fim de A já sabido e com a revisão entregue ainda vigente | Sim, se o resto vale |
 | Sobreposição sem um desses fatos; datas ausentes, só declaradas, ou mais próximas que a margem entre os relógios | Não |
 
-O início vem do executor, e a entrega, de onde foi publicada. Em software, os dois já são lidos: o despacho no Orca e a publicação no GitHub. No exemplo documental, o recibo da execução ainda não tem data; a E1-b a acrescenta, e sem ela não há superação (AJ-08).
+O início vem do executor, e a entrega, de onde foi publicada. Em software, os dois já são lidos: o despacho no Orca e a publicação no GitHub. No exemplo documental, o recibo da execução passou a ter as datas na E1-b, e sem elas não há superação (AJ-08).
 
 **Conformidade independente.**
 
@@ -105,7 +105,7 @@ O início vem do executor, e a entrega, de onde foi publicada. Em software, os d
 
 A declaração da segunda linha é nova na política de conformidade do perfil; a especificação da E1-b fixa a forma. Ela é necessária: hoje a política nunca aceita a violação de `profile`, e sem `operation close` essa retenção não teria saída, mesmo com a revisão refeita como devia.
 
-Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a mesma resposta (AJ-10). O journal é lido uma vez a mais só quando há uma tentativa sem prova, para não mudar as ordens que os testes do kernel enumeram. A E1-b confere o que `Kernel.tla` e `Mediation.tla` descrevem, mesmo sem mudar os arquivos; o modelo só cresce se o sentido mudar.
+Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a mesma resposta (AJ-10). O CLIPS ficou de fora: nenhuma regra dele calcula essa falta de prova, e não há resposta a comparar ([especificação, §5](especificacao-superacao.md#5-oráculo)). O journal é lido a mais só quando há uma tentativa sem prova, para não mudar as ordens que os testes do kernel enumeram. A E1-b confere o que `Kernel.tla` e `Mediation.tla` descrevem, mesmo sem mudar os arquivos; o modelo só cresce se o sentido mudar.
 
 **Mutações da E1-b:** ordenar por `created_at` (AJ-08); não conferir a cobertura (AJ-09); tirar a operação superada de `held` (AJ-05); aceitar a checagem de B sem declaração (AJ-05); superar com fim desconhecido (AJ-07); usar a superação só na consulta (AJ-10).
 
