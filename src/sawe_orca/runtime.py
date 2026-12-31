@@ -355,8 +355,8 @@ class OrcaRuntime:
 
     def _register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, findings: Sequence[str],
                   snapshot: Mapping[str, Any] | None, mediated: bool) -> Mapping[str, Any]:
-        spec = purpose_of(profile.config, purpose)
         self._rules(profile)
+        spec = purpose_of(profile.config, purpose)
         findings = sorted(set(findings))
         repository, number = self.own_target(profile, target)
         asked = {"profile": profile.name, "target": target, "purpose": purpose, "findings": findings,
@@ -452,8 +452,8 @@ class OrcaRuntime:
                   pr: int, *, revision: int | None = None) -> Mapping[str, Any]:
         """Tell which PR came out of an operation that started from an issue. ``revision``: the one of it that was judged;
         on any other nothing is recorded (``StaleError``)."""
-        expectation = self.followed(profile, operation)
         self._rules(profile)
+        expectation = self.followed(profile, operation)
         if expectation["issue"] is None:
             raise ValueError(f"{operation['operation_id']} already started from a PR")
         repository = operation["target"].partition("#")[0]
@@ -531,8 +531,8 @@ class OrcaRuntime:
 
     def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
                prepared: bool = False, judged: int | None = None) -> Mapping[str, Any]:
-        expectation = self.followed(profile, operation)
         rules = self._rules(profile)  # before anything is recorded, also of the PR that it created
+        expectation = self.followed(profile, operation)
         # Which semantics judges it is told by its contract; that it is recorded only if unchanged is for every one.
         contracted = "contract" in expectation
         operation, revision = journal.current(operation["operation_id"])
@@ -650,8 +650,8 @@ class OrcaRuntime:
 
     @classmethod
     def _rules(cls, profile: ProjectProfile) -> dict[str, dict[str, list[str]]]:
-        """The rules of compliance of the profile. Whoever records something asks first, whatever it is recorded of: what no
-        query accepts writes nothing (R193-01)."""
+        """The rules of compliance of the profile. Whoever takes a profile asks first, before it reads or records
+        anything: what is refused here is refused by all, and nothing is written (R193-01, R193-04, R193-05)."""
         resolved_by_substitute(profile.config)
         return compliance_rules(profile.config, cls._names(profile))
 
@@ -782,6 +782,7 @@ class OrcaRuntime:
         """Logical state and next transition of one PR, whose Work Unit is kept as it was seen."""
         if isinstance(pr, str):
             repository, pr = units.parse(pr)
+        self._rules(profile)  # before its Work Unit is recorded
         read = self.read(profile, pr, repository)
         repository, pull = read.repository, read.pull
         link = self._link(journal, profile, repository, pr, pull)
@@ -915,6 +916,7 @@ class OrcaRuntime:
         is not recorded, as ``next`` does, and the journal is a copy. ``declared``: the
         capabilities that the domain names; the catalog knows those.
         """
+        self._rules(profile)
         planning.enabled(profile.config, planned.OFFERED)  # before anything is read
         repository, pr = self.own_target(profile, target)
 
@@ -955,6 +957,7 @@ class OrcaRuntime:
         ``next`` is calculated as ``sawe next`` does, over a reading of the journal:
         nothing is followed, recorded or associated here.
         """
+        self._rules(profile)  # also of what has no PR, or was not read: nothing else reads them then
         repository, number = self.own_target(profile, target)
         self.github.asked = contexts.Span()
         found = self._targeted(journal, profile, repository, number)

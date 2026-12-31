@@ -7,6 +7,7 @@ wheel (CE-12) in ``test_public_surface.py`` and ``wheel_surface.py``. Orca, GitH
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 from pathlib import Path
@@ -18,6 +19,7 @@ from orca_fixtures import worker, workers_answer
 from test_consumers import EVERY
 from test_context import Room
 from test_managed import ISSUE, TARGET, Desk
+from sawe_orca.github import GitHubError
 from test_review_receipt import COMMITTED, Press, told, written
 from test_superseded import Documents, Software
 
@@ -261,19 +263,37 @@ OLD = {
     "permissions": (("purposes", "implementation", "permissions"), "writer", "operations.purposes.implementation: take permissions out"),
     "authorization": (("compliance",), {"*": {"authorization": ["satisfied", "unknown"]}}, "take authorization out"),
     "both": (("compliance",), {"*": {"permissions": ["unknown"], "authorization": ["unknown"]}}, "take authorization and permissions out"),
+    "substitute": (("resolved_by_substitute",), ["authorization"], "operations.resolved_by_substitute must list, each once, some of: profile"),
 }
 
 
 @pytest.mark.parametrize("name", OLD)
-def test_ce_08_an_old_declaration_of_software_is_refused_by_who_uses_it(tmp_path, capsys, name):
+def test_ce_08_an_old_declaration_of_software_is_refused_by_who_uses_it(tmp_path, capsys, monkeypatch, name):
+    """Nothing is written, not even the Work Unit (R193-04)."""
     where, value, says = OLD[name]
     desk = Software(tmp_path, capsys)
-    dispatch = desk.host.dispatch(1, "developer")
+    desk.declares({"coordinator": EVERY})
+    dispatch, issue, kept = desk.host.dispatch(1, "developer"), f"{REPO}#{ISSUE}", tmp_path / "state/journal.db"
     desk.configured("operations", *where, value=value)
-    for argv in (("next", TARGET), ("context", TARGET), ("plan", TARGET),
-                 ("operation", "register", TARGET, "--dispatch", dispatch, "--purpose", "implementation")):
-        assert says in desk.run(*argv, "--profile", "p", code=1)["message"], argv
-    assert not (tmp_path / "state/journal.db").exists() or "op_" not in "".join(desk.dumped())
+
+    def rows():  # a command that records opens the journal first: it is there, and empty
+        return [line for line in desk.dumped() if line.startswith("INSERT")]
+
+    def refused():
+        for argv in (("next", TARGET), ("context", TARGET), ("context", issue), ("plan", TARGET),
+                     ("operation", "register", TARGET, "--dispatch", dispatch, "--purpose", "implementation")):
+            assert says in desk.run(*argv, "--profile", "p", code=1)["message"], argv
+        for ask, target in (("workflow.next@1", TARGET), ("workflow.context@1", TARGET), ("workflow.context@1", issue), ("workflow.plan@1", TARGET)):
+            code, answer = desk.call(ask, {"target": target}, allows=None)
+            assert (code, answer["status"], answer["error"]) == (1, "error", {"code": "REQUEST_FAILED"}), ask  # and not ``AFTER_RECORD``
+    refused()
+    assert not rows()
+
+    def down(*_, **__):
+        raise GitHubError("down")
+    monkeypatch.setattr("sawe_orca.github.GitHub._json", down)  # nor does it depend on what GitHub answers (R193-05)
+    refused()
+    assert not rows()
 
 
 @pytest.mark.parametrize("target", [TARGET, f"{REPO}#{ISSUE}"], ids=["pull request", "issue without one"])
@@ -295,10 +315,11 @@ def test_ce_08_what_records_refuses_it_before_it_writes(tmp_path, capsys, name, 
     before = desk.dump()
     asked = [("operation", "register", target, "--dispatch", new, "--purpose", "implementation"), ("operation", "track", operation)]
     asked += [("operation", "associate", operation, "--pr", str(PR))] if target != TARGET else []
+    asked += [("next", TARGET)]  # that would tell the Work Unit again, or record it
     for argv in asked:
         assert says in desk.run(*argv, "--profile", "p", code=1)["message"], argv
     for ask, given in (("workflow.register@1", {"target": target, "dispatch": new, "purpose": "implementation"}),
-                       ("workflow.track@1", {"operation": operation})):
+                       ("workflow.track@1", {"operation": operation}), ("workflow.next@1", {"target": TARGET})):
         code, answer = desk.call(ask, given, allows=None)
         assert (code, answer["error"]) == (1, {"code": "REQUEST_FAILED"}), ask  # by name, the text of an error is never told
     assert desk.dump() == before
@@ -307,25 +328,65 @@ def test_ce_08_what_records_refuses_it_before_it_writes(tmp_path, capsys, name, 
     assert desk.call("workflow.track@1", {"operation": operation}, allows=None)[0] == 0
 
 
-@pytest.mark.parametrize("name", ["authorization", "permissions"])
+OLD_DOCUMENTS = {
+    **{name: ("compliance", {"*": {name: ["unknown"]}}, f"compliance.*: take {name} out") for name in ("authorization", "permissions")},
+    "substitute": ("resolved_by_substitute", ["authorization"], "resolved_by_substitute must list, each once, some of: executor")}
+
+
+@pytest.mark.parametrize("name", OLD_DOCUMENTS)
 def test_ce_08_what_records_of_documents_refuses_it_before_it_writes(tmp_path, capsys, name):
+    where, value, says = OLD_DOCUMENTS[name]
     shelf = Documents(tmp_path, capsys)
     operation = shelf.fails()
     shelf.change(operation, "state", "submitted")
-    shelf.configured("compliance", value={"*": {name: ["unknown"]}})
+    shelf.configured(where, value=value)
     before = shelf.dumped()
     execution = shelf.runs(shelf.kind, "new")
-    for argv in (("operation", "register", "report", "--dispatch", execution, "--purpose", shelf.kind), ("operation", "track", operation)):
-        assert f"compliance.*: take {name} out" in shelf.run(*argv, "--profile", "documents", code=1)["message"], argv
+    for argv in (("operation", "register", "report", "--dispatch", execution, "--purpose", shelf.kind), ("operation", "track", operation), ("next", "report")):
+        assert says in shelf.run(*argv, "--profile", "documents", code=1)["message"], argv
     assert shelf.dumped() == before
 
 
-@pytest.mark.parametrize("name", ["authorization", "permissions"])
+@pytest.mark.parametrize("name", OLD_DOCUMENTS)
 def test_ce_08_an_old_check_of_documents_is_refused(tmp_path, capsys, name):
+    """And nothing is written, not even the Work Unit (R193-04)."""
+    where, value, says = OLD_DOCUMENTS[name]
     shelf = Documents(tmp_path, capsys)
-    shelf.configured("compliance", value={"*": {name: ["unknown"]}})
+    shelf.configured(where, value=value)
     for command in ("next", "context", "plan"):
-        assert f"compliance.*: take {name} out" in shelf.run(command, "report", "--profile", "documents", code=1)["message"]
+        assert says in shelf.run(command, "report", "--profile", "documents", code=1)["message"]
+        code, answer = shelf.call(f"workflow.{command}@1", {"target": "report"}, allows=None)
+        assert (code, answer["error"]) == (1, {"code": "REQUEST_FAILED"}), command
+    assert not [line for line in shelf.dumped() if line.startswith("INSERT")]
+
+
+@pytest.mark.parametrize("host", ["software", "documents"])
+def test_ce_08_every_method_that_takes_a_profile_reads_its_rules_before_anything_else(host):
+    """One that is added is asked here too: with everything else out of reach, the only thing it can say is that."""
+    from test_documents import demo
+    from sawe.composition import Runtime
+    from sawe.profile import ProjectProfile
+    from sawe_orca.runtime import OrcaRuntime
+
+    class Nothing:
+        def __getattribute__(self, name):
+            raise AssertionError(f"{name} was looked at before the profile")
+    config, runtime = (({"operations": {"compliance": {"*": {"authorization": ["unknown"]}}}}, OrcaRuntime()) if host == "software" else
+                       ({"compliance": {"*": {"authorization": ["unknown"]}}}, demo.DocumentsHost()))
+    if host == "software":
+        runtime.github = runtime.orca = Nothing()
+    profile, asked = ProjectProfile(name="p", file=Path("p.json"), domain=runtime.domain, config=config), []
+    for name, method in vars(Runtime).items():
+        own = getattr(runtime, name, None)
+        if name.startswith("_") or not callable(method) or "profile" not in inspect.signature(method).parameters or own is None:
+            continue
+        known = {"profile": profile, "target": f"{REPO}#1", "pr": f"{REPO}#1", "record": {"operation_id": "op_1"}}
+        given = {k: known.get(k) or Nothing() for k, p in inspect.signature(own).parameters.items()
+                 if p.default is p.empty and p.kind is not p.VAR_KEYWORD}
+        with pytest.raises(ValueError, match="take authorization out"):
+            own(**given)
+        asked.append(name)
+    assert {"next", "context", "plan", "register", "track"} <= set(asked) and ("associate" in asked) is (host == "software")
 
 
 @pytest.mark.parametrize("field", ["approved", "expires_at"])

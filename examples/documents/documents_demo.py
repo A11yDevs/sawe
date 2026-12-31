@@ -89,8 +89,14 @@ PLANNING = {
 CHECKS = ("executor",)  # and what a profile may say that a substitute resolves (``resolved_by_substitute``)
 
 
+def _resolves(config: Mapping[str, Any]) -> tuple[str, ...]:
+    return supersession.resolved_by(config.get("resolved_by_substitute"), CHECKS, "resolved_by_substitute")
+
+
 def _rules(config: Mapping[str, Any]) -> dict[str, Any]:
-    """The answers that the project accepts of each check, by transition; ``*`` stands for all of them."""
+    """The answers that the project accepts of each check, by transition; ``*`` stands for all of them. Who takes a profile asks
+    first, before it reads or records anything: what is wrong here, or in what a substitute resolves, is refused by all."""
+    _resolves(config)
     rules = config.get("compliance") or {}
     if not isinstance(rules, dict) or not all(isinstance(accepted, dict) for accepted in rules.values()):
         raise ValueError("compliance: expected {transition: {check: [answers]}}")
@@ -361,7 +367,7 @@ class DocumentsHost:
         """``but`` is the operation being attempted: it does not conflict with itself. The last two of what it answers are what each
         ended operation is told with, as ``supersession.told``, and what was read for it: it is decided here, once for each reading."""
         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
-        resolves = supersession.resolved_by(profile.config.get("resolved_by_substitute"), CHECKS, "resolved_by_substitute")
+        resolves = _resolves(profile.config)
         holds = holding(records, _rules(profile.config), [t["name"] for t in TRANSITIONS], CHECKS)
         found, consulted = self._superseded(journal, self._folder(profile, target), target, records, holds, resolves)
         gone = released(records, found, holds, resolves)
@@ -400,6 +406,7 @@ class DocumentsHost:
                                        holds=holds, resolves=resolves), (logs, artifacts)
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
+        _rules(profile.config)
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
         return {k: v for k, v in self._state(journal, profile, target).items() if k != "consulted"}
 
@@ -431,6 +438,7 @@ class DocumentsHost:
 
         ``declared``: the capabilities that the domain names.
         """
+        _rules(profile.config)
         data = planning.enabled(profile.config, {f"{PLANNING['id']}@{PLANNING['version']}": PLANNING})
         contracts = {f"{c['id']}@{c['version']}": name for name, c in CONTRACTS.items()}
         folder = self._folder(profile, target)
@@ -530,6 +538,7 @@ class DocumentsHost:
 
     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
         """What is known of one document: its folder is opened by its name, the library is not listed."""
+        _rules(profile.config)
         folder, asked = self._folder(profile, target), contexts.Span()
         with asked:
             now = self._state(journal, profile, target)
@@ -612,10 +621,10 @@ class DocumentsHost:
         raise AssertionError("unreachable")
 
     def _register(self, journal: Journal, profile, target: str, execution: str, purpose: str, mediated: bool) -> dict[str, Any]:
+        _rules(profile.config)  # what no query accepts writes nothing
         folder = self._folder(profile, target)
         if purpose not in PRODUCES:
             raise ValueError(f"unknown purpose: {purpose}")
-        _rules(profile.config)  # what no query accepts writes nothing
         # Before the journal: whoever ran it by SAWE recorded the attempt before there was a receipt.
         try:
             start, wrong = self._told_by(folder, execution, purpose), None
