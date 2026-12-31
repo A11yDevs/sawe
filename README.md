@@ -23,7 +23,7 @@ The release before 1.0.0 is `v0.9.0` (annotated `d85555f`, on `27c7ec2`, the mer
 
 ## Install (macOS/Linux)
 
-Before the release of 1.4.0 this installs a preview, from `main`:
+This installs the last release, checked by its SHA-256:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh

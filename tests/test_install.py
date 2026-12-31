@@ -138,6 +138,29 @@ def test_a_wheel_is_installed_by_its_hash_with_the_dependencies_that_it_lists(wh
     assert code == 1 and "lista das dependências" in said and (whole.bin / "sawe").readlink() == before
 
 
+def test_with_nothing_said_it_installs_the_wheel_of_the_release_by_its_hash(whole, tmp_path):
+    script = SCRIPT.read_text(encoding="utf-8")
+    url, sha = re.search(r"(?m)^RELEASE=(\S+)$", script)[1], re.search(r"(?m)^RELEASE_SHA=([0-9a-f]{64})$", script)[1]
+    version = re.fullmatch(r"https://github.com/A11yDevs/sawe/releases/download/v([\d.]+)/sawe_engine-\1-py3-none-any.whl", url)[1]
+    notes = (ROOT / f"docs/releases/{version}.md").read_text(encoding="utf-8")
+    assert sha in notes
+    code, said = whole(SAWE_SOURCE="")
+    asked = (tmp_path / "uv.log").read_text()
+    assert code == 0 and f"/sawe_engine-{version}-py3-none-any.whl#sha256={sha}" in asked and "build.txt" not in asked, said + asked
+
+
+def test_the_release_that_is_not_the_one_of_the_hash_is_not_installed(place, tmp_path):
+    (tmp_path / "tools/curl").write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other > "$2"\n')
+    code, said = place()
+    assert code == 1 and "releases/download" in said and "SHA-256" in said and not (place.bin / "sawe").exists()
+
+
+def test_a_commit_is_built_only_if_it_is_asked_for(whole, tmp_path):
+    (tmp_path / "tools/curl").write_text('#!/bin/sh\nfor last; do :; done\necho "$last" >> "$HOME/curl.log"\nexit 7\n')
+    assert whole(SAWE_SOURCE="", SAWE_REF="main")[0] == 1
+    assert (tmp_path / "curl.log").read_text() == "https://github.com/A11yDevs/sawe/archive/main.tar.gz\n"
+
+
 def test_the_address_of_the_wheel_escapes_what_the_folder_has(whole, tmp_path):
     wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
     wheel.write_text("wheel")
