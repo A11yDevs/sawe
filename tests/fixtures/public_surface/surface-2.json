@@ -204,8 +204,8 @@
       "takes": {
         "target": "string",
         "steps[].action": "string",
-        "steps[].capability?": "string",
-        "steps[].purpose?": "string",
+        "steps[].capability?": "string or null",
+        "steps[].purpose?": "string or null",
         "goal?": "string",
         "catalog?": "string",
         "based_on?": "string"

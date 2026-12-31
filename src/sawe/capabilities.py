@@ -80,7 +80,8 @@ LIMITED = {"goal": S, "max_depth": COUNT, "max_states": COUNT}
 PLAN = {"shadow": B, "domain": S, "work_unit": S_OR_NULL, "profile": S, "status": S, "reasons[].code": S, "comparison.result": S,
         "steps[].action": S, "steps[].capability": S_OR_NULL, "steps[].stage": S, "steps[].human_only": B, "steps[].expected_only": B,
         "steps[].predicted_only": B, "base?": BASE}  # ``planning.verify@1`` takes this too, also of a plan kept from before the base
-STEP = _closed("action", action=S, capability=S, purpose=S)
+# Without a capability or a purpose nothing is said of it; null says that the action declares none.
+STEP = _closed("action", action=S, capability=S_OR_NULL, purpose=S_OR_NULL)
 # What is said of a proposal that is not ``valid``: up to the step that ended it, if any was looked at.
 JUDGED = {"status": S, "base": BASE, "reasons[].code": S, "steps[].action": S,
           "steps[].admitted": {"type": ["boolean", "null"]}}

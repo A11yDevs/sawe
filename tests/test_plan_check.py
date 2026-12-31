@@ -121,7 +121,8 @@ def test_vp_01_a_transition_that_is_held_is_what_the_table_says():
 
 GOOD = {"plug": steps("plug", "switch_on"), "nothing": steps("fly"), "capability": [{"action": "plug", "capability": "switch"}],
         "purpose": [{"action": "inspect", "purpose": "repair"}], "declared": [{"action": "inspect", "capability": "look", "purpose": "routine"}],
-        "undeclared": [{"action": "plug", "purpose": "routine"}], "none": [],
+        "none is declared": [{"action": "plug", "capability": "plug_in", "purpose": None}],
+        "null for one that is declared": [{"action": "inspect", "capability": None, "purpose": None}], "undeclared": [{"action": "plug", "purpose": "routine"}], "none": [],
         "as long as may be": steps(*["plug"] * 64), "long": steps(*["plug"] * 65), "long and wrong": steps(*["plug"] * 64, "fly")}
 
 
@@ -158,7 +159,7 @@ def test_vp_01_d_vp_6_only_what_is_valid_is_ok(status, envelope):
 
 def returned(found, ask):
     """The plan that was found, asked about on its base: it is valid, and what is predicted is the same in both (VP-02, VP-04)."""
-    told = ask([{k: s[k] for k in ("action", "capability", "purpose") if s.get(k) is not None} for s in found["steps"]], found["base"]["sha256"])
+    told = ask([{k: s[k] for k in ("action", "capability", "purpose") if k in s} for s in found["steps"]], found["base"]["sha256"])
     assert (told["status"], told["reasons"], told["base"]) == ("valid", [], found["base"]) and "search" not in told
     assert [(s["action"], s["admitted"], s["predicted_only"], s.get("relies_on_predicted")) for s in told["steps"]] == [
         (s["action"], True, s["predicted_only"], s.get("relies_on_predicted")) for s in found["steps"]]
@@ -606,6 +607,7 @@ def test_vp_02_vp_06_vp_07_software_its_own_plan_is_valid_with_the_same_calls_an
     assert software.made == calls and len(calls) == 10 and software.orca == [] and not (tmp_path / "state").exists()
     returned(plan, lambda given, on: software.ask(CHECK, steps=given, based_on=on)["result"])
     assert ended(software.check(*names, based_on=plan["base"]["sha256"], profile="q"))[1] == "stale"
+    assert plan["steps"][1]["capability"] is None  # and that is what was copied
     half = software.check(names[0], based_on=plan["base"]["sha256"])  # what it leaves owed was read, and is no guess
     assert ended(half) == ("blocked", "inadmissible", ["goal_not_reached"])
     assert half["details"]["reasons"][0] == {"code": "goal_not_reached", "fact": "consolidation_required", "expected": False, "found": True,
@@ -670,4 +672,7 @@ def test_software_a_purpose_of_the_catalog_is_checked(tmp_path, capsys):
     assert ended(software.ask(CHECK, steps=[good, *steps("request_consolidation")]))[1] == "valid"
     wrong = software.ask(CHECK, steps=[{**good, "purpose": "correction"}])
     assert ended(wrong) == ("refused", "invalid_proposal", ["another_binding"]) and wrong["details"]["reasons"][0]["field"] == "purpose"
+    for field in ("capability", "purpose"):  # null says that none is declared, and one is
+        null = software.ask(CHECK, steps=[{**good, field: None}])
+        assert ended(null) == ("refused", "invalid_proposal", ["another_binding"]) and null["details"]["reasons"][0]["field"] == field
     assert H2 == software.ask(PLAN)["result"]["base"]["snapshot"]["head"]
