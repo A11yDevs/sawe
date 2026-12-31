@@ -23,6 +23,19 @@ get() { # URL FILE SHA256
 # A link in the folder of the commands is of this script if it leads to the folder that it keeps.
 ours() { [ -L "$1" ] && case $(readlink "$1") in "$app"/*) true ;; *) false ;; esac; }
 
+# A path without what it has of "/" at its end.
+plain() { one=$1; while case $one in */) true ;; *) false ;; esac; do one=${one%/}; done; echo "$one"; }
+
+# Takes the links of this script out of every folder where it may have put them, but the ones that lead to $1.
+unlinked() {
+  { echo "$bin"; echo /opt/homebrew/bin; echo /usr/local/bin; echo "$HOME/.local/bin"; [ ! -f "$app/.sawe-install" ] || cat "$app/.sawe-install"; } |
+    while IFS= read -r one; do
+      for name in sawe sawe-setup opa; do
+        if [ -n "$one" ] && ours "$one/$name"; then case $(readlink "$one/$name") in "${1:-none}"/*) ;; *) rm -f "$one/$name" || echo "Atenção: não consegui tirar $one/$name" ;; esac; fi
+      done
+    done
+}
+
 folder() {
   if [ -n "${SAWE_BIN:-}" ]; then echo "$SAWE_BIN"; return; fi
   # The panel of Orca looks in the first two, whatever the PATH is.
@@ -33,9 +46,7 @@ folder() {
 }
 
 uninstall() {
-  for name in sawe sawe-setup opa; do
-    for one in "$bin" /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do if ours "$one/$name"; then rm "$one/$name"; fi; done
-  done
+  unlinked
   [ ! -f "$app/.sawe-install" ] || rm -rf "$app"
   echo "SAWE retirado. A configuração e o journal continuam onde estavam."
 }
@@ -44,8 +55,11 @@ main() {
   case ${HOME:-} in /*) ;; *) die "HOME não é uma pasta" ;; esac
   data=${XDG_DATA_HOME:-$HOME/.local/share}
   case $data in /*) ;; *) die "XDG_DATA_HOME não é um caminho completo" ;; esac
-  app=$data/sawe-engine bin=$(folder)
+  bin=$(folder)
   case $bin in /*) ;; *) die "SAWE_BIN não é um caminho completo" ;; esac
+  # Written in one way only, because a link is told by how it is written.
+  app=$(plain "$data")/sawe-engine bin=$(plain "$bin")
+  [ $# -le 1 ] || die "opções demais. Só há --uninstall"
   case ${1:-} in
     "") ;;
     --uninstall) uninstall; return ;;
@@ -78,7 +92,7 @@ main() {
   esac
 
   mkdir -p "$app/versions" "$bin"
-  : > "$app/.sawe-install"
+  [ -f "$app/.sawe-install" ] || : > "$app/.sawe-install"  # it says in which folder the links are
   new=$app/versions/$(date +%Y%m%d%H%M%S)-$$
   mkdir "$new" "$new/tmp"
   # Until the links lead to the new one, what was installed goes on working, and a failure leaves nothing behind.
@@ -101,8 +115,9 @@ main() {
   export UV_CACHE_DIR="$new/tmp/cache" UV_PYTHON_INSTALL_DIR="$new/python" UV_NO_CONFIG=1
   "$uv" venv -q --managed-python --python 3.13 "$new/venv" || die "não consegui instalar o Python"
   "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/requirements.txt" || die "não consegui instalar as dependências"
-  echo "setuptools==84.2.1" > "$new/tmp/build.txt"
-  "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --build-constraints "$new/tmp/build.txt" "$source" || die "não consegui instalar o SAWE"
+  "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/build.txt" || die "não consegui instalar o que constrói o SAWE"
+  "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --no-build-isolation "$source" || die "não consegui instalar o SAWE"
+  "$uv" pip uninstall -q --python "$new/venv/bin/python" setuptools
 
   # An OPA that is there is used, unless it is the one that this script brought before.
   there=$(command -v opa || true)
@@ -110,6 +125,7 @@ main() {
   if [ -z "$there" ] || ours "$there" || ours "$bin/opa"; then
     get "$OPA/opa_$opa" "$new/venv/bin/opa" "$opa_sha"
     chmod +x "$new/venv/bin/opa"
+    "$new/venv/bin/opa" version >/dev/null || die "o OPA não funciona aqui"
     brings=opa
   fi
   # The rules are the native part. With no configuration the answer is "blocked", and the check of the rules is what matters.
@@ -119,9 +135,14 @@ main() {
 
   trap - EXIT
   for name in sawe sawe-setup $brings; do
-    if [ -e "$bin/$name" ] && ! ours "$bin/$name"; then continue; fi
+    if { [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; } && ! ours "$bin/$name"; then
+      echo "Atenção: $bin/$name já existe, não é deste instalador e não foi trocado."
+      continue
+    fi
     ln -sfn "$new/venv/bin/$name" "$bin/$name"
   done
+  unlinked "$new"
+  echo "$bin" > "$app/.sawe-install"
   for old in "$app"/versions/*; do [ "$old" = "$new" ] || rm -rf "$old"; done
 
   echo "Instalado: $bin/sawe"
@@ -129,7 +150,7 @@ main() {
   command -v gh >/dev/null 2>&1 || echo "Falta o gh: https://cli.github.com. Depois, rode gh auth login."
   if [ -z "${SAWE_NO_SETUP:-}" ] && [ -t 1 ] && (: < /dev/tty) 2>/dev/null; then
     echo
-    "$bin/sawe-setup" < /dev/tty || echo "Quando resolver o que falta, rode: sawe-setup"
+    PATH="$bin:$PATH" "$bin/sawe-setup" < /dev/tty || echo "Quando resolver o que falta, rode: sawe-setup"
   else
     echo "Agora rode: sawe-setup"
   fi

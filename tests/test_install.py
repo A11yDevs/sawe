@@ -73,6 +73,78 @@ def test_it_takes_out_only_what_it_put(place):
     assert [p.name for p in place.bin.iterdir()] == ["opa"] and not place.app.exists()
 
 
+@pytest.fixture
+def whole(place, tmp_path):
+    """Everything that is brought, simulated: ``uv`` makes the environment."""
+    tools, source = tmp_path / "tools", tmp_path / "source"
+    (source / "packaging").mkdir(parents=True)
+    (tools / "curl").write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nprintf "#!/bin/sh\\nexit ${OPA_ENDS:-0}\\n" > "$2"\n')
+    (tools / "unzip").write_text("""#!/bin/sh
+mkdir -p "$4"
+cat > "$4/uv" <<'END'
+#!/bin/sh
+case $1 in venv)
+  for last; do :; done
+  mkdir -p "$last/bin"
+  printf '#!/bin/sh\necho "\\"check\\": \\"rules\\", \\"ok\\": true"\n' > "$last/bin/sawe"
+  printf '#!/bin/sh\n' > "$last/bin/sawe-setup"
+  chmod +x "$last/bin/sawe" "$last/bin/sawe-setup" ;;
+esac
+END
+""")
+    # The script as it is, but for the hashes, that nothing simulated can have.
+    copy = tmp_path / "install.sh"
+    copy.write_text(re.sub(r'  \[ "\$\{found%% \*\}" = "\$3" \].*\n', "", SCRIPT.read_text(encoding="utf-8")))
+    for one in tools.iterdir():
+        one.chmod(0o755)
+    clean = ":".join(p for p in os.environ["PATH"].split(":") if not (Path(p) / "opa").exists())
+
+    def run(*words, **more):
+        done = subprocess.run(["sh", str(copy), *words], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={
+            "HOME": str(tmp_path), "PATH": f"{tools}:{clean}", "SAWE_BIN": str(tmp_path / "bin"), "SAWE_NO_SETUP": "1", "SAWE_SOURCE": str(source), **more})
+        return done.returncode, done.stdout + done.stderr
+    run.bin, run.app = place.bin, place.app
+    return run
+
+
+def test_a_broken_link_of_somebody_else_is_not_replaced(whole):
+    whole.bin.mkdir()
+    (whole.bin / "opa").symlink_to("/nowhere/opa")
+    code, said = whole()
+    assert code == 0 and "opa já existe" in said and os.readlink(whole.bin / "opa") == "/nowhere/opa", said
+    assert (whole.bin / "sawe").exists()
+
+
+def test_the_opa_that_was_brought_has_to_run_before_anything_changes(whole):
+    code, said = whole(OPA_ENDS="1")
+    assert code == 1 and "OPA não funciona" in said and list(whole.bin.iterdir()) == []
+
+
+def test_links_leave_the_folder_that_is_not_used_any_more(whole, tmp_path):
+    other = tmp_path / "other"
+    assert whole()[0] == 0 and whole(SAWE_BIN=str(other))[0] == 0
+    assert list(whole.bin.iterdir()) == [] and sorted(p.name for p in other.iterdir()) == ["opa", "sawe", "sawe-setup"]
+    assert all(p.exists() for p in other.iterdir())
+    assert whole("--uninstall")[0] == 0 and list(other.iterdir()) == [] and not whole.app.exists()
+
+
+def test_a_slash_at_the_end_of_a_folder_changes_nothing(whole, tmp_path):
+    data = str(tmp_path / "data")
+    assert whole(XDG_DATA_HOME=data + "//", SAWE_BIN=f"{whole.bin}/")[0] == 0
+    assert whole(XDG_DATA_HOME=data)[0] == 0 and (whole.bin / "sawe").exists()
+    assert whole("--uninstall", XDG_DATA_HOME=data + "/")[0] == 0 and list(whole.bin.iterdir()) == []
+
+
+def test_one_option_too_many_takes_nothing_out(whole):
+    assert whole()[0] == 0
+    code, said = whole("--uninstall", "--dry-run")
+    assert code == 1 and "opções demais" in said and (whole.bin / "sawe").exists()
+
+
+def test_the_setup_finds_what_was_brought():
+    assert 'PATH="$bin:$PATH" "$bin/sawe-setup" < /dev/tty' in SCRIPT.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("words, more", [(("--other",), {}), ((), {"SAWE_BIN": "bin"}), ((), {"HOME": "x"}), ((), {"XDG_DATA_HOME": "x"})])
 def test_what_it_does_not_understand_does_nothing(place, words, more):
     code, said = place(*words, **more)

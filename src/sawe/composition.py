@@ -63,7 +63,11 @@ class Runtime(Protocol):
              limits: Any, **parameters: Any) -> Mapping[str, Any]:
         """``declared``: the capabilities that its domain names."""
 
-    def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
+    def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]:
+        """Of what all the profiles use. It runs nothing that a profile names."""
+
+    def doctor_profile(self, layout: ConfigLayout, name: str) -> list[Mapping[str, Any]]:
+        """Of what only this profile names, and is asked only for it."""
 
 
 class Composition:

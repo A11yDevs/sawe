@@ -111,7 +111,11 @@ class NormativeValidation:
             return None
 
 
-def external_validator(path: str, python: str | None = None):
+# How long the validator has to answer an empty envelope: less than who asks ``host.doctor@1`` waits, which in the panel is 30 seconds.
+PROBE = 15
+
+
+def external_validator(path: str, python: str | None = None, timeout: float = 60):
     """Run the installed ACP validator on one envelope. Stays in the integration.
 
     ``python`` selects an interpreter that has the validator's dependencies. A
@@ -123,8 +127,8 @@ def external_validator(path: str, python: str | None = None):
             name = handle.name
         try:
             proc = subprocess.run([python or sys.executable, path, name],
-                                  capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+                                  capture_output=True, text=True, timeout=timeout)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise ValidatorUnavailable(f"ACP validator did not run: {type(exc).__name__}") from None
         finally:
             os.unlink(name)
@@ -1217,22 +1221,23 @@ class OrcaRuntime:
                            **{k: summary[k] for k in ("pages", "unverifiable", "non_occupying", "detail") if k in summary}})
         except OrcaError as exc:
             checks.append({"check": "orca-workers", "ok": False, "detail": str(exc)})
-        return [*checks, *self._validators(layout)]
+        return checks
 
     @staticmethod
-    def _validators(layout: ConfigLayout | None) -> Iterable[dict[str, Any]]:
-        """Whether the validator of ACP that a profile names runs: without it no report is judged. It is asked of an empty envelope, and
+    def doctor_profile(layout: ConfigLayout, name: str) -> list[Mapping[str, Any]]:
+        """Whether the validator of ACP that this profile names runs: without it no report is judged. It is asked of an empty envelope, and
         what it answers of that does not matter. A profile that cannot be read is told by who looks at the installation."""
-        for name in layout.list_profiles() if layout else ():
-            try:
-                profile = load_profile(layout.profile(name))
-                if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):
-                    continue
-            except ProfileError:
-                continue
-            check = {"check": f"profile:{name}:acp-validator", "ok": True}
-            try:
-                external_validator(path, profile.config.get("acp_validator_python"))({})
-            except ValidatorUnavailable as exc:
-                check.update(ok=False, detail=str(exc))
-            yield check
+        try:
+            profile = load_profile(layout.profile(name))
+            if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):
+                return []
+        except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
+            return []
+        check, python = {"check": f"profile:{name}:acp-validator", "ok": True}, profile.config.get("acp_validator_python")
+        if not isinstance(path, str) or not isinstance(python, (str, type(None))):
+            return [{**check, "ok": False, "detail": "acp_validator and acp_validator_python have to be text"}]
+        try:
+            external_validator(path, python, timeout=PROBE)({})
+        except ValidatorUnavailable as exc:
+            check.update(ok=False, detail=str(exc))
+        return [check]

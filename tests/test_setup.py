@@ -9,6 +9,8 @@ import copy
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from sawe import capabilities, requests
 from sawe.composition import Composition
 from sawe.journal import Journal, JournalError
 from sawe.layout import ConfigLayout
+from sawe.work_unit import ResourceRef
 from orca_fixtures import needs_opa
 from sawe_orca import setup
 from sawe_orca.runtime import OrcaRuntime
@@ -31,6 +34,9 @@ OWN = {"acp_validator": "/opt/validate.py", "integration_branches": ["develop"]}
 class Runtime(OrcaRuntime):
     def doctor(self, layout):
         return [{"check": "gh-auth", "ok": True}, {"check": "orca", "ok": False, "detail": "no"}]
+
+    def doctor_profile(self, layout, name):  # the validator of these profiles is not here
+        return []
 
 
 def before(name):
@@ -265,7 +271,7 @@ def test_in_10_the_doctor_tells_a_validator_that_does_not_run_and_only_to_its_pr
         profile = home.read("none")
         profile["name"], profile["config"]["acp_validator"] = name, str(tmp_path / f"{name}.py")
         home.write(name, profile)
-    told = {c["check"]: c for c in Quiet().doctor(ConfigLayout())}
+    told = {c["check"]: c for name in ConfigLayout().list_profiles() for c in Quiet().doctor_profile(ConfigLayout(), name)}
     assert {name: told[f"profile:{name}:acp-validator"]["ok"] for name in scripts} == {"runs": True, "refuses": True, "misses": False}
     assert "jsonschema" in told["profile:misses:acp-validator"]["detail"] and "profile:none:acp-validator" not in told
     for name in (*scripts, "none"):
@@ -273,3 +279,92 @@ def test_in_10_the_doctor_tells_a_validator_that_does_not_run_and_only_to_its_pr
         answer = json.loads(capsys.readouterr().out)
         assert answer["status"] == ("blocked" if name == "misses" else "ok"), answer
         assert [n for n in scripts if f"profile:{n}:" in json.dumps(answer)] == ([name] if name in scripts else [])
+
+
+@needs_opa
+def test_in_10_another_profile_neither_breaks_nor_runs_anything_in_the_answer(home, tmp_path, capsys):
+    ran = tmp_path / "ran"
+    (tmp_path / "other.py").write_text(f"open({str(ran)!r}, 'w')")
+    home.run("--repository", "a/mine", "--yes")
+    other = home.read("mine")
+    for name, config in {"runs": {"acp_validator": str(tmp_path / "other.py")}, "number": {"acp_validator": 3},
+                         "list": {"acp_validator": "x", "acp_validator_python": ["y"]}}.items():
+        home.write(name, {**other, "name": name, "config": {**other["config"], **config}})
+    (home.root / "profiles/bytes.json").write_bytes(b"\xff\xfe")
+
+    class Quiet(OrcaRuntime):
+        def doctor(self, layout):
+            return []
+    capabilities.main(["--profile", "mine", "--consumer", "panel", "host.doctor@1", "{}"], runtimes=[Quiet()])
+    assert json.loads(capsys.readouterr().out)["status"] == "ok" and not ran.exists()
+    found = {name: Quiet().doctor_profile(ConfigLayout(), name) for name in ConfigLayout().list_profiles()}
+    assert found["mine"] == found["bytes"] == [] and found["runs"][0]["ok"] and ran.exists()
+    assert not found["number"][0]["ok"] and not found["list"][0]["ok"]
+
+
+@pytest.mark.parametrize("change", [lambda c: c.update(operations=[1]), lambda c: c.update(approved=True),
+                                    lambda c: c["operations"].update(consumers=3)])
+def test_in_07_a_profile_with_nothing_to_convert_is_tried_too(home, change):
+    home.old()
+    wrong = copy.deepcopy(NOW["acessilia-observe"])
+    wrong["name"] = "wrong"
+    change(wrong["config"])
+    home.write("wrong", wrong)
+    shutil.copytree(FIXTURE, home.root / "domains/software-development")
+    was = home.files()
+    code, said = home.run("--yes")
+    assert code == 1 and "perfil wrong" in said and home.files() == was
+
+
+def test_in_07_an_old_domain_that_no_profile_names_leaves_and_another_that_is_refused_stops_all(home):
+    home.old()
+    shutil.copytree(home.root / "domains/acessilia-orca", home.root / "domains/forgotten")
+    (home.root / "domains/broken").mkdir()
+    (home.root / "domains/broken/domain.json").write_text("{}")
+    was = home.files()
+    code, said = home.run("--yes")
+    assert code == 1 and "domínio broken" in said and home.files() == was
+    shutil.rmtree(home.root / "domains/broken")
+    assert home.run("--yes")[0] == 0 and home.wrong() == []
+    assert ConfigLayout().list_domains() == ["software-development"]
+
+
+def test_in_03_a_folder_behind_a_link_and_a_domain_by_its_path_are_converted(home, tmp_path, monkeypatch):
+    home.old()
+    for name in NOW:
+        home.write(name, {**home.read(name), "domain": "../domains/acessilia-orca"})
+    (tmp_path / "linked").symlink_to(tmp_path / "config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "linked"))
+    assert home.run("--yes")[0] == 0 and home.wrong() == [] and ConfigLayout().list_domains() == ["software-development"]
+
+
+@pytest.mark.parametrize("wrong", [[1], {"config": [1]}, {"config": None}])
+def test_in_07_a_profile_that_is_no_profile_is_told_when_another_is_asked_for(home, wrong):
+    home.old()
+    home.write("wrong", wrong)
+    code, said = home.run("--repository", "a/b", "--yes")
+    assert code == 1 and "perfil wrong: não consegui ler" in said
+
+
+def test_in_11_nobody_is_asked_about_a_conversion_that_cannot_be_done(home, monkeypatch):
+    home.old()
+    home.pends(uncertain=True)
+    home.write("acessilia-observe", {**before("acessilia-observe"), "more": 1})
+    monkeypatch.setattr("sys.stdin", type("Terminal", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda text: pytest.fail("it asked"))
+    code, said = home.run()
+    assert code == 1 and "perfil acessilia-observe" in said
+
+
+@pytest.mark.parametrize("known, code", [(None, 1), ("one", 0)])
+def test_in_11_one_that_may_reach_any_worktree_is_never_left_open(home, known, code):
+    home.old()
+    home.journal.parent.mkdir(parents=True)
+    journal = Journal(home.journal)
+    made = journal.reserve(operation_key="k", capability="dispatch_developer", target="a/b#1", profile="p",
+                           resource=ResourceRef("orca", "worktree", "one"))[0]["operation_id"]
+    journal.record_failure(made, journal.begin_attempt(made), "no answer")
+    if known is None:  # as ``adopt`` records one that Orca did not tell
+        with closing(sqlite3.connect(home.journal)) as connection, connection:
+            connection.execute("update operations set resource=?", (ResourceRef("orca", "worktree", None).key,))
+    assert home.run("--yes", "--keep-pending", made)[0] == code
