@@ -1,6 +1,6 @@
 # E1-d: uma só gramática
 
-**Estado:** em revisão. O mantenedor pediu a etapa em 31/12/2026, depois do merge da [#193](https://github.com/A11yDevs/sawe/pull/193). As decisões D-UG abaixo são propostas, e o merge da PR que as implementa as ratifica. A especificação e o código estão na mesma PR, sem prompt separado, porque quem especificou também implementou. **Base:** `main@db1383d`.
+**Estado:** em `main`. O mantenedor pediu a etapa em 31/12/2026, depois do merge da [#193](https://github.com/A11yDevs/sawe/pull/193). As decisões D-UG abaixo foram ratificadas em 31/12/2026, no merge da [#195](https://github.com/A11yDevs/sawe/pull/195), que as implementa. A especificação e o código estão na mesma PR, sem prompt separado, porque quem especificou também implementou. **Base:** `main@db1383d`.
 
 ## 1. O problema
 
@@ -8,7 +8,7 @@ Desde a 1.3.0 a `sawe` tem duas gramáticas: os comandos da 1.x (`sawe next …`
 
 Só retirar os comandos deixaria um buraco. Por nome, uma configuração recusada responde um código sem texto, como `REQUEST_FAILED`: o motivo aparecia só nos comandos ([E1-c, §6.1](especificacao-corte.md#61-o-que-a-implementação-mostrou)). E `host.doctor@1` precisa de um perfil válido, que pode ser justamente o que está errado. Quem sobe da 1.3.0, com a configuração antiga, não teria como saber o que mudar.
 
-## 2. Decisões propostas
+## 2. Decisões
 
 | ID | Decisão |
 | --- | --- |
