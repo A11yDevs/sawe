@@ -84,11 +84,16 @@ READ = [dict(zip(("plugged", "lit", "inspected", "broken"), values)) for values 
 SEQUENCES = [s for n in (1, 2, 3) for s in itertools.product(ACTIONS, repeat=n)]
 
 
-@pytest.mark.parametrize("goal", ["lit", "inspected", "fixed"])
+# One goal has two facts, so that at the end one may be contrary while the other is not known.
+GOALS = {**lamp_catalog()["goals"], "sound": {"inspected": True, "broken": False}}
+
+
+@pytest.mark.parametrize("goal", GOALS)
 @pytest.mark.parametrize("plugged", [True, False, None])
 def test_vp_01_every_sequence_from_every_state_is_what_the_table_says(goal, plugged):
     """Rows 5 to 9: 84 sequences of up to three actions from each of the 81 states, for each goal."""
-    built, data, seen = planning.catalog(lamp_catalog(), TRANSITIONS, capabilities=CAPS), lamp_catalog(), set()
+    data, seen = lamp_catalog(goals=GOALS), set()
+    built = planning.catalog(data, TRANSITIONS, capabilities=CAPS)
     for state in (s for s in READ if s["plugged"] is plugged):
         observed = facts(**state)
         for names in SEQUENCES:
@@ -115,7 +120,7 @@ def test_vp_01_a_transition_that_is_held_is_what_the_table_says():
 
 GOOD = {"plug": steps("plug", "switch_on"), "nothing": steps("fly"), "capability": [{"action": "plug", "capability": "switch"}],
         "purpose": [{"action": "inspect", "purpose": "repair"}], "declared": [{"action": "inspect", "capability": "look", "purpose": "routine"}],
-        "undeclared": [{"action": "plug", "purpose": "routine"}], "long": steps(*["plug"] * 9), "long and wrong": steps(*["plug"] * 8, "fly")}
+        "undeclared": [{"action": "plug", "purpose": "routine"}], "as long as may be": steps(*["plug"] * 8), "long": steps(*["plug"] * 9), "long and wrong": steps(*["plug"] * 8, "fly")}
 
 
 def test_vp_01_the_rows_come_in_the_order_of_the_table():
@@ -187,6 +192,16 @@ def test_the_second_time_is_judged_on_what_the_first_one_leaves():
 def test_a_step_that_undoes_the_goal_is_inadmissible_although_it_was_reached():
     assert stock()["status"] == "goal_satisfied"
     assert told_of(stock("spend")) == ("inadmissible", {("goal_not_reached", "ready")}, [("spend", True, [])])
+
+
+def test_what_is_contrary_at_the_end_wins_over_what_is_not_known():
+    told = judged("plug", observed=facts(broken=None), data=lamp_catalog(goals=GOALS), goal="sound")
+    assert told_of(told) == ("inadmissible", {("goal_not_reached", "inspected")}, [("plug", True, [])])
+
+
+@pytest.mark.parametrize("many, status", [(1, "valid"), (8, "valid"), (9, "limit")])
+def test_as_many_steps_as_may_be_are_judged_and_one_more_is_the_limit(many, status):
+    assert stock(*["renew"] * many)["status"] == status
 
 
 def test_a_step_that_only_a_person_takes_may_be_valid_and_says_so():
