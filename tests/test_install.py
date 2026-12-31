@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -88,7 +89,7 @@ echo "$@" >> "$HOME/uv.log"
 case $1 in venv)
   for last; do :; done
   mkdir -p "$last/bin"
-  ln -s "$(command -v python3)" "$last/bin/python"
+  cp "$HOME/python" "$last/bin/python"
 cat > "$last/bin/sawe" <<'SAWE'
 #!/bin/sh
 echo '"check": "rules", "ok": true'
@@ -98,6 +99,9 @@ SAWE
 esac
 END
 """)
+    # By its whole path: a link to the python3 of macOS, that goes by the name it is called with, does not run (R199-05).
+    (tmp_path / "python").write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n")
+    (tmp_path / "python").chmod(0o755)
     # The script as it is, but for the hashes, that nothing simulated can have.
     copy = tmp_path / "install.sh"
     copy.write_text(re.sub(r'  \[ "\$\{found%% \*\}" = "\$3" \].*\n', "", SCRIPT.read_text(encoding="utf-8")))
