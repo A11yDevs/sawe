@@ -16,7 +16,8 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [plugin-orca.md](1.4.0/plugin-orca.md) | A prova da API do Orca, com o [script](1.4.0/poc-orca.py), e o recorte do painel só de leitura |
 | [especificacao-painel.md](1.4.0/especificacao-painel.md) | E2, obrigatória: o painel só de leitura, em outro repositório. [Prompt](1.4.0/prompt-painel.md) |
 | [especificacao-pacote.md](1.4.0/especificacao-pacote.md) | E2-e: o instalador e o `sawe-setup`, que cria ou converte a configuração |
-| [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
+| [piloto.md](1.4.0/piloto.md) | O roteiro do caso real |
+| [caso-real.md](1.4.0/caso-real.md) | O relato do caso real |
 | [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
 ## Publicada: 1.3.0 (SEP-0005)
