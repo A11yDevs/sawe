@@ -657,6 +657,8 @@ ADVICE = {
                     " or, if the consumer has it, see workflow.reconcile.preview@1"),
     OTHERWISE: "That execution is already recorded with another purpose, target or findings, and nothing changed. Observe it with"
                f" {OBSERVE}",
+    (OTHERWISE, "prepared"): "That execution is already recorded with another purpose, target or findings, and was not changed. The work was"
+                             f" recorded before this was known. Observe the operation with {OBSERVE}",
     "NO_PROFILE": "Give --profile NAME before the name", "NO_CONSUMER": "Give --consumer NAME before the name, one that the profile declares",
     "PROFILE_UNREADABLE": "The profile or its domain could not be read. See sawe doctor",
     "ROLE_ACTIONS": "In the profile, move roles.NAME.actions to operations.consumers.NAME.capabilities, by names as workflow.context@1",
@@ -711,5 +713,6 @@ def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterab
     for one in dict.fromkeys(codes):
         if one in ADVICE and not (one == "IMPLEMENTATION_FAILED" and told["status"] != "uncertain"):
             failed = f" ({host.raised})" if host.raised and one in ("REQUEST_FAILED", "AFTER_RECORD", "PROFILE_UNREADABLE", "IMPLEMENTATION_FAILED") else ""
-            print(f"{one}{failed}: {ADVICE[one]}.", file=sys.stderr)
+            first = "prepared" if (told.get("details") or {}).get("prepared") else None
+            print(f"{one}{failed}: {ADVICE.get((one, first), ADVICE[one])}.", file=sys.stderr)
     return code

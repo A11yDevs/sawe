@@ -472,13 +472,16 @@ class Journal:
               expectation: Mapping[str, Any],
               resource: ResourceRef | None = None, profile: str | None = None,
               authority_id: str | None = None, executor: str = "",
-              unit: tuple[str, str] | None = None) -> tuple[dict[str, Any], bool]:
+              unit: tuple[str, str] | None = None, kept: bool = False) -> tuple[dict[str, Any], bool]:
         """Record an operation that somebody else already submitted.
 
         It is not refused, because the effect already happened, but it holds the
         resource like any other writer. If another one may still be acting on it, that
         is recorded, and nothing is reserved there until both are settled. One dispatch
         is one operation: registering it again returns the first record.
+
+        ``kept``: the unit has to be there as one of ``profile`` in this same transaction; if somebody changed that since it was
+        looked at, nothing is recorded (``StaleError``).
         """
         if not operation_key or not capability or not target or not dispatch_id:
             raise JournalError("operation_key, capability, target and dispatch_id are required")
@@ -490,6 +493,8 @@ class Journal:
             ).fetchone()
             if existing is not None:
                 return _row(existing), False
+            if kept and unit is not None and (now_kept := self._unit(connection, *unit) or {}).get("profile") != profile:
+                raise StaleError(f"work unit {unit[1]} is of {now_kept.get('profile')} now: look at it again")
             others = self._holders(connection, resource and resource.key)
             operation_id = "op_" + uuid.uuid4().hex
             connection.execute(
@@ -652,13 +657,23 @@ class Journal:
         subject = ResourceRef(row.pop("subject_namespace"), row.pop("subject_kind"), row.pop("subject_id"))
         return {**row, "subject": subject}
 
-    def register_unit(self, unit: WorkUnit, *, locator: str | None = None) -> dict[str, Any]:
-        """Keep a Work Unit. What identifies it never changes afterwards."""
+    def register_unit(self, unit: WorkUnit, *, locator: str | None = None, reference: Mapping[str, Any] | None = None,
+                      unless: tuple[str, str] | None = None) -> dict[str, Any]:
+        """Keep a Work Unit. What identifies it never changes afterwards.
+
+        ``reference``: a resource of it, as ``refer`` takes it, kept in the same transaction. ``unless``: the (dispatch, executor) this
+        prepares the record of; if that is recorded already, nothing is written (``StaleError``).
+        """
         with self.transaction() as connection:
+            if unless is not None and connection.execute(
+                    f"select 1 from operations where dispatch_id=? and {_SCOPE}", (unless[0], unless[1], unless[1])).fetchone():
+                raise StaleError(f"{unless[0]} was recorded meanwhile: look at it again")
             known = self._unit(connection, unit.domain, unit.id)
             if known is not None and (known["subject"], known["goal"]) != (unit.subject, unit.goal):
                 raise JournalError(f"work unit {unit.id} already has another subject or goal")
             self._insert_unit(connection, unit, locator, time.time())
+            if reference is not None:
+                self._refer(connection, unit.domain, unit.id, **reference)
             return self._unit(connection, unit.domain, unit.id)  # type: ignore[return-value]
 
     def unit(self, domain: str, unit_id: str) -> dict[str, Any] | None:
@@ -1207,12 +1222,18 @@ class RequestedJournal(Journal):
 
     def __init__(self, path: Path, *, consumer: str, capability: str):
         self.path, self._by, self._capability = Path(path), {"consumer": consumer, "assurance": "declared"}, capability
-        self._made = (self.path.is_symlink() or self.path.exists()) and (not self.path.is_file() or _found(self.path) != _EMPTY)
-        if self._made:
-            super().__init__(path)
+        self._made = False
+        self._look()
+
+    def _look(self) -> bool:
+        """Whether there is a journal now. Somebody else may make it at any moment: that there was none is never remembered."""
+        if not self._made and (self.path.is_symlink() or self.path.exists()) and (not self.path.is_file() or _found(self.path) != _EMPTY):
+            self._made = True
+            super().__init__(self.path)
+        return self._made
 
     def _connect(self) -> sqlite3.Connection:
-        if self._made:
+        if self._look():
             return super()._connect()
         empty = sqlite3.connect(":memory:", isolation_level=None)  # what a journal that is not there says
         _create(empty)

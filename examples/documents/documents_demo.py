@@ -160,9 +160,25 @@ def _revisions(folder: Path) -> dict[str, str | None]:
     return {"source": _revision(folder / "source.txt"), "structure": _revision(folder / "structure.json")}
 
 
-def _artifact(folder: Path, name: str) -> tuple[bool | None, dict[str, Any], str | None]:
+Reading = tuple[bool | None, dict[str, Any], str | None]
+
+
+def _artifact(folder: Path, name: str) -> Reading:
+    """One of the three artifacts of a document."""
+    there, content, revision = _read(folder / f"{name}.json", lambda told: _formed(name, told))
+    if "of" in content:
+        # Additional metadata can travel in the file. Only revision fields are bindings.
+        content["of"] = {key: value for key, value in content["of"].items() if key in ("source", "structure")}
+    return there, content, revision
+
+
+def _execution(folder: Path, execution: str) -> Reading:
+    """The record that the executor keeps of one execution, whatever its name is: also if it is that of an artifact."""
+    return _read(folder / "executions" / f"{execution}.json", lambda told: _logs(execution, told))
+
+
+def _read(path: Path, good: Callable[[Any], bool]) -> Reading:
     """(whether it is there, its content, its revision): all of one reading. Something of another form cannot be read."""
-    path = folder / f"{name}.json"
     try:
         told = path.read_bytes()
     except FileNotFoundError:
@@ -175,28 +191,27 @@ def _artifact(folder: Path, name: str) -> tuple[bool | None, dict[str, Any], str
         json.dumps(content, ensure_ascii=False).encode()  # JSON can spell a text that is none: nobody could write it again
     except (ValueError, RecursionError):
         return None, {}, revision
-    if not _formed(name, content):
-        return None, {}, revision
-    if name in ("structure", "validation", "export") and "of" in content:
-        # Additional metadata can travel in the file. Only revision fields are bindings.
-        content["of"] = {key: value for key, value in content["of"].items() if key in ("source", "structure")}
-    return True, content, revision
+    return (True, content, revision) if good(content) else (None, {}, revision)
+
+
+def _texts(value: Any, *names: str) -> bool:
+    return isinstance(value, dict) and all(isinstance(value.get(n), str | None) for n in names)
+
+
+def _logs(execution: str, content: Any) -> bool:
+    """Whether the record of an execution is of that one, and has what whoever reads it counts on."""
+    return (isinstance(content, dict) and content.get("execution") == execution
+            and content.get("outcome") in (None, "succeeded", "failed")
+            and _texts(content.get("wrote", {}), "artifact", "producer", "revision"))
 
 
 def _formed(name: str, content: Any) -> bool:
-    """Whether an artifact, or the log of an execution, has what whoever reads it counts on."""
-    def texts(value: Any, *names: str) -> bool:
-        return isinstance(value, dict) and all(isinstance(value.get(n), str | None) for n in names)
-
+    """Whether an artifact has what whoever reads it counts on."""
     def each(value: Any, good: Callable[[Any], bool]) -> bool:
         return isinstance(value, list) and all(map(good, value))
     if not isinstance(content, dict):
         return False
-    if name not in ("structure", "validation", "export"):
-        return (content.get("execution") == name
-                and content.get("outcome") in (None, "succeeded", "failed")
-                and texts(content.get("wrote", {}), "artifact", "producer", "revision"))
-    return texts(content, "producer") and texts(content.get("of", {}), "source", "structure") and (
+    return _texts(content, "producer") and _texts(content.get("of", {}), "source", "structure") and (
         name != "structure" or each(content.get("blocks"), lambda b: isinstance(b, dict) and isinstance(b.get("type"), str) and (
             isinstance(b.get("alt" if b["type"] == "image" else "text"), str)))) and (
         name != "validation" or each(content.get("findings"), lambda f: isinstance(f, dict) and all(
@@ -479,7 +494,7 @@ class DocumentsHost:
         for row in contexts.operations(journal, DOMAIN, [target]):
             view = contexts.recorded(journal, row)
             if row["state"] in ACTIVE:
-                last = (journal.attempts(row["operation_id"]) or [{"attempt_id": None}])[-1]["attempt_id"]
+                last = self._last(journal, row)["attempt_id"]
                 view["observed_now"] = executor(last, lambda: self._logged(folder, last)) if last else None
             operations.append(view)
         fresh = now["facts"]["validated"]
@@ -501,11 +516,12 @@ class DocumentsHost:
                 else contexts.source(contexts.PARTIAL if unread else contexts.READ,
                                      f"unreadable: {', '.join(unread)}" if unread else None,
                                      asked=asked, scope="this document only"),
-                "executor": executor.source("no operation is open")})
+                "executor": executor.source("no execution is known of what is open" if any(
+                    row["recorded_state"] in ACTIVE for row in operations) else "no operation is open")})
 
     @staticmethod
     def _logged(folder: Path, attempt_id: str) -> dict[str, Any] | None:
-        found, log, _ = _artifact(folder / "executions", attempt_id)
+        found, log, _ = _execution(folder, attempt_id)
         if found is None:
             raise OSError(f"unreadable log of {attempt_id}")
         return {"claimed": log.get("outcome")} if found else None
@@ -628,22 +644,38 @@ class DocumentsHost:
 
         ``purpose`` is what it was for, in the names of the capabilities. Nothing is written before all that can refuse it was looked at.
         ``mediated``: if the work has to be recorded first, that is all that is done, and is told with ``Prepared``.
+        If what it was looked at on is not so when it is written, nothing is, and it is all looked at once more.
         """
+        for last in (False, True):
+            try:
+                return self._register(journal, profile, target, execution, purpose, mediated)
+            except StaleError:
+                if last:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _register(self, journal: Journal, profile, target: str, execution: str, purpose: str, mediated: bool) -> dict[str, Any]:
         folder = self._folder(profile, target)
         if purpose not in PRODUCES:
             raise ValueError(f"unknown purpose: {purpose}")
+        # Before the journal: whoever ran it by SAWE recorded the attempt before there was a receipt.
+        try:
+            start, wrong = self._told_by(folder, execution, purpose), None
+        except ValueError as exc:
+            start, wrong = {}, exc
         known = journal.by_dispatch(execution, EXECUTOR) or next(  # one of an operation of SAWE that was cut off has no receipt there yet
             (r for r in journal.every() if r["domain"] == DOMAIN and any(a["attempt_id"] == execution for a in journal.attempts(r["operation_id"]))), None)
         if known is None:
-            start = self._told_by(folder, execution, purpose)
+            if wrong is not None:
+                raise wrong
             unit = journal.unit(DOMAIN, target)
             if not mediated or unit is None or unit["profile"] != profile.name:
-                journal.register_unit(self._unit(target, profile))
+                journal.register_unit(self._unit(target, profile), unless=(execution, EXECUTOR))
                 if mediated:
                     raise Prepared
             known, created = journal.adopt(
                 operation_key=f"external:{execution}", capability=purpose, target=target, dispatch_id=execution, profile=profile.name, executor=EXECUTOR,
-                unit=(DOMAIN, target), resource=ResourceRef(NAMESPACE, "document", target), expectation=self._expected(purpose, target, profile, start))
+                unit=(DOMAIN, target), kept=True, resource=ResourceRef(NAMESPACE, "document", target), expectation=self._expected(purpose, target, profile, start))
             if created:
                 return {"created": True, "target": target, **self._shown(known)}
         if (known["origin"], known["capability"], known["target"], known["profile"]) != ("external", purpose, target, profile.name):
@@ -655,7 +687,7 @@ class DocumentsHost:
         """The revisions that an execution was about, or ``ValueError`` if nothing proves that there was one, for this purpose."""
         if not execution or Path(execution).name != execution or execution.startswith("."):
             raise ValueError("an execution is named by its record")
-        there, log, _ = _artifact(folder / "executions", execution)
+        there, log, _ = _execution(folder, execution)
         if not there:
             raise ValueError("there is no receipt of that execution")
         name, content = PRODUCES[purpose][0], {}
@@ -677,7 +709,7 @@ class DocumentsHost:
         """A document of the library of this profile, or ``ValueError``."""
         self._folder(profile, target)
 
-    reasons = frozenset({"the document is not there", "no operation is open", "hash_mismatch", "another_text", "structure_not_available"})
+    reasons = frozenset({"the document is not there", "no operation is open", "no execution is known of what is open", "hash_mismatch", "another_text", "structure_not_available"})
     record_machine = TRACK  # what a record asked for by name is judged by (``sawe.mediation.Mediated``)
 
     @staticmethod
@@ -689,7 +721,7 @@ class DocumentsHost:
         """Whether the last execution told how it ended, and whether the source is still the one it was asked for."""
         folder = self._folder(profile, record["target"])
         last = self._last(journal, record)["attempt_id"]
-        there, log, _ = _artifact(folder / "executions", last)
+        there, log, _ = _execution(folder, last)
         now, then = _revision(folder / "source.txt"), json.loads(record["expectation"])["snapshot"]["source"]
         return {"log": None if not there else "finished" if log.get("outcome") else "open",
                 "source_same": None if now is None else now == then}
@@ -725,7 +757,7 @@ class DocumentsHost:
             return self._shown(record)
         folder, expectation = self._folder(profile, record["target"]), json.loads(record["expectation"])
         last = self._last(journal, record)
-        logged, log, _ = _artifact(folder / "executions", last["attempt_id"])
+        logged, log, _ = _execution(folder, last["attempt_id"])
         ended = True if log.get("outcome") else None
         if ended and record["state"] == "intended" and last["state"] == "started":
             if prepared is not None:

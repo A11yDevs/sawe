@@ -515,7 +515,18 @@ class OrcaRuntime:
 
         ``target`` is a PR, or the issue of a Work Unit that has none yet. Nothing is written before all that can refuse it was looked at.
         ``mediated``: if its Work Unit has to be recorded first, that is all that is done, and is told with ``Prepared``.
+        If what it was looked at on is not so when it is written, nothing is, and it is all looked at once more.
         """
+        for last in (False, True):
+            try:
+                return self._register(journal, profile, target, dispatch, purpose, findings, snapshot, authorization, mediated)
+            except StaleError:
+                if last:
+                    raise
+        raise AssertionError("unreachable")
+
+    def _register(self, journal: Journal, profile: ProjectProfile, target: str, dispatch: str, purpose: str, findings: Sequence[str],
+                  snapshot: Mapping[str, Any] | None, authorization: Mapping[str, Any] | None, mediated: bool) -> Mapping[str, Any]:
         spec = purpose_of(profile.config, purpose)
         findings, authorization = sorted(set(findings)), authorization or {}
         repository, number = self.own_target(profile, target)
@@ -571,15 +582,15 @@ class OrcaRuntime:
                 pr=pr if pr == number else None, snapshot=start, operation=key, execution=f"{EXECUTOR}:{dispatch}")
         if not mediated or not units.seen(journal, identifier, profile.name, pr):
             if link is None:
-                units.observe(journal, repository, issue=issue, profile=profile.name)
+                units.observe(journal, repository, issue=issue, profile=profile.name, unless=(dispatch, EXECUTOR))
             else:
                 units.observe(journal, repository, issue=link["issue"], pr=pr, profile=profile.name, basis=link["observed"],
-                              url=read.pull.get("url"))
+                              url=read.pull.get("url"), unless=(dispatch, EXECUTOR))
             if mediated:
                 raise Prepared
         record, created = journal.adopt(
             operation_key=key, capability=spec["capability"], target=target,
-            dispatch_id=dispatch, profile=profile.name, executor=EXECUTOR, unit=(DOMAIN, identifier),
+            dispatch_id=dispatch, profile=profile.name, executor=EXECUTOR, unit=(DOMAIN, identifier), kept=True,
             resource=worktree_ref(worker["host"], directory(worker["worktree"])) if spec["writes"] else None,
             authority_id=expectation["authority"].get("id"), expectation=expectation)
         if not created:

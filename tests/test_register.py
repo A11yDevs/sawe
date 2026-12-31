@@ -5,15 +5,18 @@ answer the same; GitHub, Orca and the agents are simulated, and no worker is sta
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from acp_fixtures import PR, REPO, considers, finding
-from sawe.journal import Journal, JournalReading
+from sawe.journal import Journal, JournalReading, RequestedJournal, StaleError
 from sawe.opa import Decision, OPA
+from sawe.work_unit import ResourceRef, WorkUnit
 from test_consumers import EVERY, TRACK, Room, codes
 from test_consumers_software import Table_
 from test_documents import needs_opa
@@ -217,7 +220,7 @@ def test_cg_05_the_same_execution_in_another_way_is_refused_with_its_own_code(pl
     code, out = place.call(REGISTER, {**place.value, **place.otherwise})
     assert (code, out["status"], codes(out)) == (2, "refused", ["RECORDED_OTHERWISE"])
     assert out["details"] == {"operation": {"owner": "sawe", "id": operation, "observe": OPERATION}}
-    assert place.recorded == was and place.err.startswith("RECORDED_OTHERWISE: ")
+    assert place.recorded == was and place.err.startswith("RECORDED_OTHERWISE: ") and "nothing changed" in place.err
 
 
 def test_cg_05_the_findings_are_part_of_how_it_was_recorded(tmp_path, capsys):
@@ -274,6 +277,7 @@ def test_what_is_recorded_between_the_two_is_looked_at_again(place, monkeypatch)
     code, out = place.call(REGISTER, place.value)
     if place.main == "p":
         assert (codes(out), out["details"]["prepared"]) == (["RECORDED_OTHERWISE"], True) and out["details"]["operation"]["observe"] == OPERATION
+        assert "nothing changed" not in place.err and "The work was recorded before" in place.err
     else:
         assert (code, out["result"]["created"]) == (0, False)
     assert len(book(place).pending()) == 1
@@ -432,6 +436,129 @@ def test_a_work_that_another_profile_kept_is_prepared_once_for_the_one_that_asks
     code, out = place.call(REGISTER, place.value, allows=None)
     assert (code, out["result"]["created"], len(asked)) == (0, True, 2)
     assert between == [([place.main], [])] and kept() == [place.main]  # the first of the two recorded the work, and nothing else
+
+
+def test_cg_06_a_journal_that_another_made_is_seen_by_one_that_began_before_it(tmp_path):
+    """Two that began when there was none, with other values each: what one recorded is what the other reads and writes on."""
+    path, unit = tmp_path / "state/journal.db", lambda profile: WorkUnit("d", "u", ResourceRef("n", "k", "u"), "g", profile)
+    a, b = (RequestedJournal(path, consumer=who, capability=REGISTER) for who in ("a", "b"))
+    assert b.by_dispatch("x", "e") is None and b.unit("d", "u") is None and not path.parent.exists()
+    a.register_unit(unit("p1"), unless=("x", "e"))
+    operation, created = a.adopt(operation_key="external:x", capability="one", target="u", dispatch_id="x", profile="p1", executor="e",
+                                 unit=("d", "u"), expectation={}, kept=True)
+    assert created and b.by_dispatch("x", "e") == operation and b.unit("d", "u")["profile"] == "p1"
+    was = dump(path)
+    with pytest.raises(StaleError):
+        b.register_unit(unit("p2"), locator="other", reference={"ref": ResourceRef("n", "r", "1")}, unless=("x", "e"))
+    with pytest.raises(StaleError):  # another execution, on a unit that is not of who adopts it
+        b.adopt(operation_key="external:y", capability="one", target="u", dispatch_id="y", profile="p2", executor="e", unit=("d", "u"),
+                expectation={}, kept=True)
+    assert b.adopt(operation_key="external:x", capability="two", target="v", dispatch_id="x", profile="p2", executor="e", unit=("d", "u"),
+                   expectation={}, kept=True) == (operation, False)
+    assert dump(path) == was
+
+
+@pytest.mark.parametrize("journal", [False, True])
+@pytest.mark.parametrize("who", ["another profile", "another purpose"])
+def test_cg_06_what_another_records_right_before_the_work_is_not_written_over(place, monkeypatch, who, journal):
+    """It was looked at, and nothing was there; the other registers the same execution in another way; then the work would be written."""
+    other_profile(place)
+    if journal:
+        assert place.call(REGISTER, place.another(7))[0] == 0
+        with book(place).transaction() as connection:  # and its work is of nobody that asks here
+            connection.execute("update units set profile='somebody'")
+        other_profile(place)
+    real, theirs = Journal.register_unit, []
+
+    def register_unit(self, unit, **more):
+        if not theirs:
+            theirs.append(None)
+            place.runs("extract_structure", "somebody") if place.main == "documents" else None  # so its receipt goes with both purposes
+            value, profile = (place.value, "other") if who == "another profile" else ({**place.value, **place.otherwise}, place.main)
+            theirs[0] = place.call(REGISTER, value, allows=None, profile=profile)[1]["result"]["operation_id"], place.recorded
+        return real(self, unit, **more)
+    monkeypatch.setattr(Journal, "register_unit", register_unit)
+    code, out = place.call(REGISTER, place.value, allows=None)
+    operation, was = theirs[0]
+    assert place.recorded == was  # nor its unit, when it was seen or its PR, nor who asked
+    if who == "another profile":
+        assert codes(out) == ["AFTER_RECORD"] and operation not in json.dumps(out) + place.err
+    else:
+        assert (code, codes(out)) == (2, ["RECORDED_OTHERWISE"]) and out["details"]["operation"]["id"] == operation and "prepared" not in out["details"]
+
+
+def test_a_work_that_another_profile_takes_right_before_the_adoption_is_prepared_again(place, monkeypatch):
+    other_profile(place)
+    real, taken = Journal.adopt, []
+
+    def adopt(self, **more):
+        if not taken:
+            taken.append(place.call("workflow.next@1", {"target": place.target}, allows=None, profile="other")[0])
+        return real(self, **more)
+    monkeypatch.setattr(Journal, "adopt", adopt)
+    code, out = place.call(REGISTER, place.value, allows=None)
+    assert taken == [0] and (code, codes(out), out["details"]) == (1, ["CHANGED_MEANWHILE"], {"prepared": True})
+    assert book(place).every() == []  # and asked again it is recorded, of the profile that asks
+    assert place.call(REGISTER, place.value, allows=None)[1]["result"]["created"] is True
+    with book(place).transaction() as connection:
+        assert [row["profile"] for row in connection.execute("select profile from units")] == [place.main]
+
+
+def dump(path):
+    with closing(sqlite3.connect(path)) as db:
+        return "\n".join(db.iterdump())
+
+
+NAMES = ("structure", "validation", "export")
+
+
+@pytest.mark.parametrize("journal", [False, True])
+@pytest.mark.parametrize("name", [*NAMES, "made-9"])
+def test_cg_04_a_receipt_is_judged_as_one_whatever_its_name_is(tmp_path, capsys, name, journal):
+    place = Documents(tmp_path, capsys)
+    if journal:
+        assert place.call(REGISTER, place.value)[0] == 0
+    was, value = place.recorded, {"target": "report", "dispatch": name, "purpose": "extract_structure"}
+    file = place.document / f"executions/{name}.json"
+    good = {"execution": name, "outcome": "succeeded"}
+    wrong = [{}, [], None, "x", {"outcome": "succeeded"}, {**good, "execution": "another"}, {**good, "execution": None}, {**good, "outcome": "done"},
+             {**good, "wrote": []}, {**good, "wrote": None}, {**good, "wrote": {"artifact": 1}}, {**good, "wrote": {"artifact": "export"}},
+             {"producer": "x", "of": {}, "blocks": [], "findings": []}]  # the last one is a good artifact, and no receipt
+    for told in (*map(json.dumps, wrong), "{", ""):
+        file.write_text(told, encoding="utf-8")
+        code, out = place.call(REGISTER, value)
+        assert (code, codes(out), "details" in out) == (1, ["REQUEST_FAILED"], False), told
+        assert place.recorded == was and (journal or not place.state.exists()), told
+    place.runs("extract_structure", name)
+    code, out = place.call(REGISTER, value)
+    assert (code, out["result"]["created"]) == (0, True)
+    operation = {"operation": out["result"]["operation_id"]}
+    receipt = file.read_text(encoding="utf-8")
+    file.write_text("{}", encoding="utf-8")  # it stops being one: nothing is concluded from it
+    was = place.recorded
+    assert codes(place.call(TRACK, operation)[1]) == ["STATE_UNKNOWN"] and place.recorded == was
+    seen = place.call("workflow.context@1", {"target": "report"})[1]["result"]
+    assert next(o for o in seen["operations"]["items"] if o["id"] == operation["operation"])["observed_now"]["answer"] == "unavailable"
+    file.write_text(receipt, encoding="utf-8")
+    assert place.call(TRACK, operation)[1]["result"]["state"] == "committed"
+
+
+def test_the_context_looks_at_an_execution_that_somebody_else_made(tmp_path, capsys):
+    place = Documents(tmp_path, capsys)
+    other_profile(place)
+    operation = place.call(REGISTER, place.value)[1]["result"]["operation_id"]
+
+    def context(profile="documents"):
+        found = place.call("workflow.context@1", {"target": "report"}, allows=None, profile=profile)[1]["result"]
+        return next(o for o in found["operations"]["items"] if o["id"] == operation), found["sources"]["executor"]
+    other_profile(place)
+    seen, source = context()
+    assert (seen["observed_now"]["answer"], seen["observed_now"]["claimed"], source["status"]) == ("found", "succeeded", "read")
+    of_another, source = context("other")  # neither is it looked at for another profile, nor is it said that there is none
+    assert "made-1" not in json.dumps(of_another) and not of_another.get("observed_now") and source["why"] == "no execution is known of what is open"
+    (place.document / "executions/made-1.json").unlink()
+    seen, source = context()
+    assert seen["observed_now"] == {"answer": "not_found"} and source.get("why") != "no operation is open"
 
 
 @pytest.mark.parametrize("made", [True, False])
