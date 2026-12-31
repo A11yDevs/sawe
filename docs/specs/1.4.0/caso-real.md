@@ -23,7 +23,7 @@
 6. **Segunda candidata.** Com ela instalada e sem nenhum registro novo, a primeira tentativa apareceu como superada e deixou de segurar o trabalho. As duas pendências antigas continuaram iguais.
 7. **Impacto arquitetural.** O SAWE disse que não era conhecido. O mantenedor decidiu que não havia, e a descrição da PR passou a dizê-lo.
 8. **Fim.** `workflow.next@1` respondeu `maintainer_review`, com `merge_ready: true` e nenhum impedimento.
-9. **Merge.** O mantenedor mesclou a PR. O SAWE passou a mostrar o trabalho como acabado, sem impedimentos. A issue continua aberta no GitHub: a PR entrou em um ramo de integração, e o GitHub só fecha a issue pelo ramo padrão.
+9. **Merge.** O mantenedor mesclou a PR. O SAWE passou a mostrar o trabalho como acabado, sem impedimentos. O mantenedor fechou a issue à mão: a PR entrou em um ramo de integração, e o GitHub só a fecharia pelo ramo padrão.
 
 ## As respostas
 
