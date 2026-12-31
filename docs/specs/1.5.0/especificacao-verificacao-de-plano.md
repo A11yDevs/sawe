@@ -15,7 +15,7 @@ O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md
 | ID | Decisão |
 | --- | --- |
 | D-VP-1 | **Uma consulta nova, `workflow.plan.check@1`.** `planning.verify@1` não muda: é neutra e não lê trabalho nenhum |
-| D-VP-2 | **A entrada é fechada:** `target`; `steps`, uma lista que pode ser vazia, cada item com `action` e, se quiser, `capability` e `purpose`; e, opcionais, `goal`, `catalog` e `based_on`. Não há texto livre, efeito, fato ou precondição vindos de quem propõe |
+| D-VP-2 | **A entrada é fechada:** `target`; `steps`, uma lista que pode ser vazia, cada item com `action` e, se quiser, `capability` e `purpose`, em texto ou `null`; e, opcionais, `goal`, `catalog` e `based_on`. Não há texto livre, efeito, fato ou precondição vindos de quem propõe. **Campo ausente é "não informado", e não se confere. `null` é "o declarado é nenhum", e confere-se:** serve ao passo que não tem capacidade, e é `another_binding` no que tem. Assim, um passo de `workflow.plan@1` volta como veio, nesses três campos |
 | D-VP-3 | **`base`, nova em `workflow.plan@1` e na avaliação:** `snapshot` e um SHA-256 da forma canônica de: **o trabalho** (domínio, `work_unit` e perfil); **as fontes lidas** (`id`, `kind` e `revision` de cada uma, por ordem de `id`); a revisão; o domínio da IR; o estado inicial; e o que era permitido na leitura. Assim, a base de um trabalho nunca serve a outro com os mesmos fatos, e uma evidência nova a muda mesmo que os fatos deem no mesmo. O objetivo não entra: a mesma leitura tem a mesma base para qualquer objetivo. Por isso ela é calculada sobre os fatos de **todos** os objetivos do catálogo; um que a leitura não disse, e que o objetivo pedido não usa, entra como desconhecido e não invalida o plano. A IR respondida continua a do objetivo pedido. Sem transições, `base` é `null` |
 | D-VP-4 | **Seis respostas,** na ordem do §3. A primeira que servir vale |
 | D-VP-5 | **O avaliador é o do planejador.** Precondições, guardas, retenções e efeitos vêm das mesmas funções. Não há segunda tabela de regras. **"Previsto" também quer dizer o mesmo nas duas consultas:** o passo exige um fato que um passo anterior toca, mesmo que o valor seja igual ao lido. Hoje o planejador compara valores; ele passa a seguir esta regra |
@@ -81,6 +81,7 @@ O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md
 - ação só de pessoa: pode ser válida, com `human_only: true`;
 - `based_on` malformado: só não coincide, logo `stale`;
 - proposta malformada com base antiga: `invalid_proposal`;
+- `capability: null` copiado de um plano, em ação sem capacidade: passa; em ação que tem uma: `another_binding`; o mesmo para `purpose`;
 - 64 e 65 passos: o primeiro é avaliado, o segundo é `limit`, também sem transições;
 - um plano de doze passos, pedido com `max_depth: 20`: `valid`;
 - sem passos: `valid` com o objetivo alcançado, `inadmissible` com ele contrário, `unknown` sem saber;
