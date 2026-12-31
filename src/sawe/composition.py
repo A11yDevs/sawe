@@ -39,8 +39,6 @@ class Runtime(Protocol):
     def record(self, row: Mapping[str, Any]) -> Mapping[str, Any]:
         """A journal record in the words of the domain."""
 
-    def status(self, journal: Journal) -> Mapping[str, Any]: ...
-
     # What the runtime says of itself. It is False when it is left out.
     supports_dry_run: bool  # ``reconcile`` takes ``dry_run``
 

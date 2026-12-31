@@ -123,9 +123,8 @@ def test_diagnosis_tells_how_much_was_read(tmp_path):
     old = [worker(f'o{n}', 'succeeded', 'unverifiable') for n in range(30)]
     runtime = OrcaRuntime(orca=Orca(runner=listing([*old, *MANY, worker('now', 'ready', 'running')])),
                           github=GitHub(runner=github_runner))
-    seen = runtime.status(Journal(tmp_path / 'j.db'))['workers']
+    seen = runtime.orca.inventory().summary()
     assert (seen['total'], seen['active'], seen['unverifiable'], seen['complete']) == (281, 31, 30, True)
-    assert len(seen['items']) == 20 and seen['items'][0]['dispatchId'] == 'now'
     for doubt, ok in ((lambda n, p: p, True), (DOUBTS['a later page fails'], False)):
         runtime.orca = Orca(runner=listing(MANY, page=doubt))
         check = next(c for c in runtime.doctor(None) if c['check'] == 'orca-workers')
@@ -255,13 +254,14 @@ def test_Q7_the_same_proof_listed_twice_is_one():
     assert inventory.incomplete is None and inventory.non_occupying == {'t1': 'transferred'}
 
 
-def test_Q8_status_and_doctor_tell_what_holds_no_slot(tmp_path):
+def test_Q8_the_inventory_and_the_doctor_tell_what_holds_no_slot(tmp_path):
     listed = [transferred('t1'), transferred('t2'), not_materialized('n1'), worker('now', 'ready', 'running'),
               worker('old', 'succeeded', 'unverifiable')]
     runtime = OrcaRuntime(orca=Orca(runner=listing(listed)), github=GitHub(runner=github_runner))
-    seen = runtime.status(Journal(tmp_path / 'j.db'))['workers']
+    inventory = runtime.orca.inventory()
+    seen = inventory.summary()
     assert seen['non_occupying'] == {'transferred': 2, 'not_materialized': 1}
-    assert (seen['total'], seen['active'], seen['unverifiable']) == (5, 2, 1) and ids(seen['items']) == ['now', 'old']
+    assert (seen['total'], seen['active'], seen['unverifiable']) == (5, 2, 1) and ids(inventory.active) == ['now', 'old']
     check = next(c for c in runtime.doctor(None) if c['check'] == 'orca-workers')
     assert check['ok'] is True and check['non_occupying'] == {'transferred': 2, 'not_materialized': 1}
     runtime.orca = Orca(runner=listing([*listed, *MANY], page=DOUBTS['a later page fails']))

@@ -17,6 +17,7 @@ from typing import Any, Callable, Mapping
 from . import planning
 from .composition import Composition, Runtime
 from .contracts import RULES, semantics
+from .rules import RuleError
 from .domain import Domain, load_domain
 from .journal import VERSION, Journal, JournalReading
 from .layout import ConfigLayout
@@ -120,10 +121,8 @@ def operation(ctx: Context) -> Mapping[str, Any]:
 
 
 def status(ctx: Context) -> Mapping[str, Any]:
-    states = {r.domain: r.status(ctx.journal) for r in ctx.composition.runtimes if hasattr(r, "status")}
-    several = len(ctx.composition.runtimes) > 1
-    return {"journal": ctx.journal.summary(), "pending": [ctx.shown(r) for r in ctx.journal.pending()],
-            **({"runtimes": states} if several else {"runtime": state for state in states.values()})}
+    """What the journal says. No executor is asked who is running."""
+    return {"journal": ctx.journal.summary(), "pending": [ctx.shown(r) for r in ctx.journal.pending()]}
 
 
 def installation(composition: Composition, layout: ConfigLayout, journal_path: Path) -> list[dict[str, Any]]:
@@ -133,8 +132,10 @@ def installation(composition: Composition, layout: ConfigLayout, journal_path: P
     def looked(name: str, look: Callable[[], Mapping[str, Any]]) -> None:
         try:
             checks.append({"check": name, "ok": True, **look()})
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuleError) as exc:
             checks.append({"check": name, "ok": False, "detail": str(exc)})
+        except Exception as exc:  # what a runtime did not foresee in a file is wrong in that file, and the others are still told
+            checks.append({"check": name, "ok": False, "detail": f"it has not the form that is expected ({type(exc).__name__}: {exc})"})
 
     def of_profile(name: str) -> Mapping[str, Any]:
         profile, _, runtime = _described(composition, layout, name)

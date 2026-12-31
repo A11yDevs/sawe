@@ -54,7 +54,7 @@ A [SEP-0006](sep/sep-0006-delimitacao-de-responsabilidade.md) limita o SAWE a ob
 | --- | --- |
 | `sawe next`, `context`, `plan` | `workflow.next@1`, `workflow.context@1`, `workflow.plan@1` |
 | `sawe operation register`, `track`, `associate`, `show` | `workflow.register@1`, `workflow.track@1`, `workflow.associate@1`, `workflow.operation@1` |
-| `sawe status` | `workflow.status@1`, só das operações do perfil |
+| `sawe status` | `workflow.status@1`, só das operações do perfil no journal. A lista de workers do Orca não é mostrada por nome algum: pergunte ao Orca |
 | `sawe reconcile`, `reconcile --dry-run`, de todas | `workflow.reconcile@1` e `workflow.reconcile.preview@1`, de uma operação por vez |
 | `sawe doctor` | `host.diagnose@1`, sem perfil, para a configuração; `host.doctor@1`, com perfil, para os programas também |
 | `sawe domain` e `profile`, `list` e `show` | `domain.list@1`, `domain.show@1`, `profile.list@1`, `profile.show@1` |
@@ -222,7 +222,7 @@ Invariantes preservadas (F17 I01–I10): o fim do worker não prova entrega, e a
 
 Quem coordena pede [por nome](#consumidores), para um consumidor que o perfil declara. As regras com que um agente fica preso à `sawe` são do operador do host, e o SAWE não as gera. Isso restringe um agente, não um processo. Nenhum teste ou CI lança worker real, e a integração com o Orca real não é exercitada no empacotamento.
 
-**Inventário (Q03).** `workflow.status@1` e `host.doctor@1` leem todas as páginas da lista de workers do Orca, qualquer que seja o estado. Conta como ativo todo worker que não seja `exited`; com o inventário completo, também não conta um `unverifiable` cujo registro prova, pela estrutura, que não ocupa recurso: transferido ao sucessor (Q03-R1) ou nunca materializado (Q03-R2). O texto livre de `liveness.detail` nunca prova nada. Página que falha, repete ou contradiz outra, ou um Orca que listou um único Run, tornam o inventário incompleto: prova quem está lá, nunca que ninguém mais está. As respostas mostram as páginas lidas, se foram todas e quantos não ocupam vaga e por quê (`non_occupying`).
+**Inventário (Q03).** Só `host.doctor@1` lê o inventário: todas as páginas da lista de workers do Orca, qualquer que seja o estado. Conta como ativo todo worker que não seja `exited`; com o inventário completo, também não conta um `unverifiable` cujo registro prova, pela estrutura, que não ocupa recurso: transferido ao sucessor (Q03-R1) ou nunca materializado (Q03-R2). O texto livre de `liveness.detail` nunca prova nada. Página que falha, repete ou contradiz outra, ou um Orca que listou um único Run, tornam o inventário incompleto: prova quem está lá, nunca que ninguém mais está. Por nome, a checagem `orca-workers` diz só se a lista pôde ser lida inteira (`ok`). `workflow.status@1` responde do journal e não pergunta nada ao Orca, e a lacuna `global_capacity` do contexto não aponta consulta alguma, porque nenhuma diz quantos workers há.
 
 A leitura não depende do terminal de onde é chamada ([#105](https://github.com/A11yDevs/sawe/issues/105)): `Orca._run` executa o `worker-list` na raiz do sistema e sem as variáveis que dizem quem chama. Se a resposta ainda não é de todos os Runs, a primeira página é pedida mais uma vez, com `ORCA_STRUCTURED_SESSION=1`, um detalhe interno do Orca; uma que ainda é de um Run só levanta `OrcaScope`. As páginas são lidas em sequência, portanto não são um retrato de um instante. Os outros não leem o inventário: o acompanhamento de um dispatch conhecido usa a consulta direta por id.
 

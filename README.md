@@ -134,7 +134,7 @@ Details of each one, its fields and its limits are in [current.md](docs/architec
   ```
 - A journal has a format. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Give each release its own state directory and never run two on the same one.
 - A worker that has ended is not a delivery, a delivery is not a proven objective, and a receipt is never taken for an effect. `workflow.reconcile@1` asks Orca for the dispatch of one operation by its id and never turns worker completion into task success.
-- `workflow.status@1` and `host.doctor@1` read every page of Orca's worker list, in a way that does not depend on the terminal they are called from, and say if it is not whole. The others do not read it.
+- `workflow.status@1` tells what the journal has of the profile, and asks Orca nothing. Only `host.doctor@1` reads Orca's worker list, and its check `orca-workers` says no more than whether all of it could be read. Who is running is asked of Orca itself.
 
 ### Moving between versions
 

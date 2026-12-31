@@ -38,7 +38,7 @@ from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
                                  is_followed, moment, recorded_proofs, resolved_by_substitute, since, stage_mismatch, stands, undated,
-                                 witness)
+                                 witness, well_formed)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
@@ -636,6 +636,7 @@ class OrcaRuntime:
     def _rules(cls, profile: ProjectProfile) -> dict[str, dict[str, list[str]]]:
         """The rules of compliance of the profile. Whoever takes a profile asks first, before it reads or records
         anything: what is refused here is refused by all, and nothing is written (R193-01, R193-04, R193-05)."""
+        well_formed(profile.config)
         resolved_by_substitute(profile.config)
         return compliance_rules(profile.config, cls._names(profile))
 
@@ -988,7 +989,7 @@ class OrcaRuntime:
             gaps += [contexts.gap("published_evidence", g["reason"], "human", about=projected.reference(g["source"]))
                      for g in result["findings"]["gaps"]]
             gaps += reports.unexplained(result["findings"]["items"])
-        gaps.append(contexts.gap("global_capacity", "not_consulted", "workflow.status@1"))
+        gaps.append(contexts.gap("global_capacity", "not_consulted"))
         sources["orca"] = orca.source("no dispatch or worktree is known")
         sources["github"] = {**sources["github"], **contexts.source(
             sources["github"]["status"], asked=self.github.asked,
@@ -1158,17 +1159,6 @@ class OrcaRuntime:
         # What has a contract is of before 1.4.0, and was proven only by the call that SAWE itself made: the two are not compared (D-CE-2).
         return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False,
                                        holds=holds, resolves=resolves)
-
-    def status(self, journal: Journal) -> Mapping[str, Any]:
-        result: dict[str, Any] = {"journal": journal.summary()}
-        try:
-            inventory = self.orca.inventory()
-            # The ones known to run come first; the others may be many, and old.
-            result["workers"] = {**inventory.summary(), "items": sorted(
-                inventory.active, key=lambda w: w["liveness"] == "unverifiable")[:20]}
-        except OrcaError as exc:
-            result["workers"] = {"error": str(exc)}
-        return result
 
     # ``reconcile`` decides the same on a copy of the journal, and writes nothing there (S-1b2, D-R4).
     supports_dry_run = True

@@ -762,9 +762,6 @@ class DocumentsHost:
     def check_profile(self, profile) -> None:
         _rules(profile.config)
 
-    def status(self, journal: Journal) -> dict[str, Any]:
-        return {"executor": EXECUTOR}
-
     def doctor(self, layout) -> list[dict[str, Any]]:
         return [{"check": "tools", "ok": set(TOOLS) == set(PRODUCES)}]
 

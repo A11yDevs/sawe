@@ -77,7 +77,8 @@ def test_every_binding_is_in_the_code_and_none_of_what_went_is():
         names = re.findall(r"`([^`]+)`", binding)
         assert names, form
         for name in {*names} - (kept if form.startswith(WENT) else set()):
-            if not name.startswith("Runtime."):  # of the parser of the commands, which 1.4.0 took out (E1-d)
+            # Of the parser of the commands, and the list of the workers that ``sawe status`` told: 1.4.0 took them out (E1-d, D-UG-7).
+            if not name.startswith("Runtime.") or name == "Runtime.status":
                 continue
             there = getattr(OrcaRuntime, name.removeprefix("Runtime."), None)
             assert (there is None) if form.startswith(WENT) else callable(there), (form, name)

@@ -226,6 +226,15 @@ CHECKS = ("profile", "runtime", "model")
 GONE = frozenset({"authorization", "permissions"})  # what SAWE does not check any more: the platform does (SEP-0006)
 
 
+def well_formed(config: Mapping[str, Any]) -> None:
+    """``ValueError`` for a part of the configuration that is of another type than the one that is read."""
+    for name in ("operations", "report_stages", "decision_map"):
+        if not isinstance(config.get(name) or {}, Mapping):
+            raise ValueError(f"{name} must be an object")
+    if config.get("lifecycle") and not _names(config["lifecycle"]):
+        raise ValueError("lifecycle must be a list of names")
+
+
 def compliance_rules(config: Mapping[str, Any], names: Sequence[str]) -> dict[str, dict[str, list[str]]]:
     """Answers the project accepts, by transition or stage; ``*`` stands for all of them."""
     _current(config.get("operations") or {})

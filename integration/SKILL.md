@@ -27,7 +27,7 @@ Below, each one is called by its name alone. This is how it is written, with `P`
 | Say which PR it is of | `sawe --profile P --consumer C --mode execute workflow.associate@1 '{"operation":"O","pr":N}'` |
 | Ask Orca how it ended | `sawe --profile P --consumer C --mode execute workflow.reconcile@1 '{"operation":"O"}'` |
 | See one operation, with its events | `sawe --profile P --consumer C workflow.operation@1 '{"operation":"O"}'` |
-| See the journal and the workers | `sawe --profile P --consumer C workflow.status@1 '{}'` |
+| See what is pending in the journal | `sawe --profile P --consumer C workflow.status@1 '{}'` |
 | Check the installation and its programs | `sawe --profile P --consumer C host.doctor@1 '{}'` |
 | Know why a configuration is refused | `sawe host.diagnose@1 '{}'` |
 
@@ -104,4 +104,4 @@ SAWE has nothing to dispatch, to publish or to give an operation up. If somethin
 
 ## Journal and preconditions
 
-`workflow.status@1` tells the operations of the profile in the journal and the workers of Orca, and `host.doctor@1` the installation, the configuration and the programs. `workflow.reconcile@1` compares one operation with Orca and never infers success; `unavailable` means Orca did not answer for it. In `workflow.status@1`, `complete: false` means the list of workers is partial: it never proves that somebody is not running. Write options by their whole name, and do not redirect the output. Never edit `~/.config/sawe/`, or clear the journal. If SAWE says that the file is not a journal of its format, stop and tell the maintainer; do not move or delete it. A successful observation is not authorization to bypass the existing workflow.
+`workflow.status@1` tells the operations of the profile that are pending in the journal, and `host.doctor@1` whether the installation, the configuration and the programs work. `workflow.reconcile@1` compares one operation with Orca and never infers success; `unavailable` means Orca did not answer for it. SAWE does not list the workers: `workflow.status@1` with nothing pending never proves that nobody is running, and who is running is asked of Orca. Write options by their whole name, and do not redirect the output. Never edit `~/.config/sawe/`, or clear the journal. If SAWE says that the file is not a journal of its format, stop and tell the maintainer; do not move or delete it. A successful observation is not authorization to bypass the existing workflow.

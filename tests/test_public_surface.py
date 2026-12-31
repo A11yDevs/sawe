@@ -20,6 +20,7 @@ from ctk.cli import CODES
 from sawe import capabilities, requests
 from sawe.composition import Composition, CompositionError, Runtime
 from sawe.consumers import CAPABILITIES, SENSITIVE
+from sawe.rules import RuleError
 from sawe_orca import cli as installed
 from sawe_orca.runtime import OrcaRuntime
 from test_documents import demo
@@ -168,6 +169,32 @@ def test_ug_04_a_file_that_cannot_be_read_is_one_check_and_not_a_failure(home):
     assert "write 2" in found["domain:old"]["detail"] and (home.state / "journal.db").read_text() == "no journal"
 
 
+@pytest.mark.parametrize("config, says", [({"operations": ["x"]}, "operations"), ({"lifecycle": 123}, "lifecycle must be"),
+                                          ({"lifecycle": "merge"}, "lifecycle must be"), ({"report_stages": "x"}, "report_stages must be"),
+                                          ({"decision_map": ["x"]}, "decision_map must be"),
+                                          ({"planning": ["x"]}, "has not the form")])  # the last one is of what nobody foresaw
+def test_ug_04_a_part_of_another_type_is_wrong_in_its_profile_only(home, config, says):
+    path = home.root / "profiles/bad.json"
+    path.write_text(json.dumps({"schema_version": 1, "name": "bad", "domain": "software-development", "config": config}))
+    found, status = checks(home)
+    assert status == "blocked" and not found["profile:bad"]["ok"] and says in found["profile:bad"]["detail"]
+    assert found["profile:p"]["ok"] and found["profile:documents"]["ok"]
+
+
+def test_ug_04_rules_that_do_not_answer_are_one_check(home, monkeypatch):
+    def fail(*args):
+        raise RuleError("no answer")
+    monkeypatch.setattr("sawe.requests.RULES", type("Rules", (), {"conclude": fail})())
+    found, status = checks(home)
+    assert status == "blocked" and found["rules"] == {"check": "rules", "ok": False, "detail": "no answer"} and found["profile:p"]["ok"]
+
+
+def test_d_ug_7_the_status_is_of_the_journal_and_asks_no_executor(home, monkeypatch):
+    monkeypatch.setattr("sawe_orca.orca.Orca._run", _nothing)
+    code, told, _ = home.run("--profile", "p", "--consumer", "c", "workflow.status@1", "{}")
+    assert (code, set(told["result"])) == (0, {"journal", "pending", "pending_elsewhere"})
+
+
 # --- UG-05 · the names are these, with what they take and give ---------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("runtime, profile, domain", [(demo.DocumentsHost, "documents", "documents-demo"), (OrcaRuntime, "p", "software-development"),
@@ -232,7 +259,7 @@ def test_ug_07_what_a_gap_needs_is_a_name_that_there_is():
     said = "".join(f.read_text(encoding="utf-8") for f in (ROOT / "src").rglob("*.py"))
     needed = set(re.findall(r'gap\("[^)]*?"((?:workflow|host)\.[a-z.]+@1)"', said))
     assert not re.findall(r'"operation (?:track|register|associate|show|close|recover)"', said)  # a command, in the place of a name
-    assert needed == {"workflow.track@1", "workflow.associate@1", "workflow.status@1"} and needed <= set(EVERY)
+    assert needed == {"workflow.track@1", "workflow.associate@1"} and needed <= set(EVERY)
 
 
 def test_ug_08_ci_asks_the_wheel_the_same():

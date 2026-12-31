@@ -70,7 +70,6 @@ def test_an_operation_is_only_followed_by_its_own_domain(both, capsys):
                 **both.composition(idle)) == 0
     state = json.loads(capsys.readouterr().out)
     assert {r['operation_id'] for r in state['pending']} == {software}  # the other one is settled
-    assert set(state['runtimes']) == {'software-development', 'documents-demo'}
 
 
 def test_what_no_domain_here_serves_is_refused_without_a_default(both):

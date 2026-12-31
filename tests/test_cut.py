@@ -113,7 +113,8 @@ def test_ce_01_a_whole_cycle_only_reads(tmp_path, capsys):
         desk.run(command, TARGET, "--profile", "p")
     for command in (("operation", "show", dispatch), ("plan", TARGET, "--profile", "p"), ("status",), ("reconcile",)):
         desk.run(*command)
-    assert asked == ORCA - {("status",)} and {tuple(c) for c in desk.host.calls} <= OPENCODE
+    # Only the doctor asks for the state of Orca and for the list of its workers (R195-02).
+    assert asked == ORCA - {("status",), ("orchestration", "worker-list")} and {tuple(c) for c in desk.host.calls} <= OPENCODE
     assert desk.seen and all(verb(words, GH) for words in desk.seen)
     for words in desk.seen:
         assert words[1] == "graphql" and words[-1].startswith("query=query(") or not WRITES & set(words), words
