@@ -87,3 +87,19 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 ## 7. O caso real
 
 Segue o molde do [piloto da 1.4.0](../1.4.0/piloto.md): uma issue que já seria feita, autorizada pelo mantenedor, com a candidata e o painel qualificados. Observa também: quantas propostas foram avaliadas e com que resposta; se alguma recusa mudou uma decisão; comandos, trocas de janela e tempo até achar um impedimento. Se nenhuma recusa ocorrer, o relato diz isso. Nada é provocado.
+
+## 8. O que o caso real da 1.4.0 já mostrou
+
+Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no provedor do modelo, comparando o painel 0.1.0 com a CLI. É um relato parcial, recebido enquanto o caso corre; o relato final da 1.4.0 vale mais que este resumo. Painel e CLI concordaram. **Nada disto muda a 1.4.0.**
+
+| O que se viu | O que falta | Onde entra |
+| --- | --- | --- |
+| O painel diz só "terminou, sem prova"; a CLI diz que a tentativa parou sem entregar | Mostrar o que a resposta já traz | P4, UX-06 |
+| Só a CLI mostra modelo e agente de cada tentativa, a operação de cada lacuna de autoria e a PR candidata | O mesmo | P4, UX-06 |
+| Só a CLI mostra worktree, branch e título da issue | O mesmo. O título é texto de terceiro: aparece como texto | P1, UX-02, para a pessoa reconhecer o trabalho |
+| `not_proven`, `not_tracked_yet` e os nomes dos eventos aparecem em inglês | Traduzir, com o código ao lado (D-PN-10). Um teste compara os códigos que o SAWE declara com os que o painel traduz | P1, porque é pequeno e independente |
+| **Nem o painel nem o contexto dizem por que a tentativa falhou** (HTTP 410 do provedor) | Falta no contrato, e não só no painel. Conferir se a plataforma informa o motivo ao SAWE. Se informa, levá-lo como relato dela, e não como causa provada; se não, dizer "motivo não informado" | SAWE, junto da P3-c, com especificação própria |
+| Associar com um clique o trabalho pendente do perfil funcionou bem | Conservar | P1, UX-02 |
+| O OpenCode do coordenador negava a `sawe` e a skill, e isso só apareceu na hora de usar | O SAWE não lê nem gera permissões da plataforma (SEP-0006), e o painel não o detectaria: ele chama a `sawe` por outro caminho. O que cabe é um passo de conferência: o próprio agente chama `host.whoami@1` ao começar, antes de precisar | P1, no roteiro de configuração da UX-01 |
+
+A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
