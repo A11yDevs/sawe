@@ -96,7 +96,8 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
     ``untold`` is what the reading could not say; then the observation is partial. The facts
     enter the plan through the qualified ``reading``, with ``sources`` as ``reading`` takes them.
     ``executions``: what the host observed of the operations of the work, as ``planning_basis.observed`` takes it.
-    ``capabilities``: those the domain declares. ``profile``: the name of the one that is asked. ``proposed``: steps of somebody else to judge, as ``planning.plan`` takes them.
+    ``capabilities``: those the domain declares. ``profile``: the name of the one that is asked.
+    ``proposed``: steps of somebody else to judge, as ``planning.plan`` takes them.
     """
     data = planning.enabled(config, OFFERED)
     snapshot = {k: result["snapshot"][k] for k in ("head", "base")}

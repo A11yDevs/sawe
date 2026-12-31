@@ -210,7 +210,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     ``held`` maps transitions and stages to the operations whose compliance is not
     accepted for them; ``engaged`` maps transitions to the open operations that do, or
     may do, the same work (``operations.engaged``). ``basis`` adds what the transitions
-    were evaluated with, for a shadow plan over the same facts (``sawe_dev.planning``).
+    were evaluated with, None if none was, and the ``declared_transitions``, for a shadow
+    plan over the same facts (``sawe_dev.planning``).
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -435,5 +436,6 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "invalid_envelopes": invalid_envelopes,
         "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
                             "optional": optional, "awaiting_approval": list(awaiting_approval)},
-        **({"basis": evaluated_with} if basis else {}),
+        # What was declared is told also when none was evaluated: the steps that somebody proposes are of them.
+        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions]} if basis else {}),
     }

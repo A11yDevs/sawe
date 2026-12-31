@@ -558,19 +558,19 @@ def enabled(config: Mapping[str, Any], offered: Mapping[str, Any]) -> Any:
 def abstention(data: Mapping[str, Any], proposal: Mapping[str, Any], reasons: Sequence[Mapping[str, Any]], *,
                goal: str | None = None, limits: Limits = Limits(), snapshot: Any = None,
                proposed: Mapping[str, Any] | None = None, transitions: Iterable[Mapping[str, Any]] = (),
-               capabilities: Iterable[str] | None = None) -> dict[str, Any]:
+               capabilities: Iterable[str] | None = None, contracts: Mapping[str, str | None] | None = None) -> dict[str, Any]:
     """The answer when the domain has nothing a plan could start from, such as finished work.
 
-    Steps that somebody proposes are still refused for what they are, by the ``transitions`` and ``capabilities`` that the
-    domain declares; otherwise it is unknown whether they are admitted. There is no base, because nothing was evaluated.
+    Steps that somebody proposes are still refused for what they are, by the ``transitions``, ``capabilities`` and
+    ``contracts`` that the domain declares, as ``shadow`` takes them; otherwise it is unknown whether they are admitted. There is no base, because nothing was evaluated.
     """
     result = {"shadow": True, "catalog": {"id": data.get("id"), "version": data.get("version")},
-              "goal": {"name": goal or data.get("default_goal")},
+              "goal": {"name": data.get("default_goal") if goal is None else goal},
               "limits": {"max_depth": limits.max_depth, "max_states": limits.max_states}, "snapshot": snapshot,
               "base": None, "status": "abstain", "steps": [], "reasons": [dict(r) for r in reasons]}
     if proposed is not None:
         try:
-            built = catalog(data, transitions, capabilities=capabilities)
+            built = catalog(data, transitions, capabilities=capabilities, contracts=contracts)
         except PlanningError as exc:
             return invalid_model(exc, data, proposal, goal=goal, snapshot=snapshot)
         result.update(_refused(built, goal, proposed) or {"status": "unknown"})

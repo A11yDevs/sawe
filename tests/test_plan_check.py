@@ -27,6 +27,10 @@ from sawe.journal import Journal
 from sawe.planning import Limits
 from sawe.planning_basis import observed
 from sawe.work_unit import ResourceRef
+from sawe_dev import lifecycle
+from sawe_dev import planning as dev_planning
+from sawe_dev.findings import MERGE_READINESS
+from sawe_dev.observation import reconstruct
 from test_capabilities import desk  # noqa: F401
 from test_consumers import EVERY, codes
 from test_documents import demo, needs_opa
@@ -294,6 +298,30 @@ def test_when_no_transition_was_evaluated_there_is_no_base_and_the_first_two_row
     assert planning.abstention(lamp_catalog(), PROPOSAL, [])["status"] == "abstain"
 
 
+def test_when_no_transition_was_evaluated_a_catalog_with_effect_contracts_is_judged_too():
+    data = lamp_catalog()
+    data["actions"] = [{**a, "contract": "lamp.plugged@1"} if a["transition"] == "plug" else a for a in data["actions"]]
+
+    def told(given, contracts):
+        return planning.abstention(data, PROPOSAL, [{"code": "terminal"}], proposed={"steps": given}, transitions=TRANSITIONS,
+                                   capabilities=CAPS, contracts=contracts)
+    declared = {"lamp.plugged@1": "plug_in"}
+    for given, status in ((steps("plug"), "unknown"), (steps("fly"), "invalid_proposal"), (steps(*["plug"] * 65), "limit")):
+        found = told(given, declared)
+        assert (found["status"], found["base"]) == (status, None)
+    assert [r["code"] for r in told(steps("plug"), {})["reasons"]] == ["unknown_contract"]
+
+
+def test_a_goal_without_a_name_is_told_as_it_was_asked_and_never_as_the_default():
+    given = {"proposed": {"steps": steps("plug")}}
+    how = {"transitions": TRANSITIONS, "capabilities": CAPS}
+    wrong = planning.shadow(lamp_catalog(default_goal="nowhere"), TRANSITIONS, facts(), PROPOSAL, goal="", **given)
+    for found in (lamp(goal="", **given), planning.abstention(lamp_catalog(), PROPOSAL, [], goal="", **how, **given)):
+        assert found["goal"] == {"name": ""} == wrong["goal"]
+        assert (found["status"], found["reasons"]) == ("invalid_proposal", [{"code": "unknown_goal", "goal": ""}])
+    assert planning.abstention(lamp_catalog(), PROPOSAL, [])["goal"] == {"name": lamp_catalog()["default_goal"]}
+
+
 # --- VP-03 · the base ----------------------------------------------------------------------------------------------------------------
 
 def base(*args, **how):
@@ -409,6 +437,8 @@ def test_vp_01_vp_02_documents_the_scenarios_of_the_report(desk):  # noqa: F811
 def test_vp_01_documents_what_is_not_of_the_catalog_is_refused_with_its_step(desk):  # noqa: F811
     assert ended(check(desk, "extract", "publish", based_on="old")) == ("refused", "invalid_proposal", ["unknown_action"]) and desk.code == 2
     assert ended(check(desk, "extract", goal="nowhere")) == ("refused", "invalid_proposal", ["unknown_goal"])
+    unnamed = check(desk, "extract", goal="")
+    assert ended(unnamed)[1:] == ("invalid_proposal", ["unknown_goal"]) and unnamed["details"]["goal"] == {"name": ""}
     other = desk.ask(CHECK, {"target": "report", "steps": [{"action": "extract", "capability": "export_document"}]})
     assert ended(other) == ("refused", "invalid_proposal", ["another_binding"])
     assert other["details"]["reasons"][0] | {"field": "capability", "told": "export_document", "declared": "extract_structure"} == other["details"]["reasons"][0]
@@ -661,8 +691,29 @@ def test_software_of_a_merged_pr_nothing_was_evaluated_and_it_is_unknown(tmp_pat
     assert ended(software.check("fly", **on)) == ("refused", "invalid_proposal", ["unknown_action"])
     assert ended(software.ask(CHECK, steps=[{"action": "request_correction", "capability": "x"}], **on))[2] == ["another_binding"]
     assert ended(software.check(*["request_correction"] * 65, **on))[1] == "limit"
+    unnamed = software.check("request_reassessment", goal="", **on)
+    assert ended(unnamed)[1:] == ("invalid_proposal", ["unknown_goal"]) and unnamed["details"]["goal"] == {"name": ""}
     assert ended(software.check(**on)) == ended(answer)  # nor is it known that the goal is reached
     assert software.ask(PLAN)["details"]["base"] is None
+
+
+@pytest.mark.parametrize("gone", [{"state": "MERGED", "mergedAt": "2026-12-19T00:00:00Z"}, {"state": "CLOSED"}, {"headRefOid": None}])
+@pytest.mark.parametrize("with_facts", [True, False])
+def test_the_domain_alone_answers_of_a_pr_with_nothing_to_evaluate(gone, with_facts):
+    """``sawe_dev`` needs nothing but what its own ``reconstruct`` gives: no integration adds to it."""
+    declared = lifecycle.default_transitions({}, {})
+    result = reconstruct(repository=REPO, pr=PR, pull={"headRefOid": H2, "baseRefOid": "b" * 40, "state": "OPEN", **gone}, reports=[],
+                         facts=dict.fromkeys([*MERGE_READINESS, *(f for t in declared for f in t["requires"])]) if with_facts else None,
+                         transitions=declared, basis=True)
+    assert result["basis"] is None and result["declared_transitions"] == declared
+
+    def told(proposed=None, **how):
+        return dev_planning.shadow(result, {}, {"planning": "dev.review-cycle@1"}, records=(), sources={}, proposed=proposed, **how,
+                                   capabilities={t["capability"] for t in declared if t.get("capability")})
+    plan, known = told(), told({"steps": steps("request_reassessment")})
+    assert (plan["status"], known["status"], plan["base"], known["base"]) == ("abstain", "unknown", None, None)
+    assert plan["reasons"] == known["reasons"] and plan["reasons"][-1]["code"] == "no_transition_applies"
+    assert told({"steps": steps("fly")})["status"] == "invalid_proposal" == told({"steps": []}, goal="")["status"]
 
 
 @needs_opa
