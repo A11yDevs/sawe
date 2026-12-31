@@ -98,6 +98,7 @@ Na tabela de comandos entram "Ask for a plan" e "Ask whether your plan holds". U
 - O que fazer com cada resposta: `valid`, leve ao coordenador, ou, se for você, confira o passo no workflow antes de despachar; `stale`, peça o plano de novo; `unknown`, diga o que falta, e não trate como recusa; `inadmissible`, não siga; leia `reasons`; `invalid_proposal` e `limit`, corrija os passos.
 - `goal_satisfied` é um plano sem passos: não há o que propor. `search_limit` e `abstain` também vêm sem passos, e não são um plano: não os devolva como proposta.
 - Só o primeiro passo fala de agora. Os outros dependem de efeitos que ainda não aconteceram.
+- Passe o JSON como argumento e feche a entrada com `</dev/null`. Sem o argumento, e com a entrada aberta e vazia, o comando espera em silêncio.
 - Registre com `workflow.register@1`, como antes. Um plano não registra nada.
 
 E os exemplos por papel, com as listas do [parecer, §4](parecer-p0.md#4-quem-consulta-o-quê). Só `planner` e `coordinator` vêm prontos; os outros três são exemplo para a pessoa copiar.
