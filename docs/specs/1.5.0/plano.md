@@ -17,7 +17,7 @@
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12 |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
-| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-8 respondidas |
+| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
 | **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) | P1-0; painel da 1.4.0 aceito | Aceite em instalação nova e existente |
 | **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) | P1 | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
@@ -103,5 +103,8 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no
 | O OpenCode do coordenador negava a `sawe` e a skill, e isso só apareceu na hora de usar | O SAWE não lê nem gera permissões da plataforma (SEP-0006), e o painel não o detectaria: ele chama a `sawe` por outro caminho. O que cabe é um passo de conferência: o próprio agente chama `host.whoami@1` ao começar, antes de precisar | P1, no roteiro de configuração da UX-01 |
 | **Ao passar do workspace do coordenador para o do worker, o painel pareceu ter perdido o acompanhamento.** Ele estava certo: a associação é por workspace | Em um workspace sem associação, dizer isso, e que as outras continuam guardadas, com o nome do trabalho anterior e um caminho até ele. Se uma operação pendente traz o worktree deste workspace, sugerir o trabalho dela, com confirmação | P1, UX-02. É o primeiro caso de aceite: coordenador, worker e volta |
 | Quem acompanha um trabalho passa por mais de um workspace | Os trabalhos escolhidos continuam à vista, qualquer que seja o workspace em foco | P2, UX-03 e UX-04 |
+| Ao voltar ao primeiro workspace, o painel fica vazio até a leitura nova chegar, porque guarda só a última leitura do workspace atual | Guardar em memória a última leitura de cada contexto, com limite de quantidade, e mostrá-la com a hora enquanto a nova não chega. Continua sem gravar em disco (D-PN-9) e sem mostrar a leitura de outro contexto | P2, UX-03 |
+| O painel pergunta ao Orca por um só workspace ativo. Duas janelas em workspaces diferentes podem confundir. **Não testado** | Ver o que o Orca responde com duas janelas e mostrar sempre o nome do workspace lido | Roteiro, OR-9; depois P1 |
+| Um workspace sem associação não oferece os trabalhos já associados em outros | Oferecê-los na escolha, marcados com o workspace de origem. A pessoa confirma | P1, UX-02 |
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
