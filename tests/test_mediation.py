@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -104,7 +105,9 @@ def test_cg_11_nothing_reads_a_session_to_know_who_asks():
     for word in ("OPENCODE_SESSION", "sawe-role", "role_cli", "NOT_THIS_COMMAND", "SEVERAL_ROLES", "corroborated", "ANOTHER_AGENT"):
         assert not [name for name, text in found.items() if word in text], word
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    assert scripts == {"sawe": "sawe_orca.cli:main"}
+    # The other one is of a person, and writes only the configuration (D-IN-5): ``sawe`` does not reach it.
+    assert scripts == {"sawe": "sawe_orca.cli:main", "sawe-setup": "sawe_orca.setup:main"}
+    assert not [name for name, text in found.items() if re.search(r"import setup\b|\.setup import|sawe_orca\.setup", text)]
 
 
 def test_the_host_of_the_package_works_without_a_session_and_says_the_same_with_one():

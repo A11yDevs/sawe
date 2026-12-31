@@ -1,0 +1,214 @@
+"""``sawe-setup``: the configuration of a new installation, and the one of before 1.4.0 written for this version (E2-e, IN-01 to IN-08).
+
+The profiles of before are the two that 1.3.0 had in ``integration/profiles``, with what its schema allowed put back in the ones of now.
+Orca and GitHub are simulated, and the folders of XDG are temporary.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from sawe import requests
+from sawe.composition import Composition
+from sawe.journal import Journal
+from sawe.layout import ConfigLayout
+from sawe_orca import setup
+from sawe_orca.runtime import OrcaRuntime
+
+ROOT = Path(__file__).parents[1]
+FIXTURE = ROOT / "tests/fixtures/domains/software-development"
+NOW = {name: json.loads((ROOT / f"integration/profiles/{name}.json").read_text(encoding="utf-8"))
+       for name in ("acessilia-observe", "acessilia-toolbox-observe")}
+OWN = {"acp_validator": "/opt/validate.py", "integration_branches": ["develop"]}
+
+
+class Runtime(OrcaRuntime):
+    def doctor(self, layout):
+        return [{"check": "gh-auth", "ok": True}, {"check": "orca", "ok": False, "detail": "no"}]
+
+
+def before(name):
+    """A profile as 1.3.0 had it."""
+    old = copy.deepcopy(NOW[name])
+    old["domain"] = "acessilia-orca"
+    old["config"].update(OWN)
+    operations = old["config"]["operations"]
+    del operations["consumers"]
+    operations["contracts"] = ["dev.technical-review@1"]
+    operations["permission_sets"] = {"x": {"schema": "sawe.permissions@1"}}
+    for role in operations["roles"].values():
+        role["requires"] = [{"action": "skill", "resource": "x"}]
+    operations["roles"]["reviewer"]["actions"] = ["next"]
+    operations["purposes"]["technical_review"]["permissions"] = "x"
+    operations["compliance"]["*"].update(authorization=["satisfied"], permissions=["satisfied"])
+    return old
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch, capsys):
+    class Home:
+        root, journal = tmp_path / "config/sawe", tmp_path / "state/sawe/journal.db"
+
+        def old(self):
+            domain = self.root / "domains/acessilia-orca"
+            (domain / "policies").mkdir(parents=True)
+            (domain / "domain.json").write_text(json.dumps({
+                "schema_version": 1, "name": "acessilia-orca", "policy": {"file": "policies/guard.rego", "query": "data.x"},
+                "capabilities": {"dispatch_developer": {"adapter": "orca"}, "abandon_operation": {"adapter": "orca"}}}))
+            (domain / "policies/guard.rego").write_text("package x\n")
+            (self.root / "profiles").mkdir()
+            for name in NOW:
+                self.write(name, before(name))
+
+        def write(self, name, data):
+            (self.root / f"profiles/{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+        def read(self, name):
+            return json.loads((self.root / f"profiles/{name}.json").read_text(encoding="utf-8"))
+
+        def run(self, *words):
+            code = setup.main(list(words), composition=Composition([Runtime()]))
+            return code, "".join(capsys.readouterr())
+
+        def wrong(self):
+            checks = requests.installation(Composition([Runtime()]), ConfigLayout(), self.journal)
+            return [c for c in checks if not c["ok"] and c["check"] != "opa"]
+
+        def files(self):
+            return {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+        def pends(self):
+            self.journal.parent.mkdir(parents=True)
+            return Journal(self.journal).reserve(operation_key="k", capability="dispatch_reviewer", target="a/b#1", profile="p")[0]
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr("sys.stdin", open(os.devnull))
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    return Home()
+
+
+def test_in_01_a_new_installation_is_ready_after_one_answer(home):
+    code, said = home.run("--repository", "Some/Project", "--yes")
+    assert (code, home.wrong()) == (0, [])
+    made = home.read("project")
+    assert (made["name"], made["domain"], made["config"]["repository"]) == ("project", "software-development", "Some/Project")
+    assert set(made["config"]["operations"]["consumers"]["panel"]["capabilities"]) == {
+        "workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"}
+    assert "Perfis: project" in said and not home.journal.exists()
+
+
+def test_in_02_what_is_shipped_is_what_the_suite_qualifies():
+    for name in ("domain.json", "policies/consumer.rego"):
+        assert (setup.DEFINITION / name).read_bytes() == (FIXTURE / name).read_bytes()
+    shipped, now = json.loads(setup.NEW.read_text())["config"], copy.deepcopy(NOW["acessilia-toolbox-observe"]["config"])
+    del now["variants"], now["repository"], shipped["repository"]
+    assert shipped == now
+
+
+def test_in_03_the_configuration_of_before_becomes_the_one_of_now_and_keeps_the_rest(home):
+    home.old()
+    was = home.files()
+    code, said = home.run("--yes")
+    assert (code, home.wrong()) == (0, [])
+    for name, now in NOW.items():
+        assert home.read(name) == {**now, "config": {**now["config"], **OWN}}
+    assert not (home.root / "domains/acessilia-orca").exists()
+    kept, = home.root.parent.glob("sawe.antes-*")
+    assert {p.relative_to(kept): p.read_bytes() for p in kept.rglob("*") if p.is_file()} == {
+        p.relative_to("config/sawe"): text for p, text in was.items()}
+    assert str(kept) in said
+
+
+def test_in_04_a_second_time_there_is_nothing_to_change(home):
+    home.old()
+    home.run("--yes")
+    was = home.files()
+    code, said = home.run("--yes")
+    assert code == 0 and "nada a mudar" in said and home.files() == was
+
+
+@pytest.mark.parametrize("words, code", [((), 1), (("--dry-run",), 0)])
+def test_in_05_without_a_yes_nothing_is_written(home, words, code):
+    home.old()
+    was = home.files()
+    found, said = home.run(*words)
+    assert found == code and home.files() == was
+    assert "operations.contracts" in said and "consumers" in said
+
+
+def test_in_05_a_person_who_says_no_changes_nothing(home, monkeypatch):
+    home.old()
+    was = home.files()
+    monkeypatch.setattr("sys.stdin", type("Tty", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda text: "n")
+    assert home.run()[0] == 1 and home.files() == was
+    monkeypatch.setattr("builtins.input", lambda text: "s")
+    assert home.run()[0] == 0 and home.wrong() == []
+
+
+def test_in_06_what_is_pending_is_solved_first_and_the_journal_is_not_written(home):
+    home.old()
+    pending = home.pends()["operation_id"]
+    was = home.files()
+    code, said = home.run("--yes")
+    after = {p: text for p, text in home.files().items() if not p.name.startswith("journal.db-")}
+    assert code == 1 and pending in said and after == {p: t for p, t in was.items() if not p.name.startswith("journal.db-")}
+
+
+def test_in_06_what_is_pending_in_this_version_stops_nothing(home):
+    home.run("--repository", "a/b", "--yes")
+    home.pends()
+    assert home.run("--repository", "a/c", "--yes")[0] == 0
+
+
+def test_in_06_a_journal_that_cannot_be_read_is_not_one_with_nothing_pending(home):
+    home.old()
+    home.journal.parent.mkdir(parents=True)
+    home.journal.write_text("not a journal")
+    was = home.files()
+    assert home.run("--yes")[0] == 1 and home.files() == was
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda p: p["config"].update(approved=True), lambda p: p["config"]["operations"].update(consumers={"c": {}}),
+    lambda p: p["config"]["operations"]["compliance"].update(nowhere={}), lambda p: p.update(domain="none"), lambda p: p.update(more=1)])
+def test_in_07_one_that_would_still_be_refused_stops_all_of_it_and_is_named(home, spoil):
+    home.old()
+    wrong = before("acessilia-observe")
+    spoil(wrong)
+    home.write("acessilia-observe", wrong)
+    was = home.files()
+    code, said = home.run("--yes")
+    assert code == 1 and "perfil acessilia-observe" in said and home.files() == was
+
+
+def test_in_08_what_the_person_has_is_left_as_it_is(home):
+    home.run("--repository", "a/b", "--yes")
+    policy = home.root / "domains/software-development/policies/consumer.rego"
+    policy.write_text(policy.read_text() + "# mine\n")
+    shutil.copytree(ROOT / "examples/documents/domains/documents-demo", home.root / "domains/documents-demo")
+    home.write("documents", {"schema_version": 1, "name": "documents", "domain": "documents-demo", "config": {}})
+    was = home.files()
+    assert home.run("--repository", "A/B", "--yes")[0] == 0 and home.files() == was
+    policy.unlink()
+    assert home.run("--yes")[0] == 0 and policy.read_bytes() == (FIXTURE / "policies/consumer.rego").read_bytes()
+
+
+def test_in_08_a_profile_that_is_a_link_stays_one(home, tmp_path):
+    home.old()
+    path, real = home.root / "profiles/acessilia-observe.json", tmp_path / "mine.json"
+    path.rename(real)
+    path.symlink_to(real)
+    assert home.run("--yes")[0] == 0
+    assert path.is_symlink() and json.loads(real.read_text())["domain"] == "software-development"
+
+
+@pytest.mark.parametrize("given", ["x", "a/b/c", "../x", "a/ b", "/b", ""])
+def test_a_repository_has_a_form(home, given):
+    assert home.run("--repository", given, "--yes")[0] == 1 and home.files() == {}
