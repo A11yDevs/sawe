@@ -2,7 +2,7 @@
 
 A person runs it in a terminal. It is not a name of ``sawe``, because it writes which capabilities each consumer has, and no consumer
 may ask for that. It shows what it would change, asks, keeps a copy of the whole folder, and only then writes. It never writes in the
-journal, and it converts nothing while an operation of before is pending there (SEP-0006, D-SEP6-06). What a person reads is in Portuguese.
+journal, and over an operation of before that is pending there it converts only if a person says that it stays open (SEP-0006, D-SEP6-06). What a person reads is in Portuguese.
 """
 from __future__ import annotations
 
@@ -179,6 +179,31 @@ def _pending(journal: Path) -> list[Mapping[str, Any]]:
         return reading.pending()
 
 
+def _left_open(pending: Sequence[Mapping[str, Any]], arguments: argparse.Namespace, ask: Callable[[str], str] | None,
+               say: Callable[[str], None]) -> None:
+    """The conversion goes on over what 1.3.0 left without an outcome only if a person names each one (D-IN-10).
+
+    Nothing is closed: the journal is the same, so each one still holds its own work. ``--yes`` does not answer this."""
+    say("\nOperações de antes da 1.4.0 sem desfecho:")
+    for row in pending:
+        say(f"  {row['operation_id']}, {row['state']}, {row['target']}")
+    moving = [r["operation_id"] for r in pending if r["state"] not in ("uncertain", "worker_completed")]
+    unknown = [r["operation_id"] for r in pending if not re.fullmatch(r"[^/\s]+/[^/#\s]+#\d+", r["target"])]
+    if moving or unknown:
+        raise Stop("resolva com a versão que as gravou, e rode de novo: " + ", ".join(dict.fromkeys(moving + unknown)) +
+                   ". Ainda podem estar em andamento, ou não se sabe de que trabalho são")
+    say("Se der para encerrá-las com a versão que as gravou, faça isso antes: a 1.4.0 não encerra nenhuma por decisão sua.\n"
+        "Se não der, elas podem ficar abertas. O journal não muda, nada é dado como concluído, e cada uma\n"
+        "continua segurando o próprio trabalho. Não use a 1.4.0 nesses trabalhos.")
+    ids = {r["operation_id"] for r in pending}
+    if ids <= set(arguments.keep_pending) or arguments.dry_run:
+        return
+    if ask is None:
+        raise Stop("nada foi convertido. Para deixá-las abertas, rode de novo com " + " ".join(f"--keep-pending {i}" for i in sorted(ids)))
+    if ask("\nPara converter e deixá-las abertas, digite MANTER: ").strip() != "MANTER":
+        raise Stop("nada foi convertido: há operações sem desfecho")
+
+
 def _apply(root: Path, changes: Changes) -> None:
     for directory in changes.leave:
         # Of a link, only the link leaves: what it points to is of the person.
@@ -253,9 +278,7 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
     if repository:
         _started(layout, repository, changes)
     if changes.converts and (pending := _pending(journal)):
-        for row in pending:
-            say(f"  pendente: {row['operation_id']}, {row['state']}, {row['target']}")
-        raise Stop(f"há {len(pending)} operação(ões) de antes da 1.4.0 sem desfecho. Resolva-as com a versão que as gravou, e rode de novo")
+        _left_open(pending, arguments, ask, say)
     if not changes.unsolved:
         _tried(layout, changes, composition)
     if changes.unsolved:
@@ -290,7 +313,9 @@ def main(argv: Sequence[str] | None = None, *, composition: Composition | None =
         description="Cria a configuração do SAWE, ou converte a de antes da 1.4.0. Mostra o que vai mudar e pergunta antes de escrever.")
     parser.add_argument("--repository", metavar="DONO/REPO", help="cria um perfil para este repositório, se nenhum for dele")
     parser.add_argument("--dry-run", action="store_true", help="só mostra o que mudaria")
-    parser.add_argument("--yes", action="store_true", help="escreve sem perguntar")
+    parser.add_argument("--yes", action="store_true", help="escreve sem perguntar; não vale para deixar operações abertas")
+    parser.add_argument("--keep-pending", metavar="OPERAÇÃO", action="append", default=[],
+                        help="converte e deixa aberta esta operação de antes da 1.4.0; repita para cada uma")
     arguments = parser.parse_args(argv)
     try:
         return run(arguments, composition=composition or Composition([OrcaRuntime()]), ask=input if sys.stdin.isatty() else None, say=print)

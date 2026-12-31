@@ -134,12 +134,12 @@ Só na E3, e feito por você. O roteiro pronto vem com a candidata; os passos s�
 2. Retirar dos worktrees as regras que o SAWE gerou e deixar vencer ou guardar fora de uso as autorizações abertas. A 1.4.0 não lê nenhuma.
 3. Guardar uma cópia consistente do journal e a wheel da 1.3.0, para consulta. A cópia não desfaz efeito externo.
 4. Classificar cada pendência que sobrou: qual trabalho e quais recursos (worktree, branch, PR) o efeito dela ainda pode alcançar.
-5. Instalar a 1.4.0 com perfil, domínio e política novos. O [`sawe-setup`](especificacao-pacote.md) faz isso, com cópia de segurança, e para se houver pendência. O domínio `acessilia-orca` passa a se chamar `software-development`, na pasta, no `domain.json` e no perfil; do perfil saem `requires`, `permission_sets`, `contracts`, `authorization` e `permissions`. Depois, conforme o caso:
+5. Instalar a 1.4.0 com perfil, domínio e política novos. O [`sawe-setup`](especificacao-pacote.md) faz isso, com cópia de segurança, e para se houver pendência, a não ser que você diga, de cada uma, que ela fica aberta. O domínio `acessilia-orca` passa a se chamar `software-development`, na pasta, no `domain.json` e no perfil; do perfil saem `requires`, `permission_sets`, `contracts`, `authorization` e `permissions`. Depois, conforme o caso:
 
 | O que sobrou | O que fazer |
 | --- | --- |
 | Nada incerto | O mesmo journal continua |
-| Algo incerto, com trabalho e recursos conhecidos | **O escopo afetado não adota a 1.4.0 até ser reconciliado** (AJ-01). Um journal novo, em outra pasta de estado, serve só a trabalhos e recursos comprovadamente independentes, e você anota quais são e quais ficam de fora (AJ-02) |
+| Algo incerto, com trabalho e recursos conhecidos | **O escopo afetado não adota a 1.4.0 até ser reconciliado** (AJ-01). Os outros trabalhos podem seguir com o mesmo journal, onde a pendência continua aberta e segura o dela (D-IN-10). Um journal novo, em outra pasta de estado, serve só a trabalhos e recursos comprovadamente independentes, e você anota quais são e quais ficam de fora (AJ-02) |
 | Algo cuja abrangência não se conhece | Não presumir independência: adiar o corte do que ela pode alcançar, ou o corte todo (AJ-03) |
 
 6. Usar uma só versão por journal dali em diante.

@@ -15,7 +15,7 @@ import pytest
 
 from sawe import capabilities, requests
 from sawe.composition import Composition
-from sawe.journal import Journal
+from sawe.journal import Journal, JournalError
 from sawe.layout import ConfigLayout
 from orca_fixtures import needs_opa
 from sawe_orca import setup
@@ -83,9 +83,13 @@ def home(tmp_path, monkeypatch, capsys):
         def files(self):
             return {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
 
-        def pends(self):
-            self.journal.parent.mkdir(parents=True)
-            return Journal(self.journal).reserve(operation_key="k", capability="dispatch_reviewer", target="a/b#1", profile="p")[0]
+        def pends(self, key="k", target="a/b#1", uncertain=False):
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            journal = Journal(self.journal)
+            made = journal.reserve(operation_key=key, capability="dispatch_reviewer", target=target, profile="p")[0]["operation_id"]
+            if uncertain:
+                journal.record_failure(made, journal.begin_attempt(made), "no answer")
+            return journal.get(made)
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -160,6 +164,39 @@ def test_in_06_what_is_pending_is_solved_first_and_the_journal_is_not_written(ho
     code, said = home.run("--yes")
     after = {p: text for p, text in home.files().items() if not p.name.startswith("journal.db-")}
     assert code == 1 and pending in said and after == {p: t for p, t in was.items() if not p.name.startswith("journal.db-")}
+
+
+def test_in_11_only_naming_each_one_leaves_it_open_and_nothing_of_it_changes(home, monkeypatch):
+    home.old()
+    kept = [home.pends(key, f"a/b#{key}", uncertain=True) for key in "12"]
+    ids = [k["operation_id"] for k in kept]
+    was = home.read("acessilia-observe")
+    assert home.run("--yes", "--keep-pending", ids[0])[0] == 1
+    assert home.run("--dry-run")[0] == 0 and home.read("acessilia-observe") == was
+    monkeypatch.setattr("sys.stdin", type("Terminal", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr("builtins.input", lambda text: "sim")
+    assert home.run("--yes")[0] == 1 and home.read("acessilia-observe") == was
+    monkeypatch.setattr("builtins.input", lambda text: "MANTER")
+    assert home.run("--yes")[0] == 0 and home.wrong() == []
+    assert Journal(home.journal).pending() == kept
+    with pytest.raises(JournalError, match="unresolved uncertainty for a/b#1"):
+        home.pends("again")
+    home.pends("independent", "a/b#3")
+
+
+def test_in_11_the_ids_of_all_are_enough_without_a_terminal(home):
+    home.old()
+    kept = home.pends(uncertain=True)
+    assert home.run("--yes", "--keep-pending", kept["operation_id"])[0] == 0 and Journal(home.journal).pending() == [kept]
+
+
+@pytest.mark.parametrize("what", [{}, {"uncertain": True, "target": "somewhere"}])
+def test_in_11_what_may_still_run_or_is_of_unknown_work_is_never_left_open(home, what):
+    home.old()
+    kept = home.pends(**what)["operation_id"]
+    was = home.read("acessilia-observe")
+    code, said = home.run("--yes", "--keep-pending", kept)
+    assert code == 1 and kept in said and home.read("acessilia-observe") == was
 
 
 def test_in_06_what_is_pending_in_this_version_stops_nothing(home):

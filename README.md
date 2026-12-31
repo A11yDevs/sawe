@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh
 
 It brings its own Python and, if there is none, OPA, on Intel and Apple Silicon Macs and on Linux. It asks for no `sudo` and updates nothing that is there: all of it is in `~/.local/share/sawe-engine`, with links in `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`. Then it runs `sawe-setup`, which writes the first configuration, or converts the one of before 1.4.0. The [`gh`](https://cli.github.com) has to be there, after `gh auth login`. The same command updates SAWE, and with `| sh -s -- --uninstall` it takes it out, without touching the configuration or the journal.
 
-`sawe-setup` shows what it would write and asks first. It keeps a copy of the whole folder, never writes in the journal, and converts nothing while an operation of before 1.4.0 is pending. `--dry-run` only shows, and `--repository OWNER/REPO` adds a profile for a repository. For the panel, install the [plugin of Orca](https://github.com/A11yDevs/sawe-orca-plugin): if SAWE went to one of the first two folders and its own folders are the usual ones, its settings can stay empty.
+`sawe-setup` shows what it would write and asks first. It keeps a copy of the whole folder, never writes in the journal, and, if an operation of before 1.4.0 is still open, converts only after you say that it stays open: it is not closed, and it still holds its own work. `--dry-run` only shows, and `--repository OWNER/REPO` adds a profile for a repository. For the panel, install the [plugin of Orca](https://github.com/A11yDevs/sawe-orca-plugin): if SAWE went to one of the first two folders and its own folders are the usual ones, its settings can stay empty.
 
 ## Quick start (macOS/Linux, Python 3.11 to 3.14)
 
