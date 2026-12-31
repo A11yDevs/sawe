@@ -10,10 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import suppress
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from types import MappingProxyType
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from .journal import SLOT_STATES, Journal, JournalError, OperationExistsError, ResourceBusyError
-from .managed import PROVEN, UNKNOWN, unaccepted
+from .managed import PROVEN, SATISFIED, UNKNOWN, unaccepted
+
+# What an ended operation without proof holds: every transition, and the shadow plan.
+OUTCOME, PLAN = "operation_outcome_unproven", "operation_pending"
 
 
 class NotStarted(RuntimeError):
@@ -170,18 +174,52 @@ def unresolved(record: Mapping[str, Any]) -> bool:
                 and (seen.get("objective") or {}).get("status") == PROVEN)
 
 
-def pending_facts(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
-    """What the operations of one piece of work say to every transition about it."""
+def pending_facts(records: Sequence[Mapping[str, Any]], released: Mapping[str, Collection[str]] = MappingProxyType({})) -> dict[str, bool]:
+    """What the operations of one piece of work say to every transition about it. ``released``: what each no longer holds."""
     return {"conflicting_operation_pending": any(r["state"] in SLOT_STATES for r in records),
-            "operation_outcome_unproven": any(unresolved(r) for r in records)}
+            OUTCOME: any(unresolved(r) and OUTCOME not in released.get(r["operation_id"], ()) for r in records)}
+
+
+def _checked(record: Mapping[str, Any], checks: Iterable[str]) -> Mapping[str, str]:
+    return (json.loads(record["observation"] or "{}").get("compliance") or {}).get("checks") or dict.fromkeys(checks, UNKNOWN)
 
 
 def held(records: Sequence[Mapping[str, Any]], rules: Mapping[str, Mapping[str, Sequence[str]]],
-         names: Iterable[str], checks: Iterable[str]) -> dict[str, list[str]]:
+         names: Iterable[str], checks: Iterable[str],
+         released: Mapping[str, Collection[str]] = MappingProxyType({})) -> dict[str, list[str]]:
     """Ended operations whose compliance the rules do not accept, by transition or stage.
 
-    ``checks`` are the ones the domain makes; a check nobody made is unknown.
+    ``checks`` are the ones the domain makes; a check nobody made is unknown. ``released``: what each no longer holds.
     """
-    ended = {r["operation_id"]: (json.loads(r["observation"] or "{}").get("compliance") or {}).get("checks")
-             or dict.fromkeys(checks, UNKNOWN) for r in records if r["state"] == "worker_completed"}
-    return {name: [o for o, found in ended.items() if unaccepted(rules, found, name)] for name in names}
+    ended = {r["operation_id"]: _checked(r, checks) for r in records if r["state"] == "worker_completed"}
+    return {name: [o for o, found in ended.items() if set(unaccepted(rules, found, name)) - set(released.get(o, ()))]
+            for name in names}
+
+
+def holding(records: Sequence[Mapping[str, Any]], rules: Mapping[str, Mapping[str, Sequence[str]]], names: Iterable[str],
+            checks: Iterable[str]) -> dict[str, list[str]]:
+    """By operation, the checks of its compliance that the rules do not accept for some transition or stage: what holds it."""
+    found, names = {}, list(names)
+    for record in records:
+        own = _checked(record, checks)
+        refused = {check for name in names for check in unaccepted(rules, own, name)}
+        found[record["operation_id"]] = [check for check in own if check in refused]
+    return found
+
+
+def released(records: Sequence[Mapping[str, Any]], superseded: Mapping[str, Mapping[str, Any]],
+             holds: Mapping[str, Collection[str]], resolves: Collection[str] = ()) -> dict[str, list[str]]:
+    """What each operation that another one superseded (``sawe.supersession``) no longer holds, of what it held.
+
+    Its outcome without proof; a check that holds it (``holds``, by ``holding``), if the profile says that the substitute resolves it
+    (``resolves``) and it satisfied it; and the plan, if no check of it holds anything. Nothing else is ever released.
+    """
+    found = {}
+    for record in records:
+        by = superseded.get(record["operation_id"]) or {}
+        if "by" not in by:
+            continue
+        of = holds[record["operation_id"]]
+        gone = [check for check in of if check in resolves and by["checks"].get(check) == SATISFIED]
+        found[record["operation_id"]] = [*([OUTCOME] if unresolved(record) else ()), *([PLAN] if set(of) <= set(gone) else ()), *gone]
+    return found

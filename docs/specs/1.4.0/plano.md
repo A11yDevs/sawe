@@ -62,7 +62,7 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | --- | --- | --- | --- |
 | E0 | SEP-0006, emenda, este plano, prova da API do Orca | — | Você mescla |
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
-| E1-b | Superação por evidência, no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
+| E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
 | E1-c | Corte da execução: despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
@@ -71,6 +71,8 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 E2 não bloqueia nenhuma outra. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
 
 ### 4.1 O recorte da E1-b
+
+A [especificação](especificacao-superacao.md) detalha este recorte e vale mais que ele.
 
 Uma função no kernel responde **se a falta de prova de uma operação foi superada, e por qual**. Ela entra só onde hoje se calcula `operation_outcome_unproven`. A operação superada **não sai** da lista: `held` continua a julgar a conformidade dela, e o contexto, o CLIPS e a base do plano a recebem com a resposta da superação. A função reaproveita `managed.admitted`, para o fim da primeira, e a observação que `track` já grava, para a prova da outra. Nada novo no journal, nenhum comando.
 
@@ -90,7 +92,7 @@ Uma função no kernel responde **se a falta de prova de uma operação foi supe
 | As duas podem ter se sobreposto: B entregou depois de A começar, e a prova de B foi julgada com o fim de A já sabido e com a revisão entregue ainda vigente | Sim, se o resto vale |
 | Sobreposição sem um desses fatos; datas ausentes, só declaradas, ou mais próximas que a margem entre os relógios | Não |
 
-O início vem do executor, e a entrega, de onde foi publicada. Em software, os dois já são lidos: o despacho no Orca e a publicação no GitHub. No exemplo documental, o recibo da execução ainda não tem data; a E1-b a acrescenta, e sem ela não há superação (AJ-08).
+O início vem do executor, e a entrega, de onde foi publicada. Em software, os dois já são lidos: o despacho no Orca e a publicação no GitHub. No exemplo documental, o recibo da execução passou a ter as datas na E1-b, e sem elas não há superação (AJ-08).
 
 **Conformidade independente.**
 
@@ -103,7 +105,7 @@ O início vem do executor, e a entrega, de onde foi publicada. Em software, os d
 
 A declaração da segunda linha é nova na política de conformidade do perfil; a especificação da E1-b fixa a forma. Ela é necessária: hoje a política nunca aceita a violação de `profile`, e sem `operation close` essa retenção não teria saída, mesmo com a revisão refeita como devia.
 
-Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a mesma resposta (AJ-10). O journal é lido uma vez a mais só quando há uma tentativa sem prova, para não mudar as ordens que os testes do kernel enumeram. A E1-b confere o que `Kernel.tla` e `Mediation.tla` descrevem, mesmo sem mudar os arquivos; o modelo só cresce se o sentido mudar.
+Consulta, guardas, CLIPS e base do plano, sobre a mesma leitura, têm de dar a mesma resposta (AJ-10). O CLIPS ficou de fora: nenhuma regra dele calcula essa falta de prova, e não há resposta a comparar ([especificação, §5](especificacao-superacao.md#5-oráculo)). O journal é lido a mais só quando há uma tentativa sem prova, para não mudar as ordens que os testes do kernel enumeram. A E1-b confere o que `Kernel.tla` e `Mediation.tla` descrevem, mesmo sem mudar os arquivos; o modelo só cresce se o sentido mudar.
 
 **Mutações da E1-b:** ordenar por `created_at` (AJ-08); não conferir a cobertura (AJ-09); tirar a operação superada de `held` (AJ-05); aceitar a checagem de B sem declaração (AJ-05); superar com fim desconhecido (AJ-07); usar a superação só na consulta (AJ-10).
 

@@ -451,7 +451,8 @@ class Orca:
                  "host": _part(record, "hostScope").get("hostId"), "worktree": worker.get("worktreeId"), "started_at": record.get("dispatchedAt"),
                  "runtime": {"requested": asked.get("agent"), "launched": launched.get("agent")},
                  "model": {"requested": asked.get("model"), "launched": launched.get("model")},
-                 "effort": launched.get("effort")}, dispatch)
+                 "effort": launched.get("effort"),
+                 **({"ended_at": record["completedAt"]} if record.get("completedAt") is not None else {})}, dispatch)
 
     def dispatched(self, task: str) -> dict[str, Any] | None:
         """The dispatch Orca has of a task, as it recorded it; None only if it says that there is none."""

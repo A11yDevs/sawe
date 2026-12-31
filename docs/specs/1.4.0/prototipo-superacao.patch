@@ -1,0 +1,337 @@
+Protótipo descartável da E1-b, sobre main@a4380dd. NÃO é a implementação: ver o §9 de especificacao-superacao.md.
+
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index cfeba3a..fc98f7c 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -24,6 +24,7 @@ from pathlib import Path
+ from typing import Any, Callable, Mapping
+ 
+ from sawe import context as contexts
++from sawe import supersession
+ from sawe.authorization import AuthorizationError, check_binding, parameters_digest, valid_at
+ from sawe.effective import check_configuration
+ from sawe.cli import main
+@@ -329,10 +330,32 @@ class DocumentsHost:
+     def _evaluated(self, journal: Journal, profile, target: str, but: str | None = None):
+         """``but`` is the operation being attempted: it does not conflict with itself."""
+         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
+-        facts = {**document_facts(self._folder(profile, target)), **pending_facts(records)}
+-        holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
++        over = self._superseded(journal, profile, target, records)
++        facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, over)}
++        holds = self._holds(profile, records, over)
+         return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=holds), records
+ 
++    def _holds(self, profile, records, over):
++        return held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, over,
++                    profile.config.get("resolved_by_substitute") or ())
++
++    def _superseded(self, journal, profile, target, records):
++        folder = self._folder(profile, target)
++
++        def told(a, b):
++            one, other = _execution(folder, self._last(journal, a)["attempt_id"])[1], _execution(folder, self._last(journal, b)["attempt_id"])[1]
++            seen = json.loads(b["observation"])
++            snap = seen["snapshots"]
++            of = snap["delivered"] or {}
++            there, content, revision = _artifact(folder, PRODUCES[b["capability"]][0])
++            mine = content.get("producer") == self._last(journal, b)["attempt_id"]
++            return {"same_work": a["target"] == b["target"], "covers": True,
++                    "current_then": bool(of) and all(snap["current"].get(k) == v for k, v in of.items()),
++                    "stands": None if not there else revision in seen["delivery"]["confirmed"] if mine else True,
++                    "began": one.get("started_at"), "other_began": other.get("started_at"), "other_delivered": other.get("ended_at"),
++                    "margin": 0, "ended": one.get("ended_at")}
++        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events)
++
+     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
+         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
+         return self._state(journal, profile, target)
+@@ -353,6 +376,7 @@ class DocumentsHost:
+         goal = {"name": GOAL, "proven": proven and facts["exported"] is True, **({"was_proven": True} if proven and not facts["exported"] else {})}
+         return {"work_unit": target, "goal": goal, "next": label,
+                 "next_kind": kind, "snapshot": _revisions(folder), "facts": facts, "transitions": evaluated,
++                "superseded": self._superseded(journal, profile, target, records),
+                 "decision": {"capability": "export_document", "parameters_digest": self._digest(folder, target)},
+                 "operations": [{k: r[k] for k in ("operation_id", "capability", "state")} for r in [*records, *settled]]}
+ 
+@@ -386,7 +410,7 @@ class DocumentsHost:
+         executions = None if observer is None else stateful_observation.observe(journal, rows, observer)
+         now = self._state(journal, profile, target)
+         records = self._records(journal, target)
+-        holds = held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
++        holds = self._holds(profile, records, self._superseded(journal, profile, target, records))
+         after, (_, last) = _revisions(folder), _seen(folder)
+         unread = sorted(name for name, (found, _, _) in last.items() if found is None)
+         reasons = [] if before == after == now["snapshot"] else [{"code": "snapshot_changed"}]
+@@ -478,7 +502,7 @@ class DocumentsHost:
+         else:
+             told["export_proven"] = claim(False if facts["exported"] is False else None, "export", "structure", "source")
+         return {"domain": DOMAIN, "work_unit": target, "snapshot": after, "sources": sources, "facts": told,
+-                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in rows]}
++                "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"], **({"superseded_by": by} if (by := now["superseded"].get(r["operation_id"], {}).get("by")) else {})} for r in rows]}
+ 
+     def context(self, journal: JournalReading, profile, target: str) -> dict[str, Any]:
+         """What is known of one document: its folder is opened by its name, the library is not listed."""
+@@ -619,13 +643,14 @@ class DocumentsHost:
+         """The executor: it keeps its own record of each execution, and claims an outcome."""
+         log = folder / "executions" / f"{attempt_id}.json"
+         log.parent.mkdir(exist_ok=True)
+-        log.write_text(json.dumps({"execution": attempt_id, "outcome": None}))
++        began = time.time()
++        log.write_text(json.dumps({"execution": attempt_id, "outcome": None, "started_at": began}))
+         outcome = "failed"
+         try:
+             wrote = self.tools[name](folder, attempt_id)
+             outcome = "succeeded"
+         finally:
+-            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, **(
++            log.write_text(json.dumps({"execution": attempt_id, "outcome": outcome, "started_at": began, "ended_at": time.time(), **(
+                 {"wrote": wrote} if outcome == "succeeded" and _own(wrote, PRODUCES[name][0], attempt_id) else {})}))
+         return {"execution": attempt_id, "outcome": outcome}
+ 
+diff --git a/src/sawe/coordination.py b/src/sawe/coordination.py
+index 69c00c5..e499d27 100644
+--- a/src/sawe/coordination.py
++++ b/src/sawe/coordination.py
+@@ -170,18 +170,22 @@ def unresolved(record: Mapping[str, Any]) -> bool:
+                 and (seen.get("objective") or {}).get("status") == PROVEN)
+ 
+ 
+-def pending_facts(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
++def pending_facts(records: Sequence[Mapping[str, Any]], superseded: Mapping[str, Any] = {}) -> dict[str, bool]:
+     """What the operations of one piece of work say to every transition about it."""
+     return {"conflicting_operation_pending": any(r["state"] in SLOT_STATES for r in records),
+-            "operation_outcome_unproven": any(unresolved(r) for r in records)}
++            "operation_outcome_unproven": any(unresolved(r) and not (superseded.get(r["operation_id"]) or {}).get("by") for r in records)}
+ 
+ 
+ def held(records: Sequence[Mapping[str, Any]], rules: Mapping[str, Mapping[str, Sequence[str]]],
+-         names: Iterable[str], checks: Iterable[str]) -> dict[str, list[str]]:
++         names: Iterable[str], checks: Iterable[str],
++         superseded: Mapping[str, Any] = {}, resolves: Iterable[str] = ()) -> dict[str, list[str]]:
+     """Ended operations whose compliance the rules do not accept, by transition or stage.
+ 
+     ``checks`` are the ones the domain makes; a check nobody made is unknown.
+     """
+     ended = {r["operation_id"]: (json.loads(r["observation"] or "{}").get("compliance") or {}).get("checks")
+              or dict.fromkeys(checks, UNKNOWN) for r in records if r["state"] == "worker_completed"}
+-    return {name: [o for o, found in ended.items() if unaccepted(rules, found, name)] for name in names}
++    def released(o, check):
++        one = superseded.get(o) or {}
++        return check in resolves and bool(one.get("by")) and one["checks"].get(check) == "satisfied"
++    return {name: [o for o, found in ended.items() if [c for c in unaccepted(rules, found, name) if not released(o, c)]] for name in names}
+diff --git a/src/sawe/planning_basis.py b/src/sawe/planning_basis.py
+index 6ae0752..fb9c92d 100644
+--- a/src/sawe/planning_basis.py
++++ b/src/sawe/planning_basis.py
+@@ -74,6 +74,7 @@ class Operation:
+     id: str
+     attempt: int
+     state: str
++    released: str | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -137,11 +138,11 @@ def reading(data: Any) -> Reading:
+     operations = []
+     for i, entry in enumerate(_list(data["operations"], "reading.operations")):
+         path = f"reading.operations[{i}]"
+-        entry = _keys(entry, ("id", "attempt", "state"), ("id", "attempt", "state"), path)
++        entry = _keys(entry, ("id", "attempt", "state", "superseded_by"), ("id", "attempt", "state"), path)
+         if entry["state"] not in STATES:
+             raise PlanningError("operation_state", f"{path}.state", f"not a state of an operation: {entry['state']!r}")
+         operations.append(Operation(_name(entry["id"], f"{path}.id"), _attempt(entry["attempt"], f"{path}.attempt"),
+-                                    entry["state"]))
++                                    entry["state"], entry.get("superseded_by")))
+     coverage = _keys(data["coverage"], ("complete", "gaps"), ("complete",), "reading.coverage")
+     gaps = _list(coverage.get("gaps", []), "reading.coverage.gaps")
+     for i, gap in enumerate(gaps):
+@@ -228,7 +229,7 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
+     for o in read.operations:
+         if o.state == "uncertain":
+             reasons.append({"code": "operation_uncertain", "operation": o.id, "attempt": o.attempt})
+-        elif o.state in ACTIVE:  # a worker that ended has not settled its effect either
++        elif o.state in ACTIVE and not o.released:  # a worker that ended has not settled its effect either
+             reasons.append({"code": "operation_pending", "operation": o.id, "state": o.state})
+     facts: dict[str, bool | None] = {}
+     basis: dict[str, Any] = {}
+diff --git a/src/sawe/supersession.py b/src/sawe/supersession.py
+new file mode 100644
+index 0000000..d1da84f
+--- /dev/null
++++ b/src/sawe/supersession.py
+@@ -0,0 +1,72 @@
++"""Whether what an ended operation left without proof was proven by another one (SEP-0006, D-SEP6-10). Pure: nothing is recorded."""
++from __future__ import annotations
++
++import json
++from typing import Any, Callable, Iterable, Mapping, Sequence
++
++from .managed import PROVEN, SATISFIED, admitted
++
++ASKED = ("same_work", "covers", "current_then", "stands")
++
++
++def _json(text: Any) -> dict[str, Any]:
++    return json.loads(text or "{}") or {}
++
++
++def ended_by(events: Iterable[Mapping[str, Any]]) -> float | None:
++    """When the journal first had the end of its executor, of the ones it has said since without a break."""
++    at = None
++    for event in events:
++        if event["kind"] == "observed":
++            over = (_json(event["detail"]).get("worker") or {}).get("status") == "ended"
++            at = (event["at"] if at is None else at) if over else None
++    return at
++
++
++def why_not(a: Mapping[str, Any], b: Mapping[str, Any], told: Mapping[str, Any], events: Callable[[str], Sequence[Mapping[str, Any]]]) -> str | None:
++    first, other = _json(a["observation"]), _json(b["observation"])
++    contract = [{k: (_json(r["expectation"]).get("contract") or {}).get(k) for k in ("id", "version")} for r in (a, b)]
++    if contract[0] != contract[1]:
++        return "another_contract"
++    asked, given = ((o.get("objective") or {}).get("effects") or {} for o in (first, other))
++    if not asked or not all(given.get(name) is True for name in asked):
++        return "effects_not_proven"
++    for name in ASKED:
++        if told.get(name) is not True:
++            return name
++    began, began_b, delivered, margin = (told.get(k) for k in ("began", "other_began", "other_delivered", "margin"))
++    if began is None or not ((began_b is not None and began_b > began) or (delivered is not None and delivered > began + (margin or 0))):
++        return "order"
++    over = [t for t in (told.get("ended"), ended_by(events(a["operation_id"]))) if t is not None]
++    judged = max((e["at"] for e in events(b["operation_id"]) if e["kind"] == "committed"), default=None)
++    if not over or judged is None or min(over) > judged:
++        return "end_known_after_the_proof"
++    return None
++
++
++def superseded(records: Iterable[Mapping[str, Any]], settled: Callable[[], Sequence[Mapping[str, Any]]],
++               told: Callable[[Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]],
++               events: Callable[[str], Sequence[Mapping[str, Any]]]) -> dict[str, dict[str, Any]]:
++    found: dict[str, dict[str, Any]] = {}
++    for a in records:
++        seen = _json(a["observation"])
++        if a["state"] != "worker_completed" or not seen.get("worker") or not a["profile"] or admitted("abandon", a["state"], seen)[1]:
++            continue
++        rejected = []
++        for b in settled():
++            if (b["operation_id"] == a["operation_id"] or b["state"] != "committed"
++                    or any(a[k] != b[k] or not a[k] for k in ("domain", "unit_id", "profile", "capability"))):
++                continue
++            other = _json(b["observation"])
++            if ((other.get("worker") or {}).get("status"), (other.get("objective") or {}).get("status"),
++                    (other.get("delivery") or {}).get("status")) != ("ended", PROVEN, "confirmed"):
++                continue
++            why = why_not(a, b, told(a, b), events)
++            if why is None:
++                found[a["operation_id"]] = {"by": b["operation_id"], "checks": (other.get("compliance") or {}).get("checks") or {}}
++                break
++            rejected.append({"operation": b["operation_id"], "why": why})
++        else:
++            if rejected:
++                found[a["operation_id"]] = {"by": None, "not_by": rejected}
++    return found
+diff --git a/src/sawe_dev/planning.py b/src/sawe_dev/planning.py
+index fbe93a4..fc8938d 100644
+--- a/src/sawe_dev/planning.py
++++ b/src/sawe_dev/planning.py
+@@ -80,7 +80,7 @@ def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Seque
+         "sources": [{"id": name, "kind": kind, "revision": sources[name][0], "scope": unit, "current": sources[name][1]}
+                     for name, kind in SOURCES.items()],
+         "facts": facts, "coverage": {"complete": not untold, "gaps": sorted(untold.values())},
+-        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"]} for r in records]}
++        "operations": [{"id": r["operation_id"], "attempt": r["attempt"], "state": r["state"], **({"superseded_by": by} if (by := (result.get("superseded") or {}).get(r["operation_id"], {}).get("by")) else {})} for r in records]}
+ 
+ 
+ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping[str, Any], *,
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 16d34f7..ce2b8c3 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -35,6 +35,7 @@ from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalRead
+ from sawe.layout import ConfigLayout
+ from sawe.machine import Machine
+ from sawe.profile import ProjectProfile
++from sawe import supersession
+ from sawe.managed import (ALLOWED, ASKS, DENIED, OPEN_STATES, UNKNOWN, UNPROVEN, admitted, assess, compatibility,
+                           comply, next_state, unaccepted)
+ from sawe.mediation import Prepared
+@@ -1218,6 +1219,12 @@ class OrcaRuntime:
+         normalized = read.normalized(profile.config, reviewer_concludes=reviewer_concludes, locate=self._locator(
+             profile.config, repository, pr, read.validation, read.versions))
+         operations = [describe(r, accepted, normalized) for r in related]
++        superseded = self._superseded(journal, profile, repository, pr, read, related, targets)
++        for o in operations:
++            if (one := superseded.get(o["operation_id"])) and one["by"]:
++                o.update(superseded_by=one["by"], unresolved=False)
++            elif one:
++                o["not_superseded_by"] = one["not_by"]
+         facts = derive_facts(
+             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
+             snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
+@@ -1246,7 +1253,7 @@ class OrcaRuntime:
+             required_checks=required, awaiting_approval=awaiting, undecided=work["undecided"],
+             unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
+             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
+-            held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
++            held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)], superseded),
+             # A correction that may be running already holds every transition.
+             engaged=engaged(profile.config, transitions, [r for r in running if r["capability"] not in CORRECTING], facts,
+                             belongs=lambda r: r["target"] == f"{repository}#{pr}" or r["target"] in closing),
+@@ -1260,6 +1267,7 @@ class OrcaRuntime:
+         result["pull_request"] = describe_pull(pull, repository, pr, head_repository(pull, repository))
+         result["publications"] = read.published.describe()
+         result["operations"] = operations
++        result["superseded"] = superseded
+         result["resource_conflicts"] = {r["operation_id"]: others for r in running
+                                         if (others := journal.contenders(r["operation_id"]))}
+         # They hold nothing any more, but how they ended is not forgotten.
+@@ -1281,6 +1289,28 @@ class OrcaRuntime:
+             untold["publications"] = "; ".join(f"not all {kind} of the PR were read: {why}" for kind, why in read.published.missing.items())
+         return result, normalized, untold
+ 
++    def _superseded(self, journal, profile, repository, pr, read, related, targets):
++        ended = [r for r in related if is_followed(r) and r["state"] == "worker_completed"]
++        if not ended:
++            return {}
++
++        def told(a, b):
++            one, other = (json.loads(r["expectation"] or "{}") for r in (a, b))
++            seen = json.loads(b["observation"] or "{}")
++            unit = units.record(journal, a["unit_id"]) or {}
++            mine = {f"{repository}#{pr}"} | ({f"{repository}#{unit['issue']}"} if unit.get("issue") and unit.get("pr") == pr and units.VERIFIED.get(unit.get("pr_basis")) else set())
++            published = deliveries(other, read.accepted)
++            proofs = {p["report"]: p for p in recorded_proofs(seen.get("delivery") or {})}
++            sure = (seen.get("delivery") or {}).get("confirmed") or []
++            there = [witness(proofs[r], published, repository, pr)[0] if r in proofs else None for r in sure]
++            return {"same_work": one.get("purpose") == other.get("purpose") and (a["target"] == b["target"] or {a["target"], b["target"]} <= mine),
++                    "covers": set(one.get("findings") or ()) <= set(other.get("findings") or ()),
++                    "current_then": (seen.get("snapshots") or {}).get("applies_to_current"),
++                    "stands": bool(there) and all(there), "began": one.get("started_at"), "other_began": other.get("started_at"),
++                    "other_delivered": min((moment(t["snapshot"]) for t in there if t), default=None), "margin": 60,
++                    "ended": (json.loads(a["observation"]).get("worker") or {}).get("ended_at")}
++        return supersession.superseded(ended, lambda: journal.settled(targets), told, journal.events)
++
+     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Mapping[str, str],
+              goal: str | None = None, limits: planning.Limits = planning.Limits(),
+              bindings: bool = False, include_qualified: bool = False) -> Mapping[str, Any]:
+@@ -1524,13 +1554,14 @@ class OrcaRuntime:
+         return compact(result)
+ 
+     def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]],
+-              transitions: Sequence[str]) -> dict[str, list[str]]:
++              transitions: Sequence[str], superseded: Mapping[str, Any] = {}) -> dict[str, list[str]]:
+         """Followed operations whose compliance the project does not accept, by transition and stage."""
+         followed = [r for r in records if is_followed(r)]
+         if not followed:
+             return {}
+         return held(followed, compliance_rules(profile.config, self._names(profile)),
+-                    [*transitions, *(profile.config.get("lifecycle") or ())], CHECKS)
++                    [*transitions, *(profile.config.get("lifecycle") or ())], CHECKS, superseded,
++                    (profile.config.get("operations") or {}).get("resolved_by_substitute") or ())
+ 
+     def status(self, journal: Journal) -> Mapping[str, Any]:
+         result: dict[str, Any] = {"journal": journal.summary()}

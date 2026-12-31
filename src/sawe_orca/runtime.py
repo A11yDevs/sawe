@@ -23,13 +23,14 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from types import MappingProxyType
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe import context as contexts
-from sawe import planning, planning_basis, planning_binding, stateful_observation
+from sawe import planning, planning_basis, planning_binding, stateful_observation, supersession
 from sawe.authorization import AuthorizationError, check_binding, valid_at
 from sawe.effective import check_configuration
-from sawe.coordination import Problem, held
+from sawe.coordination import OUTCOME, Problem, held, holding, released
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
@@ -47,7 +48,8 @@ from sawe_dev import planning as planned
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
-                                 is_followed, moment, recorded_proofs, since, stage_mismatch, undated, witness)
+                                 is_followed, moment, recorded_proofs, resolved_by_substitute, since, stage_mismatch, stands, undated,
+                                 witness)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
@@ -75,6 +77,8 @@ from .transcript import RuntimeEvidenceError, Session, evaluate
 FOLLOW = Machine.load(Path(__file__).parent / "machines" / "follow.jsonc")
 # Not a capability SAWE executes: what a human authorizes to give an operation up.
 ABANDON = recovery_module.ABANDON
+# By how many seconds what GitHub dates may differ from what Orca dates: a delivery within it is not told to be later (D-SE-3).
+CLOCKS = 60
 # What an authorization is given for, and what it may not set by itself.
 _MATERIAL = ("repository", "issue", "pr", "task_id", "worktree", "agent", "model")
 _OPERATIONAL = (*_MATERIAL, "worker_limit")
@@ -721,13 +725,16 @@ class OrcaRuntime:
             return self._track(journal, profile, operation)
 
     def _worker_end(self, operation: Mapping[str, Any], execution: Mapping[str, Any], before: Mapping[str, Any],
-                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None, str | None]:
-        """(identity, ended, claimed, effort) of the worker of the identified execution, as Orca tells it."""
+                    contracted: bool, notes: list[str]) -> tuple[str | None, bool | None, str | None, str | None, dict[str, Any]]:
+        """(identity, ended, claimed, effort, dated) of the worker of the identified execution, as Orca tells it. ``dated``:
+        when it ended, if Orca dates it (D-SE-4); None if what it says is no date."""
         identity = effort = None
+        dated = {k: v for k, v in (before.get("worker") or {}).items() if k == "ended_at"}  # of the end it was last seen with
         try:
             worker = self.worker(operation["dispatch_id"])
             ended = is_over(worker["liveness"])
             claimed, effort = worker["state"], worker.get("effort")
+            dated = {"ended_at": moment(worker["ended_at"])} if "ended_at" in worker else {}
         except OrcaMismatch as exc:
             notes.append(noted(exc))
             if contracted:  # of another dispatch, or in no form: no end it told before is of now either
@@ -747,7 +754,7 @@ class OrcaRuntime:
                     f"{operation['dispatch_id']} is told of run {worker.get('run')} and task {worker.get('task')}, {asked}",
                     f"{operation['dispatch_id']} is told of another run or task, {asked}"))
                 identity, ended, claimed, effort = "another_execution", None, None, None
-        return identity, ended, claimed, effort
+        return identity, ended, claimed, effort, dated if ended else {}
 
     def _track(self, journal: Journal, profile: ProjectProfile, operation: Mapping[str, Any],
                prepared: bool = False, judged: int | None = None) -> Mapping[str, Any]:
@@ -768,9 +775,9 @@ class OrcaRuntime:
         if missing:
             notes.append(f"the execution of attempt {operation['attempt']} is not identified ({', '.join(missing)}):"
                          " no end of a worker is of it")
-            identity, ended, claimed, effort = "unknown", None, None, None
+            identity, ended, claimed, effort, dated = "unknown", None, None, None, {}
         else:
-            identity, ended, claimed, effort = self._worker_end(operation, execution, before, contracted, notes)
+            identity, ended, claimed, effort, dated = self._worker_end(operation, execution, before, contracted, notes)
 
         session, seen = None, before.get("session")
         runtime = self.runtimes.get(execution["runtime"]["launched"])
@@ -824,6 +831,7 @@ class OrcaRuntime:
                             confirmed=produced["confirmed"], associated=produced["associated"],
                             consistent=produced["consistent"])
         assessment["delivery"].update({k: produced[k] for k in ("evidence", "proofs", "lapsed") if produced[k] or k == "evidence"})
+        assessment["worker"].update(dated)
         if identity:
             assessment["worker"]["identity"] = identity
         if missing:  # what was proven of an execution the journal did not identify is not proven of this one (R80-04)
@@ -1217,24 +1225,26 @@ class OrcaRuntime:
         reviewer_concludes = report_stages.get("architectural-review") in work["omitted"]
         normalized = read.normalized(profile.config, reviewer_concludes=reviewer_concludes, locate=self._locator(
             profile.config, repository, pr, read.validation, read.versions))
-        operations = [describe(r, accepted, normalized) for r in related]
+        waived = (lifecycle.waived(normalized) if reviewer_concludes
+                  and report_stages.get("technical-review") in work["omitted"] else ())
+        types = {r["report_id"]: r["report_type"] for r in accepted}
+        conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
+        transitions = self._default_transitions(
+            profile, consolidated_before=reviewer_concludes or bool(conclusions),
+            reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
+        told, gone, holds = self._ended(journal, profile, read, link, related, targets, [t["name"] for t in transitions])
+        operations = [{**describe(r, accepted, normalized), **told.get(r["operation_id"], {})} for r in related]
         facts = derive_facts(
             assessments=normalized.assessments, corrections=normalized.corrections, gaps=normalized.gaps,
             snapshot=Snapshot(pull.get("headRefOid"), pull.get("baseRefOid")),
             correction_operations=correcting,
-            unproven_operations=[o["operation_id"] for o in operations if o.get("unresolved", o["objective"] == "unproven")],
+            unproven_operations=[o["operation_id"] for o in operations if o.get("unresolved", o["objective"] == "unproven")
+                                 and OUTCOME not in gone.get(o["operation_id"], ())],
         )
-        waived = (lifecycle.waived(normalized) if reviewer_concludes
-                  and report_stages.get("technical-review") in work["omitted"] else ())
         # A delivery reported for an earlier HEAD does not say this one was delivered.
         unproven = ([report_stages["implementation-report"]] if "implementation-report" in report_stages
                     and not lifecycle.delivered(accepted, pull.get("headRefOid")) else [])
-        types = {r["report_id"]: r["report_type"] for r in accepted}
-        conclusions = {types[a.report_id] for a in normalized.assessments if a.decisive}
         pull, required, awaiting, checks_detail = self._checks(profile.config, repository, pull)
-        transitions = self._default_transitions(
-            profile, consolidated_before=reviewer_concludes or bool(conclusions),
-            reviewer_concludes=reviewer_concludes and conclusions <= {"technical-review"})
         closing = {f"{repository}#{n}" for n in numbers - ({pr} | ({linked} if linked else set()))} | (
             {f"{repository}#{linked}"} if units.VERIFIED.get(basis) else set())
         result = reconstruct(
@@ -1246,7 +1256,7 @@ class OrcaRuntime:
             required_checks=required, awaiting_approval=awaiting, undecided=work["undecided"],
             unproven_stages=unproven, impact_stages=work.get("held_by_impact", ()),
             pending_operations=len(running), facts=facts, transitions=transitions, waived=waived,
-            held=self._held(profile, related, [t["name"] for t in validate_transitions(transitions)]),
+            held=holds,
             # A correction that may be running already holds every transition.
             engaged=engaged(profile.config, transitions, [r for r in running if r["capability"] not in CORRECTING], facts,
                             belongs=lambda r: r["target"] == f"{repository}#{pr}" or r["target"] in closing),
@@ -1370,8 +1380,9 @@ class OrcaRuntime:
             o["operation_id"] for o in (*result["operations"], *result["settled_operations"])] if result else ())
         orca = contexts.Lookup(OrcaError, silent=lambda exc: isinstance(exc, OrcaUnreachable))
         operations, gaps = [], found["gaps"]
+        ended = {o["operation_id"]: {k: o[k] for k in supersession.FIELDS if k in o} for o in (result["operations"] if result else ())}
         for row in rows:
-            view = projected.operation(contexts.recorded(journal, row), row, reports)
+            view = {**projected.operation(contexts.recorded(journal, row), row, reports), **ended.get(row["operation_id"], {})}
             if row["state"] in ACTIVE and row["dispatch_id"]:
                 view["observed_now"] = (self._seen(orca, row["dispatch_id"]) if row["executor"] in ("", EXECUTOR)
                                         else {"answer": contexts.NOT_SUPPORTED})
@@ -1523,14 +1534,51 @@ class OrcaRuntime:
     def compact(result: Mapping[str, Any]) -> dict[str, Any]:
         return compact(result)
 
-    def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]],
-              transitions: Sequence[str]) -> dict[str, list[str]]:
-        """Followed operations whose compliance the project does not accept, by transition and stage."""
+    def _ended(self, journal: Journal, profile: ProjectProfile, read: Reading, link: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
+               targets: Iterable[str], transitions: Sequence[str]) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], dict[str, list[str]]]:
+        """What the followed operations that ended hold, decided once for each reading: (what is told of each, what each one
+        no longer holds because another one superseded it, whose compliance is not accepted, by transition and stage)."""
+        resolves = resolved_by_substitute(profile.config)
         followed = [r for r in records if is_followed(r)]
         if not followed:
-            return {}
-        return held(followed, compliance_rules(profile.config, self._names(profile)),
-                    [*transitions, *(profile.config.get("lifecycle") or ())], CHECKS)
+            return {}, {}, {}
+        holds = holding(followed, *self._policy(profile, transitions), CHECKS)
+        found = self._superseded(journal, read, link, followed, targets, holds, resolves)
+        gone = released(followed, found, holds, resolves)
+        return ({r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in followed}, gone,
+                self._held(profile, followed, transitions, gone))
+
+    def _policy(self, profile: ProjectProfile, transitions: Sequence[str]) -> tuple[dict[str, dict[str, list[str]]], list[str]]:
+        """What the project accepts of compliance, and the transitions and stages it is asked for."""
+        return compliance_rules(profile.config, self._names(profile)), [*transitions, *(profile.config.get("lifecycle") or ())]
+
+    def _held(self, profile: ProjectProfile, records: Sequence[Mapping[str, Any]], transitions: Sequence[str],
+              gone: Mapping[str, Sequence[str]] = MappingProxyType({})) -> dict[str, list[str]]:
+        """Followed operations whose compliance the project does not accept, by transition and stage, but for what is ``gone``."""
+        followed = [r for r in records if is_followed(r)]
+        return held(followed, *self._policy(profile, transitions), CHECKS, gone) if followed else {}
+
+    @staticmethod
+    def _superseded(journal: Journal, read: Reading, link: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
+                    targets: Iterable[str], holds: Mapping[str, Sequence[str]], resolves: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Which of them another one superseded, by what the journal recorded and by the publications of now."""
+        repository, pr = read.repository, read.number
+        # The issue and the PR are the same work only if what links them is more than a statement.
+        linked = {f"{repository}#{link['issue']}", f"{repository}#{pr}"} if link["issue"] and units.VERIFIED.get(link["basis"]) else set()
+
+        def told(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
+            asked, other = (json.loads(r["expectation"]) for r in (a, b))
+            there, delivered = stands(b, read.accepted, repository, pr, whole=not read.published.missing)
+            worker = json.loads(a["observation"])["worker"]
+            return {"same_work": asked["purpose"] == other["purpose"] and (
+                        a["target"] == b["target"] or a["unit_id"] == link["unit"] and {a["target"], b["target"]} == linked),
+                    "covers": set(asked.get("findings") or ()) <= set(other.get("findings") or ()),
+                    "current_then": (json.loads(b["observation"]).get("snapshots") or {}).get("applies_to_current"), "stands": there,
+                    "began": asked.get("started_at"), "other_began": other.get("started_at"), "other_delivered": delivered,
+                    **({"ended": worker["ended_at"]} if "ended_at" in worker else {})}
+        # An operation with a contract is proven only by the call that SAWE itself makes, and the two are not compared yet (D-SE-7).
+        return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False,
+                                       holds=holds, resolves=resolves)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

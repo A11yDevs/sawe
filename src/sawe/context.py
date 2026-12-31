@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from . import supersession
 from .journal import ACTIVE, SLOT_STATES, JournalReading
 
 # What became of a source. Only READ lets an empty list mean that there is none.
@@ -64,7 +65,7 @@ def source(status: str, why: str | None = None, *, asked: Span | None = None, sc
 
 # The ``why`` of its own that may be told by name (SEP-0006, D-CG-6). A domain says its own in ``reasons``.
 NO_JOURNAL = "there is no journal yet"
-REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable"})
+REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable"}) | supersession.REASONS
 
 
 def gap(what: str, why: str, needs: str | None = None, **about: Any) -> dict[str, Any]:
