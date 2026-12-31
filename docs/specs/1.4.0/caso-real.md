@@ -1,6 +1,6 @@
 # Relato do caso real da 1.4.0
 
-**Estado:** o percurso está feito até o pedido da decisão de merge. **Faltam a decisão do mantenedor e a última conferência do painel** ([roteiro](piloto.md), passos 5 e 6). É **um** caso: não compara, não mede ganho e não generaliza. Números, identificadores e conteúdo do journal ficam fora daqui, porque o repositório é público.
+**Estado:** concluído em 31/12/2026, com o merge decidido pelo mantenedor ([roteiro](piloto.md)). É **um** caso: não compara, não mede ganho e não generaliza. Números, identificadores e conteúdo do journal ficam fora daqui, porque o repositório é público.
 
 ## O que rodou
 
@@ -23,6 +23,7 @@
 6. **Segunda candidata.** Com ela instalada e sem nenhum registro novo, a primeira tentativa apareceu como superada e deixou de segurar o trabalho. As duas pendências antigas continuaram iguais.
 7. **Impacto arquitetural.** O SAWE disse que não era conhecido. O mantenedor decidiu que não havia, e a descrição da PR passou a dizê-lo.
 8. **Fim.** `workflow.next@1` respondeu `maintainer_review`, com `merge_ready: true` e nenhum impedimento.
+9. **Merge.** O mantenedor mesclou a PR. O SAWE passou a mostrar o trabalho como acabado, sem impedimentos. A issue continua aberta no GitHub: a PR entrou em um ramo de integração, e o GitHub só fecha a issue pelo ramo padrão.
 
 ## As respostas
 
@@ -43,7 +44,7 @@
 
 **Quantos comandos e intervenções?** Pelo relato do coordenador, 17 comandos do SAWE, nenhum corrigido, e dois negados antes, porque o OpenCode ainda não os permitia. O mantenedor interveio para liberar essas permissões, escolher o modelo do Developer e o do Reviewer, decidir o impacto e retomar com o pacote novo. Antes de começar, foi preciso trocar a skill e as instruções do coordenador, que ensinavam comandos retirados.
 
-**O painel.** Nas três conferências, disse o mesmo que a CLI em tudo o que mostra, e a issue foi associada com um clique. Não mostra o motivo de uma tentativa não ser superada, que a primeira parou sem entregar, a PR que entrega a issue, a etapa pendente, as checagens exigidas, o modelo de cada operação, nem de qual operação é cada lacuna. Na segunda conferência, a tela estava em uso, e só os textos foram conferidos.
+**O painel.** Foi conferido quatro vezes, e disse o mesmo que a CLI em tudo o que foi comparado. A issue foi associada com um clique. Não mostra o motivo de uma tentativa não ser superada, que a primeira parou sem entregar, a PR que entrega a issue, a etapa pendente, as checagens exigidas, o modelo de cada operação, nem de qual operação é cada lacuna. Dois limites: na segunda conferência, a tela estava em uso, e só os textos foram conferidos; e, depois do merge, a tela foi comparada só na PR, porque o painel aberto na issue não tinha sido atualizado.
 
 **Fora do SAWE.** A edição da descrição da PR foi um despacho não registrado, porque não é uma das finalidades de `workflow.register@1`. O SAWE não o conhece.
 
