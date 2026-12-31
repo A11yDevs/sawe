@@ -84,7 +84,7 @@ Cada linha é um teste, com respostas gravadas. A primeira que servir vale.
 
 **Journal ausente não é journal vazio.** `workflow.context@1` responde com a fonte `journal` lida e `why: "there is no journal yet"`. Em qualquer linha com contexto, o painel diz então "não há journal nesta pasta de estado", com a pasta, junto do próximo passo, e nunca "nenhuma operação". `workflow.status@1` não distingue os dois casos, e por isso a frase do E-07 só fala do que está registrado.
 
-**`host.doctor@1`** tem respostas próprias. Tudo funciona: `ok`, com `result.checks`. Algo falhou: `blocked`, código de saída 1, com `details.checks`. O perfil não a lista para o `panel`: `UNKNOWN_CAPABILITY`, e o painel diz como acrescentá-la. Nenhuma das três muda a linha do trabalho na tabela.
+**`host.doctor@1`** tem respostas próprias. Tudo funciona: `ok`, com `result.checks`. Algo falhou: `blocked`, código de saída 1, com `details.checks`. O perfil não a lista para o `panel`: `UNKNOWN_CAPABILITY`, e o painel diz como acrescentá-la. Sem o `opa` ou sem a política do domínio, ela também é negada, com `POLICY_UNAVAILABLE`: a falta do `opa` se sabe por esse código (E-08), e não por uma verificação. Nenhuma das quatro muda a linha do trabalho na tabela.
 
 O E-12 existe porque o Orca não é necessário para calcular o próximo passo: ele pode falhar e a resposta ainda trazer uma ação.
 
@@ -100,7 +100,7 @@ Em qualquer falha, de E-02 a E-04 e de E-08 a E-10, a última leitura válida **
 | PN-04 | Cada consulta leva a **geração** do contexto em que foi feita: um número que só cresce, com um identificador do worker, que muda se ele reiniciar. Mudar uma preferência, o perfil, o workspace ou o trabalho, ou fechar o painel, abre outra geração e cancela as consultas da anterior. Só aparece a resposta da geração vigente. Comparar valores não basta: em A → B → A, a resposta do primeiro A é descartada |
 | PN-05 | A geração aberta por uma mudança de contexto começa sem leitura nenhuma. A aberta por fechar e reabrir o painel, no mesmo contexto, pode mostrar a última leitura válida, com a hora dela |
 | PN-06 | Um processo que passa do tempo é encerrado, com os filhos dele. O limite sai da medida do lote A |
-| PN-07 | As treze linhas do §4, e as três respostas de `host.doctor@1` |
+| PN-07 | As treze linhas do §4, e as quatro respostas de `host.doctor@1` |
 | PN-08 | Teclado para tudo; foco visível, que não se perde ao atualizar; títulos e listas de verdade; o fim da consulta anunciado em uma frase curta, sem ler o painel inteiro |
 | PN-09 | As cores vêm do Orca e acompanham a troca de tema; contraste de pelo menos 4,5:1 no texto e 3:1 no foco; nada dito só pela cor; legível com zoom de 200% e na menor largura do painel |
 | PN-10 | O painel não usa a rede nem lê o journal, o perfil ou o repositório. Uma busca no código não acha `execute`, `next@1`, `register@1`, `track@1`, `associate@1`, `reconcile@1` nem SQLite |
