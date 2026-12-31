@@ -17,7 +17,7 @@ and the plan abstains. So does it for a source that is no longer current, or
 whose currency is unknown, for an operation that may still be running, whose
 outcome is uncertain or unresolved, and for a recommendation calculated on
 another snapshot. An operation that has not ended for good (``worker_completed``
-included) holds the plan too: its effect is not settled.
+included) holds the plan too: its effect is not settled, unless the host says by which other one it is.
 
 A source is current when, read again at the end of the query, it was still at the
 revision the facts were read at. That holds for the window of the query only, and
@@ -74,6 +74,7 @@ class Operation:
     id: str
     attempt: int
     state: str
+    superseded_by: str | None = None  # by which one its effect is settled, if that is known (``sawe.supersession``)
 
 
 @dataclass(frozen=True)
@@ -137,11 +138,14 @@ def reading(data: Any) -> Reading:
     operations = []
     for i, entry in enumerate(_list(data["operations"], "reading.operations")):
         path = f"reading.operations[{i}]"
-        entry = _keys(entry, ("id", "attempt", "state"), ("id", "attempt", "state"), path)
+        entry = _keys(entry, ("id", "attempt", "state", "superseded_by"), ("id", "attempt", "state"), path)
         if entry["state"] not in STATES:
             raise PlanningError("operation_state", f"{path}.state", f"not a state of an operation: {entry['state']!r}")
+        by = None if entry.get("superseded_by") is None else _name(entry["superseded_by"], f"{path}.superseded_by")
+        if by is not None and entry["state"] != "worker_completed":
+            raise PlanningError("operation_state", f"{path}.superseded_by", "only one whose worker ended is superseded")
         operations.append(Operation(_name(entry["id"], f"{path}.id"), _attempt(entry["attempt"], f"{path}.attempt"),
-                                    entry["state"]))
+                                    entry["state"], by))
     coverage = _keys(data["coverage"], ("complete", "gaps"), ("complete",), "reading.coverage")
     gaps = _list(coverage.get("gaps", []), "reading.coverage.gaps")
     for i, gap in enumerate(gaps):
@@ -228,7 +232,7 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
     for o in read.operations:
         if o.state == "uncertain":
             reasons.append({"code": "operation_uncertain", "operation": o.id, "attempt": o.attempt})
-        elif o.state in ACTIVE:  # a worker that ended has not settled its effect either
+        elif o.state in ACTIVE and o.superseded_by is None:  # a worker that ended has not settled its effect either
             reasons.append({"code": "operation_pending", "operation": o.id, "state": o.state})
     facts: dict[str, bool | None] = {}
     basis: dict[str, Any] = {}
@@ -254,7 +258,8 @@ def qualify(read: Reading) -> tuple[dict[str, bool | None], list[dict[str, Any]]
                        **({"reasons": why} if facts[fact] is None else {})}
     summary = {"domain": read.domain, "work_unit": read.work_unit,
                "sources": [{"id": s.id, "kind": s.kind, "revision": s.revision, "current": s.current} for s in read.sources],
-               "operations": [{"id": o.id, "attempt": o.attempt, "state": o.state} for o in read.operations],
+               "operations": [{"id": o.id, "attempt": o.attempt, "state": o.state,
+                               **({} if o.superseded_by is None else {"superseded_by": o.superseded_by})} for o in read.operations],
                "facts": basis}
     return facts, reasons, summary
 
