@@ -72,7 +72,7 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
            recheck: Callable[[], Sequence[str]], start: Callable[[str], Mapping[str, Any]],
            identify: Callable[[Mapping[str, Any]], Any],
            bind_expectation: Callable[[Mapping[str, Any], str], Mapping[str, Any]] | None = None,
-           precall: Mapping[str, Any] | None = None, basis: Mapping[str, Any] | None = None,
+           precall: Mapping[str, Any] | None = None,
            **reservation: Any) -> dict[str, Any]:
     """Start an operation at most once; returns the receipt of its attempt.
 
@@ -80,10 +80,9 @@ def submit(journal: Journal, *, key: str, capability: str, target: str, paramete
     ``identify`` finds in the receipt the identity the executor gave. ``bind_expectation``, if given, completes
     the expectation of the reservation with the receipt and that identity, in memory: it is recorded with them.
     ``precall``: what the executor listed right before, recorded with the attempt (``Journal.begin_attempt``).
-    ``basis``: if given, the guided basis recorded with the reservation in the same transaction.
     """
     record, created = journal.reserve(operation_key=key, capability=capability, target=target,
-                                      parameters=parameters, basis=basis, **reservation)
+                                      parameters=parameters, **reservation)
     operation_id = record["operation_id"]
     if not created:
         if record["state"] in ("failed", "not_committed"):

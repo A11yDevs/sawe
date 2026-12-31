@@ -125,14 +125,14 @@ def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
     from sawe.cli import main
     from acp_fixtures import define_domain
     import json as _json
-    profile = {'schema_version': 1, 'name': 'p', 'domain': 'd', 'config': {'repository': 'demo/repo'}}
+    profile = {'schema_version': 1, 'name': 'p', 'domain': 'software-development', 'config': {'repository': 'demo/repo'}}
     (tmp_path / 'profiles').mkdir()
     (tmp_path / 'profiles/p.json').write_text(_json.dumps(profile))
     define_domain(tmp_path)
     seen = {}
 
     class Runtime:
-        domain, capabilities = 'd', ()
+        domain = 'software-development'
 
         def next(self, journal, profile, target):
             seen.update(target=target)

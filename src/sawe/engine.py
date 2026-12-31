@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol
 
 
 @dataclass(frozen=True)
@@ -8,12 +8,9 @@ class Action:
     name: str
     target: str
     parameters: Mapping[str, Any] = field(default_factory=dict)
-    basis: Mapping[str, Any] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "parameters", MappingProxyType(dict(self.parameters)))
-        if self.basis is not None:
-            object.__setattr__(self, "basis", MappingProxyType(dict(self.basis)))
 
 
 @dataclass(frozen=True)
@@ -30,9 +27,6 @@ class DecisionEngine(Protocol):
 class Capability:
     observe: Callable[[Action], Mapping[str, Any]]
     execute: Callable[[Action], Mapping[str, Any]]
-    # What the last check has to tell whoever asked, each ``{"stage", "text"}``: that of ``observe`` (``observation``), or the
-    # one that ``execute`` made right before its effect (``start``). It decides nothing: the facts do.
-    notes: Callable[[], Sequence[Mapping[str, str]]] | None = None
 
 
 class Engine:
@@ -61,22 +55,9 @@ class Engine:
     def run(self, action: Action, *, execute: bool = False) -> dict:
         decision = self._check(action)
         if not decision.allowed:
-            return {"status": "denied", "reasons": list(decision.reasons), **self._notes(action)}
+            return {"status": "denied", "reasons": list(decision.reasons)}
         if not execute:
-            return {"status": "observed", "allowed": True, **self._notes(action)}
+            return {"status": "observed", "allowed": True}
         # A failed side effect can be ambiguous. The caller must reconcile, not retry.
-        try:
-            receipt = dict(self.capabilities[action.name].execute(action))
-        except Exception as exc:
-            exc.notes = self._notes(action, "start").get("notes", [])
-            raise
-        return {"status": "submitted", "receipt": receipt, **self._notes(action, "start")}
-
-    def _notes(self, action: Action, stage: str = "observation") -> dict:
-        """Asked once everything is decided and done, so that failing to tell it changes nothing."""
-        tell = self.capabilities[action.name].notes if action.name in self.capabilities else None
-        try:
-            told = [{"stage": str(n["stage"]), "text": str(n["text"])} for n in tell()] if tell is not None else []
-        except Exception:
-            told = [{"stage": stage, "text": "the notes of this check could not be read"}]
-        return {"notes": told} if told else {}
+        receipt = dict(self.capabilities[action.name].execute(action))
+        return {"status": "submitted", "receipt": receipt}

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping, Sequence
 
 from sawe.coordination import Problem
-from sawe.managed import ALLOWED, ASKS, CONDITIONAL, DENIED, SATISFIED, UNKNOWN, VIOLATED
+from sawe.managed import SATISFIED, UNKNOWN, VIOLATED
 
 from . import acp
 from .orca import shown_text
@@ -76,16 +76,9 @@ def checks(expectation: Mapping[str, Any], session: Mapping[str, Any] | None, co
            found: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     """Whether the operation was done as asked. Nothing is satisfied for lack of contrary evidence."""
     differs = {d["field"] for d in found}
-    said = set((compatibility["permissions"] or {}).values()) if compatibility["timely"] else set()
-    authority = expectation["authority"]
-    through = authority.get("association") == "declared"
     models = (session or {}).get("models")
     return {
         "profile": {"expected": SATISFIED, "another": VIOLATED}.get(compatibility["identity"], UNKNOWN),
-        "permissions": (VIOLATED if DENIED in said else UNKNOWN if not said or said - {ALLOWED, ASKS} else
-                        CONDITIONAL if ASKS in said else SATISFIED),
         "runtime": VIOLATED if "runtime" in differs else SATISFIED if session else UNKNOWN,
         "model": VIOLATED if "model" in differs else SATISFIED if models else UNKNOWN,
-        "authorization": {"covered": CONDITIONAL if through else SATISFIED,
-                          "not_covered": VIOLATED}.get(authority["status"], UNKNOWN),
     }

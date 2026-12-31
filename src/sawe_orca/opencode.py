@@ -12,10 +12,10 @@ import json
 import os
 import subprocess
 from collections import Counter
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
-from .orca import shown_text
-from .transcript import Boundary, RuntimeEvidenceError, Session, Step, evaluate, strings
+
+from .transcript import Boundary, RuntimeEvidenceError, Session, Step, strings
 
 Runner = Callable[[list[str], str], Any]
 
@@ -66,52 +66,16 @@ class OpenCode:
                 found.append(session)
         return found[0] if len(found) == 1 else None
 
-    def rules(self, directory: str, profile: str) -> list[Any]:
-        """The rules that ``profile`` has now in this directory, in the order OpenCode reads them."""
-        agents = self._json(["debug", "agents"], directory)
-        rules = next((a.get("permissions") for a in agents if isinstance(a, Mapping) and a.get("id") == profile),
-                     None) if isinstance(agents, list) else None
-        if not isinstance(rules, list):
-            raise RuntimeEvidenceError(f"opencode does not describe the profile {profile}", ours=True)
-        return rules
-
-    def models(self, directory: str) -> list[str]:
-        """What ``opencode models`` lists in this directory: an identifier by line, ``PROVIDER/MODEL`` as it is asked for."""
-        found = [line.strip() for line in str(self.runner([self.executable, "models"], directory)).splitlines() if line.strip()]
-        if not found or not all(name.isprintable() and " " not in name and "/" in name for name in found):
-            raise RuntimeEvidenceError("opencode listed its models in a form that is not known, or listed none", ours=True)
-        return found
-
-    def permissions(self, directory: str, profile: str, required: Sequence[Mapping[str, str]]) -> dict[str, str]:
-        """What the configuration of ``profile`` says now about each required action."""
-        return evaluate(self.rules(directory, profile), required)
-
 
 def _outcome(state: Mapping[str, Any]) -> bool | None:
     code = (state.get("metadata") or {}).get("exit")
     return code == 0 if type(code) is int else False if state.get("status") == "error" else None
 
 
-def _subject(given: Any) -> str | None:
-    """The command or the path of a call, as it may be shown: never what it would write in a file, nor a here-document."""
-    if not isinstance(given, Mapping):
-        return None
-    told = given.get("command")
-    if isinstance(told, str):
-        return shown_text(told.partition("<<")[0] + "<< ..." if "<<" in told else told)
-    return shown_text(next((given[k] for k in ("filePath", "path") if isinstance(given.get(k), str) and given[k]), None))
-
-
-def _refusal(part: Mapping[str, Any], state: Mapping[str, Any], created: Any) -> dict[str, Any]:
-    times = part.get("time") or {}
-    at = next((t for t in (times.get("ran"), times.get("created"), created) if type(t) in (int, float)), None)
-    return {"at": None if at is None else at / 1000, "tool": shown_text(part.get("name")), "asked": _subject(state.get("input"))}
-
-
 def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session | None:
     boundary = Boundary(dispatch)
     steps: list[Step] = []
-    models, profiles, refusals, refused, unnamed = set(), set(), Counter(), [], False
+    models, profiles, refusals = set(), set(), Counter()
     for message in data["messages"]:
         if not isinstance(message, Mapping):
             continue
@@ -121,8 +85,6 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
             continue
         if message.get("agent"):
             profiles.add(str(message["agent"]))
-        else:
-            unnamed = True
         if isinstance(message.get("model"), Mapping):
             models.add(f'{message["model"].get("providerID")}/{message["model"].get("id")}')
         created = (message.get("time") or {}).get("created")
@@ -133,7 +95,6 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
             if (isinstance(state, Mapping) and isinstance(state.get("error"), Mapping)
                     and state["error"].get("type") == "permission.rejected"):  # also without a date: it was refused
                 refusals[str(part.get("name"))] += 1
-                refused.append(_refusal(part, state, created))
             if not isinstance(created, (int, float)):
                 continue
             if not isinstance(state, Mapping):
@@ -144,7 +105,4 @@ def _session(identifier: str, data: Mapping[str, Any], dispatch: str) -> Session
             steps.append(Step((times.get("ran") or created) / 1000, strings(state.get("input")),
                               ended / 1000 if isinstance(ended, (int, float)) else None,
                               strings(state.get("content")), _outcome(state)))
-    info = data.get("info")
-    rules = info.get("permissions") if isinstance(info, Mapping) else None
-    return Session(identifier, steps, models, profiles, refusals,
-                   rules if isinstance(rules, list) else (), refused, unnamed) if boundary.found else None
+    return Session(identifier, steps, models, profiles, refusals) if boundary.found else None

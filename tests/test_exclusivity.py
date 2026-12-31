@@ -6,15 +6,15 @@ from threading import Barrier
 
 import pytest
 
-from orca_fixtures import shown, workers_answer, worktree
-from sawe import Action
+from orca_fixtures import workers_answer, worktree
+from before_140 import bare
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.work_unit import ResourceRef
-from sawe_orca.adapter import OrcaDomain, reconcile_operations, worktree_ref
+from sawe_orca.adapter import worktree_ref
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.orca import Orca, OrcaError
 from acp_fixtures import PR, REPO
 from test_managed import TREE, Desk
-from test_reliability import GitHub, cfg, github_runner
 
 KEY = 'wt2:local:1d1461dd'
 SAME = worktree(KEY, path=TREE)  # the worktree of the fixtures of test_managed, as Orca shows it
@@ -26,7 +26,7 @@ def desk(tmp_path, capsys):
 
 
 class Sawe:
-    """SAWE's own dispatch, with the same journal as the registered ones."""
+    """What SAWE itself dispatched before 1.4.0, with the same journal as the registered ones."""
 
     def __init__(self, path, worktrees=(SAME,), start=None):
         self.path, self.worktrees, self.started, self.start = path, list(worktrees), [], start
@@ -35,20 +35,14 @@ class Sawe:
     def journal(self):
         return Journal(self.path)
 
-    def _orca(self, args):
-        if 'worker-start' in args:
-            self.started.append(args)
+    def dispatch(self, issue=7, name=KEY, recheck=list):
+        def start():
+            self.started.append(issue)
             if self.start:
                 self.start()
-            return {'ok': True, 'result': {'dispatchId': f'd{len(self.started)}', 'taskId': 't'}}
-        if 'worktree' in args:
-            return shown(args, self.worktrees)
-        return workers_answer(args)
-
-    def dispatch(self, issue=7, name=KEY):
-        config = cfg(issue=issue, worktree=f'identity:{name}')
-        domain = OrcaDomain(config, self.journal, Orca(runner=self._orca), GitHub(runner=github_runner))
-        return domain.execute(Action('dispatch_developer', f'demo/repo#{issue}', {'issue': issue}))
+            return {'dispatchId': f'd{len(self.started)}', 'taskId': 't'}
+        where = next(w for w in self.worktrees if w['identity']['key'] == name)
+        return bare(self.journal, issue, start=start, worktree=f'identity:{name}', place=(where['hostId'], where['path']), recheck=recheck)
 
 
 @pytest.fixture
@@ -75,16 +69,13 @@ def test_a_registered_operation_keeps_its_worktree_from_a_dispatch(desk, own):
 
 def test_who_is_registered_between_the_reservation_and_the_start_prevents_it(desk, own):
     """The last read before the attempt finds nobody; the registration comes right after it."""
-    dispatch, registered, look = desk.host.dispatch(1, 'developer'), [], own._orca
+    dispatch, registered = desk.host.dispatch(1, 'developer'), []
 
-    def orca(args):
-        answer = look(args)
-        if 'worktree' in args and not registered and own.journal.pending():  # it is already reserved
-            registered.append(desk.register(dispatch))
-        return answer
-    own._orca = orca
+    def recheck():  # it is already reserved
+        registered.append(desk.register(dispatch))
+        return []
     with pytest.raises(ResourceBusyError, match='resource busy'):
-        own.dispatch()
+        own.dispatch(recheck=recheck)
     theirs, = registered
     mine, = theirs['resource_conflict']
     assert not own.started and own.journal.attempts(mine) == []
@@ -181,7 +172,7 @@ def test_uncertainty_keeps_the_worktree_across_a_restart(desk):
     with pytest.raises(ResourceBusyError):
         own.dispatch(issue=8)
     assert desk.register(desk.host.dispatch(1, 'developer'))['resource_conflict'] == [uncertain['operation_id']]
-    reconcile_operations(own.journal, Orca(runner=own._orca))  # nobody knows about it: nothing is concluded
+    reconcile_operations(own.journal, Orca(runner=workers_answer))  # nobody knows about it: nothing is concluded
     assert own.journal.get(uncertain['operation_id'])['state'] == 'uncertain'
     assert len(own.started) == 1
 
@@ -207,35 +198,6 @@ def test_two_workspaces_in_one_directory_are_one_resource(desk, own):
 def test_a_reader_holds_nothing(desk, own):
     desk.register(desk.host.dispatch(1, 'reviewer'), 'technical_review')
     assert own.dispatch()['dispatchId'] == 'd1'
-
-
-@pytest.mark.parametrize('found', [
-    [worktree('wt2:local:another', path=TREE)],  # not found
-    [{**SAME, 'hostId': None}], [{**SAME, 'path': None}], [{**SAME, 'id': None}],
-    [{**SAME, 'id': 'repo::/w/another'}],  # its identifiers disagree
-    [{**SAME, 'identity': {**SAME['identity'], 'executionHostId': 'ssh-1'}}]])
-def test_a_worktree_that_cannot_be_identified_is_not_dispatched_to(own, found):
-    own.worktrees = found
-    with pytest.raises(JournalError, match='worktree not identified'):
-        own.dispatch()
-    assert not own.started and own.journal.summary() == {}
-
-
-def test_another_worktree_than_asked_is_not_accepted():
-    orca = Orca(runner=lambda args: {'ok': True, 'result': {'worktree': SAME}})
-    assert orca.worktree(f'id:repo::{TREE}') == orca.worktree(f'identity:{KEY}') == {'host': 'local', 'directory': TREE}
-    for selector in ('identity:wt2:local:other', 'id:repo::/w/other', KEY, f'path:{TREE}'):
-        with pytest.raises(OrcaError, match='another worktree'):
-            orca.worktree(selector)
-
-
-def test_a_worktree_that_moved_after_the_reservation_is_not_used(own):
-    answers = [SAME, worktree(KEY, path='/w/moved')]
-    own._orca = lambda args, ask=own._orca: (
-        {'ok': True, 'result': {'worktree': answers.pop(0)}} if 'worktree' in args and 'show' in args else ask(args))
-    with pytest.raises(JournalError, match='no longer the reserved worktree'):
-        own.dispatch()
-    assert not own.started and own.journal.summary() == {'not_committed': 1}
 
 
 def test_a_registered_writer_in_an_unknown_worktree_keeps_all_of_them(desk, own):

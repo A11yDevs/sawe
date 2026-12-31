@@ -6,9 +6,9 @@ their conclusions are read back, and when a review read again refutes what was p
 was published comes from the integration, already normalized.
 """
 from .reviews import (ATTRIBUTION, CATALOG, CONTRACTS, IDENTITY, JUDGMENT, RULES, Attributed, Candidate, Judge, Read, Shown, admitted,
-                      contract, contracted, delivered, evaluated, locate, made_with, publications, reference, requirement, unresolved,
+                      contract, delivered, evaluated, locate, made_with, publications, reference, requirement, unresolved,
                       unsupported)
 
-__all__ = ['CATALOG', 'CONTRACTS', 'ATTRIBUTION', 'JUDGMENT', 'RULES', 'IDENTITY', 'contracted', 'contract', 'admitted',
+__all__ = ['CATALOG', 'CONTRACTS', 'ATTRIBUTION', 'JUDGMENT', 'RULES', 'IDENTITY', 'contract', 'admitted',
            'made_with', 'unsupported', 'requirement', 'locate', 'Candidate', 'Attributed', 'Shown', 'Read', 'Judge', 'reference',
            'publications', 'unresolved', 'evaluated', 'delivered']

@@ -5,6 +5,8 @@
 
 É um retrato para decidir, e não um contrato. Os IDs e os nomes de tipos são candidatos, e a C1 e a C3a os fixam. `tests/test_sep5_inventory.py` compara as tabelas do §2, do §3.1 e as razões do §3.3 com a superfície pública e com o código, para que um comando novo não fique de fora. O resto foi lido no código.
 
+**Desde a 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md)), o SAWE não executa, e o retrato fica como era. Saíram `check`, `dispatch`, `step`, `operation close` e `operation recover`, com todas as suas formas, a opção `--bindings` de `plan` e o que o §2.2 lista de `worker`, `review` e `grants`. O teste confere que saíram estas formas, e só elas, e que as outras continuam no código com a mesma classe.
+
 ## 1. O que se conclui
 
 1. **Os 20 comandos estáveis têm destino.** São 27 formas de uso, que cabem em 26 capacidades. Nenhum comando precisa ficar só no legado. Fora da superfície estável, `demo`, os `grants` e os hosts dos pilotos não viram capacidade (§2.2).

@@ -175,6 +175,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="s2a"></a>
 ## Vínculo das ações planejáveis (S-2a)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 **Em `main` desde [#79](https://github.com/A11yDevs/sawe/pull/79) (`472b101`), na tag `v0.9.0`.** O catálogo já liga cada ação, pelo nome, à transição declarada, de onde vêm `requires`, estágio, capability e `human_only`; não tem precondições próprias. A S-2a confere o resto da cadeia contra o que o host compôs em código: transição → capability declarada → par `(adapter, capability)` instalado → contrato nomeado.
 
 - **Opt-in diagnóstico.** `sawe plan --bindings` liga a conferência numa consulta. Antes de qualquer execução guiada consumir vínculos, a ativação deve migrar para o perfil ou ficar sempre ligada (**proposta**, não implementada). Um runtime diz que a oferece com `supports_bindings = True`; o CLI recusa `--bindings` a outro com "does not support --bindings", antes de ler qualquer coisa.
@@ -218,6 +220,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="s1b3"></a>
 ## Recuperação de recibo (S-1b3)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 **Em `main` desde [#82](https://github.com/A11yDevs/sawe/pull/82), na tag `v0.9.0`.** Uma tentativa fica `uncertain` sem recibo quando o `worker-start` cai ou dá timeout depois que o Orca pode ter aceitado a chamada. Até a S-1b3, essa operação não tinha saída: `begin_attempt` e `reopen` a recusam, `track` e `sawe reconcile` não perguntam nada sem identidade, e `close` exige um fim que nunca é observado. Ela segurava o recurso para sempre. O `worker-start` não aceita token do cliente, então nada gravado antes da chamada identifica a execução. A S-1b3 dá a saída sem atribuir por coincidência: o SAWE lista e julga os candidatos, e só um humano nomeia um.
 
 - **Só um humano nomeia** (D-S1b3-1, **ratificada pelo mantenedor no merge da #82 (21/12/2026)**). `sawe operation recover <operação>` lista os dispatches da tarefa da operação, cada um com a linha da tabela C. Um candidato único é só listado. Para gravar, é preciso `--dispatch`, `--reason` e uma autorização humana `recover_receipt`.
@@ -237,6 +241,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="nao-iniciou"></a>
 ### Encerrar uma tentativa sem recibo (desde a 1.2.0)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 É o contrário da recuperação ([#114](https://github.com/A11yDevs/sawe/issues/114), A-20 a A-31): não há recibo a nomear. Há dois encerramentos. Os dois exigem a leitura do Orca **e** uma autorização exata (D-120-3); nenhuma das duas substitui a outra, e um motivo sozinho não encerra nada.
 
 | Comando | O que o Orca diz | Capacidade | Operação | Tentativa |
@@ -254,6 +260,8 @@ Os testes incluem casos adversariais contra a hipótese de mundo fechado e contr
 <a id="sem-resposta"></a>
 ### Encerrar uma operação com publicação sem resposta (desde a 1.2.0)
 
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
+
 Uma chamada que falhou depois de enviada pode ter publicado, e o SAWE não a repete. Sem resposta, nada liga um parecer a ela, e nenhuma evidência encerra a operação, que fica em `worker_completed` e impede qualquer plano daquela PR. Desde a `1.2.0rc4`, uma pessoa pode encerrá-la com `sawe operation close OP --unanswered CHAMADA --reason TEXTO`.
 
 - **O que se exige.** O worker acabou; a chamada é a única sem resposta, e foi feita há mais de 10 minutos; os comentários e os pareceres da PR foram lidos inteiros; e nenhum parecer pode ser o dela.
@@ -264,6 +272,8 @@ Uma chamada que falhou depois de enviada pode ter publicado, e o SAWE não a rep
 
 <a id="s2b"></a>
 ## Implementações, verificadores e observadores no vínculo (S-2b)
+
+> **Saiu na 1.4.0** ([o que saiu](current.md#o-que-saiu-na-1-4-0)). O texto abaixo é o registro do que existiu até a 1.3.0.
 
 **Em `main` desde [#81](https://github.com/A11yDevs/sawe/pull/81), na tag `v0.9.0`.** A S-2b estende o `sawe plan --bindings` da [S-2a](#s2a) com três elos da cadeia de cada ação: a versão da implementação instalada do par, se o F03 instalado consegue julgar o contrato que a ação nomeia, e se uma execução da ação pode ser observada. Ela também paga o R79-09 e o R79-10. Nada é escrito, executado ou instanciado para responder.
 

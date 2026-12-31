@@ -3,14 +3,12 @@ import json
 
 import pytest
 
-from orca_fixtures import ABSENT, full, listing, not_materialized, of_run, retained, row, shown, transferred, worker, workers_answer
-from sawe import Action
-from sawe.journal import Journal, JournalError
-from sawe_orca.adapter import OrcaDomain, reconcile_operations
+from orca_fixtures import ABSENT, full, listing, not_materialized, retained, row, transferred, worker, workers_answer
+from sawe.journal import Journal
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.orca import _IDENTITY, Inventory, Orca, OrcaError, ended
-from sawe_orca.review_transport import TransportRefused
 from sawe_orca.runtime import OrcaRuntime
-from test_reliability import GitHub, cfg, github_runner
+from test_reliability import GitHub, github_runner
 
 MANY = [worker(f'd{n}') for n in range(250)]
 
@@ -59,32 +57,13 @@ def test_a_worker_listed_twice_is_one():
 
 
 @pytest.mark.parametrize('doubt', DOUBTS)
-def test_a_doubt_is_never_an_absence(tmp_path, doubt):
-    """There would be room for it, if nobody else were there."""
+def test_a_doubt_is_never_an_absence(doubt):
     running = [worker('seen', 'ready', 'running'), *MANY]
     answer = listing(running, page=DOUBTS[doubt])
     inventory = Orca(runner=answer).inventory()
     assert inventory.incomplete and inventory.summary()['detail'] == inventory.incomplete
     assert inventory.pages <= 3  # it does not go on asking
     assert [w['dispatchId'] for w in inventory.active][:1] == ['seen']  # what was read still proves who is there
-    domain, started = dispatcher(tmp_path, answer)
-    facts = domain.observe(Action('dispatch_developer', domain.target))
-    assert facts['orca_available'] is True and facts['capacity_available'] is False
-    with pytest.raises(JournalError, match='inventory incomplete'):
-        domain.execute(Action('dispatch_developer', domain.target))
-    assert not started and domain.journal.pending() == []
-
-
-def dispatcher(path, answer, limit=8):
-    started = []
-
-    def run(args):
-        if 'worker-start' in args:
-            started.append(args)
-            return {'ok': True, 'result': {'dispatchId': 'new', 'taskId': 't'}}
-        return shown(args) if 'worktree' in args else answer(args)
-    return OrcaDomain(cfg(), Journal(path / 'j.db'), Orca(runner=run), GitHub(runner=github_runner),
-                      worker_limit=limit), started
 
 
 def test_conflicting_entries_keep_the_one_that_may_be_running():
@@ -106,38 +85,10 @@ def test_reading_has_a_limit(monkeypatch):
             assert 'were read' in inventory.incomplete and inventory.workers
 
 
-def test_a_list_of_one_run_is_not_the_inventory(tmp_path):
+def test_a_list_of_one_run_is_not_the_inventory():
     answer = listing([], scope='bound')
     with pytest.raises(OrcaError, match='one Run'):
         Orca(runner=answer).inventory()
-    domain, _ = dispatcher(tmp_path, answer)
-    assert domain.observe(Action('dispatch_developer', domain.target))['capacity_available'] is False
-
-
-def test_a_worker_beyond_the_first_page_takes_its_slot(tmp_path):
-    domain, started = dispatcher(tmp_path, listing([*MANY, worker('old', 'succeeded', 'unverifiable')]), limit=1)
-    action = Action('dispatch_developer', domain.target)
-    assert domain.observe(action)['capacity_available'] is False
-    with pytest.raises(JournalError):
-        domain.execute(action)
-    assert not started
-
-
-def test_the_inventory_is_read_again_before_the_start(tmp_path):
-    """It was complete for the reservation, and is not any more."""
-    reads = []
-
-    def answer(args):
-        if args[2] in ('run-current', 'task-list'):  # since #116 the terminal is asked too: it is no reading of the inventory
-            return of_run(args, tasks=[cfg()['task_id']])
-        if '--cursor' not in args:
-            reads.append(args)
-        return workers_answer(args, MANY, page=DOUBTS['a later page fails'] if len(reads) > 1 else lambda n, p: p)
-    domain, started = dispatcher(tmp_path, answer)
-    with pytest.raises(JournalError, match='capacity not proven'):
-        domain.execute(Action('dispatch_developer', domain.target))
-    assert not started and len(reads) == 2
-    assert [r['state'] for r in domain.journal.pending()] in ([], ['not_committed'])
 
 
 def test_what_is_known_is_asked_by_its_id(tmp_path):
@@ -302,26 +253,6 @@ def test_Q7_the_same_proof_listed_twice_is_one():
     inventory = Orca(runner=listing([transferred('t1'), *MANY], page=broken(2, lambda a: a['result']['workers'].append(
         row(transferred('t1')))))).inventory()
     assert inventory.incomplete is None and inventory.non_occupying == {'t1': 'transferred'}
-
-
-def test_doctor_tells_whether_a_publication_could_reach_github(tmp_path):
-    """A-16 of 1.2.0 (#115): it opens the connection a publication would, closes it, and says what a failure means."""
-    closed = []
-
-    class Connection:
-        def close(self):
-            closed.append(1)
-
-    def check(reach):
-        runtime = OrcaRuntime(orca=Orca(runner=listing([])), github=GitHub(runner=github_runner), reach=reach)
-        return next(c for c in runtime.doctor(None) if c['check'] == 'github-tls')
-
-    def untrusted():
-        raise TransportRefused('SSLCertVerificationError')
-    assert check(Connection) == {'check': 'github-tls', 'ok': True} and closed == [1]
-    told = check(untrusted)
-    assert told['ok'] is False and 'not trusted by this Python' in told['detail']
-    assert check(None)['detail'] == 'ConnectionRefusedError: no connection to 127.0.0.1:1'  # the default, as conftest has it
 
 
 def test_Q8_status_and_doctor_tell_what_holds_no_slot(tmp_path):

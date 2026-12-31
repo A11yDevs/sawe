@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from sawe_orca.cli import main
 
 ROOT = Path(__file__).parents[1]
@@ -17,7 +19,7 @@ def test_domain_list_and_show(capsys):
     assert code == 0 and out == {"domains": ["files-demo"]}
     code, out = run(capsys, "domain", "show", "files-demo")
     assert code == 0 and out["name"] == "files-demo"
-    assert out["capabilities"]["validate_file"]["adapter"] == "local"
+    assert "validate_file" in out["capabilities"]
 
 
 def test_profile_list_and_show(capsys):
@@ -33,7 +35,7 @@ def test_unknown_domain_fails_safely(capsys):
     assert code == 1 and out["status"] == "error"
 
 
-def test_check_requires_profile(capsys):
-    code, out = run(capsys, "check", "A11yDevs/acessilia#1")
-    assert code == 1 and out["status"] == "error"
-    assert "--profile" in out["message"]
+def test_next_requires_profile(capsys):
+    with pytest.raises(SystemExit) as exit_:
+        run(capsys, "next", "A11yDevs/acessilia#1")
+    assert exit_.value.code == 1 and "--profile" in json.loads(capsys.readouterr().out)["message"]

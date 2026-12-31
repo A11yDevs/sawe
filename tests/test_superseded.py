@@ -322,7 +322,6 @@ def test_documents_compare_the_contract_of_an_export(shelf):
     shelf.kind = "export_document"
     a, b = shelf.fails(), shelf.record(shelf.runs("export_document", shelf.execution()))
     assert shelf.track(b)["observation"]["objective"]["status"] == "proven"
-    shelf.configured("compliance", value={"*": {"authorization": ["satisfied", "conditional"]}})
     assert shelf.track(b)["state"] == "committed"
     shelf.lets_go(a, b)
     shelf.change(a, "expectation", "contract", "version", 2)
@@ -700,7 +699,7 @@ def test_se_a_an_artifact_that_was_changed_or_is_gone_supersedes_nothing_until_i
 def test_r190_03_what_says_it_is_of_another_execution_is_so_only_by_the_receipt_of_this_content(shelf):
     a, b = shelf.fails(), shelf.proves()
     file, record = shelf.document / "structure.json", shelf.document / "executions/other.json"
-    row, args = shelf.dumped(a), (shelf.profile, "validate_structure", "report", {})
+    row = shelf.dumped(a)
     file.write_text(json.dumps({**json.loads(file.read_text()), "blocks": [], "producer": "other"}))
     receipt = {"artifact": "structure", "producer": "other", "revision": sha256(file.read_bytes()).hexdigest()}
     log = {"execution": "other", "outcome": "succeeded", "wrote": receipt}
@@ -713,10 +712,8 @@ def test_r190_03_what_says_it_is_of_another_execution_is_so_only_by_the_receipt_
                       ({**log, "execution": "another"}, "evidence_not_read"), ([], "evidence_not_read")):
         record.unlink(missing_ok=True) if told is None else record.write_text(json.dumps(told))
         shelf.holds(a, why)
-        assert shelf.host._observed(shelf.journal, *args)["eligible"] is False, told
         record.write_text(json.dumps(log))  # and one that did write it, that nobody registered
         shelf.lets_go(a, b)
-        assert shelf.host._observed(shelf.journal, *args)["eligible"] is True
     assert shelf.dumped(a) == row
 
 
@@ -778,23 +775,13 @@ def test_se_04_it_is_calculated_once_for_each_reading(place, monkeypatch):
     place.lets_go(a, b)
 
 
-def test_se_04_the_guard_of_what_runs_uses_the_same(shelf):
-    a = shelf.fails()
-    host, args = shelf.host, (shelf.profile, "validate_structure", "report", {})
-    assert host._observed(shelf.journal, *args)["eligible"] is False
-    b = shelf.proves()
-    assert host._observed(shelf.journal, *args)["eligible"] is True
-    assert shelf.do("validate_structure")["state"] == "committed" and a and b
-
-
-def test_se_10_nobody_is_told_to_give_up_what_was_superseded(desk):
-    a = desk.fails()
-    decision = {"decision": "abandon_operation", "operation": a}
-    assert decision in desk.run("context", TARGET, "--profile", "p")["decisions"]
+def test_nobody_is_told_to_give_an_operation_up(desk):
+    """D-CE-9: nothing in SAWE gives one up any more, so it does not suggest it, whether another one superseded it or not."""
+    decisions = lambda: [d["decision"] for d in desk.run("context", TARGET, "--profile", "p")["decisions"]]  # noqa: E731
+    desk.fails()
+    assert "abandon_operation" not in decisions()
     desk.proves()
-    assert decision not in desk.run("context", TARGET, "--profile", "p")["decisions"]
-    desk.pull.comments.clear()
-    assert decision in desk.run("context", TARGET, "--profile", "p")["decisions"]
+    assert "abandon_operation" not in decisions()
 
 
 def test_the_compact_answer_of_next_tells_it_too(desk):
@@ -844,4 +831,4 @@ def test_se_06_every_code_is_one_that_the_skill_explains():
 
 
 def test_what_a_profile_may_declare_is_what_does_not_belong_to_one_execution():
-    assert RESOLVABLE == ("profile", "runtime", "model") and demo.RESOLVABLE == ("executor",)
+    assert RESOLVABLE == ("profile", "runtime", "model") and demo.CHECKS == ("executor",)

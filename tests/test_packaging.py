@@ -208,7 +208,7 @@ def test_e2_10_every_machine_is_named_in_the_source_next_to_it():
 
 def test_e2_11_a_machine_is_no_part_of_the_public_surface():
     """That the installed wheel reads its machine is asked of the wheel, in ``wheel_surface.py`` (CI, job ``package``)."""
-    assert "FOLLOW" in (ROOT / "tests/wheel_surface.py").read_text()
+    assert "follow.jsonc" in (ROOT / "tests/wheel_surface.py").read_text()
     for file in ("tests/fixtures/public_surface/surface-1.json", "docs/architecture/public-surface.md"):
         assert "machine" not in (ROOT / file).read_text(encoding="utf-8"), file
 

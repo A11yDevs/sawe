@@ -12,8 +12,6 @@
             "workflow.status@1",
             "workflow.operation@1",
             "workflow.plan@1",
-            "workflow.propose@1",
-            "workflow.check@1",
             "planning.verify@1",
             "host.doctor@1",
             "domain.list@1",

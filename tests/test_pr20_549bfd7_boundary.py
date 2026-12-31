@@ -65,7 +65,6 @@ def test_graphql_report_keeps_malformed_branches_visible(press, page, mode, shap
         assert result["state"] == "worker_completed", told(result)
         assert result["observation"].get("integrity")
         assert leaf(result)["satisfaction"] is True
-        press.close(dispatch, code=1, bound=("pr", PR))
         press.recover()
         assert told(press.track(dispatch)) == COMMITTED
     assert len(press.posted) == 1
@@ -96,7 +95,6 @@ def test_known_review_locator_checks_target_and_identity(press, prior, address):
     if address.startswith("wrong"):
         assert result["state"] == "worker_completed", told(result)
         assert result["observation"].get("integrity")
-        press.close(dispatch, code=1, bound=("pr", PR))
         item["url"] = original
         assert told(press.track(dispatch)) == COMMITTED
     else:
@@ -138,7 +136,6 @@ def test_integrity_survives_unidentified_page(press, previous_proof, malformed):
         assert result["state"] == "worker_completed", told(result)
         assert result["observation"].get("integrity")
         assert leaf(result)["satisfaction"] is True
-        press.close(dispatch, code=1, bound=("pr", PR))
         press.recover()
         assert told(press.track(dispatch)) == COMMITTED
     else:
@@ -183,7 +180,7 @@ def test_other_collection_cannot_hide_a_material_integrity_failure(press, reply)
     assert len(press.posted) == 0
 
 
-def test_close_rechecks_integrity_and_recovers_without_repeating_the_post(press):
+def test_an_integrity_failure_is_seen_again_and_recovers_without_another_post(press):
     dispatch = press.starts()
     press.answer = {"body": "A response with conflicting content."}
     press.publishes(dispatch, written())
@@ -201,9 +198,8 @@ def test_close_rechecks_integrity_and_recovers_without_repeating_the_post(press)
 
     press.pull.published = response
     diagnosed = press.track(dispatch)["observation"].get("integrity")
-    press.close(dispatch, code=1, bound=("pr", PR))
     assert press.operation(dispatch)["state"] == "worker_completed"
     press.recover()
-    assert press.close(dispatch, bound=("pr", PR))["state"] == "abandoned"
+    assert not press.track(dispatch)["observation"].get("integrity")
     assert len(press.posted) == 1
     assert diagnosed

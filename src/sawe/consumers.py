@@ -28,14 +28,16 @@ CAPABILITIES: Mapping[str, Capability] = {
     "profile.list@1": Capability(QUERY, "profile list"), "profile.show@1": Capability(QUERY, "profile show"),
     "workflow.context@1": Capability(QUERY, "context"), "workflow.operation@1": Capability(QUERY, "operation show", True),
     "workflow.status@1": Capability(QUERY, "status"), "host.doctor@1": Capability(QUERY, "doctor"),
-    "workflow.reconcile.preview@1": Capability(QUERY, "reconcile --dry-run", True), "workflow.check@1": Capability(QUERY, "check"),
+    "workflow.reconcile.preview@1": Capability(QUERY, "reconcile --dry-run", True),
     "workflow.plan@1": Capability(QUERY, "plan"), "planning.verify@1": Capability(QUERY, "model verify"),
-    "workflow.propose@1": Capability(QUERY, "step"), "workflow.next@1": Capability(LOCAL, "next"),
+    "workflow.next@1": Capability(LOCAL, "next"),
     "workflow.register@1": Capability(LOCAL, "operation register"), "workflow.track@1": Capability(LOCAL, "operation track", True),
     "workflow.associate@1": Capability(LOCAL, "operation associate", True), "workflow.reconcile@1": Capability(LOCAL, "reconcile", True),
     # They are not offered. Their names are kept, so that a profile that lists one is told why it is wrong.
     "workflow.dispatch@1": Capability(SENSITIVE, "dispatch"), "workflow.close@1": Capability(SENSITIVE, "operation close"),
     "workflow.recover@1": Capability(SENSITIVE, "operation recover")}
+# What judged and prepared a dispatch, before SAWE left it to who coordinates (SEP-0006, E1-c), and what tells the same now.
+GONE: Mapping[str, str] = {"workflow.check@1": "workflow.plan@1", "workflow.propose@1": "workflow.plan@1"}
 
 
 class Invalid(ValueError):
@@ -67,6 +69,9 @@ def declared(config: Mapping[str, Any]) -> dict[str, frozenset[str]]:
         listed = given["capabilities"]
         if not isinstance(listed, list) or not listed or not all(isinstance(c, str) for c in listed) or len(set(listed)) != len(listed):
             raise Invalid(CONSUMERS, f"consumer {name}: capabilities must list different names")
+        if wrong := sorted(c for c in listed if c in GONE):
+            raise Invalid(CONSUMERS, f"consumer {name}: SAWE dispatches nothing any more, so it does not have"
+                          f" {', '.join(f'{c} (see {GONE[c]})' for c in wrong)}")
         if wrong := sorted(c for c in listed if c not in CAPABILITIES):
             raise Invalid(CONSUMERS, f"consumer {name}: no such capability, with its version: {', '.join(wrong)}")
         if wrong := sorted(c for c in listed if CAPABILITIES[c].kind == SENSITIVE):

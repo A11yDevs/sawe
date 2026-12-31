@@ -18,9 +18,7 @@ from ctk.cli import main as command
 from ctk.sdk import Client
 
 import ctk_queries
-from sawe.cli import load_profile
 from sawe.cli import main as legacy
-from sawe.engine import Action, Decision, Engine
 from sawe.journal import Journal
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,14 +150,9 @@ def test_a_profile_without_planning_is_an_error_in_both(tmp_path, capsys):
 
 
 def test_an_operation_is_shown_as_it_is_recorded(both):
-    class Yes:
-        def evaluate(self, action, facts):
-            return Decision(True, ())
-    journal = Journal(both.path / "state/journal.db")
-    capability = demo.DocumentsHost().capability("local", "extract_structure", {"adapter": "local"}, parameters={}, authorization={},
-                                                 profile=load_profile(both.path / "profiles/documents.json"), journal=journal)
-    Engine(Yes(), {"extract_structure": capability}).run(Action("extract_structure", "report", {}), execute=True)
-    name = journal.pending()[0]["operation_id"]
+    demo.run(both.path / "library/report", "extract_structure", "run-1")
+    both.old("operation", "register", "report", "--profile", "documents", "--dispatch", "run-1", "--purpose", "extract_structure")
+    name = Journal(both.path / "state/journal.db").pending()[0]["operation_id"]
     code, old = both.old("operation", "show", name)
     assert (code, old["state"]) == (0, "submitted") and old["dispatch_id"] and old["events"]
     for asked in (name, old["dispatch_id"]):

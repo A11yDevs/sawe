@@ -46,19 +46,6 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 IDENTITY = frozenset({"target", "identity", "locator", "node"})
 
 
-def contracted(config: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    """Whether the project asks for a contract for this purpose. None has it by default."""
-    names = (config.get("operations") or {}).get("contracts", [])
-    if not isinstance(names, list) or not all(isinstance(n, str) and n in CONTRACTS for n in names):
-        raise ValueError(f"operations.contracts must list purposes with a contract: {', '.join(CONTRACTS)}")
-    if spec["purpose"] not in names:
-        return False
-    asked = requirements(CONTRACTS[spec["purpose"]]["requires"])
-    if spec["effects"] != [leaf["effect"] for leaf in asked] or spec["reports"] != [leaf["with"]["report"] for leaf in asked]:
-        raise ValueError(f"purpose {spec['purpose']} does not ask for what its contract does")
-    return True
-
-
 def contract(purpose: str, *, work_unit: str, target: str, profile: str, repository: str, pr: int | None,
              snapshot: Mapping[str, Any], operation: str, execution: str) -> dict[str, Any]:
     """The contract of one operation, about one PR at revisions that are known."""

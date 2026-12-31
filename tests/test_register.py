@@ -19,7 +19,7 @@ from sawe.opa import Decision, OPA
 from sawe.work_unit import ResourceRef, WorkUnit
 from test_consumers import EVERY, TRACK, Room, codes
 from test_consumers_software import Table_
-from test_documents import needs_opa
+from test_documents import demo, needs_opa
 from test_managed import ISSUE, TARGET
 
 ROOT = Path(__file__).parents[1]
@@ -41,7 +41,7 @@ class Documents(Room):
         self.state = self.path / "state"
 
     def runs(self, capability, execution="made-1"):
-        self.host._run(capability, self.document, execution)
+        demo.run(self.document, capability, execution)
         return execution
 
     def another(self, n=2):
@@ -658,7 +658,7 @@ from pathlib import Path
 import documents_demo as demo
 from sawe import capabilities
 if sys.argv[1] == "tool":  # another program, which only runs a tool of the library
-    demo.DocumentsHost()._run(sys.argv[2], Path({path!r}) / "library/report", sys.argv[3])
+    demo.run(Path({path!r}) / "library/report", sys.argv[2], sys.argv[3])
 else:
     code = capabilities.main(sys.argv[1:], runtimes=[demo.DocumentsHost()], config_dir=Path({path!r}), state_dir=Path({path!r}) / "state")
     assert not [n for n in sys.modules if n.startswith(("sawe_orca", "sawe_dev")) and sys.modules[n] is not None]

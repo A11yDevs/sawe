@@ -1,52 +1,27 @@
 import json
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
 from threading import Barrier
 
 import pytest
 
 from sawe.work_unit import ResourceRef
-from sawe import Action
+from before_140 import bare
 from sawe.journal import CapacityError, Journal, JournalError
-from orca_fixtures import listing, shown, workers_answer
+from orca_fixtures import listing
 from sawe.layout import default_config_root, default_state_root
-from sawe.profile import ProjectProfile
 from sawe_dev.published import COMMENT
-from sawe_orca.adapter import OrcaDomain, operation_key, reconcile_operations
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.github import GitHub, GitHubError
 from sawe_orca.orca import Orca, OrcaError
-from sawe_orca.runtime import OrcaRuntime
-
-
-def cfg(**overrides):
-    base = dict(repository="demo/repo", issue=1, task_id="task_abc", worktree="identity:abc",
-                agent="codex", model="model-a", approved=True,
-                expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
-                single_launch_within_global_limit=True, model_and_account_verified=True,
-                dependencies_and_exclusive_worktree_verified=True)
-    base.update(overrides)
-    return base
-
-
-def orca_runner(workers=None, fail_start=False, calls=None):
-    def run(args):
-        if 'worker-start' in args:
-            if calls is not None:
-                calls.append(args)
-            if fail_start:
-                raise subprocess.TimeoutExpired('orca', 1)
-            return {'ok': True, 'result': {'dispatchId': 'd1', 'taskId': 'task_abc'}}
-        if 'worktree' in args:
-            return shown(args)
-        if 'worker-list' in args:
-            return workers_answer(args, workers or [])
-        return {'ok': True, 'result': {}}
-    return run
 
 
 def github_runner(_):
     return {'state': 'OPEN'}
+
+
+def no_answer():
+    raise subprocess.TimeoutExpired('orca', 1)
 
 
 # --- Inventário inválido -------------------------------------------------
@@ -57,55 +32,9 @@ def test_invalid_inventory_is_rejected():
         orca.inventory()
 
 
-def test_invalid_inventory_blocks_capacity(tmp_path):
-    orca = Orca(runner=listing([{'state': 'working'}]))
-    domain = OrcaDomain(cfg(), Journal(tmp_path / 'j.db'), orca, GitHub(runner=github_runner))
-    facts = domain.observe(Action('dispatch_developer', 'demo/repo#1'))
-    assert facts['orca_available'] is False
-    assert facts['capacity_available'] is False
-
-
 # --- Autorização cruzada -------------------------------------------------
 
-def test_cross_authorization_is_rejected(tmp_path):
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 1})
-    authorization = {'profile': 'beta', 'approved': True,
-                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='not bound to profile'):
-        runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
-                           authorization=authorization, parameters={},
-                           journal=Journal(tmp_path / 'j.db'))
-
-
-def test_parameters_digest_binding(tmp_path):
-    from sawe.authorization import parameters_digest
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 1})
-    authorization = {'profile': 'alpha', 'target': 'demo/repo#1', 'capabilities': ['dispatch_developer'],
-                     'parameters_digest': parameters_digest({'repository': 'demo/repo', 'issue': 2}),
-                     'approved': True,
-                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='effective parameters'):
-        runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
-                           authorization=authorization, parameters={},
-                           journal=Journal(tmp_path / 'j.db'))
-
-
 # --- Identidade semântica x tentativas -----------------------------------
-
-def test_operation_key_ignores_execution_attributes():
-    base = {'issue': 1, 'repository': 'demo/repo'}
-    first = operation_key(cfg(model='model-a', agent='codex'), 'dispatch_developer',
-                          {**base, 'model': 'model-a', 'agent': 'codex', 'task_id': 'task_a', 'worktree': 'identity:a'})
-    second = operation_key(cfg(model='model-b', agent='pi'), 'dispatch_developer',
-                           {**base, 'model': 'model-b', 'agent': 'pi', 'task_id': 'task_b', 'worktree': 'identity:b'})
-    assert first == second
-    other_head = operation_key(cfg(), 'dispatch_developer', {**base, 'head_sha': 'abc'})
-    assert other_head != first
-
 
 def test_attempts_are_separate_from_operation(tmp_path):
     journal = Journal(tmp_path / 'j.db')
@@ -141,11 +70,9 @@ def test_capacity_is_atomic_between_distinct_operations(tmp_path):
 
     def attempt(issue):
         journal = Journal(tmp_path / 'j.db')
-        domain = OrcaDomain(cfg(issue=issue), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner),
-                            worker_limit=1)
         barrier.wait(timeout=5)
         try:
-            domain.execute(Action('dispatch_developer', f'demo/repo#{issue}'))
+            bare(journal, issue, place=('local', f'/w/{issue}'), limit=1)
             return 'submitted'
         except CapacityError:
             return 'capacity'
@@ -157,20 +84,16 @@ def test_capacity_is_atomic_between_distinct_operations(tmp_path):
 
 def test_worktree_is_exclusive(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    orca, github = Orca(runner=orca_runner()), GitHub(runner=github_runner)
-    first = OrcaDomain(cfg(issue=1), journal, orca, github)
-    second = OrcaDomain(cfg(issue=2), journal, orca, github)
-    first.execute(Action('dispatch_developer', 'demo/repo#1'))
+    bare(journal, 1)
     with pytest.raises(JournalError, match='resource busy'):
-        second.execute(Action('dispatch_developer', 'demo/repo#2'))
+        bare(journal, 2)
 
 
 # --- Reconciliação ambígua e recuperação ---------------------------------
 
 def test_ambiguous_reconciliation_does_not_pick(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+    bare(journal)
     another = {'dispatchId': 'd2', 'taskId': 't2', 'state': 'failed', 'liveness': 'exited'}
     observations = reconcile_operations(journal, Orca(runner=lambda args: {'ok': True, 'result': another}))
     assert observations[0]['orca'] == 'unavailable' and 'another dispatch' in observations[0]['detail']
@@ -180,8 +103,7 @@ def test_ambiguous_reconciliation_does_not_pick(tmp_path):
 
 def test_recovery_after_interruption(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+    bare(journal)
     record = journal.pending()[0]
     # The process is interrupted after the receipt: the operation stays fenced.
     journal.mark(record['operation_id'], 'uncertain', detail='interrupted before result')
@@ -194,9 +116,8 @@ def test_recovery_after_interruption(tmp_path):
 
 def test_uncertain_without_receipt_is_not_matched(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner(fail_start=True)), GitHub(runner=github_runner))
     with pytest.raises(subprocess.TimeoutExpired):
-        domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+        bare(journal, start=no_answer)
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
     observations = reconcile_operations(journal, Orca(runner=listing(workers)))
     # No exact dispatch identity was observed: nothing is selected.
@@ -238,58 +159,25 @@ def test_capacity_counts_the_union_of_orca_and_journal(tmp_path):
 
 def test_uncertain_operation_keeps_its_slot(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    blocked = OrcaDomain(cfg(issue=1, worktree='identity:a'), journal,
-                         Orca(runner=orca_runner(fail_start=True)), GitHub(runner=github_runner), worker_limit=1)
     with pytest.raises(subprocess.TimeoutExpired):
-        blocked.execute(Action('dispatch_developer', 'demo/repo#1'))
-    other = OrcaDomain(cfg(issue=2, worktree='identity:b'), journal,
-                       Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
+        bare(journal, 1, start=no_answer, limit=1)
     with pytest.raises(CapacityError):
-        other.execute(Action('dispatch_developer', 'demo/repo#2'))
+        bare(journal, 2, place=('local', '/w/b'), limit=1)
 
 
 def test_worker_completed_releases_the_slot(tmp_path):
     journal = Journal(tmp_path / 'j.db')
-    first = OrcaDomain(cfg(issue=1, worktree='identity:a'), journal,
-                       Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
-    first.execute(Action('dispatch_developer', 'demo/repo#1'))
+    bare(journal, 1, limit=1)
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': 'exited'}]
     reconcile_operations(journal, Orca(runner=listing(workers)))
-    second = OrcaDomain(cfg(issue=2, worktree='identity:b'), journal,
-                        Orca(runner=orca_runner()), GitHub(runner=github_runner), worker_limit=1)
-    assert second.execute(Action('dispatch_developer', 'demo/repo#2'))['dispatchId'] == 'd1'
+    assert bare(journal, 2, place=('local', '/w/b'), limit=1, start=lambda: {'dispatchId': 'd2'})['dispatchId'] == 'd2'
 
 
 # --- P1-05: override não escapa da autorização ---------------------------
 
-def test_override_cannot_escape_authorization(tmp_path):
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 10})
-    authorization = {'profile': 'alpha', 'target': 'demo/repo#10', 'capabilities': ['dispatch_developer'],
-                     'approved': True,
-                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='target'):
-        runtime.capability('orca', 'dispatch_developer', {}, profile=profile,
-                           authorization=authorization, parameters={'issue': 20},
-                           journal=Journal(tmp_path / 'j.db'))
-
-
 # --- P1-07: incerteza legada bloqueia o alvo -----------------------------
 
 # --- P2-04: registro explícito de capacidades ----------------------------
-
-def test_unknown_capability_is_rejected(tmp_path):
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 1})
-    authorization = {'profile': 'alpha', 'target': 'demo/repo#1', 'capabilities': ['dispatch_developer'],
-                     'approved': True,
-                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    with pytest.raises(ValueError, match='unsupported capability'):
-        runtime.capability('orca', 'dispatch_reviewer', {}, profile=profile,
-                           authorization=authorization, parameters={}, journal=Journal(tmp_path / 'j.db'))
-
 
 # --- P2-06: saída do doctor ----------------------------------------------
 
@@ -320,65 +208,13 @@ def test_receipt_persistence_is_atomic(tmp_path):
 
 # --- P1-09/10/11/12/13, P2-07/08/10 --------------------------------------
 
-def test_historical_workers_do_not_occupy_capacity(tmp_path):
-    history = [{'dispatchId': f'h{i}', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}
-               for i in range(100)]
-    domain = OrcaDomain(cfg(), Journal(tmp_path / 'j.db'), Orca(runner=orca_runner(workers=history)),
-                        GitHub(runner=github_runner))
-    assert domain.observe(Action('dispatch_developer', 'demo/repo#1'))['capacity_available']
-    assert domain.execute(Action('dispatch_developer', 'demo/repo#1'))['dispatchId'] == 'd1'
-
-
 @pytest.mark.parametrize('liveness,expected', [('running', 'submitted'), ('exited', 'worker_completed')])
 def test_reconcile_requires_exited_worker(tmp_path, liveness, expected):
     journal = Journal(tmp_path / 'j.db')
-    domain = OrcaDomain(cfg(), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    domain.execute(Action('dispatch_developer', 'demo/repo#1'))
+    bare(journal)
     workers = [{'dispatchId': 'd1', 'taskId': 'task_abc', 'state': 'succeeded', 'liveness': liveness}]
     reconcile_operations(journal, Orca(runner=listing(workers)))
     assert journal.pending()[0]['state'] == expected
-
-
-def test_executor_blocks_even_if_policy_allows(tmp_path):
-    from sawe import Capability, Engine
-    from sawe.engine import Decision
-
-    class Permissive:
-        def evaluate(self, action, facts):
-            return Decision(True, ())
-
-    journal = Journal(tmp_path / 'j.db')
-    domain = OrcaDomain(cfg(approved=False), journal, Orca(runner=orca_runner()), GitHub(runner=github_runner))
-    engine = Engine(Permissive(), {'dispatch_developer': Capability(domain.observe, domain.execute)})
-    with pytest.raises(JournalError, match='not approved'):
-        engine.run(Action('dispatch_developer', 'demo/repo#1'), execute=True)
-    assert journal.summary() == {'not_committed': 1}
-
-
-def test_digest_covers_effective_profile_values(tmp_path):
-    from sawe.authorization import parameters_digest
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    authorization = {'profile': 'alpha', 'target': 'demo/repo#10', 'capabilities': ['dispatch_developer'],
-                     'parameters_digest': parameters_digest({'repository': 'demo/repo', 'issue': 10}),
-                     'approved': True,
-                     'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 10})
-    runtime._authorize('dispatch_developer', profile, authorization, runtime._effective(profile, {}))
-    changed = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'repository': 'demo/repo', 'issue': 11})
-    with pytest.raises(ValueError, match='target'):
-        runtime._authorize('dispatch_developer', changed, authorization, runtime._effective(changed, {}))
-    same_target = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                                 config={'repository': 'demo/repo', 'issue': 10, 'agent': 'other'})
-    with pytest.raises(ValueError, match='effective parameters'):
-        runtime._authorize('dispatch_developer', same_target, authorization, runtime._effective(same_target, {}))
-
-
-def test_authority_renewal_keeps_identity():
-    first = operation_key(cfg(authority_id='authority-1'), 'dispatch_developer', {})
-    second = operation_key(cfg(authority_id='authority-2'), 'dispatch_developer', {})
-    assert first == second
 
 
 def test_transaction_rolls_back_between_updates(tmp_path):
@@ -441,27 +277,6 @@ def test_reconcile_leaves_the_operations_of_another_executor(tmp_path):
     workers = [{'dispatchId': 'd1', 'taskId': 't', 'state': 'succeeded', 'liveness': 'exited'}]
     assert reconcile_operations(journal, Orca(runner=listing(workers))) == []
     assert journal.pending()[0]['state'] == 'submitted'
-
-
-def test_a_profile_never_attests_even_if_it_was_not_loaded_from_a_file(tmp_path):
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner))
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo',
-                             config={'model_and_account_verified': True})
-    with pytest.raises(ValueError, match='must not attest'):
-        runtime.capability('orca', 'dispatch_developer', {}, profile=profile, authorization={}, parameters={},
-                           journal=Journal(tmp_path / 'j.db'))
-
-
-def test_capabilities_are_registered_by_the_host(tmp_path):
-    made = []
-    runtime = OrcaRuntime(orca=Orca(runner=orca_runner()), github=GitHub(runner=github_runner),
-                          capabilities={('local', 'notify'): lambda name, *_: made.append(name)})
-    profile = ProjectProfile(name='alpha', file=tmp_path / 'p.json', domain='demo', config={})
-    common = dict(profile=profile, authorization={}, parameters={}, journal=Journal(tmp_path / 'j.db'))
-    runtime.capability('local', 'notify', {}, **common)
-    assert made == ['notify']
-    with pytest.raises(ValueError, match='unsupported adapter'):
-        runtime.capability('orca', 'notify', {}, **common)
 
 
 def gh_fails(monkeypatch, stderr, stdout='', code=1):

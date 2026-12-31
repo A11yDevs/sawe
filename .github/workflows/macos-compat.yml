@@ -27,7 +27,7 @@ jobs:
       - name: The policies, one domain at a time
         run: |
           set -e
-          for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do
+          for policies in tests/fixtures/domains/software-development/policies examples/documents/domains/documents-demo/policies; do
             opa check --strict $policies
             opa test $policies -v
           done

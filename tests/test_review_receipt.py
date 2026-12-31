@@ -1,51 +1,27 @@
 """F03, PR 03: one technical review, published once by an isolated publisher and proven by its receipt and by reading it again.
 
-A1 to A10 are the cases of its specification. The transport that writes is simulated, as is the authorization:
-nothing here reaches GitHub, and the composition by default has no publisher.
+A1 to A10 are the cases of its specification. SAWE publishes nothing since 1.4.0 (SEP-0006, E1-c): what 1.3.0 recorded as it
+did is written here by ``before_140``, and what is tested is how a journal that has it is read. Nothing here reaches GitHub.
 """
 import json
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import before_140
 from acp_fixtures import BASE, H1, H2, H3, PR, REPO, PullRequest, finding, proposal, responds_to
-from sawe.authorization import parameters_digest
+from before_140 import PublisherError, ReviewPublisher
 from sawe.contracts import digest
-from sawe.engine import Action, Decision, Engine
 from sawe.journal import Journal, JournalError, StaleError
-from sawe.opa import OPA
 from sawe_dev.published import version_of
-from sawe_orca import publishing
-from sawe_orca.publishing import PublisherError, ReviewPublisher
 from sawe_orca.github import GitHub, GitHubError
-from sawe_orca.orca import OrcaError, OrcaMismatch
+from sawe_orca.orca import OrcaError
 from sawe_orca.runtime import OrcaRuntime
 from test_acquisition import Hall, calm, hall_profile, shift
-from orca_fixtures import needs_opa
-from test_managed import ISSUE, OPERATIONS, TARGET
+from test_managed import TARGET
 
 LEAF = 'report_published@0'
-CONTRACTED = {**OPERATIONS, 'contracts': ['technical_review']}
-
-
-class Allows:
-    """The policy when it is not what is tested: it wants every fact, as the one of ``POLICY``, which knows nothing of
-    ``execution_publishable`` nor of ``authorized_scoped`` (V08-R1) and wants the execution running."""
-
-    def evaluate(self, action, facts):
-        lacking = sorted(k for k, v in facts.items() if not v and k not in (
-            'already_called', 'execution_publishable', 'authorized_scoped'))
-        return Decision(not lacking, tuple(lacking))
-
-
-class Says:
-    def __init__(self, allowed):
-        self.allowed = allowed
-
-    def evaluate(self, action, facts):
-        return Decision(self.allowed, () if self.allowed else ('NO',))
 
 
 OMITTED = object()  # a field the answer leaves out
@@ -55,7 +31,8 @@ class Press(Hall):
     """A hall with a publisher whose requests to GitHub are simulated: ``posted`` has each one that was made."""
 
     def __init__(self, path, capsys):
-        super().__init__(path, capsys, operations=CONTRACTED)
+        super().__init__(path, capsys)
+        self.contracts = ['technical_review']  # the purposes that 1.3.0 would have bound a contract for, as the profile asked it to
         self.posted, self.answer, self.before_post, self.after_post = [], {}, lambda: None, lambda: None
 
     @property
@@ -84,23 +61,16 @@ class Press(Hall):
     def contract(self, dispatch):
         return json.loads(self.operation(dispatch)['expectation'])['contract']
 
-    def authorization(self, dispatch, body, **change):
-        operation = self.operation(dispatch)
-        try:
-            material = publishing.material(operation, json.loads(operation['expectation']), body)
-        except (KeyError, TypeError):  # a contract that binds nothing: whatever it would be for
-            material = {}
-        return {'approved': True, 'authority_id': 'me', 'expires_at': '2999-01-01T00:00:00Z', 'profile': 'p', 'target': TARGET,
-                'capabilities': [publishing.CAPABILITY], 'parameters_digest': parameters_digest(material), **change}
+    def register(self, dispatch, purpose='implementation', *extra, code=0, target=TARGET):
+        """As 1.3.0 registered it: with its contract, if the profile asked for one."""
+        found = super().register(dispatch, purpose, *extra, code=code, target=target)
+        if code == 0 and purpose in self.contracts:
+            before_140.contracted(self.journal, dispatch)
+        return found
 
-    def publishes(self, dispatch, body, *, decision=None, live=True, publisher=None, **change):
-        """One request to publish, as a process of its own would make it."""
-        runtime = OrcaRuntime(**self.transports(), validator=self.validate, runtimes={},
-                              publisher=publisher or ReviewPublisher(self.post))
-        capability = runtime.capability(publishing.ADAPTER, publishing.CAPABILITY, {}, profile=hall_profile(self), parameters={},
-                                        authorization=self.authorization(dispatch, body, **change), journal=self.journal)
-        return Engine(decision or Allows(), {publishing.CAPABILITY: capability}).run(
-            Action(publishing.CAPABILITY, TARGET, {'operation': self.operation(dispatch)['operation_id'], 'body': body}), execute=live)
+    def publishes(self, dispatch, body, *, publisher=None):
+        """One request to publish of 1.3.0, as a process of its own would make it."""
+        return before_140.publish(self.journal, self.operation(dispatch), body, publisher or ReviewPublisher(self.post))
 
     def ends(self, dispatch, state='succeeded', liveness='exited'):
         self.host.finish(dispatch, state, liveness)
@@ -141,69 +111,20 @@ def test_A1_only_who_asks_for_a_contract_has_one_and_it_is_frozen(press):
     assert contract['binding'] == {
         **contract['binding'], 'target': TARGET, 'repository': REPO, 'pr': PR, 'profile': 'p', 'snapshot': {'head': H1, 'base': BASE},
         'operation': f'external:{dispatch}', 'execution': f'orca:{dispatch}'}
-    # Registered again with another profile and another HEAD, it is the same one.
-    path = press.path / 'profiles/p.json'
-    profile = json.loads(path.read_text())
-    profile['config']['operations'] = OPERATIONS
-    path.write_text(json.dumps(profile))
+    # Registered again at another HEAD, it is the same one.
     press.pull.head = H2
     press.register(dispatch, 'technical_review')
     assert press.contract(dispatch) == contract and leaf(press.track(dispatch))['id'] == LEAF
-    other = press.starts(2)  # and without asking there is none
+    press.contracts = []
+    other = press.starts(2)  # and what is registered now has none
     assert 'contract' not in json.loads(press.operation(other)['expectation'])
     assert 'evaluation' not in press.track(other)['observation']
-
-
-def test_A1_an_operation_of_before_the_contract_keeps_what_it_was_registered_with(tmp_path, capsys):
-    hall = Hall(tmp_path, capsys)
-    dispatch = hall.host.dispatch(1, 'reviewer')
-    hall.register(dispatch, 'technical_review')
-    path = tmp_path / 'profiles/p.json'
-    profile = json.loads(path.read_text())
-    profile['config']['operations'] = CONTRACTED
-    path.write_text(json.dumps(profile))
-    hall.pull.report('technical-review')
-    hall.host.publish(dispatch, hall.pull)
-    hall.host.finish(dispatch)
-    result = hall.track(dispatch)
-    assert 'evaluation' not in result['observation'] and result['observation']['objective']['effects']['report_published'] is True
 
 
 def test_A1_the_other_purposes_keep_their_meaning(press):
     dispatch = press.host.dispatch(1, 'developer')
     press.register(dispatch)
     assert 'contract' not in json.loads(press.operation(dispatch)['expectation'])
-
-
-@pytest.mark.parametrize('contracts', [['implementation'], 'technical_review', [1], ['technical_review', 'other']])
-def test_A1_a_contract_nobody_defined_is_refused(tmp_path, capsys, contracts):
-    hall = Hall(tmp_path, capsys, operations={**OPERATIONS, 'contracts': contracts})
-    hall.register(hall.host.dispatch(1, 'reviewer'), 'technical_review', code=1)
-
-
-@pytest.mark.parametrize('change', [{'effects': ['report_published', 'head_advanced']}, {'reports': ['architectural-review']}])
-def test_A1_a_purpose_that_asks_for_something_else_has_no_such_contract(tmp_path, capsys, change):
-    purposes = OPERATIONS['purposes']
-    hall = Hall(tmp_path, capsys, operations={**CONTRACTED, 'purposes': {
-        **purposes, 'technical_review': {**purposes['technical_review'], **change}}})
-    hall.register(hall.host.dispatch(1, 'reviewer'), 'technical_review', code=1)
-
-
-def test_A1_the_pr_has_to_be_the_target(press):
-    """One that an issue leads to is not the one that was asked for."""
-    issue, first = f'{REPO}#{ISSUE}', press.host.dispatch(1, 'developer')
-    press.register(first, target=issue)
-    press.run('operation', 'associate', first, '--profile', 'p', '--pr', str(PR))
-    second = press.host.dispatch(2, 'reviewer')
-    press.register(second, 'technical_review', target=issue, code=1)
-    assert press.operation(second) is None
-
-
-def test_A1_a_contract_needs_revisions_that_are_known(press):
-    press.pull.head = H1[:8]
-    dispatch = press.host.dispatch(1, 'reviewer')
-    press.register(dispatch, 'technical_review', code=1)
-    assert press.operation(dispatch) is None
 
 
 @pytest.mark.parametrize('break_it, why', [
@@ -221,10 +142,6 @@ def test_A1_a_contract_that_cannot_be_judged_is_judged_by_nothing_else(press, br
     # The session saw a publication, which is what proves it where there is no contract.
     press.pull.report('technical-review')
     press.host.publish(dispatch, press.pull)
-    try:
-        assert press.publishes(dispatch, written(), decision=Says(True))['status'] == 'denied'
-    except JournalError as exc:
-        assert 'contract_supported' in str(exc)
     result = press.ends(dispatch)
     assert result['state'] == 'worker_completed' and result['observation']['objective']['status'] == 'unproven'
     assert result['observation']['evaluation']['unsupported'] == why and not press.posted
@@ -373,13 +290,6 @@ def test_A4_a_report_nobody_validated_proves_nothing(press, verdict):
     assert told(press.ends(dispatch, 'failed'))[:3] == ('worker_completed', 'unproven', None)
 
 
-@pytest.mark.parametrize('accepted', [None, False])
-def test_A4_a_report_nobody_validated_is_not_published(press, accepted):
-    dispatch = press.starts()
-    press.validate = lambda report: accepted
-    assert press.publishes(dispatch, written())['reasons'] == ['report_admissible'] and not press.posted
-
-
 def test_A4_a_report_that_was_not_accepted_may_be_its_own(press):
     dispatch = press.starts()
     press.pull.report('technical-review')
@@ -425,30 +335,6 @@ def test_A4_one_that_is_competent_is_not_spoiled_by_another(press):
 
 # A5: the revisions --------------------------------------------------------------------------
 
-@pytest.mark.parametrize('move', [{'head': H2}, {'base': H3}, {'state': 'CLOSED'}])
-def test_A5_what_changed_before_it_is_not_published(press, move):
-    dispatch, body = press.starts(), written()
-    for name, value in move.items():
-        setattr(press.pull, name, value)
-    assert press.publishes(dispatch, body) == {'status': 'denied', 'reasons': ['snapshot_current']}
-    with pytest.raises(JournalError, match='snapshot_current'):  # nor does a policy that allows it decide it alone
-        press.publishes(dispatch, body, decision=Says(True))
-    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
-
-
-def test_A5_it_is_read_again_after_the_policy_decided(press):
-    dispatch, body = press.starts(), written()
-
-    class Slow(Allows):
-        def evaluate(self, action, facts):
-            decided = super().evaluate(action, facts)
-            press.pull.head = H2
-            return decided
-    with pytest.raises(JournalError, match='snapshot_current'):
-        press.publishes(dispatch, body, decision=Slow())
-    assert not press.posted
-
-
 @pytest.mark.parametrize('move', [{'head': H2}, {'base': H3}])
 def test_A5_what_changes_after_it_makes_it_history(press, move):
     dispatch = press.starts()
@@ -474,178 +360,30 @@ def test_A5_the_base_it_froze_the_one_it_says_and_the_one_of_now_are_three(press
     assert leaf(result)['satisfaction'] is not True and 'another_reference:base' in leaf(result)['reasons']
 
 
-@pytest.mark.parametrize('body', [
-    lambda: written(head=H2), lambda: written(base=H3), lambda: written('architectural-review'), lambda: written(pr=1),
-    lambda: written(repository='o/r'), lambda: 'No report.', lambda: written() + written(), lambda: written(role='architect'),
-    lambda: written() + '<!-- acessilia-agent-report: json\n{}\n-->'])
-def test_A5_what_is_not_the_report_of_the_contract_is_not_published(press, body):
-    dispatch = press.starts()
-    assert press.publishes(dispatch, body()) == {'status': 'denied', 'reasons': ['report_admissible']}
-    assert not press.posted
-
-
 # Who may publish, and what it is for ----------------------------------------------------------
-
-@pytest.mark.parametrize('change', [{'approved': False}, {'expires_at': '2000-01-01T00:00:00Z'}, {'capabilities': ['dispatch_developer']},
-                                    {'authority_id': None}, {'target': f'{REPO}#1'}, {'profile': 'q'}, {'parameters_digest': None}])
-def test_an_authorization_is_for_this_text_and_this_execution(press, change):
-    dispatch, body = press.starts(), written()
-    assert press.publishes(dispatch, body, **change) == {'status': 'denied', 'reasons': ['authorized']}
-    with pytest.raises(JournalError, match='authorized'):
-        press.publishes(dispatch, body, decision=Says(True), **change)
-    of_another = press.authorization(dispatch, written())['parameters_digest']
-    assert press.publishes(dispatch, body, parameters_digest=of_another)['status'] == 'denied'
-    assert not press.posted
-
-
-def test_a_policy_that_denies_is_obeyed_and_looking_publishes_nothing(press):
-    dispatch, body = press.starts(), written()
-    assert press.publishes(dispatch, body, decision=Says(False)) == {'status': 'denied', 'reasons': ['NO']}
-    assert press.publishes(dispatch, body, live=False) == {'status': 'observed', 'allowed': True}
-    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
-
-
-@pytest.mark.parametrize('liveness', ['exited', 'unverifiable'])
-def test_only_an_execution_known_to_be_running_publishes(press, liveness):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, 'ready', liveness)
-    assert press.publishes(dispatch, body)['reasons'] == ['execution_running']
-    assert not press.posted
-
-
-class Records:
-    """A policy that allows, and keeps the facts it was asked on."""
-
-    def __init__(self):
-        self.facts = None
-
-    def evaluate(self, action, facts):
-        self.facts = dict(facts)
-        return Decision(True, ())
-
-
-def asked_on(press, dispatch, body):
-    records = Records()
-    assert press.publishes(dispatch, body, decision=records, live=False)['status'] == 'observed'
-    return records.facts
-
 
 # P072-R1: a worker that ended well may have its report published -------------------------------
 
-def test_V1_a_worker_that_exited_and_succeeded_is_publishable_though_not_running(press):
+def test_V1_what_was_published_once_its_worker_ended_proves_it(press):
     dispatch, body = press.starts(), written()
     press.host.finish(dispatch, 'succeeded', 'exited')  # its resource released while a human authorized
-    facts = asked_on(press, dispatch, body)
-    assert facts['execution_running'] is False and facts['execution_publishable'] is True
-    assert press.publishes(dispatch, body, decision=Says(True))['status'] == 'submitted' and len(press.posted) == 1
+    assert press.publishes(dispatch, body)['status'] == 'submitted' and len(press.posted) == 1
     assert told(press.ends(dispatch)) == COMMITTED and len(press.posted) == 1
-
-
-@pytest.mark.parametrize('liveness', ['live', 'running'])
-def test_V2_a_worker_that_runs_is_running_and_publishable(press, liveness):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, 'working', liveness)
-    facts = asked_on(press, dispatch, body)
-    assert facts['execution_running'] is True and facts['execution_publishable'] is True
-
-
-@pytest.mark.parametrize('state, liveness', [
-    *((state, 'exited') for state in ('ready', 'failed', 'cancelled', 'stopped', 'unknown', '', None, 7)),
-    ('succeeded', 'unverifiable'), ('succeeded', None), ('succeeded', 'gone')])
-def test_V3_any_other_end_is_not_publishable_and_nothing_is_posted(press, state, liveness):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, state, liveness)
-    facts = asked_on(press, dispatch, body)
-    assert facts['execution_running'] is False and facts['execution_publishable'] is False
-    with pytest.raises(JournalError, match='execution_publishable'):
-        press.publishes(dispatch, body, decision=Says(True))
-    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
-
-
-@pytest.mark.parametrize('broken', [OrcaError('down'), OrcaMismatch('another dispatch')])
-def test_V3_an_orca_that_does_not_tell_is_not_publishable(press, broken):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, 'succeeded', 'exited')
-    press.broken['orca'] = broken
-    facts = asked_on(press, dispatch, body)
-    assert facts['execution_running'] is False and facts['execution_publishable'] is False
-    with pytest.raises(JournalError, match='execution_publishable'):
-        press.publishes(dispatch, body, decision=Says(True))
-    assert not press.posted
-
-
-@needs_opa
-def test_V4_a_policy_that_wants_it_running_still_refuses_one_that_ended_well(press):
-    policy = press.path / 'publish.rego'
-    policy.write_text(POLICY)
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, 'succeeded', 'exited')
-    assert press.publishes(dispatch, body, decision=OPA(policy, 'data.t.decision')) == {
-        'status': 'denied', 'reasons': ['EXECUTION_RUNNING']}
-    assert press.publishes(dispatch, body) == {'status': 'denied', 'reasons': ['execution_running']}
-    assert not press.posted
-
-
-def test_V5_one_that_ended_well_is_still_of_its_execution_and_its_open_operation(press):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, 'succeeded', 'exited')
-    press.host.workers[dispatch]['dispatch']['runId'] = 'run_2'
-    facts = asked_on(press, dispatch, body)
-    assert facts['execution_publishable'] is True and facts['execution_verified'] is False
-    with pytest.raises(JournalError, match='execution_verified'):
-        press.publishes(dispatch, body, decision=Says(True))
-    assert not press.posted
 
 
 # #117: what was tracked before it was published ---------------------------------------------------
 
-@pytest.mark.parametrize('state, liveness, open_', [
-    ('succeeded', 'exited', True), ('failed', 'exited', False), ('cancelled', 'exited', False), ('ready', 'live', False),
-    ('succeeded', 'live', False), ('succeeded', 'unverifiable', False), (None, None, False)])
-def test_a_tracked_operation_is_open_only_while_its_worker_is_known_to_have_ended_well(press, state, liveness, open_):
-    """A-01, the rows of ``worker_completed``."""
-    dispatch, body = press.starts(), written()
-    assert press.ends(dispatch)['state'] == 'worker_completed'
-    if state is None:
-        press.broken['orca'] = OrcaError('down')
-    else:
-        press.host.finish(dispatch, state, liveness)
-    assert asked_on(press, dispatch, body)['operation_open'] is open_
-    if not open_:
-        with pytest.raises(JournalError, match='operation_open'):
-            press.publishes(dispatch, body, decision=Says(True))
-        assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
-
-
-@pytest.mark.parametrize('state', ['ready', 'succeeded', 'failed'])
-def test_a_submitted_operation_is_open_whatever_its_worker_is(press, state):
-    dispatch, body = press.starts(), written()
-    press.host.finish(dispatch, state, 'exited')
-    assert asked_on(press, dispatch, body)['operation_open'] is True
-
-
 @pytest.mark.parametrize('state', ['uncertain', 'committed', 'failed', 'abandoned', 'not_committed', 'intended'])
 def test_no_other_state_is_open_or_takes_a_call(press, state):
     """A-01 and A-02: the worker ended well, and that alone opens nothing."""
-    dispatch, body = press.starts(), written()
+    dispatch = press.starts()
     operation = press.operation(dispatch)['operation_id']
     press.host.finish(dispatch, 'succeeded', 'exited')
     with press.journal.transaction() as connection:
         connection.execute('update operations set state=? where operation_id=?', (state, operation))
-    assert asked_on(press, dispatch, body)['operation_open'] is False
-    with pytest.raises(JournalError, match='operation_open'):
-        press.publishes(dispatch, body, decision=Says(True))
     with pytest.raises(JournalError, match='not the execution'):
         press.journal.begin_call(operation, execution=f'orca:{dispatch}', effect='e', intent={})
     assert not press.posted and not press.journal.calls(operation)
-
-
-def test_the_worker_that_ended_well_has_to_be_its_own(press):
-    dispatch, body = press.starts(), written()
-    press.ends(dispatch)
-    press.host.workers[dispatch]['dispatch']['runId'] = 'run_2'
-    facts = asked_on(press, dispatch, body)
-    assert facts['operation_open'] is False and facts['execution_verified'] is False
 
 
 def test_a_review_tracked_before_it_was_published_is_still_published_once_and_committed(press):
@@ -653,80 +391,11 @@ def test_a_review_tracked_before_it_was_published_is_still_published_once_and_co
     dispatch, body = press.starts(), written()
     assert press.ends(dispatch)['state'] == 'worker_completed'
     for _ in range(2):  # the second only reads what the first recorded
-        assert press.publishes(dispatch, body, decision=Says(True))['status'] == 'submitted' and len(press.posted) == 1
+        assert press.publishes(dispatch, body)['status'] == 'submitted' and len(press.posted) == 1
     assert press.operation(dispatch)['state'] == 'worker_completed'  # publishing moves no state: track does
     assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
     with press.journal.transaction() as connection:
         assert connection.execute('pragma user_version').fetchone()[0] == 1
-
-
-@pytest.mark.parametrize('change, lacking', [
-    (lambda press: setattr(press.pull, 'head', H2), 'snapshot_current'), (lambda press: setattr(press.pull, 'base', H3), 'snapshot_current'),
-    (lambda press: setattr(press, 'validate', lambda report: False), 'report_admissible')])
-def test_everything_else_is_still_asked_of_one_that_was_tracked(press, change, lacking):
-    """A-03"""
-    dispatch, body = press.starts(), written()
-    press.ends(dispatch)
-    with pytest.raises(JournalError, match='authorized'):
-        press.publishes(dispatch, body, decision=Says(True), approved=False)
-    change(press)
-    with pytest.raises(JournalError, match=lacking):
-        press.publishes(dispatch, body, decision=Says(True))
-    assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
-
-
-def test_an_operation_that_is_over_publishes_nothing_whatever_its_worker_says_now(press):
-    dispatch, body = press.starts(), written()
-    press.ends(dispatch)
-    press.host.finish(dispatch, 'ready', 'live')
-    assert press.publishes(dispatch, body)['reasons'] == ['operation_open'] and not press.posted
-
-
-def test_the_worker_has_to_be_the_one_that_was_registered(press):
-    dispatch, body = press.starts(), written()
-    press.host.workers[dispatch]['dispatch']['runId'] = 'run_2'
-    assert press.publishes(dispatch, body)['reasons'] == ['execution_verified'] and not press.posted
-
-
-@pytest.mark.parametrize('target, change', [(f'{REPO}#1', {}), (TARGET, {'body': ''}), (TARGET, {'operation': 'op_x'})])
-def test_what_is_asked_has_to_be_of_the_operation(press, target, change):
-    dispatch, body = press.starts(), written()
-    runtime = OrcaRuntime(**press.transports(), validator=press.validate, runtimes={}, publisher=ReviewPublisher(press.post))
-    capability = runtime.capability(publishing.ADAPTER, publishing.CAPABILITY, {}, profile=hall_profile(press), parameters={},
-                                    authorization=press.authorization(dispatch, body), journal=press.journal)
-    with pytest.raises(ValueError):
-        capability.observe(Action(publishing.CAPABILITY, target, {
-            'operation': press.operation(dispatch)['operation_id'], 'body': body, **change}))
-
-
-def test_nothing_publishes_by_default(press):
-    dispatch = press.starts()
-    runtime = OrcaRuntime(**press.transports(), validator=press.validate, runtimes={})
-    with pytest.raises(ValueError, match='unsupported capability'):
-        runtime.capability(publishing.ADAPTER, publishing.CAPABILITY, {}, profile=hall_profile(press), parameters={},
-                           authorization=press.authorization(dispatch, 'x'), journal=press.journal)
-
-
-POLICY = '''package t
-import rego.v1
-needed := {"authorized", "operation_open", "contract_supported", "execution_verified", "execution_running", "snapshot_current", "report_admissible"}
-reasons contains "UNSUPPORTED_ACTION" if { input.action.name != "publish_review" }
-reasons contains upper(name) if { some name in needed; not input.facts[name] == true }
-default allow := false
-allow if { count(reasons) == 0 }
-decision := {"allow": allow, "reasons": sort([r | some r in reasons])}
-'''
-
-
-@needs_opa
-def test_the_policy_of_the_domain_decides_before_anything_is_written(press):
-    policy = press.path / 'publish.rego'
-    policy.write_text(POLICY)
-    dispatch, body = press.starts(), written()
-    opa = OPA(policy, 'data.t.decision')
-    assert press.publishes(dispatch, body, decision=opa, approved=False) == {'status': 'denied', 'reasons': ['AUTHORIZED']}
-    assert not press.posted
-    assert press.publishes(dispatch, body, decision=opa)['status'] == 'submitted' and len(press.posted) == 1
 
 
 # A6: an answer that does not come ----------------------------------------------------------------
@@ -968,7 +637,7 @@ def test_A9_two_transports_and_any_order_come_to_the_same(press):
     assert all(one == found[0] for one in found) and found[0]['confirmed']
 
 
-def test_A9_only_the_publisher_writes(press):
+def test_A9_nothing_that_reads_it_writes(press):
     dispatch = press.starts()
     press.publishes(dispatch, written())
     kept = press.journal.calls(press.operation(dispatch)['operation_id'])
@@ -1034,7 +703,7 @@ def timeout(press):
 
 
 @pytest.mark.parametrize('how', [None, 'timeout', 'no_identity', 'not_found', 'not_submitted'])
-def test_F20_01_a_call_that_may_have_published_is_not_given_up(press, how):
+def test_F20_01_a_call_that_may_have_published_is_told(press, how):
     dispatch = press.starts()
     if how == 'timeout':
         timeout(press)
@@ -1050,10 +719,10 @@ def test_F20_01_a_call_that_may_have_published_is_not_given_up(press, how):
     result = press.track(dispatch)
     assert result['state'] == 'worker_completed' and not result['observation'].get('unread')
     if how is None:
-        assert press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
+        assert not result['observation'].get('calls')
         return
-    closed = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'may have published' in closed['message'] and ('receipt_not_submitted' in closed['message']) is (how == 'not_submitted') and press.operation(dispatch)['state'] == 'worker_completed'
+    why, = [c['unresolved'] for c in result['observation']['calls']]
+    assert (why == 'receipt_not_submitted') is (how == 'not_submitted')
     assert len(press.posted) == 1 and len(press.journal.calls(press.operation(dispatch)['operation_id'])) == 1
 
 
@@ -1061,8 +730,7 @@ def test_F20_01_a_late_answer_still_settles_what_was_not_given_up(press):
     dispatch = press.starts()
     timeout(press)
     press.publishes(dispatch, written())
-    press.host.finish(dispatch)
-    press.close(dispatch, code=1, bound=('pr', PR))
+    press.ends(dispatch)
     operation = press.operation(dispatch)
     call, = press.journal.calls(operation['operation_id'])
     number = int(press.pull.reviews[-1]['id'].partition('_')[2])
@@ -1133,26 +801,6 @@ def test_F20_01_a_failure_recorded_first_refuses_the_reservation(press, monkeypa
     assert not press.posted and not press.journal.calls(press.operation(dispatch)['operation_id'])
 
 
-def test_F20_01_what_changed_between_the_look_of_close_and_its_record_is_not_given_up(press, monkeypatch):
-    dispatch = press.starts()
-    press.answer = {'state': 'APPROVED'}  # answered, found, and still not its delivery: it may be given up
-    press.publishes(dispatch, written())
-    press.host.finish(dispatch)
-    assert press.track(dispatch)['state'] == 'worker_completed'
-    authority, operation = OrcaRuntime._authority, press.operation(dispatch)['operation_id']
-
-    def then_a_doubt(self, *args, **known):
-        found = authority(self, *args, **known)
-        journal = press.journal
-        journal.record_call(operation, journal.calls(operation)[0]['call_id'], doubt='late')
-        return found
-    monkeypatch.setattr(OrcaRuntime, '_authority', then_a_doubt)
-    closed = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'changed while it was judged' in closed['message'] and press.operation(dispatch)['state'] == 'worker_completed'
-    monkeypatch.undo()
-    assert press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned' and len(press.posted) == 1
-
-
 def test_F20_01_a_record_on_other_calls_than_the_judged_ones_is_refused(press):
     dispatch = press.starts()
     operation = press.operation(dispatch)['operation_id']
@@ -1191,10 +839,10 @@ def test_F20_02_an_answer_that_contradicts_itself_or_the_call_confirms_nothing(p
     result = press.ends(dispatch)
     assert told(result) == ('worker_completed', 'unproven', None, 'associated') and 'receipt_in_conflict' in leaf(result)['reasons']
     if conflict in ('text', 'commit', 'state'):  # it was found, and says something else
-        assert len(press.posted) == 1 and press.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
+        assert [c.get('unresolved') for c in result['observation']['calls']] == [None]
     else:
-        assert 'receipt_identity_in_conflict' in press.close(dispatch, code=1, bound=('pr', PR))['message']
-        assert len(press.posted) == 1 and press.operation(dispatch)['state'] == 'worker_completed'
+        assert [c['unresolved'] for c in result['observation']['calls']] == ['receipt_identity_in_conflict']
+    assert len(press.posted) == 1
 
 
 @pytest.mark.parametrize('left_out', [(), ('node_id',), ('commit_id', 'state', 'body', 'html_url', 'pull_request_url', 'submitted_at')])
@@ -1221,8 +869,6 @@ def test_F20_03_without_the_pr_the_end_is_kept_and_nothing_is_concluded(press, m
         assert (result['state'], result['observation']['worker']['status']) == (state, worker)
         assert leaf(result)['satisfaction'] is None and leaf(result)['absent'] is False and 'reviews' in result['observation']['unread']
         assert [c['unresolved'] for c in result['observation']['calls']] == ['receipt_not_observed']
-        if worker == 'ended':
-            assert 'not all was read' in press.close(dispatch, code=1, bound=('pr', PR))['message']
     press.host.finish(dispatch, 'failed')
     assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
 
@@ -1272,7 +918,6 @@ def test_M03_F20_04_an_end_told_of_another_run_or_task_ends_nothing(press, simul
         assert (result['state'], result['observation']['worker']['status']) == ('submitted', 'unknown')
         assert result['observation']['worker']['identity'] == 'another_execution'
         assert leaf(result)['satisfaction'] is (True if published else False)  # the review is a fact of its own
-        assert press.publishes(dispatch, written())['status'] in ('denied', 'submitted') and len(press.posted) == int(published)
         told_of[key] = was
     final = press.ends(dispatch, 'succeeded' if published else 'failed')
     assert told(final) == (COMMITTED if published else ('failed', 'unmet', False, 'none')) and 'identity' not in final['observation']['worker']
@@ -1354,7 +999,7 @@ def test_M10_F20_02b_what_was_asked_and_what_was_answered_are_kept_apart(press):
 
 @pytest.mark.parametrize('how, why', [('node', 'receipt_of_another_node'), ('date', 'receipt_submission_unknown'),
                                       ('before', 'receipt_before_the_execution'), ('twin', 'receipt_ambiguous')])
-def test_M12_F20_01b_a_review_that_is_not_surely_the_one_of_the_receipt_is_not_given_up(press, how, why):
+def test_M12_F20_01b_a_review_that_is_not_surely_the_one_of_the_receipt_is_told(press, how, why):
     dispatch = press.starts()
     if how == 'node':
         press.answer = {'node_id': 'PRR_other'}
@@ -1371,8 +1016,7 @@ def test_M12_F20_01b_a_review_that_is_not_surely_the_one_of_the_receipt_is_not_g
     # Two with one number leave the list in doubt as well: either refuses it.
     assert result['state'] == 'worker_completed' and bool(result['observation'].get('unread')) is (how == 'twin')
     assert [c['unresolved'] for c in result['observation']['calls']] == [why]
-    closed = press.close(dispatch, code=1, bound=('pr', PR))
-    assert (why if how != 'twin' else 'not all was read') in closed['message'] and press.operation(dispatch)['state'] == 'worker_completed' and len(press.posted) == 1
+    assert press.operation(dispatch)['state'] == 'worker_completed' and len(press.posted) == 1
 
 
 def test_M16_F20_07_an_older_reading_does_not_settle_over_a_newer_one(press, monkeypatch):
@@ -1389,29 +1033,6 @@ def test_M16_F20_07_an_older_reading_does_not_settle_over_a_newer_one(press, mon
     result = press.track(dispatch)  # it read the review before it was edited, and judged it committed
     assert result['state'] == 'worker_completed' and leaf(result)['satisfaction'] is None
     assert press.operation(dispatch)['state'] == 'worker_completed' and len(press.posted) == 1
-
-
-def test_M17R_F20_07_close_does_not_give_up_on_what_another_reading_changed(press, monkeypatch):
-    dispatch = press.starts()
-    press.answer = {'state': 'APPROVED'}  # found, and not proven: it may be given up
-    press.publishes(dispatch, written())
-    press.host.finish(dispatch)
-    assert press.track(dispatch)['state'] == 'worker_completed'
-    authority, seen = OrcaRuntime._authority, []
-
-    def then_gone(self, *args, **known):
-        found = authority(self, *args, **known)
-        if not seen:
-            seen.append(press.pull.reviews.pop())
-            press.track(dispatch)
-        return found
-    monkeypatch.setattr(OrcaRuntime, '_authority', then_gone)
-    closed = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'changed while it was judged' in closed['message']
-    kept = json.loads(press.operation(dispatch)['observation'])
-    assert press.operation(dispatch)['state'] == 'worker_completed' and kept['calls'][0]['unresolved'] == 'receipt_not_observed'
-    monkeypatch.undo()
-    assert 'may have published' in press.close(dispatch, code=1, bound=('pr', PR))['message'] and len(press.posted) == 1
 
 
 def test_M18_F20_07_a_reading_of_before_the_end_does_not_reopen_it(press, monkeypatch):
@@ -1521,26 +1142,6 @@ def test_M24_F20_03b_an_answer_about_something_else_settles_nothing(press, monke
     assert told(press.track(dispatch)) == COMMITTED and len(press.posted) == 1
 
 
-def test_M17R_F20_07_close_does_not_give_up_on_a_reading_newer_than_its_own(press, monkeypatch):
-    """Between the ``track`` of ``close`` and its decision, another reading is recorded."""
-    dispatch = press.starts()
-    press.answer = {'state': 'APPROVED'}
-    press.publishes(dispatch, written())
-    press.host.finish(dispatch)
-    track, seen = OrcaRuntime.track, []
-
-    def then_another(self, *args, **known):
-        found = track(self, *args, **known)
-        if not seen:
-            seen.append(press.pull.reviews.pop())
-            monkeypatch.setattr(OrcaRuntime, 'track', track)
-            press.track(dispatch)
-        return found
-    monkeypatch.setattr(OrcaRuntime, 'track', then_another)
-    assert 'observed again meanwhile' in press.close(dispatch, code=1, bound=('pr', PR))['message']
-    assert press.operation(dispatch)['state'] == 'worker_completed' and len(press.posted) == 1
-
-
 def test_M21_F20_05_a_proven_review_no_longer_accepted_is_in_doubt(press):
     dispatch = press.starts()
     press.publishes(dispatch, written())
@@ -1592,7 +1193,7 @@ def test_F20_08_every_locator_that_is_there_has_to_say_where(press, answer, comm
     assert told(result)[:3] == ('worker_completed', 'unproven', None)
     why = result['observation']['calls'][0]['unresolved']
     assert why in ('receipt_identity_in_conflict', 'receipt_of_another_node')
-    assert why in press.close(dispatch, code=1, bound=('pr', PR))['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    assert press.operation(dispatch)['state'] == 'worker_completed'
 
 
 def another_pr(press, monkeypatch, after=0, how='pr'):
@@ -1737,7 +1338,7 @@ def redigested(contract, **binding):
     (lambda e: redigested(e['contract'], pr=str(PR)), 'binding_not_supported'),
     (lambda e: redigested(e['contract'], snapshot={'head': H1}), 'binding_not_supported'),
     (lambda e: redigested(e['contract'], repository=None), 'binding_not_supported')])
-def test_F20_11_a_contract_that_cannot_be_judged_settles_nothing_and_publishes_nothing(press, change, why, called):
+def test_F20_11_a_contract_that_cannot_be_judged_settles_nothing(press, change, why, called):
     dispatch, body = press.starts(), written()
     if called:
         press.publishes(dispatch, body)
@@ -1750,11 +1351,7 @@ def test_F20_11_a_contract_that_cannot_be_judged_settles_nothing_and_publishes_n
     shown = press.run('operation', 'show', dispatch)
     assert shown['state'] == 'worker_completed' and json.loads(json.dumps(shown)).__contains__('observation')
     assert shown['observation']['evaluation']['unsupported'] == why
-    refused = press.publishes(dispatch, body)
-    assert refused['status'] == 'denied' and len(press.posted) == int(called)
     assert len(press.journal.calls(press.operation(dispatch)['operation_id'])) == int(called)
-    if called:
-        assert why in press.close(dispatch, code=1, bound=('pr', PR))['message']
 
 
 # The integrity batch of 257ed8f: one meaning for each answer at the adapter, and one decision before a terminal --------
@@ -1891,8 +1488,8 @@ def test_P1_an_unknown_decision_is_refused():
 
 
 @pytest.mark.parametrize('broken', ['reviews', 'pr_state', 'worker'])
-def test_P1_close_refuses_on_the_same_decision_and_recovery_proves_with_one_post(press, broken):
-    """An answer in no form, while the worker is seen to have ended: nothing is abandoned, and what is read again commits."""
+def test_P1_an_answer_in_no_form_ends_nothing_and_what_is_read_again_proves_it(press, broken):
+    """An answer in no form, while the worker is seen to have ended: nothing is settled, and what is read again commits."""
     dispatch = press.starts()
     press.publishes(dispatch, written())
     if broken == 'worker':  # its end was seen; an envelope in no form does not say it again
@@ -1913,8 +1510,7 @@ def test_P1_close_refuses_on_the_same_decision_and_recovery_proves_with_one_post
     result = press.track(dispatch)
     assert result['state'] == 'worker_completed'
     assert (result['observation'].get('integrity') is not None) is (broken != 'worker')
-    refused = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'operation not abandoned' in refused['message'] and press.operation(dispatch)['state'] == 'worker_completed'
+    assert press.operation(dispatch)['state'] == 'worker_completed'
     if broken == 'worker':
         press.orca = original
     elif broken == 'reviews':

@@ -232,8 +232,7 @@ def test_a_reading_of_the_attempt_before_does_not_touch_the_next(tmp_path, capsy
         raise OSError('disk')
     library = Library(tmp_path, capsys, export_document=fails)
     library.ready()
-    options = library.authorize()
-    library.do('export_document', code=1, options=options)
+    library.dispatched('export_document', code=1)
     record, = library.journal.pending()
     operation = record['operation_id']
     started, = library.journal.attempts(operation)
@@ -248,7 +247,7 @@ def test_a_reading_of_the_attempt_before_does_not_touch_the_next(tmp_path, capsy
             first.write_text(failed)
             assert again(library, operation)['state'] == 'failed'
             library.tools['export_document'] = demo.export
-            library.host.retry(Journal(journal.path), library.profile, operation, 'again', json.loads(Path(options[1]).read_text()))
+            library.again(operation)
             settled.append(kept(journal, operation))
         return write(*args, **known)
     monkeypatch.setattr(journal, 'record_observation', meanwhile)
@@ -328,7 +327,7 @@ def test_a_receipt_recovered_for_one_attempt_does_not_hold_back_that_of_the_next
         db.execute("UPDATE operations SET state = 'intended', receipt = NULL, dispatch_id = NULL WHERE operation_id = ?", (operation,))
         db.execute("UPDATE attempts SET state = 'started' WHERE operation_id = ?", (operation,))
     journal = library.journal
-    record_receipt, run, seen, ran = journal.record_receipt, demo.DocumentsHost._run, {}, []
+    record_receipt, run, seen, ran = journal.record_receipt, demo.run, {}, []
     observed = journal.record_observation
 
     def meanwhile(*args, **known):
@@ -339,7 +338,7 @@ def test_a_receipt_recovered_for_one_attempt_does_not_hold_back_that_of_the_next
             other = Journal(journal.path)
             other.reopen(operation, 'again')  # an explicit repetition, cut off before its receipt
             seen['second'] = other.begin_attempt(operation)
-            run(library.host, 'export_document', library.document, seen['second'])
+            run(library.document, 'export_document', seen['second'])
             seen['before'] = kept(journal, operation)
         return recorded
 
@@ -348,7 +347,7 @@ def test_a_receipt_recovered_for_one_attempt_does_not_hold_back_that_of_the_next
         return observed(*args, **known)
     monkeypatch.setattr(journal, 'record_receipt', meanwhile)
     monkeypatch.setattr(journal, 'record_observation', watched)
-    monkeypatch.setattr(demo.DocumentsHost, '_run', lambda *a, **k: ran.append(a) or pytest.fail('track runs nothing'))
+    monkeypatch.setattr(demo, 'run', lambda *a, **k: ran.append(a) or pytest.fail('track runs nothing'))
     result = library.host.track(journal, library.profile, journal.get(operation))
     attempts = journal.attempts(operation)
     assert seen['first'] == first and [a['attempt_id'] for a in attempts] == [first, seen['second']]
@@ -375,7 +374,7 @@ def test_attempts_that_keep_changing_under_the_recovery_are_told(library, monkey
         db.execute("UPDATE operations SET state = 'intended', receipt = NULL, dispatch_id = NULL WHERE operation_id = ?", (operation,))
         db.execute("UPDATE attempts SET state = 'started' WHERE operation_id = ?", (operation,))
     journal = library.journal
-    record_receipt, run, started = journal.record_receipt, demo.DocumentsHost._run, []
+    record_receipt, started = journal.record_receipt, []
 
     def meanwhile(*args, **known):
         recorded = record_receipt(*args, **known)

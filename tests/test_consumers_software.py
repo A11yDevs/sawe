@@ -7,33 +7,28 @@ import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from acp_fixtures import BASE, H1, H2, PR, REPO
+from acp_fixtures import PR, REPO
 from orca_fixtures import worker, workers_answer
 from sawe import capabilities
 from sawe.consumers import CAPABILITIES, LOCAL
 from sawe.journal import StaleError
-from sawe.machine import ADMITTED, REFUSED, UNKNOWN
-from sawe.qualification import APPROVED, Table, compare
+from sawe.machine import ADMITTED, REFUSED
 from sawe.mediation import Prepared
-from sawe_orca import dispatch_pilot
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
 from sawe_orca.pi import Pi
 from sawe_orca.runtime import FOLLOW, OrcaRuntime
-from test_dispatch_contracts_and_pilot import AGENT, SELECTOR, TASK
 from test_consumers import EVERY, TRACK, codes
 from test_documents import needs_opa
 from test_acquisition import Hall
 from test_failure_text import begun, breaks, graphql, text, unmarked  # noqa: F401
-from test_managed import ISSUE, MODEL, TARGET, Desk
+from test_managed import ISSUE, TARGET, Desk
 from test_review_receipt import Press
-from test_software_guided_step import GuidedYard
 
-POLICY = Path(__file__).parent / "fixtures/domains/orca-pilot/policies/consumer.rego"
+POLICY = Path(__file__).parent / "fixtures/domains/software-development/policies/consumer.rego"
 
 
 class Coordinated:
@@ -55,7 +50,7 @@ class Coordinated:
         """(how the process ends, its answer). What records is asked to be executed, unless it is said that it is not."""
         if allows is not None:
             self.declares({"coordinator": allows})
-        folder = self.path / "domains/d/policies"
+        folder = self.path / "domains/software-development/policies"
         if not (folder / POLICY.name).exists():
             folder.mkdir(exist_ok=True)
             shutil.copy(POLICY, folder)
@@ -91,10 +86,6 @@ class Open(Coordinated, Hall):
     """Its operations are without a contract, so what they owe is no matter."""
 
 
-class Pilot(Coordinated, GuidedYard):
-    pass
-
-
 @pytest.fixture
 def desk(tmp_path, capsys):
     return Table_(tmp_path, capsys)
@@ -108,42 +99,23 @@ def review(tmp_path, capsys):
 # --- D-E3A-4 and E3A-11 · what the machine admits, and what is read for it -----------------------------------------------------
 
 STATES = ("intended", "submitted", "worker_completed", "uncertain")
-CONTRACT = Table({"state": STATES, "owes": (True, False), "worker": ("running", "succeeded", "failed", "cancelled", "unknown"),
-                  "pr": ("same", "moved", "not read")}, [
-    {"id": "R1", "when": {"state": ["intended", "uncertain"]}, "track": ADMITTED, "reconcile": ADMITTED},
-    {"id": "R2", "when": {"state": ["submitted", "worker_completed"], "owes": [False]}, "track": ADMITTED, "reconcile": ADMITTED},
-    {"id": "R3", "when": {"state": ["submitted"], "owes": [True], "worker": ["running"]}, "track": REFUSED, "reconcile": REFUSED},
-    {"id": "R4", "when": {"state": ["submitted"], "owes": [True], "worker": ["succeeded"], "pr": ["same"]}, "track": REFUSED, "reconcile": REFUSED},
-    {"id": "R5", "when": {"state": ["submitted"], "owes": [True], "worker": ["succeeded"], "pr": ["moved"]}, "track": ADMITTED, "reconcile": REFUSED},
-    {"id": "R6", "when": {"state": ["submitted"], "owes": [True], "worker": ["succeeded"], "pr": ["not read"]}, "track": UNKNOWN, "reconcile": REFUSED},
-    {"id": "R7", "when": {"state": ["submitted"], "owes": [True], "worker": ["failed", "cancelled"]}, "track": ADMITTED, "reconcile": ADMITTED},
-    {"id": "R8", "when": {"state": ["submitted"], "owes": [True], "worker": ["unknown"]}, "track": UNKNOWN, "reconcile": UNKNOWN},
-    {"id": "R9", "when": {"state": ["worker_completed"], "owes": [True]}, "track": REFUSED, "reconcile": REFUSED}])
 
 
-def test_e3a_11_a_record_is_of_what_the_specification_says_in_every_case():
-    assert CONTRACT.check().status == APPROVED
-    expected, observed = [], []
-    for case in CONTRACT.combinations():
-        for event in ("track", "reconcile"):
-            runtime, read = OrcaRuntime(orca=object(), github=object()), []
-            runtime._worker_told = lambda *_: read.append("worker") or case["worker"]
-            runtime._publication = lambda *_: read.append("publication") or {"possible": {"same": True, "moved": False}.get(case["pr"])}
-            record = {"operation_id": "o", "state": case["state"], "expectation": json.dumps({"writes": False, "contract": {"id": "c"}})}
-            journal = SimpleNamespace(get=lambda _: record, calls=lambda _: [] if case["owes"] else [{"unsent": None}])
-            said = runtime.record_machine.decide(case["state"], event, runtime.record_facts(journal, None, record, event))
-            looks = case["owes"] and case["state"] == "submitted"  # nothing that does not change the answer is read
-            reads = ["worker"] * looks + ["publication"] * (looks and event == "track" and case["worker"] == "succeeded")
-            expected.append(([*case.values(), event], [CONTRACT.row(case)[event], reads]))
-            observed.append(([*case.values(), event], [said.kind, read]))
-    report = compare(expected, observed)
-    assert report.status == APPROVED and report.counts["cases"] == 240, report.violations[:3]
+@pytest.mark.parametrize("contract", [None, {"id": "c"}])
+def test_e3a_11_what_did_not_end_is_recorded_and_nothing_is_read_to_admit_it(contract):
+    """Nobody waits for SAWE to publish any more (D-CE-8): one with a contract, that 1.3.0 left without its publication, is as any other."""
+    runtime = OrcaRuntime(orca=object(), github=object())  # any reading would fail
+    for state in FOLLOW.states:
+        for event in FOLLOW.events:
+            record = {"operation_id": "o", "state": state, "expectation": json.dumps({"writes": False, **({"contract": contract} if contract else {})})}
+            facts = runtime.record_facts(None, None, record, event)
+            assert facts == {} and FOLLOW.decide(state, event, facts).kind == (ADMITTED if state in STATES else REFUSED), (state, event)
+    assert {*STATES} == {*FOLLOW.states} - {*FOLLOW.terminal}
 
 
-def test_e3a_11_who_answers_by_name_is_not_who_guides():
-    assert OrcaRuntime.record_machine is FOLLOW is dispatch_pilot.FOLLOW and FOLLOW.name == "dev.follow@2"
-    assert not getattr(OrcaRuntime, "supports_guided", False) and not hasattr(OrcaRuntime, "guided_operations")
-    assert "associate" not in dispatch_pilot._EVENTS.values()  # ``step`` never tells it
+def test_e3a_11_what_is_followed_is_only_recorded():
+    assert OrcaRuntime.record_machine is FOLLOW and FOLLOW.name == "dev.follow@3"
+    assert set(FOLLOW.events) == {"track", "reconcile", "associate"}  # none of them publishes, closes or recovers
 
 
 def test_e3a_12_to_associate_is_admitted_in_every_state_that_is_not_the_end():
@@ -153,18 +125,15 @@ def test_e3a_12_to_associate_is_admitted_in_every_state_that_is_not_the_end():
 
 
 @needs_opa
-def test_e3a_11_a_review_that_owes_its_publication_is_left_to_a_person(review):
+def test_e3a_11_a_review_that_was_never_published_is_followed_by_name(review):
+    """1.3.0 left it to a person, who could still publish it. Now it is told as it is: it ended, and nothing proves it."""
     dispatch = review.starts()
-    before = review.dump()
     code, out = review.call(TRACK, {"operation": dispatch})
-    assert (code, codes(out), out["details"]) == (2, ["NOT_ADMITTED"], {"unmet": ["owes_publication", "worker"], "state": "submitted"})
+    assert (code, out["result"]["state"]) == (0, "submitted"), out
     review.host.finish(dispatch)
-    for name in (TRACK, "workflow.reconcile@1"):
-        assert codes(review.call(name, {"operation": dispatch})[1]) == ["NOT_ADMITTED"]
-    assert review.dump() == before
-    review.pull.head = H2  # its report is of another revision: nothing is waited for
     code, out = review.call(TRACK, {"operation": dispatch})
-    assert (code, out["result"]["state"]) == (0, "worker_completed"), out
+    assert (code, out["result"]["state"], out["result"]["observation"]["objective"]["status"]) == (0, "worker_completed", "unmet"), out
+    assert review.posted == []
 
 
 # --- E3A-07, E3A-08 and D-E3A-7 · the three that record -----------------------------------------------------------------------
@@ -192,16 +161,20 @@ def test_e3a_08_what_changed_after_the_first_record_is_not_passed_over(desk, mon
     dispatch = desk.host.dispatch(1, "developer")
     operation = desk.register(dispatch, target=f"{REPO}#{ISSUE}")["operation_id"]
     desk.open_pull(dispatch)
-    looks = []
+    track, looks = OrcaRuntime.track, []
 
-    def facts(self, journal, profile, record, event):
-        looks.append(event)
-        return {"owes_publication": len(looks) > 1, "worker": "running" if len(looks) > 1 else None}
-    monkeypatch.setattr(OrcaRuntime, "record_facts", facts)
+    def meanwhile(self, journal, *args, **given):
+        looks.append(given)
+        try:
+            return track(self, journal, *args, **given)
+        except Prepared:  # and somebody else settles it, before it is judged again
+            journal.record_observation(operation, {"by": "another"}, states=("worker_completed", "committed"))
+            raise
+    monkeypatch.setattr(OrcaRuntime, "track", meanwhile)
     code, out = desk.call(TRACK, {"operation": dispatch})
-    assert (code, codes(out), out["details"]["prepared"]) == (2, ["NOT_ADMITTED"], True)
+    assert (code, codes(out), out["details"]["prepared"], out["details"]["state"]) == (2, ["NOT_ADMITTED"], True, "committed")
     kinds = [e["kind"] for e in desk.run("operation", "show", operation)["events"]]
-    assert "associated" in kinds and "observed" not in kinds
+    assert kinds.count("associated") == kinds.count("observed") == len(looks) == 1
 
 
 @needs_opa
@@ -338,18 +311,6 @@ def test_e3a_07_to_reconcile_is_of_one_operation_of_the_profile(desk):
 # --- E3A-16, E3A-17 and E3A-04 · what has no operation, texts of others, and queries ------------------------------------------
 
 @needs_opa
-def test_e3a_16_to_register_reads_the_authorization_that_is_always_read(desk):
-    dispatch = desk.host.dispatch(1, "developer")
-    execution = {"task": "task_000000000001", "worktree": desk.host.workers[dispatch]["worker"]["worktreeId"]}
-    desk.authorize(execution, bound=("pr", PR))
-    (desk.path / "a.json").rename(desk.path / "pilot.json")
-    code, out = desk.call("workflow.register@1", {"target": TARGET, "dispatch": dispatch, "purpose": "implementation", "head": H1, "base": BASE})
-    assert (code, out["result"]["created"]) == (0, True), out
-    assert out["result"]["expectation"]["authority"]["status"] == "covered"
-    assert out["result"]["expectation"]["snapshot"]["head"] == H1
-
-
-@needs_opa
 @pytest.mark.parametrize("source", ["orca", "gh"])
 def test_e3a_17_what_another_program_says_is_neither_told_nor_recorded(tmp_path, capsys, monkeypatch, text, source):  # noqa: F811
     hall = Open(tmp_path, capsys)
@@ -358,31 +319,3 @@ def test_e3a_17_what_another_program_says_is_neither_told_nor_recorded(tmp_path,
     code, out = hall.call(TRACK, {"operation": dispatch})
     assert code == 0 and not [mark for mark in ("MARKERONE", "MARKERTWO") if mark in json.dumps(out) + hall.err], out
     unmarked(hall)
-
-
-@needs_opa
-def test_e3a_04_what_step_says_by_name_is_what_the_command_line_says(tmp_path, capsys):
-    yard = Pilot(tmp_path, capsys)
-    yard.with_config(planning="dev.review-cycle@2")
-    yard.authorize()
-    asked = {"target": TARGET}
-    runtime = yard.runtime()
-
-    def same():
-        code, out = yard.call("workflow.propose@1", asked, runtime=runtime)
-        told = yard.step(runtime=runtime)[1]
-        assert plain(out.get("result") or out["details"]) == plain(told)
-        return code, out, told
-    assert same()[1]["status"] in ("ok", "observed") and not (yard.path / "state").exists()
-    dispatch = yard.reviewed()
-    before = yard.dump()
-    code, out, told = same()
-    assert told["operations"][0]["awaits"] == out["details"]["operations"][0]["awaits"] == "publication"
-    assert codes(yard.call(TRACK, {"operation": dispatch}, runtime=runtime)[1]) == ["NOT_ADMITTED"] and yard.dump() == before
-
-
-def plain(value):
-    """Without what goes out only with a code of its own."""
-    if isinstance(value, dict):
-        return {k: plain(v) for k, v in value.items() if k != "why"}
-    return [plain(v) for v in value] if isinstance(value, list) else value

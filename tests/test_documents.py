@@ -1,19 +1,19 @@
 """A whole workflow of another domain over the same kernel (examples/documents)."""
+import contextlib
 import importlib.util
 import json
-import os
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from orca_fixtures import listing, needs_opa
+from sawe import coordination
 from sawe.cli import main
 from sawe.contracts import digest
-from sawe.journal import Journal, JournalError, ResourceBusyError, StaleError
+from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.profile import load_profile
 from sawe.transitions import evaluate
 from sawe.work_unit import ResourceRef
@@ -26,11 +26,11 @@ spec.loader.exec_module(demo)
 
 
 class Library:
-    """The demo as somebody runs it: a new process per command over the same files and journal."""
+    """The demo as somebody runs it: a new process per command over the same files and journal. The tools run apart from SAWE."""
 
     def __init__(self, path, capsys, **tools):
         shutil.copytree(SOURCE, path / 'd')
-        self.path, self.capsys, self.tools = path / 'd', capsys, {**demo.TOOLS, **tools}
+        self.path, self.capsys, self.tools, self._made = path / 'd', capsys, {**demo.TOOLS, **tools}, 0
         self.document = self.path / 'library/report'
 
     @property
@@ -39,7 +39,7 @@ class Library:
 
     @property
     def host(self):
-        return demo.DocumentsHost(self.tools)
+        return demo.DocumentsHost()
 
     @property
     def profile(self):
@@ -55,22 +55,46 @@ class Library:
     def next(self):
         return self.run('next', 'report', '--profile', 'documents')
 
-    def do(self, capability, *, code=0, track=True, options=()):
-        out = self.run(*options, 'dispatch', 'report', '--profile', 'documents', '--capability', capability, '--live',
-                       code=code)
-        if code or not track:
-            return out
-        return self.run('operation', 'track', out['receipt']['execution'], '--profile', 'documents')
+    def made(self, capability):
+        """Somebody runs a tool, and SAWE knows nothing of it. Its execution, whatever came out of it."""
+        self._made += 1
+        execution = f'run-{self._made}'
+        with contextlib.suppress(OSError):
+            demo.run(self.document, capability, execution, self.tools)
+        return execution
 
-    def authorize(self, **changes):
-        """The maintainer's decision, simulated: nothing in the demo can write it."""
-        file = self.path / 'decision.json'
-        file.write_text(json.dumps({
-            'approved': True, 'authority_id': 'human-1', 'profile': 'documents', 'target': 'report',
-            'capabilities': ['export_document'],
-            'parameters_digest': self.next()['decision']['parameters_digest'],
-            'expires_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(), **changes}))
-        return '--authorization', str(file)
+    def register(self, execution, capability, code=0):
+        return self.run('operation', 'register', 'report', '--profile', 'documents', '--dispatch', execution, '--purpose', capability, code=code)
+
+    def do(self, capability, *, track=True):
+        """Somebody runs a tool, and tells SAWE, which looks at what came out of it."""
+        execution = self.made(capability)
+        told = self.register(execution, capability)
+        return self.run('operation', 'track', execution, '--profile', 'documents') if track else told
+
+    def dispatched(self, capability, *, code=0, track=True):
+        """An operation that SAWE itself started, as 1.3.0 recorded it: reserved, with one attempt, whose id names its execution."""
+        journal, profile, start = self.journal, self.profile, demo._revisions(self.document)
+        journal.register_unit(self.host._unit('report', profile))
+        try:
+            receipt = coordination.submit(
+                journal, key=coordination.operation_key(capability, 'report', {'domain': demo.DOMAIN, **start}), capability=capability,
+                target='report', parameters={'snapshot': start}, recheck=list, identify=lambda receipt: receipt['execution'],
+                start=lambda attempt: demo.run(self.document, capability, attempt, self.tools), profile=profile.name,
+                executor=demo.EXECUTOR, resource=ResourceRef(demo.NAMESPACE, 'document', 'report'), unit=(demo.DOMAIN, 'report'),
+                expectation=self.host._expected(capability, 'report', profile, start))
+        except OSError:
+            assert code == 1
+            return None
+        assert code == 0
+        return self.run('operation', 'track', receipt['execution'], '--profile', 'documents') if track else receipt
+
+    def again(self, operation, reason='again'):
+        """Another attempt of one that failed, as 1.3.0 made it."""
+        journal = self.journal
+        record = journal.reopen(operation, reason)
+        return coordination.attempt(journal, operation, recheck=list, identify=lambda receipt: receipt['execution'], generation=record['generation'],
+                                    start=lambda attempt: demo.run(self.document, record['capability'], attempt, self.tools))
 
     def ready(self):
         for capability in ('extract_structure', 'validate_structure', 'correct_structure', 'validate_structure'):
@@ -95,11 +119,10 @@ def test_the_whole_cycle(library):
         assert outcome(library.do(capability)) == ('committed', 'proven')
         seen = library.next()
         assert (seen['next'], seen['next_kind'], seen['goal']['proven']) == (following, 'action', False)
-    assert library.do('export_document', code=2)['reasons'] == ['EXPORT_NOT_AUTHORIZED']
-    result = library.do('export_document', options=library.authorize())
+    assert seen['facts']['exported'] is False  # it waits for a person, and SAWE does not say whether they may
+    result = library.do('export_document')
     assert outcome(result) == ('committed', 'proven')
-    assert result['observation']['compliance'] == {
-        'status': 'compliant', 'checks': {'executor': 'satisfied', 'authorization': 'satisfied'}}
+    assert result['observation']['compliance'] == {'status': 'compliant', 'checks': {'executor': 'satisfied'}}
     seen = library.next()
     assert (seen['next'], seen['next_kind'], seen['goal']) == (
         'accessible_export', 'terminal', {'name': 'accessible_export', 'proven': True})
@@ -114,13 +137,6 @@ def test_the_whole_cycle(library):
 
 
 @needs_opa
-def test_observing_changes_nothing(library):
-    assert library.run('dispatch', 'report', '--profile', 'documents', '--capability', 'extract_structure') == {
-        'status': 'observed', 'allowed': True}
-    assert library.journal.summary() == {} and not (library.document / 'structure.json').exists()
-
-
-@needs_opa
 def test_an_extraction_without_artifact_proves_nothing(tmp_path, capsys):
     library = Library(tmp_path, capsys, extract_structure=lambda folder, producer: None)
     result = library.do('extract_structure')
@@ -128,19 +144,17 @@ def test_an_extraction_without_artifact_proves_nothing(tmp_path, capsys):
     assert result['observation']['worker'] == {'status': 'ended', 'claimed': 'succeeded'}
     seen = library.next()
     assert seen['next_kind'] == 'reconciliation' and seen['facts']['operation_outcome_unproven'] is True
-    assert library.do('extract_structure', code=2)['status'] == 'denied'
+    assert not any(t['eligible'] for t in seen['transitions'])
 
 
 @needs_opa
-@pytest.mark.parametrize('name, capability', [
-    ('structure', 'extract_structure'), ('validation', 'correct_structure'), ('export', 'export_document')])
-def test_what_cannot_be_observed_enables_nothing(library, name, capability):
+@pytest.mark.parametrize('name', ['structure', 'validation', 'export'])
+def test_what_cannot_be_observed_enables_nothing(library, name):
     library.ready()
     (library.document / f'{name}.json').write_text('{"cut')
     seen = library.next()
     assert None in seen['facts'].values() and seen['next_kind'] == 'reconciliation'
     assert not any(t['eligible'] for t in seen['transitions'])
-    assert 'PRECONDITIONS_NOT_PROVEN' in library.do(capability, code=2, options=library.authorize())['reasons']
 
 
 @needs_opa
@@ -178,52 +192,40 @@ def test_a_second_attempt_is_not_credited_with_the_artifact_of_the_first(tmp_pat
     def fails(folder, producer):
         raise OSError('disk')
     library = Library(tmp_path, capsys, extract_structure=fails)
-    library.do('extract_structure', code=1)
+    library.dispatched('extract_structure', code=1)
     record, = library.journal.pending()
     assert record['state'] == 'uncertain'
     tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
     assert outcome(tracked) == ('failed', 'unmet')
     first = library.journal.attempts(record['operation_id'])[0]['attempt_id']
     library.tools['extract_structure'] = lambda folder, producer: demo.extract(folder, first)  # it shows up late
-    library.host.retry(library.journal, library.profile, record['operation_id'], 'the disk is back')
+    library.again(record['operation_id'], 'the disk is back')
     tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
     assert outcome(tracked) == ('worker_completed', 'unproven')
     assert tracked['observation']['delivery']['status'] == 'consistent'
     assert [a['number'] for a in library.journal.attempts(record['operation_id'])] == [1, 2]
 
 
-CRASH = '''
-import sys, os
-sys.path[:0] = {paths!r}
-import documents_demo as demo
-def dies(folder, producer):
-    {before}
-    os._exit(9)
-host = demo.DocumentsHost({{**demo.TOOLS, 'extract_structure': dies}})
-demo.main(['--config-dir', {root!r}, '--state-dir', {root!r} + '/state', 'dispatch', 'report', '--profile',
-           'documents', '--capability', 'extract_structure', '--live'], runtimes=[host])
-'''
-
-
 @needs_opa
-def test_a_crash_leaves_an_uncertain_operation_that_is_not_repeated(library):
-    script = CRASH.format(paths=[str(ROOT / 'src'), str(SOURCE)], root=str(library.path),
-                          before='demo.extract(folder, producer)')
-    assert subprocess.run([sys.executable, '-c', script]).returncode == 9
-    record, = library.journal.pending()
-    for _ in range(2):  # however many times somebody starts again
+def test_an_operation_cut_off_before_its_receipt_keeps_the_document_and_is_not_repeated(library):
+    """1.3.0 stopped between the execution and its record."""
+    journal, profile = library.journal, library.profile
+    journal.register_unit(library.host._unit('report', profile))
+    start = demo._revisions(library.document)
+    record, _ = journal.reserve(
+        operation_key='k', capability='extract_structure', target='report', profile='documents', executor=demo.EXECUTOR,
+        resource=ResourceRef(demo.NAMESPACE, 'document', 'report'), unit=(demo.DOMAIN, 'report'),
+        expectation=library.host._expected('extract_structure', 'report', profile, start))
+    demo.extract(library.document, journal.begin_attempt(record['operation_id']))
+    for _ in range(2):  # however many times somebody asks again
         seen = library.next()
         assert seen['next_kind'] == 'waiting' and seen['facts']['conflicting_operation_pending'] is True
-        assert library.do('extract_structure', code=2)['status'] == 'denied'
         with pytest.raises(JournalError, match='reconcile'):
             library.journal.begin_attempt(record['operation_id'])
         with pytest.raises(JournalError, match='cannot reopen'):
-            library.host.retry(library.journal, library.profile, record['operation_id'], 'again')
-        with pytest.raises(ResourceBusyError):
-            library.journal.reserve(operation_key='x', capability='c', target='other',
-                                    resource=ResourceRef('demo-library', 'document', 'report'))
-    tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
+            library.again(record['operation_id'])
     # Its artifact is there, but nobody knows whether it has stopped.
+    tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
     assert tracked['state'] == 'intended' and tracked['observation']['worker']['status'] == 'unknown'
     assert len(library.journal.attempts(record['operation_id'])) == 1
 
@@ -244,78 +246,6 @@ def test_two_writers_compete_for_the_same_document(library):
         assert sorted(pool.map(reserve, ('one', 'two'))) == [False, True]
 
 
-@needs_opa
-@pytest.mark.parametrize('changes', [
-    {'approved': False}, {'expires_at': '2020-01-01T00:00:00+00:00'}, {'expires_at': '2099-01-01T00:00:00'},
-    {'expires_at': None}, {'target': 'another'}, {'profile': 'another'}, {'capabilities': ['extract_structure']},
-    {'parameters_digest': '0' * 64}, {'parameters_digest': None}])
-def test_an_export_needs_exactly_its_own_authorization(library, changes):
-    library.ready()
-    assert library.do('export_document', code=2, options=library.authorize(**changes))['reasons'] == [
-        'EXPORT_NOT_AUTHORIZED']
-    assert not (library.document / 'export.json').exists()
-
-
-@needs_opa
-def test_an_authorization_is_for_the_revision_that_was_seen(library):
-    library.ready()
-    options = library.authorize()
-    structure = json.loads((library.document / 'structure.json').read_text())
-    (library.document / 'structure.json').write_text(json.dumps({**structure, 'note': 'changed'}))
-    assert library.do('export_document', code=2, options=options)['reasons'] == [
-        'EXPORT_NOT_AUTHORIZED', 'PRECONDITIONS_NOT_PROVEN']
-
-
-@needs_opa
-def test_a_retry_needs_the_same_authorization(tmp_path, capsys):
-    def fails(folder, producer):
-        raise OSError('disk')
-    library = Library(tmp_path, capsys, export_document=fails)
-    library.ready()
-    options = library.authorize()
-    library.do('export_document', code=1, options=options)
-    record, = library.journal.pending()
-    library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
-    library.tools['export_document'] = demo.export
-    with pytest.raises(JournalError, match='not authorized'):
-        library.host.retry(library.journal, library.profile, record['operation_id'], 'again')
-    library.host.retry(library.journal, library.profile, record['operation_id'], 'again',
-                       json.loads(Path(options[1]).read_text()))
-    tracked = library.run('operation', 'track', record['operation_id'], '--profile', 'documents')
-    assert outcome(tracked) == ('committed', 'proven')
-
-
-@needs_opa
-@pytest.mark.parametrize('when', ['reopened', 'checked'])
-def test_R124_15_a_retry_is_of_what_it_reopened(tmp_path, capsys, monkeypatch, when):
-    """Somebody else closes and reopens it, right after this retry did or as it checks: this one starts nothing."""
-    def fails(folder, producer):
-        raise OSError('disk')
-    library = Library(tmp_path, capsys, extract_structure=fails)
-    library.do('extract_structure', code=1)
-    operation = library.journal.pending()[0]['operation_id']
-    library.run('operation', 'track', operation, '--profile', 'documents')
-    started = []
-    library.tools['extract_structure'] = lambda *asked: started.append(asked) or demo.extract(*asked)
-    journal, other, host, now = library.journal, library.journal, library.host, []
-
-    def another():
-        other.mark(operation, 'not_committed')
-        now.append(other.reopen(operation, 'mine')['generation'])
-    if when == 'reopened':
-        reopen = journal.reopen
-        monkeypatch.setattr(journal, 'reopen', lambda *asked: (reopen(*asked), another())[0])
-    else:
-        recheck = host._recheck
-        monkeypatch.setattr(host, '_recheck', lambda *asked: (recheck(*asked), another())[0])
-    with pytest.raises(StaleError, match='nothing was started'):
-        host.retry(journal, library.profile, operation, 'again')
-    assert started == [] and other.get(operation)['state'] == 'intended' and other.generation(operation) == now[0]
-    assert len(other.attempts(operation)) == 1
-    demo.attempt(other, operation, recheck=list, start=lambda a: {'execution': a}, identify=lambda r: r['execution'], generation=now[0])
-    assert other.get(operation)['state'] == 'submitted' and len(other.attempts(operation)) == 2
-
-
 def test_a_human_decision_carries_the_conditions_of_its_domain():
     transition = {'name': 'decide', 'human_only': True, 'requires': {'exported': False}}
     facts = {'exported': False, 'validated': True, 'findings_open': False,
@@ -331,9 +261,9 @@ def test_a_human_decision_carries_the_conditions_of_its_domain():
 
 
 def exported(library):
-    """An export done and not tracked yet: (its operation, the artifact, the log of its execution)."""
+    """An export that 1.3.0 started, done and not tracked yet: (its operation, the artifact, the log of its execution)."""
     library.ready()
-    library.do('export_document', options=library.authorize(), track=False)
+    library.dispatched('export_document', track=False)
     record, = library.journal.pending()
     log = library.document / 'executions' / f'{record["dispatch_id"]}.json'
     return record['operation_id'], library.document / 'export.json', log
@@ -493,7 +423,7 @@ def test_PR18_03_any_text_there_is_can_be_exported(library):
     (library.document / 'source.txt').write_text('# Ação 日本 \U0001f600\n\ne\u0301\n', encoding='utf-8')
     library.do('extract_structure')
     library.do('validate_structure')
-    assert outcome(library.do('export_document', options=library.authorize())) == ('committed', 'proven')
+    assert outcome(library.do('export_document')) == ('committed', 'proven')
 
 
 @needs_opa
@@ -616,7 +546,7 @@ def test_F03_23_an_artifact_of_another_form_cannot_be_read(library, name, conten
     assert result['facts'][{'structure': 'structure_available', 'validation': 'validated', 'export': 'exported'}[name]] is None and not result['goal']['proven']
     assert name in json.dumps(library.run('context', 'report', '--profile', 'documents'))
     file.write_bytes(before) if before is not None else file.unlink()
-    assert library.do('export_document', options=library.authorize())['state'] == 'committed'
+    assert library.do('export_document')['state'] == 'committed'
 
 
 @needs_opa
@@ -673,12 +603,11 @@ composition = dict(runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCom
 def sawe(*args, code=0):
     got = demo.main(["--config-dir", {root!r}, "--state-dir", {root!r} + "/state", *args], **composition)
     assert got == code, (args, got)
-for capability in ("extract_structure", "validate_structure", "correct_structure", "validate_structure"):
-    sawe("dispatch", "report", "--profile", "documents", "--capability", capability, "--live")
-    journal = demo.Journal({root!r} + "/state/journal.db")
-    sawe("operation", "track", journal.pending()[0]["operation_id"], "--profile", "documents")
+for n, capability in enumerate(("extract_structure", "validate_structure", "correct_structure", "validate_structure")):
+    demo.run(demo.Path({root!r}) / "library/report", capability, f"run-{{n}}")
+    sawe("operation", "register", "report", "--profile", "documents", "--dispatch", f"run-{{n}}", "--purpose", capability)
+    sawe("operation", "track", f"run-{{n}}", "--profile", "documents")
 sawe("document", "inspect", "report", "--profile", "documents")
-sawe("document", "export", "report", "--profile", "documents", "--live", code=2)
 sawe("doctor")
 sawe("status")
 '''.format(paths=[str(ROOT / 'src'), str(SOURCE)], root=str(library.path))
@@ -691,7 +620,7 @@ sawe("status")
 def test_both_domains_share_one_journal_without_meeting(library):
     from acp_fixtures import REPO
     from sawe_dev import units
-    from sawe_orca.adapter import reconcile_operations
+    from sawe_orca.reconciliation import reconcile_operations
     from sawe_orca.orca import Orca
     journal = library.journal
     units.observe(journal, REPO, issue=1, profile='p')
@@ -733,7 +662,7 @@ def test_a_document_has_a_context_along_its_whole_cycle(library):
     assert found['findings']['counts'] == {'open': 0, 'revalidate': 1, 'unknown': 0}
     library.do('validate_structure')
     assert seen(library)['decisions'] == [{'decision': 'export', 'capability': 'export_document', 'ready': True}]
-    library.do('export_document', options=library.authorize())
+    library.do('export_document')
     found = seen(library)
     assert (found['goal']['proven'], found['now']['next_kind'], len(found['operations']['items'])) == (True, 'terminal', 5)
     assert all(o['recorded']['objective'] == 'proven' for o in found['operations']['items'])
@@ -772,8 +701,8 @@ def test_what_cannot_be_read_of_a_document_is_told_and_the_library_is_not_listed
 @pytest.mark.parametrize("integrity", ["matches", "other_attempt", "wrong_log_only"])
 def test_document_log_must_name_the_journal_attempt(library, integrity):
     library.ready()
-    dispatched = library.do("export_document", options=library.authorize(), track=False)
-    attempt = dispatched["receipt"]["execution"]
+    dispatched = library.dispatched("export_document", track=False)
+    attempt = dispatched["execution"]
     if integrity != "matches":
         export = library.document / "export.json"
         log = library.document / "executions" / f"{attempt}.json"
@@ -798,7 +727,7 @@ def test_document_export_accepts_empty_text_blocks(library, source):
     }[source])
     library.do("extract_structure")
     library.do("validate_structure")
-    assert outcome(library.do("export_document", options=library.authorize())) == ("committed", "proven")
+    assert outcome(library.do("export_document")) == ("committed", "proven")
 
 
 @needs_opa

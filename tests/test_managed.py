@@ -9,14 +9,15 @@ from pathlib import Path
 
 import pytest
 
+import before_140
 from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, define_domain, finding, proposal,
                           responds_to)
-from sawe.authorization import parameters_digest
 from sawe.cli import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.work_unit import ResourceRef
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted
-from sawe_orca.adapter import reconcile_operations, worktree_ref
+from sawe_orca.adapter import worktree_ref
+from sawe_orca.reconciliation import reconcile_operations
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
@@ -28,19 +29,13 @@ ISSUE, BRANCH = 643, 'topic'
 TARGET, TREE, MODEL = f'{REPO}#{PR}', '/w/pr-1', 'provider/model-a'
 OPERATIONS = json.loads((Path(__file__).parents[1] / 'integration/profiles/acessilia-observe.json')
                         .read_text())['config']['operations']
-ALLOW = {'action': '*', 'resource': '*', 'effect': 'allow'}
-AGENTS = [{'id': 'developer', 'permissions': [ALLOW]},
-          {'id': 'architect', 'permissions': [ALLOW]},
-          {'id': 'reviewer', 'permissions': [
-              ALLOW, {'action': 'edit', 'resource': '*', 'effect': 'deny'},
-              {'action': 'shell', 'resource': 'git push *', 'effect': 'deny'}]}]
 
 
 class Host:
     """What the Coordinator did outside SAWE. SAWE may only read it."""
 
     def __init__(self, path):
-        self.workers, self.sessions, self.calls, self.agents = {}, {}, [], json.loads(json.dumps(AGENTS))
+        self.workers, self.sessions, self.calls = {}, {}, []
         self.opencode_up, self.pi = True, path / 'pi'
 
     def dispatch(self, number, profile, *, directory=TREE, model=MODEL, runtime='opencode', folder='', asked=MODEL,
@@ -130,8 +125,7 @@ class Host:
             session = self.sessions[args[3]]
             return json.dumps({'info': {'id': args[3], 'permissions': session['rules']},
                                'messages': session['messages']})
-        assert args[1:] == ['debug', 'agents']
-        return json.dumps(self.agents)
+        raise AssertionError('SAWE only reads the sessions')
 
 
 class Desk:
@@ -143,7 +137,7 @@ class Desk:
         define_domain(path)
         (path / 'profiles').mkdir(exist_ok=True)
         (path / 'profiles/p.json').write_text(json.dumps({
-            'schema_version': 1, 'name': 'p', 'domain': 'd',
+            'schema_version': 1, 'name': 'p', 'domain': 'software-development',
             'config': {**PROFILE, 'operations': OPERATIONS, **config}}))
 
     def gh(self, args):
@@ -183,20 +177,10 @@ class Desk:
     def next(self, *extra):
         return self.run('next', TARGET, '--profile', 'p', *extra)
 
-    def close(self, dispatch, *, code=0, **change):
-        """Close with an authorization for this very task; ``change`` breaks it."""
-        execution = self.run('operation', 'show', dispatch)['expectation']['execution']
-        self.authorize(execution, **{'capabilities': ['abandon_operation'], **change})
-        return self.run('--authorization', str(self.path / 'a.json'), 'operation', 'close', dispatch,
-                        '--profile', 'p', '--reason', 'superseded', code=code)
-
-    def authorize(self, execution, *, bound=('issue', ISSUE), **change):
-        effective = {'repository': REPO, bound[0]: bound[1], 'task_id': execution['task'],
-                     'worktree': f'id:{execution["worktree"]}', 'agent': 'opencode', 'model': MODEL}
-        (self.path / 'a.json').write_text(json.dumps({
-            'approved': True, 'authority_id': 'auth-1', 'profile': 'p', 'target': f'{REPO}#{bound[1]}',
-            'capabilities': ['dispatch_developer'], 'expires_at': '2999-01-01T00:00:00+00:00',
-            'parameters_digest': parameters_digest(effective), **change}))
+    def gives_up(self, dispatch):
+        """As an authorized ``operation close`` of 1.3.0 left it: this version has no way to do it."""
+        journal = Journal(self.path / 'state/journal.db')
+        before_140.gives_up(journal, journal.by_dispatch(dispatch, 'orca')['operation_id'])
 
     def open_pull(self, dispatch):
         self.opened = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -241,10 +225,8 @@ def test_external_dispatch_is_followed_until_its_objective_is_proven(desk):
     result = desk.track(record['operation_id'])
     assert status(result) == ('committed', 'ended', 'confirmed', 'proven', 'compatible')
     assert result['observation']['divergences'] == [] and result['observation']['objective']['missing'] == []
-    # Nobody showed an authorization: the proof is whole, the compliance is not.
-    assert result['observation']['compliance'] == {'status': 'unknown', 'checks': {
-        'profile': 'satisfied', 'permissions': 'satisfied', 'runtime': 'satisfied', 'model': 'satisfied',
-        'authorization': 'unknown'}}
+    assert result['observation']['compliance'] == {'status': 'compliant', 'checks': {
+        'profile': 'satisfied', 'runtime': 'satisfied', 'model': 'satisfied'}}
     assert list(result['observation']['delivery']['evidence'].values()) == [
         {'succeeded': True, 'published': True, 'exclusive': True, 'unedited': True}]
     assert result['observation']['snapshots'] == {
@@ -252,7 +234,7 @@ def test_external_dispatch_is_followed_until_its_objective_is_proven(desk):
         'current': {'head': H2, 'base': BASE}, 'applies_to_current': True}
     kinds = [e['kind'] for e in desk.run('operation', 'show', dispatch)['events']]
     assert kinds[0] == 'adopted' and kinds[-1] == 'committed'
-    assert {c[0] for c in desk.host.calls} == {'orchestration', 'session', 'debug'}
+    assert {c[0] for c in desk.host.calls} == {'orchestration', 'session'}  # and nobody asks what an agent may do
 
 
 # P1-57: an operation starts from an issue and its PR comes later.
@@ -319,7 +301,7 @@ def test_pr_that_already_existed_is_not_taken_for_the_one_created(desk):
     assert desk.track(dispatch)['observation']['pr'] is None
 
 
-# Profile and P1-58: permissions.
+# Profile: which one served it.
 
 def test_requested_developer_served_by_the_reviewer_profile(desk):
     """PR #1066: the runtime default replaced the requested role and the worker could not push."""
@@ -332,7 +314,7 @@ def test_requested_developer_served_by_the_reviewer_profile(desk):
     seen = result['observation']
     assert seen['divergences'] == [
         {'field': 'profile', 'requested': ['developer'], 'launched': None, 'observed': ['reviewer']}]
-    assert seen['compatibility']['permissions']['shell: git push origin HEAD'] == 'denied'
+    assert (seen['compatibility']['identity'], seen['compatibility']['observed']) == ('another', ['reviewer'])
     assert seen['session']['refusals'] == {'shell': 1}
     assert list(desk.next('--compact')['followed'].values()) == [{
         'purpose': 'implementation', 'worker': 'may_be_running', 'delivery': 'none', 'objective': 'pending',
@@ -353,52 +335,11 @@ def test_proven_delivery_under_another_profile_stays_non_compliant_and_holds(des
     held = desk.next()
     assert held['next_kind'] == 'reconciliation' and held['impediments']['operation_not_accepted'] == 'human'
     assert 'operation_outcome_unproven' not in held['impediments']
-    assert desk.close(dispatch, bound=('pr', PR))['observation']['objective']['status'] == 'proven'
-    # Given up, it holds nothing; that it was not done as asked stays in sight.
+    desk.gives_up(dispatch)
+    # Given up with 1.3.0, it holds nothing; that it was not done as asked stays in sight.
     settled, = desk.next()['settled_operations']
     assert (settled['state'], settled['objective'], settled['compliance']) == ('abandoned', 'proven', 'non_compliant')
     assert desk.next()['next'] == 'technical_review'
-
-
-PUSH = {'action': 'shell', 'resource': 'git push *'}
-
-
-@pytest.mark.parametrize('rules, session, expected, reason', [
-    ([ALLOW], [], 'compatible', None),
-    ([{'action': 'shell', 'resource': '*', 'effect': 'allow'}], [], 'unverified', 'permission_unknown'),
-    ([ALLOW, {**PUSH, 'effect': 'something new'}], [], 'unverified', 'permission_unknown'),
-    ([ALLOW, {**PUSH, 'effect': 'ask'}], [], 'conditional', 'required_action_conditional'),
-    ([ALLOW, {**PUSH, 'effect': 'deny'}], [], 'incompatible', 'required_action_denied'),
-    ([ALLOW], [{**PUSH, 'effect': 'deny'}], 'incompatible', 'required_action_denied'),
-    ([ALLOW, {**PUSH, 'effect': 'ask'}], [{**PUSH, 'effect': 'allow'}], 'compatible', None),
-])
-def test_permission_is_allowed_only_when_the_configuration_says_so(desk, rules, session, expected, reason):
-    desk.host.agents[0]['permissions'] = rules
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.host.sessions[dispatch]['rules'] = session
-    desk.register(dispatch)
-    seen = desk.track(dispatch)['observation']['compatibility']
-    assert (seen['status'], seen['reason']) == (expected, reason)
-
-
-def test_configuration_changed_later_does_not_rewrite_the_one_of_the_dispatch(desk):
-    dispatch = desk.host.dispatch(1, 'developer')
-    registered = desk.register(dispatch)['expectation']['configuration']
-    assert registered['running'] is True and registered['at']
-    desk.host.agents[0]['permissions'] = [ALLOW, {**PUSH, 'effect': 'deny'}]
-    seen = desk.track(dispatch)['observation']
-    assert seen['compatibility']['status'] == 'compatible'
-    assert seen['configuration']['changed'] is True
-    assert seen['configuration']['permissions']['developer']['shell: git push origin HEAD'] == 'denied'
-    assert desk.track(dispatch)['observation'] == seen  # same facts, same record
-
-
-def test_configuration_read_after_the_worker_ended_proves_nothing_about_it(desk):
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.host.finish(dispatch)
-    desk.register(dispatch)
-    seen = desk.track(dispatch)['observation']['compatibility']
-    assert (seen['status'], seen['reason'], seen['identity']) == ('unverified', 'permissions_observed_later', 'expected')
 
 
 # P1-59 and P1-60: who published what, and for which HEAD.
@@ -501,8 +442,7 @@ def test_head_is_attributed_to_who_says_it(desk):
 # Compliance: the project says what each transition needs.
 
 def test_project_may_ask_more_of_one_transition_than_of_the_others(tmp_path, capsys):
-    loose = {'profile': ['satisfied', 'unknown'], 'permissions': ['satisfied', 'unknown'],
-             'authorization': ['unknown']}
+    loose = {'profile': ['satisfied', 'unknown']}
     desk = Desk(tmp_path, capsys, operations={**OPERATIONS, 'compliance': {
         '*': loose, 'architectural_review': {'profile': ['satisfied']}}})
     dispatch = desk.host.dispatch(1, None, runtime='pi')
@@ -521,13 +461,17 @@ def test_project_may_ask_more_of_one_transition_than_of_the_others(tmp_path, cap
 def test_without_rules_only_full_compliance_is_accepted(tmp_path, capsys):
     desk = Desk(tmp_path, capsys, operations={k: v for k, v in OPERATIONS.items() if k != 'compliance'})
     dispatch = desk.host.dispatch(1, 'developer')
-    desk.authorize({'task': 'task_000000000001', 'worktree': f'repo::{TREE}'}, bound=('pr', PR))
-    desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', TARGET,
-             '--profile', 'p', '--dispatch', dispatch, '--purpose', 'implementation')
+    desk.register(dispatch)
     desk.deliver(dispatch)
     desk.host.finish(dispatch)
     result = desk.track(dispatch)
     assert result['state'] == 'committed' and result['observation']['compliance']['status'] == 'compliant'
+    other = desk.host.dispatch(2, None, runtime='pi')  # nobody knows its profile
+    desk.register(other)
+    desk.deliver(other, H3)
+    desk.host.finish(other)
+    result = desk.track(other)
+    assert result['state'] == 'worker_completed' and result['observation']['compliance']['status'] == 'unknown'
 
 
 @pytest.mark.parametrize('rules, message', [
@@ -536,9 +480,13 @@ def test_without_rules_only_full_compliance_is_accepted(tmp_path, capsys):
 def test_wrong_rules_are_refused(tmp_path, capsys, rules, message):
     desk = Desk(tmp_path, capsys, operations={**OPERATIONS, 'compliance': rules})
     dispatch = desk.host.dispatch(1, 'developer')
+    assert message in desk.register(dispatch, code=1)['message']
+    assert not (tmp_path / 'state/journal.db').exists() or not Journal(tmp_path / 'state/journal.db').pending()  # said before it is recorded
+    whole = json.loads((tmp_path / 'profiles/p.json').read_text())
+    (tmp_path / 'profiles/p.json').write_text(json.dumps({**whole, 'config': {**whole['config'], 'operations': OPERATIONS}}))
     desk.register(dispatch)
-    out = desk.run('operation', 'track', dispatch, '--profile', 'p', code=1)
-    assert message in out['message']
+    (tmp_path / 'profiles/p.json').write_text(json.dumps(whole))
+    assert message in desk.run('operation', 'track', dispatch, '--profile', 'p', code=1)['message']
 
 
 def test_proven_operation_whose_worker_acts_again_holds(desk):
@@ -693,7 +641,7 @@ def test_unreconciled_operation_holds_every_transition(desk):
     assert 'tracked' not in operation and operation['objective'] == 'unproven' and operation['unresolved'] is True
     assert held['next_kind'] != 'action' and 'operation_outcome_unproven' in held['impediments']
     assert not any(t['eligible'] for t in held['transitions'])
-    desk.close(dispatch, bound=('pr', PR))
+    desk.gives_up(dispatch)  # with 1.3.0
     assert desk.next()['next'] == 'corrections'
 
 
@@ -712,47 +660,14 @@ def test_reconciled_but_never_tracked_is_not_presumed_proven(desk):
     assert (operation['objective'], operation['compliance'], operation['unresolved']) == ('unproven', 'unknown', True)
 
 
-# P1-62: giving an operation up.
-
-def test_operation_that_may_be_active_is_never_abandoned(desk):
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.register(dispatch)
-    assert 'worker is running' in desk.close(dispatch, bound=('pr', PR), code=1)['message']
-    desk.host.finish(dispatch, 'succeeded', 'unverifiable')
-    assert 'worker is unknown' in desk.close(dispatch, bound=('pr', PR), code=1)['message']
-    desk.host.finish(dispatch)
-    desk.track(dispatch)
-    desk.host.finish(dispatch, 'ready', 'live')  # resumed after it had ended
-    assert 'worker is running' in desk.close(dispatch, bound=('pr', PR), code=1)['message']
-
-
-def test_proven_operation_is_committed_instead_of_abandoned(desk):
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.register(dispatch)
-    desk.deliver(dispatch)
-    desk.host.finish(dispatch)
-    assert 'it is committed' in desk.close(dispatch, bound=('pr', PR), code=1)['message']
-
-
-@pytest.mark.parametrize('change, reason', [
-    ({'approved': False}, 'not_provided'), ({'authority_id': None}, 'authority_id'),
-    ({'capabilities': ['dispatch_developer']}, 'does not cover'),
-    ({'expires_at': '2000-01-01T00:00:00+00:00'}, 'expired'),
-    ({'parameters_digest': 'x'}, 'other effective parameters'),
-])
-def test_abandoning_needs_its_own_authorization(desk, change, reason):
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.register(dispatch)
-    desk.host.finish(dispatch)
-    assert reason in desk.close(dispatch, code=1, **{'bound': ('pr', PR), **change})['message']
-    assert desk.run('operation', 'show', dispatch)['state'] == 'worker_completed'
-
+# P1-62: an operation that was given up.
 
 def test_abandonment_keeps_who_why_and_on_what_evidence(desk):
     dispatch = desk.host.dispatch(1, 'developer')
     desk.register(dispatch)
     desk.host.finish(dispatch)
-    assert desk.close(dispatch, bound=('pr', PR))['state'] == 'abandoned'
+    desk.track(dispatch)
+    desk.gives_up(dispatch)
     event = desk.run('operation', 'show', dispatch)['events'][-1]
     detail = json.loads(event['detail'])
     assert event['kind'] == 'abandoned' and detail['reason'] == 'superseded'
@@ -786,46 +701,6 @@ def test_repeated_registration_must_say_the_same(desk):
     for extra, field in ((('technical_review',), 'purpose'), (('implementation', '--head', H3), 'snapshot')):
         assert field in desk.register(dispatch, *extra, code=1)['message']
     assert 'target' in desk.register(dispatch, target=f'{REPO}#{ISSUE}', code=1)['message']
-    desk.authorize(first['expectation']['execution'], bound=('pr', PR))
-    other = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', TARGET, '--profile', 'p',
-                     '--dispatch', dispatch, '--purpose', 'implementation', code=1)
-    assert 'authority' in other['message']
-
-
-@pytest.mark.parametrize('target, bound, change, expected, reason', [
-    (ISSUE, ('issue', ISSUE), {}, 'issue', None),
-    (PR, ('pr', PR), {}, 'pr', None),
-    (PR, ('issue', PR), {}, None, 'other effective parameters'),  # the number of the PR is not an issue
-    (ISSUE, ('pr', ISSUE), {}, None, 'other effective parameters'),
-    (PR, ('pr', PR), {'capabilities': ['dispatch_reviewer']}, None, 'does not cover capability'),
-    (PR, ('pr', PR), {'target': f'{REPO}#1'}, None, 'not bound to target'),
-    (PR, ('pr', PR), {'expires_at': '2000-01-01T00:00:00+00:00'}, None, 'expired'),
-])
-def test_existing_authorization_is_associated_never_widened(desk, target, bound, change, expected, reason):
-    dispatch = desk.host.dispatch(1, 'developer')
-    desk.authorize({'task': 'task_000000000001', 'worktree': f'repo::{TREE}'}, bound=bound, **change)
-    record = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', f'{REPO}#{target}',
-                      '--profile', 'p', '--dispatch', dispatch, '--purpose', 'implementation')
-    authority = record['expectation']['authority']
-    assert authority['status'] == ('covered' if expected else 'not_covered')
-    assert authority.get('bound_to') == expected and (reason or '') in authority.get('reason', '')
-    assert record['state'] == 'submitted'  # it happened either way; SAWE only says so
-
-
-def test_authorization_of_the_issue_covers_its_pr(desk):
-    first = desk.host.dispatch(1, 'developer')
-    desk.register(first, target=f'{REPO}#{ISSUE}')
-    desk.run('operation', 'associate', first, '--profile', 'p', '--pr', str(PR))
-    second = desk.host.dispatch(2, 'developer', directory='/w/second')
-    desk.authorize({'task': 'task_000000000002', 'worktree': 'repo::/w/second'})
-    record = desk.run('--authorization', str(desk.path / 'a.json'), 'operation', 'register', TARGET,
-                      '--profile', 'p', '--dispatch', second, '--purpose', 'implementation')
-    assert record['expectation']['authority']['bound_to'] == 'issue'
-    assert desk.track(second)['observation']['compliance']['checks']['authorization'] == 'conditional'
-    desk.host.finish(second)
-    desk.host.sessions[second]['messages'] = desk.host.sessions[second]['messages'][:1]
-    assert 'abandoning needs' in desk.close(second, code=1)['message']  # said by somebody, not known
-    desk.close(second, bound=('pr', PR))
 
 
 def test_missing_evidence_stays_unknown(desk):
@@ -839,7 +714,7 @@ def test_missing_evidence_stays_unknown(desk):
     other = desk.host.dispatch(2, 'developer', directory='/w/other', runtime='claude')
     desk.register(other)
     seen = desk.track(other)['observation']
-    assert seen['compatibility']['reason'] == 'profile_not_observed' and 'claude' in seen['notes'][0]
+    assert (seen['compatibility']['status'], seen['compatibility']['identity']) == ('unverified', 'unknown') and 'claude' in seen['notes'][0]
 
 
 def test_late_registration_does_not_invent_the_starting_snapshot(desk):
@@ -913,9 +788,8 @@ def test_adoption_is_unique_and_exclusive(tmp_path):
 
 
 def test_kernel_verdicts():
-    assert compatibility(['a'], ['a'], None, timely=True)['reason'] == 'permissions_not_observed'
-    assert compatibility(['a'], ['a', 'b'], {}, timely=True)['reason'] == 'another_profile'
-    assert compatibility(['a'], ['a'], {'push': 'allowed', 'edit': 'unknown'}, timely=True)['status'] == 'unverified'
+    assert [compatibility(['a', 'c'], seen)['status'] for seen in (['a'], ['a', 'c'], ['a', 'b'], ['b'], [], None)] == [
+        'compatible', 'compatible', 'incompatible', 'incompatible', 'unverified', 'unverified']
     common = dict(ended=True, confirmed=[], associated=[], consistent=[])
     failed = assess(claimed='failed', effects={'x': False}, **common)
     assert next_state('submitted', failed, True) == 'failed'

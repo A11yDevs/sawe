@@ -30,7 +30,6 @@ def test_a_review_node_cannot_contradict_its_verified_parent(press, case, on_lat
     if case.startswith("wrong_"):
         assert result["state"] == "worker_completed", told(result)
         assert leaf(result)["satisfaction"] is None
-        press.close(dispatch, code=1, bound=("pr", PR))
         assert press.operation(dispatch)["state"] == "worker_completed"
         review["url"] = first
         assert told(press.track(dispatch)) == COMMITTED
@@ -45,7 +44,7 @@ def test_a_review_node_cannot_contradict_its_verified_parent(press, case, on_lat
     [None, "UNKNOWN", "", [], "PENDING", "COMMENTED", "APPROVED", "DISMISSED"],
     ids=["absent", "unknown_enum", "empty", "wrong_type", "pending", "commented", "approved", "dismissed"],
 )
-def test_close_requires_a_confirmed_submission_not_only_a_timestamp(press, state, simulated):
+def test_a_call_is_resolved_by_a_confirmed_submission_not_only_a_timestamp(press, state, simulated):
     press.simulated = simulated
     dispatch = press.starts()
     press.answer = {"body": "A response with conflicting content."}
@@ -55,11 +54,12 @@ def test_close_requires_a_confirmed_submission_not_only_a_timestamp(press, state
     assert review["submittedAt"]  # a date alone cannot prove the state
     result = press.ends(dispatch)
     assert result["state"] == "worker_completed" and leaf(result)["satisfaction"] is None
+    unresolved = [c.get("unresolved") for c in result["observation"]["calls"]]
     if state in ("COMMENTED", "APPROVED", "DISMISSED"):
-        assert press.close(dispatch, bound=("pr", PR))["state"] == "abandoned"
+        assert unresolved == [None]
     else:
-        press.close(dispatch, code=1, bound=("pr", PR))
+        assert unresolved != [None]
         assert press.operation(dispatch)["state"] == "worker_completed"
         review["state"] = "COMMENTED"
-        assert press.close(dispatch, bound=("pr", PR))["state"] == "abandoned"
+        assert [c.get("unresolved") for c in press.track(dispatch)["observation"]["calls"]] == [None]
     assert len(press.posted) == 1

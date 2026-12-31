@@ -241,7 +241,7 @@ def test_the_real_cycle_shows_each_dimension_and_promotes_none(room):
     assert (operation['recorded_state'], operation['acts_as']['status']) == ('submitted', 'unverified')
     assert operation['observed_now'] == {'answer': 'found', 'claimed': 'succeeded', 'liveness': 'live'}
     assert (operation['runtime'], operation['authority']) == (
-        {'requested': 'claude', 'launched': 'claude', 'observed': None}, {'status': 'not_provided'})
+        {'requested': 'claude', 'launched': 'claude', 'observed': None}, {})
     # The report is recognized, and what it declares; it is not what was expected, nor attributed (S02, E19).
     assert operation['expects'] == ['architectural-reassessment']
     assert operation['published_since'] == [{'ref': f'pullrequestreview-{report[1]}', 'type': 'architectural-review'}]
@@ -795,7 +795,7 @@ def test_what_went_wrong_stays_in_the_compact_context(room):
     lost, live = found['operations']['items']
     assert (lost['recorded_state'], lost['recorded']['objective']) == ('worker_completed', 'unmet')
     assert live['holds'] and second['resource_conflict'] == [first['operation_id']]
-    assert {'decision': 'abandon_operation', 'operation': lost['id']} in found['decisions']
+    assert not [d for d in found['decisions'] if d['decision'] == 'abandon_operation']  # nothing gives one up any more
     third = room.register(room.host.dispatch(3, 'developer'))
     conflicts = {o['id']: o.get('conflicts') for o in room.context('--compact')['operations']['items']}
     assert conflicts[live['id']] == [third['operation_id']] and conflicts[third['operation_id']] == [live['id']]
@@ -886,7 +886,7 @@ def test_finished_operations_give_way_only_when_proven_and_compliant(tmp_path):
         return {'id': name, 'recorded_state': state, 'open': False, 'recorded': {
             'worker': 'ended', 'claimed': None, 'delivery': 'confirmed', 'objective': objective, 'compliance': compliance}}
     found = contexts.assemble(
-        JournalReading(tmp_path / 'none.db'), domain='d', work_unit='u', profile='p', now={'next': 'n', 'next_kind': 'action'},
+        JournalReading(tmp_path / 'none.db'), domain='software-development', work_unit='u', profile='p', now={'next': 'n', 'next_kind': 'action'},
         sources={}, operations=[operation('done'), operation('doubt', compliance='unknown'), operation('lost', 'abandoned')])
     assert contexts.compact(found).get('reduced') is None
     small = contexts.compact(found, limit=10)
@@ -897,7 +897,7 @@ def test_finished_operations_give_way_only_when_proven_and_compliant(tmp_path):
 def test_an_old_record_gives_way_only_to_the_one_that_took_its_place(tmp_path):
     records = [{'ref': 'replaced', 'current': False, 'succeeded_by': ['last']}, {'ref': 'alone', 'current': False},
                {'ref': 'unknown', 'current': None, 'succeeded_by': ['last']}, {'ref': 'last', 'current': True}]
-    found = contexts.assemble(JournalReading(tmp_path / 'none.db'), domain='d', work_unit='u', profile='p', now={},
+    found = contexts.assemble(JournalReading(tmp_path / 'none.db'), domain='software-development', work_unit='u', profile='p', now={},
                               sources={}, operations=[], records=records)
     small = contexts.compact(found, limit=10)
     assert small['reduced'] == {'records': ['replaced']} and small['records'] == records[1:]

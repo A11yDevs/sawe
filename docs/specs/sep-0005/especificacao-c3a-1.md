@@ -187,16 +187,16 @@ Uma tabela no núcleo, e só ela, diz a que ação de hoje cada nome corresponde
 | `workflow.status@1` | `status` | `query` |
 | `host.doctor@1` | `doctor` | `query` |
 | `workflow.reconcile.preview@1` | `reconcile --dry-run` | `query` |
-| `workflow.check@1` | `check` | `query` |
 | `workflow.plan@1` | `plan` | `query` |
 | `planning.verify@1` | `model verify` | `query` |
-| `workflow.propose@1` | `step` | `query` |
 | `workflow.next@1` | `next` | `local` |
 | `workflow.register@1` | `operation register` | `local` |
 | `workflow.track@1` | `operation track` | `local` |
 | `workflow.associate@1` | `operation associate` | `local` |
 | `workflow.reconcile@1` | `reconcile` | `local` |
 <!-- c3a:names:end -->
+
+> **Desde a 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md), D-CE-6), a tabela tem 16 nomes. Saíram `workflow.check@1` (`check`) e `workflow.propose@1` (`step`), com os comandos e as ações `dispatch`, `operation close` e `operation recover`. O texto a seguir é o que foi ratificado, com 18.
 
 - **São todas as ações não sensíveis do núcleo,** uma para cada nome. As oito capacidades `sensitive` do inventário não são registradas, e pedi-las responde o mesmo que um nome inexistente.
 - **A classe não está na tabela do código.** Vem de `ACTIONS`, que continua a única fonte. A coluna acima é o oráculo do teste.

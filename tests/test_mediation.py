@@ -126,14 +126,15 @@ def test_the_modules_of_the_entry_are_not_there(name):
 
 # The commands that take a name, as they were in 1.3.0
 
-def test_each_capability_is_of_a_command_that_is_there():
+def test_each_capability_that_is_offered_is_of_a_command_that_is_there():
+    """D-CE-7: those that are not, kept by name to be refused, are of commands that went."""
     parser = cli._parser(Composition([OrcaRuntime()], [], cli.COMMANDS), None)
     [commands] = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
     for name, of in consumers.CAPABILITIES.items():
         first, _, second = of.command.partition(" --")[0].partition(" ")
-        found = commands.choices[first]
+        found = commands.choices.get(first)
         if second:
             [inner] = [a for a in found._actions if isinstance(a, argparse._SubParsersAction)]
-            found = inner.choices[second]
-        assert found is not None, name
+            found = inner.choices.get(second)
+        assert (found is None) is (of.kind == consumers.SENSITIVE), name
     assert not [name for name in vars(mediation) if "role" in name.lower()]

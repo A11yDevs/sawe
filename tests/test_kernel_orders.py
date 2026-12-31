@@ -207,13 +207,13 @@ def test_q2_13_without_its_guard_a_reservation_is_taken_from_whoever_has_it(tmp_
 
 # --- the retry of another domain (CQ-22) ----------------------------------------------------------------------------------
 
-def retry(tmp_path, capsys):
-    """The example of the documents, with an extraction that failed. The operation is in the states of its own domain, so
+def retry(tmp_path, capsys, says=True):
+    """The example of the documents, with an extraction that failed. ``says``: whether the retry says which generation it is of. The operation is in the states of its own domain, so
     here the model is not asked."""
     def fails(folder, producer):
         raise OSError("disk")
     library = Library(tmp_path / "base", capsys, extract_structure=fails)
-    library.do("extract_structure", code=1)
+    library.dispatched("extract_structure", code=1)
     op = library.journal.pending()[0]["operation_id"]
     library.run("operation", "track", op, "--profile", "documents")
     base, number, runs = library.path, itertools.count(), []
@@ -221,7 +221,7 @@ def retry(tmp_path, capsys):
     def scene(stage):
         library.path = tmp_path / str(next(number)) / "d"
         shutil.copytree(base, library.path)
-        path, profile, started, mine = library.path / "state/journal.db", library.profile, [], []
+        path, document, started, mine = library.path / "state/journal.db", library.path / "library/report", [], []
         retried, closer = Gated(path, stage), Gated(path, stage)
         plain, reopen = Journal(path), retried.reopen
         runs.append(started)
@@ -235,7 +235,11 @@ def retry(tmp_path, capsys):
         def extract(folder, producer):
             started.append(plain.generation(op))
             return demo.extract(folder, producer)
-        host = demo.DocumentsHost({**demo.TOOLS, "extract_structure": extract})
+
+        def retry():
+            retried.reopen(op, "again")
+            coordination.attempt(retried, op, recheck=lambda: [] if retried.get(op) else ["gone"], identify=lambda r: r["execution"], **({"generation": mine[-1]} if says else {}),
+                                 start=lambda attempt: demo.run(document, "extract_structure", attempt, {"extract_structure": extract}))
 
         def closes():
             closer.mark(op, "not_committed")
@@ -243,7 +247,7 @@ def retry(tmp_path, capsys):
 
         def after():
             assert started in ([], mine), f"{M.BEGINS}: the retry reopened {mine}, and ran in {started}"
-        return {"A": quietly(lambda: host.retry(retried, profile, op, "again")), "B": quietly(closes)}, after
+        return {"A": quietly(retry), "B": quietly(closes)}, after
     return interleave(scene), runs
 
 
@@ -255,10 +259,8 @@ def test_q2_12_the_retry_of_the_documents(tmp_path, capsys):
 
 
 @needs_opa
-def test_q2_13_a_retry_that_does_not_say_its_generation_runs_in_another(tmp_path, capsys, monkeypatch):
-    attempt = demo.attempt  # as it was before R124-15
-    monkeypatch.setattr(demo, "attempt", lambda *a, generation=None, **how: attempt(*a, **how))
-    found, _ = retry(tmp_path, capsys)
+def test_q2_13_a_retry_that_does_not_say_its_generation_runs_in_another(tmp_path, capsys):
+    found, _ = retry(tmp_path, capsys, says=False)  # as it was before R124-15
     assert found.status == VIOLATED and found.violations[0]["broken"].startswith(M.BEGINS), found
     assert order(found).index("B.reopen") < order(found).index("A.begin_attempt")
 

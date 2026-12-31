@@ -57,7 +57,7 @@ class Room(Library):
         return code, json.loads(out)
 
     def submitted(self, capability="extract_structure"):
-        execution = self.do(capability, track=False)["receipt"]["execution"]
+        execution = self.dispatched(capability, track=False)["execution"]
         return self.journal.by_dispatch(execution)["operation_id"]
 
     def cut(self, operation):
@@ -177,7 +177,7 @@ def test_the_consumers_change_nothing_that_a_command_says(room):
     def say(profile, *asked):
         file.write_text(json.dumps(profile))
         return [stable(room.run(*words, "--profile", "documents")) for words in asked]
-    reads = (("context", "report"), ("plan", "report", "--ir", "--bindings"), ("step", "report"))
+    reads = (("context", "report"), ("plan", "report", "--ir"))
     assert say(told, *reads) == say(without, *reads)
     assert say(told, ("next", "report")) == say(without, ("next", "report"))  # last, because it records
 
@@ -185,8 +185,7 @@ def test_the_consumers_change_nothing_that_a_command_says(room):
 def test_the_class_of_each_capability_is_only_here():
     assert {name: of.kind for name, of in CAPABILITIES.items()} == {
         **dict.fromkeys(("domain.list@1", "domain.show@1", "profile.list@1", "profile.show@1", "workflow.context@1", "workflow.operation@1",
-                         "workflow.status@1", "host.doctor@1", "workflow.reconcile.preview@1", "workflow.check@1", "workflow.plan@1",
-                         "planning.verify@1", "workflow.propose@1"), QUERY),
+                         "workflow.status@1", "host.doctor@1", "workflow.reconcile.preview@1", "workflow.plan@1", "planning.verify@1"), QUERY),
         **dict.fromkeys(("workflow.next@1", "workflow.register@1", TRACK, "workflow.associate@1", "workflow.reconcile@1"), LOCAL),
         **dict.fromkeys(("workflow.dispatch@1", "workflow.close@1", "workflow.recover@1"), SENSITIVE)}
     assert {name for name, of in CAPABILITIES.items() if of.operation} == {
@@ -205,7 +204,7 @@ def stable(result):
     return json.loads(json.dumps(result), object_hook=lambda o: {k: v for k, v in o.items() if k not in ("at", "asked_at", "read_at", "from", "until")})
 
 
-ASKED = {"status": ("workflow.status@1", {}), "check": ("workflow.check@1", {"target": "report", "capability": "extract_structure"})}
+ASKED = {"status": ("workflow.status@1", {}), "next": ("workflow.next@1", {"target": "report"})}
 
 
 @needs_opa
@@ -245,16 +244,6 @@ def test_cg_08_only_the_operations_of_the_profile_are_seen(room):
 
 
 @needs_opa
-def test_e3a_04_what_another_profile_does_counts_for_check_as_in_the_command_line(room):
-    room.journal.reserve(operation_key="k", capability="extract_structure", target="report", parameters={}, profile="other",
-                         unit=("documents-demo", "report"), executor="x", expectation=None)
-    code, out = room.call(*ASKED["check"])
-    assert (code, out["status"]) == (2, "denied")
-    assert codes(out) == room.run("check", "report", "--capability", "extract_structure", "--profile", "documents", code=2)["reasons"]
-    assert room.call("workflow.status@1")[1]["result"]["pending_elsewhere"] == 1
-
-
-@needs_opa
 @pytest.mark.parametrize("what", ["broken link", "folder", "locked"])
 def test_e3a_05_a_journal_that_is_there_in_another_way_is_not_an_empty_one(room, monkeypatch, what):
     file = room.path / "state/journal.db"
@@ -279,7 +268,7 @@ def test_e3a_05_a_journal_that_is_there_in_another_way_is_not_an_empty_one(room,
 
 def test_e3a_13_the_machine_of_the_example_uses_facts_of_its_own():
     machine = demo.TRACK
-    assert machine.name == "documents.track@1" and machine.digest != demo.FOLLOW.digest and demo.DocumentsHost.record_machine is machine
+    assert machine.name == "documents.track@1" and demo.DocumentsHost.record_machine is machine
     for state in machine.states:
         for log in ("finished", "open", None):
             for same in (True, False, None):

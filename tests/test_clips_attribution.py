@@ -206,9 +206,7 @@ def test_a_contract_of_other_rules_or_altered_is_judged_by_none(press, rules, wh
         frozen(press, dispatch, lambda e: e['contract'].update(rules=dict(OLD)))
     else:
         frozen(press, dispatch, lambda e: rebound(e['contract'], rules))
-    assert effects.unsupported(press.contract(dispatch)) == why  # what the runtime and the publisher ask first
-    refused = press.publishes(dispatch, written())
-    assert refused['status'] == 'denied' and len(press.posted) == 0
+    assert effects.unsupported(press.contract(dispatch)) == why  # what the runtime asks first
     result = press.ends(dispatch, 'failed')
     assert (result['state'], result['observation']['evaluation']['unsupported']) == ('worker_completed', why)
 
@@ -274,7 +272,7 @@ def unavailable(monkeypatch):
 
 
 @pytest.mark.parametrize('proven_before', [False, True])
-def test_P2_close_refuses_while_the_evaluation_is_not_available_and_track_recovers(press, monkeypatch, proven_before):
+def test_P2_nothing_is_settled_while_the_evaluation_is_not_available_and_track_recovers(press, monkeypatch, proven_before):
     dispatch = press.starts()
     press.publishes(dispatch, written())
     if proven_before:
@@ -285,8 +283,6 @@ def test_P2_close_refuses_while_the_evaluation_is_not_available_and_track_recove
     assert (result['state'], evaluation['unsupported'], evaluation['satisfaction']) == ('worker_completed', 'rules_failed', None)
     assert result['observation']['worker']['status'] == 'ended' and not result['observation'].get('unread')
     assert not [c for c in result['observation'].get('calls', []) if c.get('unresolved')]  # the call is located: only rules failed
-    refused = press.close(dispatch, code=1, bound=('pr', PR))
-    assert 'evaluation is not available' in refused['message'] and 'rules_failed' in refused['message']
     operation = press.operation(dispatch)
     kept = json.loads(operation['observation'])['evaluation']
     assert operation['state'] == 'worker_completed' and kept['unsupported'] == 'rules_failed' and kept['satisfaction'] is None
@@ -304,10 +300,8 @@ def test_P3_a_version_of_rules_in_no_form_of_a_version_is_not_supported(press, m
     frozen(press, dispatch, lambda e: rebound(e['contract'], {**e['contract']['rules'], module: value}))
     contract = press.contract(dispatch)
     assert contract['rules'][module] == value and contract['digest'] == digest({k: v for k, v in contract.items() if k != 'digest'})
-    assert effects.unsupported(contract) == 'rules_not_supported'  # what the runtime and the publisher ask first
+    assert effects.unsupported(contract) == 'rules_not_supported'  # what the runtime asks first
     monkeypatch.setattr(effects.JUDGMENT, 'conclude', lambda *a, **k: pytest.fail('no rule runs for it'))
-    refused = press.publishes(dispatch, written())
-    assert refused['status'] == 'denied' and len(press.posted) == 0
     result = press.ends(dispatch, 'failed')
     assert (result['state'], result['observation']['evaluation']['unsupported']) == ('worker_completed', 'rules_not_supported')
 

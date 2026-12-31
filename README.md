@@ -1,6 +1,6 @@
 # SAWE — Symbolic Agentic Workflow Engine
 
-A domain-independent, library-first orchestration kernel: an operation journal, versioned effect contracts, and policy (OPA/Rego) and rule (CLIPS) evaluation. Today it observes and follows software-development work (issues, PRs, reviews and workers dispatched by an orchestrator) and ships a second, local domain (documents) as a demonstration. It never runs a plan by itself: an opt-in `sawe plan` query produces a PDDL plan in shadow mode, which dispatches, authorizes and writes nothing, and `sawe step`, on hosts that compose it, proposes one step of that plan and dispatches it only after a human confirms the exact proposal and authorizes it.
+A domain-independent, library-first kernel that observes, records and verifies the work of agents: an operation journal, versioned effect contracts, and policy (OPA/Rego) and rule (CLIPS) evaluation. Today it follows software-development work (issues, PRs, reviews and workers dispatched by an orchestrator) and ships a second, local domain (documents) as a demonstration. It starts no worker, publishes nothing and gives no permission: whoever coordinates does, through its own platform. An opt-in `sawe plan` query produces a PDDL plan in shadow mode, which writes nothing. Until 1.3.0 it could also dispatch and publish under a human authorization; [that left in 1.4.0](docs/architecture/current.md#o-que-saiu-na-1-4-0).
 
 Where to go next:
 
@@ -36,7 +36,7 @@ python -m pytest -q
 The demo executes a local file capability with a tiny Python policy in an unrelated domain, in memory. It needs neither Orca nor OPA and writes no journal. For the Orca domain install OPA 1.x (e.g. `brew install opa`), Orca and an authenticated `gh` separately. Validate with:
 
 ```sh
-(set -e; for policies in tests/fixtures/domains/orca-pilot/policies examples/domains/files-demo/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
+(set -e; for policies in tests/fixtures/domains/software-development/policies examples/documents/domains/documents-demo/policies; do opa check --strict $policies; opa test $policies -v; done)
 SAWE_REQUIRE_OPA=1 python -m pytest -q
 ```
 
@@ -50,14 +50,13 @@ python documents_demo.py --config-dir . document inspect report --profile docume
 
 ## Domains and profiles
 
-SAWE keeps domain definitions, project configuration and authorization separate:
+SAWE keeps domain definitions and project configuration separate, and reads no authorization:
 
 ```
 ~/.config/sawe/                 # default root (--config-dir to change)
   domains/<name>/domain.json    # domain descriptor
   domains/<name>/policies/*.rego
   profiles/<name>.json          # project profile: references a domain + configuration
-  pilot.json                    # authorization (human-owned)
 ~/.local/state/sawe/journal.db   # operation journal (never in the config dir)
 ```
 
@@ -65,14 +64,15 @@ A minimal domain descriptor:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "files-demo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Synthetic local file domain",
-  "policy": {"file": "policies/guard.rego", "query": "data.sawe.demo.decision"},
-  "capabilities": {"validate_file": {"adapter": "local"}}
+  "capabilities": ["validate_file"]
 }
 ```
+
+The names in `capabilities` are what a plan may cite; SAWE runs none of them. A descriptor of before 1.4.0 (`schema_version: 1`) is refused, and the message says what to change.
 
 A project profile references the domain by name (or relative path) and carries configuration only:
 
@@ -85,7 +85,7 @@ A project profile references the domain by name (or relative path) and carries c
 }
 ```
 
-Authorization fields (`approved`, `expires_at`, attestations) are rejected in a profile; they belong to the authorization file. Loading a domain or profile grants no execution permission: adapters and policies still decide. The profile chooses the domain, and there is no default: every command that takes `--profile` needs that domain definition installed.
+Authorization fields (`approved`, `expires_at`) are rejected in a profile. The profile chooses the domain by its name, and there is no default: every command that takes `--profile` needs that domain definition installed.
 
 ```sh
 sawe domain list
@@ -94,25 +94,20 @@ sawe profile list
 sawe profile show demo-a
 ```
 
-`domain` and `profile` only list and show definitions (try them with `--config-dir examples`). Running a profile needs a host that serves its domain: the installed `sawe` serves the software domain only, so `sawe --config-dir examples check A11yDevs/acessilia#1 --profile demo-a` is refused with `domain files-demo is not served here`.
+`domain` and `profile` only list and show definitions (try them with `--config-dir examples`). Running a profile needs a host that serves its domain: the installed `sawe` serves the software domain only, so `sawe --config-dir examples next A11yDevs/acessilia#1 --profile demo-a` is refused with `domain files-demo is not served here`.
 
 ## Using the CLI
 
-`sawe --help` and `sawe COMMAND --help` list what the installed composition offers. Options are only taken by their whole name, in every command and extension (an abbreviation would pass a permission that looks for the name). `--config <file>` is an alias of `--authorization <file>`. The stable 1.0.0 CLI commands, options, exit codes, JSON fields and minimal Python composition contract are listed in [public-surface.md](docs/architecture/public-surface.md) (valid from 1.0.0).
+`sawe --help` and `sawe COMMAND --help` list what the installed composition offers. Options are only taken by their whole name, in every command and extension (an abbreviation would pass a permission that looks for the name). The stable CLI commands, options, exit codes, JSON fields and minimal Python composition contract of 1.0.0, and what of them left in 1.4.0, are in [public-surface.md](docs/architecture/public-surface.md).
 
 | Command | What it does | Authority and effects |
 |---|---|---|
 | `sawe next OWNER/REPO#PR --profile NAME [--compact]` | One decision for a PR from its published ACP reports. Only `next_kind: action` is a recommendation | Writes nothing to GitHub and dispatches nothing; records the Work Unit it saw in the local journal |
 | `sawe context TARGET --profile NAME [--compact] [--dispatch ctx_…]` | What is known of one piece of work, from which source, and what is not known | Read-only; SQLite may leave its `-shm` and an empty `-wal` beside the journal |
 | `sawe operation register\|track\|associate\|show` | Follows a dispatch that an orchestrator already made | Never dispatches; only the local journal is written |
-| `sawe operation close` | Gives up an ended operation. With `--undelivered DISPATCH` (since 1.2.0), an attempt whose task did not reach its agent: that it ran nothing is not proven. With `--unanswered CALL` (since 1.2.0), a review whose call to publish was never answered, if nothing in the PR can be of it: that it published nothing is not proven | **Human only**: needs an authorization with `abandon_operation` |
-| `sawe operation recover` | Lists the dispatches that may be those of an attempt left `uncertain` without a receipt, and records the receipt of the one a human names. With `--not-started` (since 1.2.0), settles an attempt that Orca proves to have started nothing | **Human only**: never chooses one; needs `--dispatch`, `--reason` and an authorization with `recover_receipt` (`--dry-run` writes nothing). `--not-started` needs a `--reason`, the proof and an authorization with `settle_not_started` ([rules](docs/architecture/f06-planning-shadow.md#nao-iniciou)) |
 | `sawe status`, `sawe doctor`, `sawe reconcile` | Operations in the journal, installation check, reconcile pending operations with the executor | `reconcile` never turns a finished worker into task success |
-| `sawe check TARGET` | Evaluates whether a capability may run | Does not execute |
-| `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir] [--bindings]` | A plan in shadow mode, compared with `next` ([planning](docs/architecture/f06-planning-shadow.md)); only in compositions that offer `plan` | Writes and executes nothing; works on a copy of the journal |
+| `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir]` | A plan in shadow mode, compared with `next` ([planning](docs/architecture/f06-planning-shadow.md)); only in compositions that offer `plan` | Writes and executes nothing; works on a copy of the journal |
 | `sawe model verify FILE` | Verifies a saved answer of `sawe plan --ir`: a well-formed model, with the digests and PDDL it says ([S-3b](docs/architecture/f06-planning-shadow.md#s3b)) | Reads only the file; needs no profile, opens no journal and writes nothing; exits 0 only for `verified` |
-| `sawe step TARGET --profile NAME [--goal G] [--confirm SHA256 --live]` | One guided step from the shadow plan, checked by fixed guards and proposal digest ([G-1](docs/architecture/current.md#passo-guiado-g1), [G-2](docs/architecture/current.md#passo-guiado-software-g2)); only on runtimes with `supports_guided` (since 1.0.0, proved in `examples/documents` and in software via `dispatch_pilot.guided_main`; `step` appears in `sawe --help` of the default CLI, where `OrcaRuntime` answers with error, exit code `1`; outside `v0.9.0`) | Without `--live`, proposes on a copy of the journal and writes nothing; **`--live` requires `--confirm` and is human only**, recording `guided_basis` in the reservation transaction |
-| `sawe dispatch TARGET [--live]` | Evaluates, and observes by default | **`--live` executes and is human only** |
 | `sawe demo FILE` | Local demonstration, in memory | No journal, Orca or OPA |
 
 Details of each command, its fields and its limits are in [current.md](docs/architecture/current.md): [`next`](docs/architecture/current.md#fluxo-de-software-next), [operations](docs/architecture/current.md#observacao-gerenciada), [`context`](docs/architecture/current.md#observacao-e-contexto-f10), [guards](docs/architecture/current.md#operacao-e-guardas).
@@ -120,12 +115,7 @@ Details of each command, its fields and its limits are in [current.md](docs/arch
 ### Operations, XDG and overrides
 
 - `XDG_CONFIG_HOME` (default `~/.config`) holds `sawe/` configuration; `XDG_STATE_HOME` (default `~/.local/state`) holds `sawe/journal.db`. `--config-dir` and `--state-dir` override.
-- A profile keeps stable project settings (`repository`, `worker_limit`, default `agent`/`model`). Per-operation values override them: `sawe check OWNER/REPO#N --profile NAME --task task_x --worktree identity:y --model m`. The target also overrides the profile's repository and issue.
-- Authorization may bind itself to a profile, target, parameters digest and capacity limit; a mismatched authorization is refused.
-- One authorization can dispatch a review and publish its report (since 1.1.0, [#106](https://github.com/A11yDevs/sawe/issues/106), experimental): `python -m sawe_orca.grants review OWNER/REPO#PR --profile NAME --purpose PURPOSE --agent AGENT --model MODEL --output FILE` shows what it covers and writes the file only after a human types `AUTHORIZE` on a terminal (`AUTORIZO` up to 1.1.x). Keep the file until the review is published or the authorization expires (4 hours by default, 8 at most). [Details and limits](docs/architecture/current.md#uma-autorizacao-por-parecer).
-- If that authorization expired and the review is ready, another one can be given for that very text (experimental, SEP-0004): `python -m sawe_orca.grants publish OPERATION --profile NAME --body-file TEXT --output FILE` shows the whole text, says why if it could not be published now, and writes the file only after a human types `AUTHORIZE`. Give that file, and the same text, to `review publish`. It dispatches nothing. [Details and limits](docs/architecture/current.md#autorizar-de-novo).
-- A profile can say what the agent of each purpose does without asking (since 1.1.0, [#107](https://github.com/A11yDevs/sawe/issues/107) and [#108](https://github.com/A11yDevs/sawe/issues/108), experimental, for agy and OpenCode). The authorization of the dispatch covers that set, anything else is refused or asked, and a worktree where the set is not applied is not dispatched to. On OpenCode the set is a file of rules that stays in the worktree until `worker permissions remove`. It is not a sandbox. On OpenCode, `sawe operation track` tells in `permissions_in_force` whether the agent of the set was the one that acted, and `worker permissions log` lists what OpenCode refused, with what could not be read in `unread` (since 1.2.0, [#119](https://github.com/A11yDevs/sawe/issues/119)). [Details and limits](docs/architecture/current.md#permissoes-por-finalidade).
-- Whoever coordinates, or a panel, asks by name for a consumer that the profile declares (experimental, SEP-0006, 1.4.0): `sawe --profile NAME --consumer CONSUMER workflow.context@1 '{"target":"OWNER/REPO#N"}'`, and `--mode execute` before the name of what records. **The name of a consumer is a scope: it says what may be asked with it, and does not prove who asks.** Any process of this machine can write it, and it gives no authority: every effect is still for a person. To use it: (1) declare `operations.consumers` in the profile, as below; (2) put a `consumer.rego` in the `policies` of your domain, starting from `tests/fixtures/domains/orca-pilot/policies/consumer.rego`, which may deny what the profile lists and opens nothing else. Each record by name keeps for which consumer it was asked (`events[].by` of `workflow.operation@1`, null for what a command recorded), and registering the same dispatch in another way is refused with `RECORDED_OTHERWISE`, with nothing changed. This is mediation and not isolation. [Details and limits](docs/architecture/current.md#consumidores).
+- Whoever coordinates, or a panel, asks by name for a consumer that the profile declares (experimental, SEP-0006, 1.4.0): `sawe --profile NAME --consumer CONSUMER workflow.context@1 '{"target":"OWNER/REPO#N"}'`, and `--mode execute` before the name of what records. **The name of a consumer is a scope: it says what may be asked with it, and does not prove who asks.** Any process of this machine can write it, and it gives no authority. To use it: (1) declare `operations.consumers` in the profile, as below; (2) put a `consumer.rego` in the `policies` of your domain, starting from `tests/fixtures/domains/software-development/policies/consumer.rego`, which may deny what the profile lists and opens nothing else. Each record by name keeps for which consumer it was asked (`events[].by` of `workflow.operation@1`, null for what a command recorded), and registering the same dispatch in another way is refused with `RECORDED_OTHERWISE`, with nothing changed. This is mediation and not isolation. [Details and limits](docs/architecture/current.md#consumidores).
 
   ```json
   {"operations": {
@@ -136,12 +126,9 @@ Details of each command, its fields and its limits are in [current.md](docs/arch
     }
   }}
   ```
-- A review that ended well can be published before or after `sawe operation track` (since 1.2.0, [#117](https://github.com/A11yDevs/sawe/issues/117); up to 1.1.0, tracking it first closed its publication). The connection to GitHub is opened before the only call is reserved (since 1.2.0, [#115](https://github.com/A11yDevs/sawe/issues/115)), so a certificate that this Python does not trust spends nothing; `sawe doctor` checks it as `github-tls`. If the authorization expires, or there is no credential, before the review is sent, the call is recorded as not sent, the answer says `outcome: "not_sent"`, and publishing takes another request with a valid authorization.
-- Before a dispatch, SAWE checks that the calling terminal is of the Run of the task and that OpenCode lists the model (since 1.2.0, [#116](https://github.com/A11yDevs/sawe/issues/116)): it refuses with `TERMINAL_NOT_OF_RUN` or `MODEL_NOT_LISTED`, and records nothing. A model that agy does not list is only warned of. What could not be read is told in `notes` and refuses nothing. The authorization is looked at once more right before the start, and what Orca says of a failed dispatch is shown, in the message and in `cause`, and never recorded: the journal keeps the kind of the error and its code, if it is a known one. `grants review` checks the profile and the model before it asks for `AUTHORIZE`, and `worker permissions show` has a `task_text` to paste in the task (since 1.2.0, [#118](https://github.com/A11yDevs/sawe/issues/118)). [Details and limits](docs/architecture/current.md#antes-do-despacho).
-- A dispatch that Orca refused stays `uncertain`, unless Orca itself says that nothing changed (then it is `not_committed`, and another one needs only `--supersedes`), and its answer says how a human closes it (since 1.2.0, [#114](https://github.com/A11yDevs/sawe/issues/114)): `python -m sawe_orca.grants settle OP --profile NAME --output FILE`, from 210 seconds after the failure. It reads Orca, asks for the word `AUTHORIZE` on a terminal and prints the command to run. In any doubt nothing is written, and the reason is told.
 - A journal has a format. A file of any other format, such as those of releases before 0.2.0, is refused without changing it, and there is no import. Give each release its own state directory and never run two on the same one.
 - A worker that has ended is not a delivery, a delivery is not a proven objective, and a receipt is never taken for an effect. `sawe reconcile` asks Orca for each dispatch by its id and never turns worker completion into task success.
-- Capacity is counted over every page of Orca's worker list. If the inventory is incomplete, nothing is dispatched. Since 1.1.0 ([#105](https://github.com/A11yDevs/sawe/issues/105)) the list is asked for in a way that does not depend on the terminal or the worktree SAWE is called from; if Orca still lists the workers of one Run alone, the dispatch is refused, and a policy with the current rules says `ORCA_ONE_RUN_ONLY`. `sawe next` and `sawe operation` do not read it.
+- `sawe status` and `sawe doctor` read every page of Orca's worker list, in a way that does not depend on the terminal they are called from, and say if it is not whole. `sawe next` and `sawe operation` do not read it.
 
 ### Moving between versions
 
@@ -167,30 +154,20 @@ Only with the maintainer's authorization, with new dispatches suspended and ever
 - 1.2.0rc4 (the last candidate, with the same code as 1.2.0; [notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.2.0rc4.md)): the way back to 1.1.0 is the one of 1.2.0.
 - 1.2.0 (journal format unchanged; less finished work lost, and an entry for a role that coordinates; [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.2.0.md)): `user_version=1`, and profiles, authorization files and policies of 1.1.0 keep their meaning; the word to type is now `AUTHORIZE`. Before upgrading, close or reconcile what 1.1.0 can close (what it cannot stays as it is), keep a copy of the journal made with SQLite's `.backup` and check it with `pragma integrity_check`, and install it in its own environment. The journal is used by one version at a time. Going back to 1.1.0: suspend new effects and make another copy; read Orca and GitHub again; with 1.2.0, publish the reviews still owed and track or close the open operations, without repeating what is uncertain; run `worker permissions remove` in every worktree that has a set or the rules of a role, once no worker uses them; delete the open authorizations; use 1.1.0 again **with the journal as it is**. The older copy is no way back after an effect: it does not know the worker that was started or the review that was published, and 1.1.0 would accept to do it again. If the current journal cannot be used, stop and ask the maintainer. 1.1.0 shows a call that was not sent as one in doubt, and does not repeat it. Checked with both wheels in `tests/test_compatibility.py`. From one of its candidates, only the environment changes: the journal, the profile, the policies and the authorizations are the same, and a call that 1.2.0rc1 left in doubt is not made again. Since 1.2.0rc4 a human may close its operation.
 - 1.3.0 (journal format unchanged; names with a version for queries and records, and authorizations bound to the configuration; [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.3.0.md)): `user_version=1`, and profiles, authorization files and policies of 1.2.0 keep their meaning. Before upgrading, close or reconcile what 1.2.0 can close, keep a copy of the journal made with SQLite's `.backup`, and install it in its own environment, with access to GitHub to download the CTK. The journal is used by one version at a time. SAWE neither finds nor replaces an old copy of `coordinator-sawe.json`: until someone replaces it, by the [recipe](https://github.com/A11yDevs/sawe/blob/v1.3.0/docs/architecture/papel-por-nome.md), the commands stay open to that agent. Rules written by `worker permissions apply --role` have to be applied again. Going back to 1.2.0: suspend new effects and make another copy; with 1.3.0, publish the reviews still owed and track or close the open operations, without repeating what is uncertain; delete the open authorizations, because 1.2.0 ignores `configuration`, and one written under it would be valid under any configuration; put back the rules of the agent together with the wheel; use 1.2.0 again **with the journal as it is**. The older copy is no way back after an effect.
-- 1.4.0 (in development; journal format unchanged; declared consumers): `sawe-role`, its rules for OpenCode and `worker permissions … --role` are gone, and **a profile that still has `operations.roles.NAME.actions` is refused by every command** (`ROLE_ACTIONS`). Before installing it: move each of those lists to `operations.consumers.NAME.capabilities`, with the names that have a version (`operation track` is `workflow.track@1`); put `consumer.rego` in the `policies` of your domain in place of `role.rego`; add `--consumer NAME` to every request by name; and take out of the host the rules that opened `sawe-role`. `operations.roles` stays for the roles of the purposes. A 1.3.0 journal is read as it is: what it recorded has no consumer. Going back to 1.3.0: put back the profile and the policy; the journal does not need to be restored, and 1.3.0 shows the new `requested` events as any other. An attempt that ended without proof no longer holds the work once a later one of the same work proves the same objective: `context` says which (`superseded_by`), nothing new is recorded, and 1.3.0 over the same journal holds the work again. A profile may say which checks of compliance the later one resolves (`operations.resolved_by_substitute`); without it, none.
+- 1.4.0 (in development; journal format unchanged; SAWE observes, records and verifies, and executes nothing): **what is still open has to be settled with 1.3.0 before**, because `sawe operation close` and `recover`, the publication of reviews and `python -m sawe_orca.grants` are gone, with `dispatch`, `check`, `step`, `worker permissions` and every authorization ([what left, and what is in its place](docs/architecture/current.md#o-que-saiu-na-1-4-0)). An operation that was bound with a contract and has no answered publication stays unproven. Old configuration is refused, and the message says what to take out: `operations.contracts`, `operations.permission_sets`, `permissions` of a purpose, `requires` of a role, `authorization` and `permissions` in `compliance`, and `domain.json` with `schema_version` 1 (write 2, leave out `policy`, make `capabilities` a list of names). Delete `pilot.json` and the open authorizations: nothing reads them, and 1.3.0 would. Also: `sawe-role`, its rules for OpenCode and `worker permissions … --role` are gone, and **a profile that still has `operations.roles.NAME.actions` is refused by every command** (`ROLE_ACTIONS`). Before installing it: move each of those lists to `operations.consumers.NAME.capabilities`, with the names that have a version (`operation track` is `workflow.track@1`); put `consumer.rego` in the `policies` of your domain in place of `role.rego`; add `--consumer NAME` to every request by name; and take out of the host the rules that opened `sawe-role`. `operations.roles` stays for the roles of the purposes. A 1.3.0 journal is read as it is: what it recorded has no consumer. Going back to 1.3.0: put back the profile, the domain descriptor and the policies; the journal does not need to be restored, and 1.3.0 shows the new `requested` events as any other. An attempt that ended without proof no longer holds the work once a later one of the same work proves the same objective: `context` says which (`superseded_by`), nothing new is recorded, and 1.3.0 over the same journal holds the work again. A profile may say which checks of compliance the later one resolves (`operations.resolved_by_substitute`); without it, none.
 
-## Orca pilot (operator-supervised, not a security boundary)
+## With Orca
 
-The pilot is read-only by default and no test or CI job launches a live worker.
+No test or CI job launches a live worker, and live Orca integration has not been tested in the packaging environment.
 
 1. Register this Git checkout in Orca with Add Repo. `orca.yaml` optionally prepares a per-worktree venv. No automatic agent launches.
-2. In the existing Coordinator environment, run `orca status --json`, `orca skills get orchestration --full`, `orca orchestration worker-start --help` and `gh auth status`. Verify the installed CLI supports the documented flags and returns the expected JSON envelope. See https://orca.dev/docs/cli/orchestration.
-3. The human creates an existing supervised task with the correct brief, issue URL, role skill, ACP and authorization; identifies the exact existing worktree; verifies dependencies, exclusive writer, current global worker budget (at most seven occupied), selected account, installed environment/model and sufficient quota. The pilot does not create tasks, choose models or derive authorization from GitHub. Do not proceed if another writer or launch could race.
-4. Create a profile under `~/.config/sawe/profiles/` with the target fields (`repository`, `issue`, `task_id`, `worktree`, `agent`, `model`) and keep authorization separate: copy `examples/pilot.json` to `~/.config/sawe/pilot.json`, fill in a short expiry with timezone, and only the human changes the four approval/attestation fields after verification. The example is deliberately expired and denied. Protect the config, the executable, policies and journal from agent modification. For the pilot, do not give the Coordinator live launch permission. What its agent may run is for the rules of its own host, which are yours to write: the simplest is to open only the names with a version, for one consumer, such as `sawe --profile PROFILE --consumer coordinator workflow.status@1 '{}'`, and no command of `sawe` but its help. The profile has to declare that consumer, and the domain needs the policy `consumer.rego` ([details](docs/architecture/current.md#consumidores)). This is mediation and not isolation: an agent that runs another program goes round it. A person uses the commands. `sawe check` evaluates the same without executing.
+2. Check `orca status --json` and `gh auth status`, and then `sawe doctor`.
+3. Create a profile under `~/.config/sawe/profiles/`, from one of `integration/profiles/`, and the domain it names.
+4. Whoever coordinates dispatches with Orca, and registers each dispatch right after: `sawe operation register`. Then `sawe operation track`, at each moment that matters. No polling.
 
-```sh
-sawe status
-sawe check 'OWNER/REPO#1'
-sawe dispatch 'OWNER/REPO#1'  # observe only
-# HUMAN ONLY, after inspecting the exact task/worktree and checking capacity again:
-sawe dispatch 'OWNER/REPO#1' --live
-```
+What the agent that coordinates may run is for the rules of its own host, which are yours to write: the simplest is to open only the names with a version, for one consumer, such as `sawe --profile PROFILE --consumer coordinator workflow.status@1 '{}'`, and no command of `sawe` but its help. The profile has to declare that consumer, and the domain needs the policy `consumer.rego` ([details](docs/architecture/current.md#consumidores)). This is mediation and not isolation: an agent that runs another program goes round it.
 
-The CLI issues `orca orchestration worker-start --task ... --worktree identity:... --agent ... --model ... --full --json` only after OPA allows the action. Actual receipt shape may vary by Orca version; no completion is inferred. `gh issue view` confirms the issue is open. No GH writes. No polling. Continue using native Orca events and ACP outside SAWE.
-
-The journal (`~/.local/state/sawe/journal.db`) is written before launch, in one transaction. **One launch attempt per operation**, even on timeout or error. A receipt does not prove effective model, completion or exit. `sawe status` reports this journal and the workers Orca lists. Never clear it to retry an uncertain launch. Inspect Orca task/dispatch, GitHub and worktree; only a human may archive the journal after confirming the outcome and absence of conflicting activity, then configure a new pilot. It serializes cooperating local SAWE calls only, not external launches.
-
-The config and journal are not a privilege boundary: a same-user process with arbitrary shell/file access can bypass them or call Orca directly. The rules of the Coordinator restrain an agent, not a process; OpenCode does not check where the output of an allowed command is redirected (the rules about `sawe` deny it for `sawe` only). The CLI accepts a config path for development; it must not be treated as human authentication. The Coordinator skill in `integration/SKILL.md` is read-only guidance; install only after reviewing permissions. Do not enable autonomous enforcement until the trusted configuration, inventory, authorization and runtime boundaries are implemented and tested. Live Orca integration has not been tested in the packaging environment.
+SAWE only reads Orca and GitHub, and writes only its journal (`~/.local/state/sawe/journal.db`). Only a human may archive it. The config and the journal are not a privilege boundary: a same-user process with arbitrary shell/file access can change them. The skill in `integration/SKILL.md` is guidance for whoever coordinates; install it only after reviewing it.
 
 ## CI
 

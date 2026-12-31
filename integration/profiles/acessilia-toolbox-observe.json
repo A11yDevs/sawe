@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "acessilia-toolbox-observe",
-  "domain": "acessilia-orca",
+  "domain": "software-development",
   "config": {
     "repository": "A11yDevs/acessilia-toolbox",
     "lifecycle": [
@@ -166,48 +166,18 @@
           "profiles": [
             "developer"
           ],
-          "writes": true,
-          "requires": [
-            {
-              "action": "edit",
-              "resource": "README.md"
-            },
-            {
-              "action": "shell",
-              "resource": "git commit -m message"
-            },
-            {
-              "action": "shell",
-              "resource": "git push origin HEAD"
-            },
-            {
-              "action": "skill",
-              "resource": "acessilia-developer"
-            }
-          ]
+          "writes": true
         },
         "reviewer": {
           "capability": "dispatch_reviewer",
           "profiles": [
             "reviewer"
-          ],
-          "requires": [
-            {
-              "action": "skill",
-              "resource": "acessilia-reviewer"
-            }
           ]
         },
         "architect": {
           "capability": "dispatch_architect",
           "profiles": [
             "architect"
-          ],
-          "requires": [
-            {
-              "action": "skill",
-              "resource": "acessilia-architecture-review"
-            }
           ]
         }
       },
@@ -266,22 +236,12 @@
             "satisfied",
             "unknown"
           ],
-          "permissions": [
-            "satisfied",
-            "conditional",
-            "unknown"
-          ],
           "runtime": [
             "satisfied",
             "unknown"
           ],
           "model": [
             "satisfied",
-            "unknown"
-          ],
-          "authorization": [
-            "satisfied",
-            "conditional",
             "unknown"
           ]
         }

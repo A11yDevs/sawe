@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "name": "software-development",
+  "version": "0.2.0",
+  "description": "The software domain, as the test suite defines it.",
+  "capabilities": [
+    "dispatch_developer",
+    "dispatch_reviewer",
+    "dispatch_architect",
+    "publish_review"
+  ]
+}
