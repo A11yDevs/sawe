@@ -4,12 +4,13 @@ Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../..
 
 ## Em andamento: 1.4.0 (SEP-0006)
 
-Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está autorizada; as outras PRs esperam a sua vez.
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b está autorizada; as outras PRs esperam a sua vez.
 
 | Arquivo | O que é |
 | --- | --- |
 | [plano.md](1.4.0/plano.md) | Parecer da base, o que os protótipos provaram, inventário do legado, PRs, critérios de saída, o corte e a atualização prevista da #170 |
 | [especificacao-consumidor.md](1.4.0/especificacao-consumidor.md) | E1-a, a primeira PR de código: o consumidor declarado. [Prompt](1.4.0/prompt-consumidor.md) e [protótipo](1.4.0/prototipo-consumidor.patch), descartável |
+| [especificacao-superacao.md](1.4.0/especificacao-superacao.md) | E1-b: a tentativa sem prova é superada por evidência. [Prompt](1.4.0/prompt-superacao.md) e [protótipo](1.4.0/prototipo-superacao.patch), descartável |
 | [plugin-orca.md](1.4.0/plugin-orca.md) | A prova da API do Orca, com o [script](1.4.0/poc-orca.py), e o recorte do painel só de leitura |
 | [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
 
