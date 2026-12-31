@@ -64,11 +64,11 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Cada especi
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
 | E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
 | E1-c | [Corte da execução](especificacao-corte.md): despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
-| E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
+| E1-d | [Uma só gramática](especificacao-gramatica.md): comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | [Painel do Orca](especificacao-painel.md), em outro repositório. **Obrigatória** desde 31/12/2026 | E1-d e o repositório; a prova da API já passou, com ressalva | Requisitos PN da especificação, e o painel visto em um workspace real |
 | E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d e E2 | R6-06 e R6-07 |
 
-A E2 bloqueia a E3: a 1.4.0 não sai sem o painel, por decisão do mantenedor em 31/12/2026. O primeiro lote dela pode correr junto com a E1-d. Usar o SAWE continua sem exigir o painel. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
+A E2 bloqueia a E3: a 1.4.0 não sai sem o painel, por decisão do mantenedor em 31/12/2026. O primeiro lote dela pode correr junto com a E1-d. Usar o SAWE continua sem exigir o painel. Entre a E1-a e a E1-d, `main` teve as duas gramáticas, e nenhuma release saiu nesse intervalo; desde a [#195](https://github.com/A11yDevs/sawe/pull/195), só há os nomes.
 
 ### 4.1 O recorte da E1-b
 
