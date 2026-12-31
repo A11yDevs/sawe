@@ -1,0 +1,35 @@
+# install.sh, on Linux. A Mac is checked by hand (docs/specs/1.4.0/especificacao-pacote.md).
+name: Installer
+on:
+  pull_request:
+    paths: ['install.sh', 'packaging/**', 'pyproject.toml', 'src/sawe_orca/**', '.github/workflows/installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, twice, over itself
+        run: |
+          export SAWE_SOURCE="$GITHUB_WORKSPACE"
+          sh install.sh && sh install.sh
+          test "$(ls "$HOME/.local/share/sawe-engine/versions" | wc -l)" = 1
+          command -v sawe opa
+      - name: A new configuration, with what the installer brought
+        run: |
+          sawe-setup --repository owner/project --yes || true   # nobody is logged in gh here
+          sawe host.diagnose@1 '{}' | grep '"status": "ok"'
+          sawe --profile project --consumer panel host.whoami@1 '{}' | grep '"recognized": true'
+          "$HOME"/.local/share/sawe-engine/versions/*/venv/bin/python -c 'import jsonschema'
+      - name: Take it out, and leave the configuration
+        run: |
+          sh install.sh --uninstall
+          ! command -v sawe && test ! -e "$HOME/.local/share/sawe-engine" && test -f "$HOME/.config/sawe/profiles/project.json"

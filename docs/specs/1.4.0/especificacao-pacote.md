@@ -10,15 +10,15 @@ Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambient
 
 | ID | Decisão |
 | --- | --- |
-| D-IN-1 | **Homebrew.** A fórmula traz o Python 3.13, o OPA e o `gh`, e põe a `sawe` onde o painel já procura: nenhuma preferência a preencher e nenhuma mudança no plugin. O `uv` instala em um comando, mas deixa o OPA e o `gh` à parte e põe a `sawe` em `~/.local/bin`, fora das pastas padrão do painel |
-| D-IN-2 | **A fórmula fica neste repositório**, em `Formula/`, sem outro repositório a manter. O custo é o endereço no `brew tap`. Um `homebrew-tap` próprio encurta o comando para `brew install A11yDevs/tap/sawe`, e pode vir depois |
-| D-IN-3 | **Dependências de Python fixadas por SHA-256, já compiladas.** O fonte do `clipspy` precisa de uma biblioteca em C que o Homebrew não tem |
+| D-IN-1 | **Um instalador próprio, `install.sh`, e não o Homebrew.** Um comando traz o Python 3.13 e, se faltar, o OPA, já compilados, para Mac Intel, Mac Apple e Linux. Ele não pede `sudo`, não atualiza nada que já exista e põe a `sawe` em `/opt/homebrew/bin` ou `/usr/local/bin`, onde o painel já procura: nenhuma preferência a preencher e nenhuma mudança no plugin. **O Homebrew foi a primeira escolha, e foi abandonado:** ele não publica mais pacotes prontos para Mac Intel, que é o do mantenedor, e deixa de rodar nele [em ou depois de setembro de 2027](https://docs.brew.sh/Support-Tiers). Lá, instalar compilaria o OPA, e podia atualizar o que a pessoa já usa |
+| D-IN-2 | **Tudo em uma pasta,** `~/.local/share/sawe-engine`, e só links fora dela. Uma versão nova é montada ao lado e provada antes de os links mudarem; se falhar, a anterior continua. `--uninstall` tira a pasta e os links, e não toca na configuração nem no journal. Um arquivo que não é do instalador nunca é trocado |
+| D-IN-3 | **O que vem de fora é conferido por SHA-256:** o `uv`, que só monta o ambiente, o OPA e as dependências de Python (`packaging/requirements.txt`), só já compiladas. O Python é o que o `uv` publica, conferido por ele. O código do SAWE, até a release, vem do GitHub sem hash, pela `main` ou pelo commit em `SAWE_REF` |
 | D-IN-4 | **O domínio de software e a política vão na wheel** (`sawe_orca/domains`), com um perfil inicial sem nada de um projeto. São iguais, byte a byte, aos que a suíte qualifica. A `sawe` não os lê de lá: quem vale é a cópia na pasta de configuração, que a pessoa pode mudar |
 | D-IN-5 | **`sawe-setup` é um programa à parte**, e não uma capacidade: ele escreve o que cada consumidor pode pedir. Emenda o §4 da SEP-0006 |
 | D-IN-6 | **A conversão só acontece a pedido,** depois de mostrar o que muda e de uma cópia da pasta inteira. Uma pendência antiga no journal, ou um journal que não se lê, a impede. A `sawe` continua recusando o formato antigo |
 | D-IN-7 | **Tudo ou nada.** O resultado é lido antes em uma cópia, como a `sawe` o leria. Um arquivo que ainda seria recusado é dito pelo nome, e nada é escrito |
 | D-IN-8 | **Um aceite do painel, com o pacote.** O roteiro do §7 da [especificação do painel](especificacao-painel.md) é feito com o pacote da candidata, e serve à E2-d e à E3. Se a wheel, o plugin ou o Orca mudar depois, a combinação nova é conferida, como já era |
-| D-IN-9 | **O que o validador de ACP pede vem na fórmula.** Ele roda com o Python da `sawe`, se o perfil não disser outro, e precisa do `jsonschema`. No aceite, sem ele, nenhum parecer foi julgado, e `host.doctor@1` dizia que tudo funcionava. Fora do Homebrew, instala-se o `jsonschema` no ambiente da `sawe`, ou o perfil diz outro Python em `acp_validator_python`. A `sawe` mesma não precisa dele. **`host.doctor@1` passa a rodar o validador de cada perfil**, com um envelope vazio, e acusa o que não roda, como `profile:NOME:acp-validator`. Um consumidor só vê o do seu perfil |
+| D-IN-9 | **O que o validador de ACP pede vem no pacote.** Ele roda com o Python da `sawe`, se o perfil não disser outro, e precisa do `jsonschema`. No aceite, sem ele, nenhum parecer foi julgado, e `host.doctor@1` dizia que tudo funcionava. Em outra instalação, instala-se o `jsonschema` no ambiente da `sawe`, ou o perfil diz outro Python em `acp_validator_python`. A `sawe` mesma não precisa dele. **`host.doctor@1` passa a rodar o validador de cada perfil**, com um envelope vazio, e acusa o que não roda, como `profile:NOME:acp-validator`. Um consumidor só vê o do seu perfil |
 
 ## 3. Requisitos
 
@@ -32,10 +32,10 @@ Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambient
 | IN-06 | Com pendência antiga, ou journal ilegível, nada é convertido. O journal nunca é escrito |
 | IN-07 | Um perfil que ainda seria recusado para tudo, e é dito pelo nome |
 | IN-08 | Política mudada pela pessoa, perfil já em dia e perfil de outro domínio ficam como estão; um arquivo que é link continua link |
-| IN-09 | A fórmula instala, e o teste dela passa, no Linux (workflow `Formula`) e em um Mac (à mão) |
+| IN-09 | O instalador instala, atualiza e se retira, no Linux (workflow `Installer`) e em um Mac (à mão). O que já existe com o mesmo nome o faz parar antes de baixar algo |
 | IN-10 | `host.doctor@1` acusa o validador que não roda, só ao perfil dele, e não confunde um envelope recusado com um validador que falta |
 
-IN-01 a IN-08 e IN-10 estão em `tests/test_setup.py`.
+IN-01 a IN-08 e IN-10 estão em `tests/test_setup.py`; o que o IN-09 tem sem rede, em `tests/test_install.py`.
 
 ## 4. O que não resolve
 
@@ -45,8 +45,8 @@ IN-01 a IN-08 e IN-10 estão em `tests/test_setup.py`.
 
 ## 5. Na release
 
-A fórmula aponta para um commit até a E3. Na release, `url` passa a ser a wheel qualificada, com o SHA-256 dela, `version` passa a `1.4.0`, e o recurso `setuptools` sai. Para a candidata, o mesmo, com a wheel dela.
+`install.sh` instala a `main` até a E3. Na release, ele passa a baixar a wheel qualificada e a conferir o SHA-256 dela, e o `setuptools`, que só a constrói, sai. Para a candidata, o mesmo, com a wheel dela.
 
 ## 6. Fora
 
-PyPI, que não aceita a dependência do CTK por endereço; instalador `.pkg`; escolher o perfil em uma lista no painel, que muda o plugin e pede novo aceite.
+PyPI, que não aceita a dependência do CTK por endereço; instalador `.pkg`; Homebrew, que pode voltar para Mac Apple se alguém pedir; instalar o `gh`, que o instalador só acusa; escolher o perfil em uma lista no painel, que muda o plugin e pede novo aceite.

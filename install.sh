@@ -1,0 +1,138 @@
+#!/bin/sh
+# Installs SAWE for this account, with its own Python and, if there is none, OPA. No sudo, no Homebrew, and nothing that is there is updated.
+#
+#   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh -s -- --uninstall
+#
+# SAWE_REF: which commit, branch or tag (main). SAWE_SOURCE: a checkout, instead of that. SAWE_BIN: the folder of the commands.
+# SAWE_NO_SETUP=1: do not go on to sawe-setup. What a person reads is in Portuguese. See docs/specs/1.4.0/especificacao-pacote.md.
+set -eu
+umask 022
+
+UV=https://files.pythonhosted.org/packages
+OPA=https://github.com/open-policy-agent/opa/releases/download/v1.23.2
+
+die() { echo "Parei: $*" >&2; exit 1; }
+
+get() { # URL FILE SHA256
+  curl -fsSL --retry 3 -o "$2" "$1" || die "não consegui baixar $1"
+  if command -v sha256sum >/dev/null 2>&1; then found=$(sha256sum "$2"); else found=$(shasum -a 256 "$2"); fi
+  [ "${found%% *}" = "$3" ] || die "o que veio de $1 não é o esperado (SHA-256)"
+}
+
+# A link in the folder of the commands is of this script if it leads to the folder that it keeps.
+ours() { [ -L "$1" ] && case $(readlink "$1") in "$app"/*) true ;; *) false ;; esac; }
+
+folder() {
+  if [ -n "${SAWE_BIN:-}" ]; then echo "$SAWE_BIN"; return; fi
+  # The panel of Orca looks in the first two, whatever the PATH is.
+  for one in /opt/homebrew/bin /usr/local/bin; do
+    if [ -d "$one" ] && [ -w "$one" ]; then echo "$one"; return; fi
+  done
+  echo "$HOME/.local/bin"
+}
+
+uninstall() {
+  for name in sawe sawe-setup opa; do
+    for one in "$bin" /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do if ours "$one/$name"; then rm "$one/$name"; fi; done
+  done
+  [ ! -f "$app/.sawe-install" ] || rm -rf "$app"
+  echo "SAWE retirado. A configuração e o journal continuam onde estavam."
+}
+
+main() {
+  case ${HOME:-} in /*) ;; *) die "HOME não é uma pasta" ;; esac
+  data=${XDG_DATA_HOME:-$HOME/.local/share}
+  case $data in /*) ;; *) die "XDG_DATA_HOME não é um caminho completo" ;; esac
+  app=$data/sawe-engine bin=$(folder)
+  case $bin in /*) ;; *) die "SAWE_BIN não é um caminho completo" ;; esac
+  case ${1:-} in
+    "") ;;
+    --uninstall) uninstall; return ;;
+    *) die "opção desconhecida: $1. Só há --uninstall" ;;
+  esac
+  for name in curl tar unzip; do command -v "$name" >/dev/null 2>&1 || die "falta o programa $name"; done
+  if [ -e "$app" ] && [ ! -f "$app/.sawe-install" ]; then die "$app já existe, e não foi feita por este instalador"; fi
+  for name in sawe sawe-setup; do
+    if [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; then ours "$bin/$name" || die "$bin/$name já existe, e não é deste instalador. Tire-o, ou diga outra pasta em SAWE_BIN"; fi
+  done
+
+  case $(uname -s)-$(uname -m) in
+    Darwin-x86_64)
+      uv=$UV/cc/44/25800c67dc2bfc113b878c51d46efb9de2db785315106197530caa393fdf/uv-0.14.0-py3-none-macosx_10_12_x86_64.whl
+      uv_sha=278b26679b8213678e50c675d44fe374086ae4451c10503021fba1745af1317f
+      opa=darwin_amd64 opa_sha=69ba51f90105339b3803f57a855d01f8db1480616cd2a35d5630c3063aac1358 ;;
+    Darwin-arm64)
+      uv=$UV/4f/b6/53273f03693939d28b735d44d37dadd578187efefab8f91e1b3fdfb5dbfe/uv-0.14.0-py3-none-macosx_11_0_arm64.whl
+      uv_sha=facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee
+      opa=darwin_arm64_static opa_sha=be2c309fcc165ff6a8b265ff04b5e96be8b7898c9e3f655542d3a40999479088 ;;
+    Linux-x86_64)
+      uv=$UV/82/2e/71128f4d8235d7d82560f0c9ab305f26880a2122e4402f464dff7aae14f1/uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+      uv_sha=db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66
+      opa=linux_amd64_static opa_sha=287fd4055e516c612d6beaf04d29413cdea2c3bcbac57d8e0b385f83ec025c5b ;;
+    Linux-aarch64)
+      uv=$UV/c3/9c/539451da25a0501c0512317f41678d73a97601e29693ea0737a4b3967c24/uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl
+      uv_sha=8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3
+      opa=linux_arm64_static opa_sha=180f52928b6463ea98c00888bcc2b099cfe2a0bbe1ba167d30c3fe9a1ea050cb ;;
+    *) die "não há pacote para $(uname -s) $(uname -m)" ;;
+  esac
+
+  mkdir -p "$app/versions" "$bin"
+  : > "$app/.sawe-install"
+  new=$app/versions/$(date +%Y%m%d%H%M%S)-$$
+  mkdir "$new" "$new/tmp"
+  # Until the links lead to the new one, what was installed goes on working, and a failure leaves nothing behind.
+  trap 'rm -rf "$new"' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  echo "Baixando o SAWE..."
+  if [ -n "${SAWE_SOURCE:-}" ]; then source=$SAWE_SOURCE; else
+    curl -fsSL --retry 3 -o "$new/tmp/sawe.tar.gz" "https://github.com/A11yDevs/sawe/archive/${SAWE_REF:-main}.tar.gz" || die "não consegui baixar o SAWE"
+    source=$new/tmp/source
+    mkdir "$source"
+    tar -xzf "$new/tmp/sawe.tar.gz" -C "$source" --strip-components 1
+  fi
+  get "$uv" "$new/tmp/uv.zip" "$uv_sha"
+  unzip -q "$new/tmp/uv.zip" -d "$new/tmp/uv"
+  uv=$(find "$new/tmp/uv" -type f -name uv)
+  chmod +x "$uv"
+
+  echo "Instalando com um Python próprio..."
+  export UV_CACHE_DIR="$new/tmp/cache" UV_PYTHON_INSTALL_DIR="$new/python" UV_NO_CONFIG=1
+  "$uv" venv -q --managed-python --python 3.13 "$new/venv" || die "não consegui instalar o Python"
+  "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/requirements.txt" || die "não consegui instalar as dependências"
+  echo "setuptools==84.2.1" > "$new/tmp/build.txt"
+  "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --build-constraints "$new/tmp/build.txt" "$source" || die "não consegui instalar o SAWE"
+
+  # An OPA that is there is used, unless it is the one that this script brought before.
+  there=$(command -v opa || true)
+  brings=
+  if [ -z "$there" ] || ours "$there" || ours "$bin/opa"; then
+    get "$OPA/opa_$opa" "$new/venv/bin/opa" "$opa_sha"
+    chmod +x "$new/venv/bin/opa"
+    brings=opa
+  fi
+  # The rules are the native part. With no configuration the answer is "blocked", and the check of the rules is what matters.
+  XDG_CONFIG_HOME="$new/tmp/none" XDG_STATE_HOME="$new/tmp/none" "$new/venv/bin/sawe" host.diagnose@1 '{}' > "$new/tmp/told" || true
+  grep -q '"check": "rules", "ok": true' "$new/tmp/told" || die "o que foi instalado não funciona aqui"
+  rm -rf "$new/tmp"
+
+  trap - EXIT
+  for name in sawe sawe-setup $brings; do
+    if [ -e "$bin/$name" ] && ! ours "$bin/$name"; then continue; fi
+    ln -sfn "$new/venv/bin/$name" "$bin/$name"
+  done
+  for old in "$app"/versions/*; do [ "$old" = "$new" ] || rm -rf "$old"; done
+
+  echo "Instalado: $bin/sawe"
+  case :$PATH: in *":$bin:"*) ;; *) echo "Atenção: $bin não está no PATH. Acrescente-a, e no plugin do Orca informe o caminho $bin/sawe." ;; esac
+  command -v gh >/dev/null 2>&1 || echo "Falta o gh: https://cli.github.com. Depois, rode gh auth login."
+  if [ -z "${SAWE_NO_SETUP:-}" ] && [ -t 1 ] && (: < /dev/tty) 2>/dev/null; then
+    echo
+    "$bin/sawe-setup" < /dev/tty || echo "Quando resolver o que falta, rode: sawe-setup"
+  else
+    echo "Agora rode: sawe-setup"
+  fi
+}
+
+main "$@"

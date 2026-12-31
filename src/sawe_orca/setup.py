@@ -230,7 +230,7 @@ def _checked(composition: Composition, layout: ConfigLayout, journal: Path, say:
     checks = installation(composition, layout, journal)
     for runtime in composition.runtimes:
         checks.extend(runtime.doctor(layout))
-    solve = {"opa": "instale o opa: brew install opa", "gh-auth": "rode: gh auth login", "orca": "sem o Orca não há painel nem registro de despachos",
+    solve = {"opa": "instale o OPA 1.x: https://www.openpolicyagent.org", "gh-auth": "rode: gh auth login", "orca": "sem o Orca não há painel nem registro de despachos",
              "orca-workers": "não consegui ler os workers do Orca"}
     for check in checks:
         say(f"  {'ok   ' if check['ok'] else 'FALTA'} {check['check']}" + (
