@@ -126,7 +126,7 @@ Cada uma tem de derrubar um teste:
 
 Os do [AGENTS.md](../../../AGENTS.md#gates), e o workflow `Installer`. Nada roda na configuração real: os testes usam as pastas temporárias de `tests/test_setup.py`.
 
-**Antes do merge:** conferir o SHA-256 da política na wheel publicada da 1.4.0. Hoje, em `db607e7`, é `7f8979c9…1484da`. Se a 1.4.0 sair de outro commit com outra política, o arquivo de versões muda.
+**Conferido em 31/12/2026:** a política na wheel publicada da 1.4.0 (`92e7dae1…de1d90`) tem o SHA-256 `7f8979c90707c51fa8c0666453cfc371bc6c2e948a48845458b4025e291484da`, o mesmo que o protótipo usa.
 
 ## 7. Fora do escopo
 
