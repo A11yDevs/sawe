@@ -14,7 +14,7 @@ O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md
 | --- | --- |
 | D-VP-1 | **Uma consulta nova, `workflow.plan.check@1`.** `planning.verify@1` não muda: é neutra e não lê trabalho nenhum |
 | D-VP-2 | **A entrada é fechada:** `target`; `steps`, de 1 a 64 itens, cada um com `action` e, se quiser, `capability` e `purpose`; e, opcionais, `goal`, `catalog` e `based_on`. Não há texto livre, efeito, fato ou precondição vindos de quem propõe |
-| D-VP-3 | **`base`, nova em `workflow.plan@1` e na avaliação:** `snapshot` e um SHA-256 da forma canônica de revisão, domínio da IR, estado inicial e o que era permitido na leitura. O objetivo não entra: a mesma leitura tem a mesma base para qualquer objetivo |
+| D-VP-3 | **`base`, nova em `workflow.plan@1` e na avaliação:** `snapshot` e um SHA-256 da forma canônica de revisão, domínio da IR, estado inicial e o que era permitido na leitura. O objetivo não entra: a mesma leitura tem a mesma base para qualquer objetivo. Por isso ela é calculada sobre os fatos de **todos** os objetivos do catálogo; um que a leitura não disse, e que o objetivo pedido não usa, entra como desconhecido e não invalida o plano. A IR respondida continua a do objetivo pedido. Sem transições, `base` é `null` |
 | D-VP-4 | **Seis respostas,** na ordem do §3. A primeira que servir vale |
 | D-VP-5 | **O avaliador é o do planejador.** Precondições, guardas, retenções e efeitos vêm das mesmas funções. Não há segunda tabela de regras |
 | D-VP-6 | **Só `valid` responde `ok`.** Quem olha só o código de saída não toma uma recusa por aprovação |
@@ -36,7 +36,9 @@ O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md
 | 8 | Todos passam, e não se sabe se o objetivo foi alcançado | `unknown` | `unknown` | `goal_unknown` |
 | 9 | Todos passam, e o objetivo é alcançado | `valid` | `ok` | — |
 
-`stale` usa o envelope `unknown` pelo mesmo motivo de `CHANGED_MEANWHILE`: é preciso ler de novo. O perfil sem catálogo continua respondendo `PLANNING_NOT_ENABLED`, e um catálogo do domínio que não vale, `INVALID_MODEL`.
+`stale` usa o envelope `unknown` pelo mesmo motivo de `CHANGED_MEANWHILE`: é preciso ler de novo. Um perfil sem catálogo responde o mesmo que em `workflow.plan@1`: `error`, com `REQUEST_FAILED`. Um catálogo do domínio que não vale responde `INVALID_MODEL`.
+
+**Sem transições, não há base de agora:** PR mesclada ou fechada, ou revisão desconhecida. As linhas 1 e 2 continuam a vir antes. Depois, a resposta é `unknown`, com `base: null` e as razões da leitura, também quando veio `based_on`: `stale` só se diz com as duas bases.
 
 **Cada passo** traz `action`, `stage`, `capability`, `human_only`, `expected_only`, `predicted_only`, `relies_on_predicted`, se houver, e `admitted`: `true`, `false` ou `null`. A avaliação para no primeiro que não passa. Os seguintes não aparecem.
 
@@ -71,7 +73,8 @@ O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md
 - `based_on` malformado: só não coincide, logo `stale`;
 - proposta malformada com base antiga: `invalid_proposal`;
 - 64 e 65 passos: o primeiro vai à linha 2, o segundo o schema recusa;
-- leitura que não chega a produzir transições: `unknown`, e nunca o `abstain` do planejador.
+- leitura que não chega a produzir transições, com e sem `based_on`: `unknown`, com `base: null`, e nunca o `abstain` do planejador;
+- catálogo com dois objetivos, um deles com um fato que nenhuma ação usa: a base é a mesma para os dois.
 
 **Modelo formal.** Nenhum estado novo e nenhuma escrita: `Kernel.tla` e o modelo da mediação não mudam. Se mudarem, parar e relatar.
 
