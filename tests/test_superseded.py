@@ -596,6 +596,35 @@ def test_ce_05_what_was_dismissed_before_it_was_followed_is_still_what_was_publi
     desk.holds(a, "evidence_contradicted")
 
 
+@pytest.mark.parametrize("unknown", [{"includesCreatedEdit": None}, {"commit": None}])
+def test_ce_05_a_dismissal_is_seen_also_when_the_rest_of_the_review_is_not_known(desk, unknown):
+    """R191-05: what is not known of it would be ``evidence_not_read``; that it was dismissed is known."""
+    desk.kind = "technical_review"
+    a, _ = reviewed(desk, publishes=False), reviewed(desk)
+    review = desk.pull.reviews[-1]
+    review.update(unknown)
+    desk.holds(a, "evidence_not_read")
+    review["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
+    """R191-05: the same report was published twice, both prove it, and only one was dismissed."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    one = desk.pull.reviews[-1]
+    desk.pull.post(one["body"], "review")
+    twin = desk.pull.reviews[-1]
+    twin.update({k: v for k, v in one.items() if k not in ("id", "fullDatabaseId", "url")})
+    proof, = desk.told(b)["delivery"]["proofs"]
+    other = {**proof, "publication": {**proof["publication"], "number": int(twin["id"].partition("_")[2]), "node": twin["id"]}}
+    desk.change(b, "observation", "delivery", "proofs", [proof, other][::-1 if first else 1])
+    desk.lets_go(a, b)
+    twin["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+
+
 @pytest.mark.parametrize("state, why", [("PENDING", "evidence_contradicted"), (None, "evidence_not_read"), ("NEW", "evidence_not_read")])
 def test_ce_05_a_review_that_nobody_sees_or_in_a_state_that_is_not_known(desk, state, why):
     desk.kind = "technical_review"

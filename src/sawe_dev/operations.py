@@ -254,10 +254,10 @@ def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], rep
     told, dates = True, []
     for report in delivery["confirmed"]:
         proofs = [p for p in recorded_proofs(delivery) if p["report"] == report]
+        if any(_dismissed(p, published, repository, pr) for p in proofs):  # contested: it does not stand any more (SEP-0006, §6)
+            return False, None
         found = [witness(p, published, repository, pr) for p in proofs]
         there = next((artifact for artifact, _ in found if artifact is not None), None)
-        if there is not None and there.get("state") == DISMISSED:  # it was published, and does not stand any more (SEP-0006, §6)
-            return False, None
         if there is not None:
             dates.append(moment(there["snapshot"]))
         elif report in unjudged or any(why in _UNTOLD for _, why in found) or any(
@@ -298,6 +298,14 @@ def witness(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]]
             return None, "edited" if artifact.get("edited") else "edition_unknown"
         return (None, artifact["inadmissible"]) if "inadmissible" in artifact else (artifact, None)
     return None, "not_found"
+
+
+def _dismissed(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str, pr: int) -> bool:
+    """Whether the review that a proof is of was dismissed, also when not enough is known of it to say what ``witness`` says."""
+    was = proof["publication"] or {}
+    return was.get("number") is not None and any(
+        artifact.get("state") == DISMISSED and all(bound(artifact, repository, pr)[k] == was.get(k) for k in ("repository", "pr", "kind", "number"))
+        for artifact in (published.get(proof["report"]) or {}).get("copies", ()))
 
 
 def standing(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]], repository: str, pr: int) -> Mapping[str, Any] | None:
