@@ -95,7 +95,7 @@ A continua em `held` e em todos os outros cálculos.
 | SE-10 | `workflow.context@1` não sugere a decisão `abandon_operation` para uma A superada |
 | SE-11 | A skill diz: acompanhe a tentativa que terminou **antes** da que a substitui, e o que cada código pede |
 
-Com várias candidatas que servem, vale a concluída há mais tempo. A resposta não depende da ordem de registro.
+Com várias candidatas que servem, vale a concluída há mais tempo entre as que têm `satisfied` em toda checagem declarada pelo perfil (D-SE-6); se nenhuma tem, a concluída há mais tempo. A resposta não depende da ordem de registro.
 
 ## 5. Oráculo
 

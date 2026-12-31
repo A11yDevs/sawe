@@ -1542,7 +1542,7 @@ class OrcaRuntime:
         followed = [r for r in records if is_followed(r)]
         if not followed:
             return {}, {}, {}
-        found = self._superseded(journal, read, link, followed, targets)
+        found = self._superseded(journal, read, link, followed, targets, resolves)
         gone = released(followed, found, *self._policy(profile, transitions), CHECKS, resolves)
         return ({r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in followed}, gone,
                 self._held(profile, followed, transitions, gone))
@@ -1559,7 +1559,7 @@ class OrcaRuntime:
 
     @staticmethod
     def _superseded(journal: Journal, read: Reading, link: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
-                    targets: Iterable[str]) -> dict[str, dict[str, Any]]:
+                    targets: Iterable[str], resolves: Iterable[str]) -> dict[str, dict[str, Any]]:
         """Which of them another one superseded, by what the journal recorded and by the publications of now."""
         repository, pr = read.repository, read.number
         # The issue and the PR are the same work only if what links them is more than a statement.
@@ -1576,7 +1576,8 @@ class OrcaRuntime:
                     "began": asked.get("started_at"), "other_began": other.get("started_at"), "other_delivered": delivered,
                     **({"ended": worker["ended_at"]} if "ended_at" in worker else {})}
         # An operation with a contract is proven only by the call that SAWE itself makes, and the two are not compared yet (D-SE-7).
-        return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False)
+        return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False,
+                                       resolves=resolves)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

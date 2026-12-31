@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -367,6 +367,18 @@ def test_aj_05_aj_06_a_check_goes_only_if_the_profile_says_so_and_the_substitute
         assert place.answer(a)[1:3] == (False, True) and place.answer(a)[3] == held
 
 
+def test_r190_01_another_that_satisfied_what_the_first_could_not_lets_it_go(place):
+    a, first = place.fails(), place.proves()
+    place.change(a, "observation", "compliance", "checks", place.check, "violated")
+    place.change(first, "observation", "compliance", "checks", place.check, "unknown")
+    place.declared(place.check)
+    assert place.answer(a)[:3] == ({"superseded_by": first, "releases": [OUTCOME]}, False, True)
+    second = place.proves()
+    assert place.answer(a) == ({"superseded_by": second, "releases": [OUTCOME, PLAN, place.check]}, False, False, [])
+    place.declared()
+    assert place.answer(a)[:3] == ({"superseded_by": first, "releases": [OUTCOME]}, False, True)
+
+
 def test_d_se_5_one_that_proved_it_under_another_profile_is_done_again_as_asked(desk):
     a, execution = desk.starts("2026-01-02 10:00:00", role="reviewer")
     desk.deliver(execution)
@@ -497,6 +509,20 @@ def test_aj_08_in_software_a_delivery_within_a_minute_of_the_beginning_is_not_la
     desk.holds(a, "not_after")
 
 
+def test_aj_08_of_several_deliveries_it_is_the_first_that_tells_when(desk):
+    a = desk.fails()
+    b, execution = desk.starts(None)
+    desk.deliver(execution)
+    desk.deliver(execution)
+    desk.host.finish(execution)
+    assert desk.track(b)["state"] == "committed" and len(desk.told(b)["delivery"]["confirmed"]) == 2
+    now = datetime.fromisoformat(desk.publication["createdAt"].replace("Z", "+00:00"))
+    desk.pull.comments[0]["createdAt"] = (now - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    desk.change(b, "expectation", "started_at", now.timestamp() - 7200)
+    desk.change(a, "expectation", "started_at", now.timestamp() - 300)  # between the two
+    desk.holds(a, "not_after")
+
+
 # --- SE-A · the evidence of now -------------------------------------------------------------------------------------------------------
 
 def test_se_a_a_publication_that_is_edited_or_taken_away_supersedes_nothing_until_it_is_back(desk):
@@ -551,11 +577,15 @@ def test_se_a_an_artifact_that_was_changed_or_is_gone_supersedes_nothing_until_i
     for content, why in ((json.dumps({**told, "blocks": []}), "evidence_contradicted"), (None, "evidence_contradicted"),
                          ("not one", "evidence_not_read"), (json.dumps({**told, "producer": None}), "evidence_contradicted"),
                          (json.dumps({**told, "producer": "nobody"}), "evidence_contradicted"),
-                         (json.dumps({**told, "producer": "../structure"}), "evidence_contradicted")):
+                         (json.dumps({**told, "producer": "../structure"}), "evidence_contradicted"),
+                         (json.dumps({**told, "producer": "a\0b"}), "evidence_contradicted"),
+                         (json.dumps({**told, "producer": "a" * 5000}), "evidence_not_read")):
         file.unlink() if content is None else file.write_text(content)
         entry = next(o for o in shelf.next()["operations"] if o["operation_id"] == a)
         assert entry.get("not_superseded_by") == [{"operation": b, "why": why}], (content, entry)
         assert shelf.next()["facts"][OUTCOME] is True
+        for command in ("context", "plan"):
+            shelf.run(command, "report", "--profile", "documents")
         file.write_text(said)
         shelf.lets_go(a, b)
     shelf.runs("extract_structure", "later")  # another execution did it again: nothing of the second is denied

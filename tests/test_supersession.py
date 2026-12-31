@@ -185,6 +185,7 @@ def times(**dates):
     (put("events", "A", [seen_at(112), seen_at(150, "running"), seen_at(230)]), "end_known_after_the_proof"),
     (put("events", "A", [seen_at(112), seen_at(150, "unknown"), seen_at(230)]), "end_known_after_the_proof"),
     (put("events", "A", [seen_at(112), {"at": 130, "kind": "attempt", "detail": {}}, seen_at(230)]), "end_known_after_the_proof"),
+    (put("events", "A", [seen_at(112), {"at": 130, "kind": "reopened", "detail": {}}, seen_at(230)]), "end_known_after_the_proof"),
     (put("events", "A", [seen_at(112), {"at": 130, "kind": "requested", "detail": {}}, seen_at(230)]), None),
     (put("events", "B", [seen_at(220)]), "order_unknown")])
 def test_aj_08_the_order_is_of_when_they_ran_and_of_what_they_did(change, why):
@@ -234,6 +235,15 @@ def test_of_several_that_serve_it_is_the_first_that_was_concluded_in_any_order()
     assert relation(of)["A"]["by"] == "C"
     of["others"][1]["profile"] = "q"
     assert relation(of)["A"]["by"] == "B"
+
+
+def test_r190_01_it_is_the_first_of_those_that_satisfied_what_the_profile_declares():
+    of = case()
+    of["others"] = [record("C", "committed", observation(checks={"executor": "unknown", "paper": "satisfied"}))]
+    of["events"]["C"] = [{"at": 215, "kind": "committed", "detail": ""}]
+    for resolves, by in (((), "C"), (("paper",), "C"), (("executor",), "B"), (("executor", "paper"), "B"), (("executor", "nobody"), "C")):
+        of["how"]["resolves"] = resolves
+        assert relation(of)["A"]["by"] == by, resolves
 
 
 def test_se_05_each_one_that_does_not_serve_says_why():

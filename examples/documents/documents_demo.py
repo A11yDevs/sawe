@@ -235,7 +235,7 @@ def _stands(folder: Path, artifact: str, execution: str, left: Any) -> bool | No
     by = content.get("producer")
     if by == execution:
         return revision in left
-    if not by or Path(by).name != by or by.startswith("."):
+    if not by or "\0" in by or Path(by).name != by or by.startswith("."):
         return False
     return _execution(folder, by)[0]  # only an execution that has its own record is another one
 
@@ -347,7 +347,7 @@ class DocumentsHost:
         ended operation is told with, as ``supersession.told``: it is decided here, once for each reading."""
         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
         resolves = supersession.resolved_by(profile.config.get("resolved_by_substitute"), RESOLVABLE, "resolved_by_substitute")
-        found = self._superseded(journal, self._folder(profile, target), target, records)
+        found = self._superseded(journal, self._folder(profile, target), target, records, resolves)
         gone = released(records, found, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, resolves)
         facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, gone)}
         told = {r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in records}
@@ -357,7 +357,7 @@ class DocumentsHost:
     def _holds(profile, records, gone: Mapping[str, Any]) -> dict[str, list[str]]:
         return held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, gone)
 
-    def _superseded(self, journal: Journal, folder: Path, target: str, records) -> dict[str, dict[str, Any]]:
+    def _superseded(self, journal: Journal, folder: Path, target: str, records, resolves) -> dict[str, dict[str, Any]]:
         """Which ended operations another one superseded. One clock dates every execution, in its record, so there is no margin."""
         def told(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
             first, last = (self._last(journal, r)["attempt_id"] for r in (a, b))
@@ -369,7 +369,7 @@ class DocumentsHost:
                     "stands": _stands(folder, PRODUCES[b["capability"]][0], last, seen["delivery"]["confirmed"]),
                     "began": log.get("started_at"), "other_began": other.get("started_at"), "other_delivered": other.get("ended_at"),
                     **({"ended": log["ended_at"]} if "ended_at" in log else {})}
-        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events)
+        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events, resolves=resolves)
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
