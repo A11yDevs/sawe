@@ -41,7 +41,9 @@ jobs:
           grep -r "$SAWE_WHEEL_SHA256" "$HOME"/.local/share/sawe-engine/versions/*/venv/lib/python3.13/site-packages/sawe_engine-*.dist-info/direct_url.json
       - name: The release, with nothing said
         run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/release"   # 1.4.0 does not read a profile that plans (D-IE-9), so it has one of its own
           sh install.sh
+          sawe-setup --repository owner/project --yes || true
           sawe host.diagnose@1 '{}' | grep '"status": "ok"'
           grep -r "$(sed -n 's/^RELEASE_SHA=//p' install.sh)" "$HOME"/.local/share/sawe-engine/versions/*/venv/lib/python3.13/site-packages/sawe_engine-*.dist-info/direct_url.json
       - name: Take it out, and leave the configuration

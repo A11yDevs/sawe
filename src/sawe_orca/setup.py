@@ -3,11 +3,15 @@
 A person runs it in a terminal. It is not a name of ``sawe``, because it writes which capabilities each consumer has, and no consumer
 may ask for that. It shows what it would change, asks, keeps a copy of the whole folder, and only then writes. It never writes in the
 journal, and over an operation of before that is pending there it converts only if a person says that it stays open (SEP-0006, D-SEP6-06). What a person reads is in Portuguese.
+
+A policy that the person did not change is replaced by the one of this version; any other is of the person, and so is one behind a link.
+With ``--planning`` the profiles of software also get what a plan needs, and nothing that they had leaves (docs/specs/1.5.0, P3-b).
 """
 from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
@@ -22,9 +26,13 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sawe.composition import Composition
 from sawe.domain import DESCRIPTOR, DomainError, load_domain
+from sawe.engine import Action, Decision
 from sawe.journal import JournalReading
 from sawe.layout import ConfigLayout, default_state_root
-from sawe.profile import load_profile, resolve_domain
+from sawe.mediation import DECISION, POLICY, Gate
+from sawe.opa import OPA
+from sawe.planning import PlanningError
+from sawe.profile import ProjectProfile, load_profile, resolve_domain
 from sawe.requests import installation
 
 from .runtime import OrcaRuntime
@@ -34,6 +42,11 @@ DOMAIN = OrcaRuntime.domain
 DEFINITION, NEW = HERE / "domains" / DOMAIN, HERE / "profiles" / "new.json"
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
 PLUGIN = "A11yDevs/sawe-orca-plugin"
+# Every policy that was distributed, the one of now too, by its SHA-256, with the first version that had it: whoever has one did not change it.
+DISTRIBUTED: Mapping[str, str] = json.loads((HERE / "policies.json").read_text(encoding="utf-8"))
+CATALOG, PLANS = "dev.review-cycle@2", ("workflow.plan@1", "workflow.plan.check@1")
+# What each consumer needs of planning. All of it only reads.
+PLANNING: Mapping[str, tuple[str, ...]] = {"planner": ("workflow.context@1", *PLANS), "coordinator": PLANS, "panel": PLANS[:1]}
 
 
 class Stop(Exception):
@@ -46,9 +59,12 @@ class Changes:
     files: dict[Path, bytes] = field(default_factory=dict)
     leave: list[Path] = field(default_factory=list)
     told: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # what is said also when nothing changes
     unsolved: list[str] = field(default_factory=list)
     software: list[str] = field(default_factory=list)  # the profiles of this domain, changed or not
     converts: bool = False  # something of before 1.4.0 is rewritten
+    without: list[str] = field(default_factory=list)  # the profiles of software that do not plan
+    plans: bool = False  # a profile gets what 1.4.0 does not read
 
 
 def _read(path: Path) -> Any:
@@ -65,6 +81,33 @@ def _written(data: Any) -> bytes:
 def _shipped() -> dict[str, Any]:
     """The profile that a new repository starts from."""
     return json.loads(NEW.read_text(encoding="utf-8"))
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _found(path: Path, above: tuple[str, ...] = ()) -> dict[Path, tuple[str, str | None]]:
+    """What there is from ``path`` down, also behind a link: where each one really is, and the SHA-256 of what a file has."""
+    if not os.path.lexists(path):
+        return {}
+    real = os.path.realpath(path)
+    found = {path: (real, _sha256(path) if path.is_file() else None)}
+    if path.is_dir() and real not in above:
+        for one in path.iterdir():
+            found.update(_found(one, (*above, real)))
+    return found
+
+
+def _own(layout: ConfigLayout, path: Path) -> bool:
+    """Whether what is written there stays in the configuration: below its root, neither the path nor a folder of it is a link."""
+    return Path(os.path.realpath(path)) == Path(os.path.realpath(layout.root)) / path.relative_to(layout.root)
+
+
+def _apart(directory: Path) -> Path | None:
+    """Where the policy of a domain really is, if that is out of the domain: ``sawe`` does not read it there, and refuses every consumer."""
+    real = Path(os.path.realpath(directory / POLICY))
+    return None if real.is_relative_to(os.path.realpath(directory)) else real
 
 
 def converted(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -87,9 +130,50 @@ def converted(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
         for name, one in some.items() if isinstance(some, dict) else ():
             out(one, f"operations.{part}.{name}", *names)
     if "consumers" not in operations:
-        operations["consumers"] = _shipped()["config"]["operations"]["consumers"]
+        # What asks for a plan is only turned on when it is asked for (D-IE-3).
+        operations["consumers"] = {
+            name: {"capabilities": [c for c in one["capabilities"] if c not in PLANS]}
+            for name, one in _shipped()["config"]["operations"]["consumers"].items() if name != "planner"}
         told.append(f"entra operations.consumers ({', '.join(operations['consumers'])})")
     return new, told
+
+
+def _consumers(config: Any) -> dict[str, Any]:
+    operations = config.get("operations") if isinstance(config, dict) else None
+    consumers = operations.get("consumers") if isinstance(operations, dict) else None
+    return consumers if isinstance(consumers, dict) else {}
+
+
+def _listed(consumer: Any) -> list[Any]:
+    listed = consumer.get("capabilities") if isinstance(consumer, dict) else None
+    return listed if isinstance(listed, list) else []
+
+
+def _plans(config: Any) -> bool:
+    """Whether somebody may ask for a plan with this profile, and whether another one holds."""
+    return isinstance(config, dict) and config.get("planning") is not None and any(
+        set(PLANS) <= {c for c in _listed(one) if isinstance(c, str)} for one in _consumers(config).values())
+
+
+def planned(new: dict[str, Any]) -> list[str]:
+    """Turn planning on in a profile, and say what was put in: nothing that is there changes or leaves (D-IE-4)."""
+    config, told = new.get("config"), []
+    operations = config.get("operations") if isinstance(config, dict) else None
+    consumers = operations.get("consumers") if isinstance(operations, dict) else None
+    if not isinstance(consumers, dict):
+        return told  # it is refused for what it is
+    if "planning" not in config:
+        config["planning"] = CATALOG
+        told.append(f"entra planning ({CATALOG})")
+    if "planner" not in consumers:
+        consumers["planner"] = {"capabilities": list(PLANNING["planner"])}
+        told.append(f"entra o consumidor planner ({', '.join(PLANNING['planner'])})")
+    for name, needed in PLANNING.items():
+        listed = _listed(consumers.get(name))
+        if missing := [c for c in needed if c not in listed] if listed else []:
+            listed.extend(missing)
+            told.append(f"{name} passa a poder pedir {', '.join(missing)}")
+    return told
 
 
 def _of_before(directory: Path) -> bool:
@@ -107,8 +191,7 @@ def _domain(layout: ConfigLayout, changes: Changes) -> None:
         changes.told.append(f"domínio {DOMAIN}: criar, com a política dos consumidores")
     elif _of_before(mine):
         changes.told.append(f"domínio {DOMAIN}: trocar pela definição desta versão")
-        changes.leave.append(mine)
-        changes.converts = True
+        _leaves(layout, mine, changes)
     else:
         try:
             load_domain(mine)
@@ -116,22 +199,50 @@ def _domain(layout: ConfigLayout, changes: Changes) -> None:
             changes.unsolved.append(f"domínio {DOMAIN}: {exc}")
             return
         # One that is read is of the person, who may have changed it: only what is not there is added.
+        there, latest = mine / POLICY, shipped[POLICY]
         shipped = {name: text for name, text in shipped.items() if not (mine / name).exists()}
         if shipped:
             changes.told.append(f"domínio {DOMAIN}: acrescentar {', '.join(map(str, shipped))}")
+        # Except a policy that nobody changed (D-IE-1), and never through a link (D-IE-10).
+        digest = _sha256(there) if there.is_file() else None
+        if digest in DISTRIBUTED and digest != hashlib.sha256(latest).hexdigest():
+            if _own(layout, there):
+                shipped[POLICY] = latest
+                changes.told.append(f"domínio {DOMAIN}: trocar a política da {DISTRIBUTED[digest]}, que você não mudou, pela desta versão")
+            else:
+                changes.notes.append(f"A política é a da {DISTRIBUTED[digest]}, e não a troquei, porque se chega a ela por um link:"
+                                     f" {os.path.realpath(there)}")
+        if there.exists() and (apart := _apart(mine)):
+            changes.notes.append(f"A política está fora da pasta do domínio, por um link, e por isso a sawe recusa todos os consumidores: {apart}")
+    if mine not in changes.leave and (linked := [name for name in shipped if not _own(layout, mine / name)]):
+        changes.unsolved.append(f"domínio {DOMAIN}: falta {', '.join(map(str, linked))}, e não escrevo através de um link. Seria em "
+                                + ", ".join(os.path.realpath(mine / name) for name in linked))
     changes.files.update({mine / name: text for name, text in shipped.items()})
+
+
+def _leaves(layout: ConfigLayout, directory: Path, changes: Changes) -> None:
+    """A domain of before. If it is a link itself, only the link leaves; behind one, it would be deleted out of the configuration."""
+    changes.leave.append(directory)
+    changes.converts = True
+    if not _own(layout, directory.parent):
+        changes.unsolved.append(f"domínio {directory.name}: teria de sair, e não apago através de um link: {os.path.realpath(directory)}")
 
 
 def _old_domains(layout: ConfigLayout, changes: Changes) -> None:
     """The ones of software of before, under another name, whether or not a profile still names them: each would be refused."""
     for name in layout.list_domains():
         if name != DOMAIN and _of_before(layout.domain(name)):
-            changes.leave.append(layout.domain(name))
+            _leaves(layout, layout.domain(name), changes)
             changes.told.append(f"domínio {name}: sai, e fica só na cópia de segurança")
-            changes.converts = True
 
 
-def _profile(layout: ConfigLayout, name: str, changes: Changes) -> None:
+def _writes(layout: ConfigLayout, path: Path, new: Any, told: str, changes: Changes) -> None:
+    """A profile that is a link is written where it really is, and that is said before the question (D-IE-11)."""
+    changes.files[path] = _written(new)
+    changes.told.append(told + ("" if _own(layout, path) else f"; é um link, e escrevo em {os.path.realpath(path)}"))
+
+
+def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool) -> None:
     path, where = layout.profile(name), f"perfil {name}"
     data = _read(path)
     if not isinstance(data, dict) or not isinstance(data.get("domain"), str) or not isinstance(data.get("config", {}), dict):
@@ -154,9 +265,13 @@ def _profile(layout: ConfigLayout, name: str, changes: Changes) -> None:
         new["domain"] = DOMAIN
         told.insert(0, f"domínio {reference} passa a {DOMAIN}")
     changes.converts |= before or any(t.startswith("sai ") for t in told)
+    if planning and (more := planned(new)):
+        changes.plans = True
+        told += more
+    elif not planning and not _plans(new["config"]):
+        changes.without.append(name)
     if told:
-        changes.files[path] = _written(new)
-        changes.told.append(f"{where}: " + "; ".join(told))
+        _writes(layout, path, new, f"{where}: " + "; ".join(told), changes)
 
 
 def _started(layout: ConfigLayout, repository: str, changes: Changes) -> str | None:
@@ -176,8 +291,9 @@ def _started(layout: ConfigLayout, repository: str, changes: Changes) -> str | N
         raise Stop(f"já há um perfil {name}, de outro repositório")
     new = _shipped()
     new["name"], new["config"]["repository"] = name, repository
-    changes.files[layout.profile(name)] = _written(new)
-    changes.told.append(f"perfil {name}: criar, para {repository}")
+    _writes(layout, layout.profile(name), new, f"perfil {name}: criar, para {repository}, com o planejamento", changes)
+    changes.software.append(name)
+    changes.plans = True
     return name
 
 
@@ -232,9 +348,46 @@ def _apply(root: Path, changes: Changes) -> None:
             raise
 
 
-def _tried(layout: ConfigLayout, changes: Changes, composition: Composition) -> None:
+class _Policy(OPA):
+    """The policy of the consumers. It keeps why there was no decision: the gate only says that there was none."""
+    failed: Exception | None = None
+
+    def evaluate(self, action: Action, facts: Mapping[str, Any]) -> Decision:
+        try:
+            return super().evaluate(action, facts)
+        except Exception as exc:
+            self.failed = exc
+            raise
+
+
+def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]], changes: Changes) -> None:
+    """The policy has to accept each query of planning. It is asked with the facts that a request has, and its text is not read
+    (D-IE-7). ``asked``: each profile, the policy to ask, and where it is, or will be, in the configuration."""
+    refused: dict[tuple[Path, str, tuple[str, ...]], list[str]] = {}
+    for profile, file, real in asked:
+        policy = _Policy(file, DECISION)
+        for consumer, needed in PLANNING.items():
+            listed = _listed(_consumers(dict(profile.config)).get(consumer))
+            for capability in (c for c in needed if c in listed):
+                told = Gate(consumer, listed, policy).ask(capability, f"{profile.config.get('repository')}#1", lambda seen: None)
+                if isinstance(policy.failed, OSError):
+                    changes.unsolved.append("não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
+                                            "Instale o OPA 1.x: https://www.openpolicyagent.org")
+                    return
+                if policy.failed is not None:
+                    changes.unsolved.append(f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}")
+                    return
+                if told["status"] != "done":
+                    who = refused.setdefault((real, capability, tuple(told["reasons"])), [])
+                    who += [consumer] if consumer not in who else []
+    for (real, capability, codes), who in refused.items():
+        changes.unsolved.append(f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)})" + (
+            f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else ""))
+
+
+def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, planning: bool) -> None:
     """Every domain, and every profile of software, changed or not, is read as ``sawe`` would, in a copy. If one would still be refused,
-    nothing is written."""
+    nothing is written. With ``planning``, the catalog has to be of the transitions of each one, and the policy has to accept it."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "sawe"
         if layout.root.is_dir():
@@ -248,12 +401,37 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition) -> 
                 load_domain(there.domain(name))
             except Exception as exc:
                 changes.unsolved.append(f"domínio {name}: seria recusado ({exc})")
+        written = {os.path.realpath(path) for path in changes.files}
+        asked: list[tuple[ProjectProfile, Path, Path]] = []
         for name in sorted({*changes.software, *(p.stem for p in changes.files if p.parent == layout.profiles_dir)}):
             try:
                 profile = load_profile(there.profile(name))
-                composition.select(resolve_domain(profile, there.domains_dir)).check_profile(profile)
+                domain = resolve_domain(profile, there.domains_dir)
+                runtime = composition.select(domain)
+                runtime.check_profile(profile)
             except Exception as exc:  # whatever is wrong in a file, nothing is converted by halves
                 changes.unsolved.append(f"perfil {name}: mesmo convertido, seria recusado ({exc})")
+                continue
+            if not planning:
+                continue
+            try:
+                runtime.check_planning(profile, domain.capabilities)
+            except PlanningError as exc:
+                changes.unsolved.append(f"perfil {name}: o catálogo {profile.config['planning']} não serve a ele ({exc}). "
+                                        "Acerte o perfil, ou rode sem --planning")
+            # One that will be written is asked in the copy. Any other, where it is: the copy has no links, and would hide one.
+            copied, of = Path(os.path.realpath(domain.directory)), Path(os.path.realpath(root))
+            directory = layout.root / copied.relative_to(of) if copied.is_relative_to(of) else copied
+            real = Path(os.path.realpath(directory / POLICY))
+            if str(real) in written:
+                asked.append((profile, domain.directory / POLICY, real))
+            elif _apart(directory) is None:
+                asked.append((profile, real, real))
+            elif (said := f"política {real}: está fora da pasta do domínio, por um link, e a sawe não a lê ali. Ponha o arquivo em "
+                          f"{directory / POLICY}") not in changes.unsolved:
+                changes.unsolved.append(said)
+        if asked:
+            _judged(asked, changes)
 
 
 def _kept(root: Path) -> Path:
@@ -284,11 +462,11 @@ def _checked(composition: Composition, layout: ConfigLayout, journal: Path, say:
 def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callable[[str], str] | None, say: Callable[[str], None]) -> int:
     layout, journal = ConfigLayout(), default_state_root() / "journal.db"
     say(f"Configuração: {layout.root}\nJournal: {journal}")
-    changes = Changes()
+    was, changes = _found(layout.root), Changes()  # before anything is read to decide (D-IE-12)
     _domain(layout, changes)
     _old_domains(layout, changes)
     for name in layout.list_profiles():
-        _profile(layout, name, changes)
+        _profile(layout, name, changes, arguments.planning)
     repository = arguments.repository
     if not repository and not layout.list_profiles():
         if ask is None:
@@ -297,11 +475,15 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
     if repository:
         _started(layout, repository, changes)
     if not changes.unsolved:
-        _tried(layout, changes, composition)
+        _tried(layout, changes, composition, arguments.planning)
     if changes.unsolved:
         raise Stop("isto precisa de você antes:\n  " + "\n  ".join(changes.unsolved))
     if changes.converts and (pending := _pending(journal)):  # asked only of a conversion that can be done
         _left_open(pending, arguments, ask, say)
+    if changes.without:
+        changes.notes.append(f"Sem planejamento: {', '.join(changes.without)}. Para ligá-lo, rode sawe-setup --planning")
+    for note in changes.notes:
+        say(f"\n{note}")
     if changes.files or changes.leave:
         say("\nO que vai mudar:\n  " + "\n  ".join(changes.told))
         if arguments.dry_run:
@@ -312,10 +494,17 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
                 raise Stop("sem um terminal para perguntar. Rode de novo com --yes para aceitar")
             if ask("\nPosso escrever? [s/N] ").strip().lower() not in ("s", "sim"):
                 raise Stop("você não confirmou")
-        if layout.root.is_dir():
-            say(f"\nCópia do que havia: {_kept(layout.root)}")
+        kept = _kept(layout.root) if layout.root.is_dir() else None
+        if kept:
+            say(f"\nCópia do que havia: {kept}")
+        now = _found(layout.root)
+        if changed := sorted(str(p) for p in {*was, *now} if was.get(p) != now.get(p)):
+            raise Stop("a configuração mudou depois que a li, e o que mostrei já não vale: " + ", ".join(changed) + ". Rode de novo"
+                       + (f". A cópia já feita ficou em {kept}" if kept else ""))
         _apply(layout.root, changes)
         say("Configuração escrita.")
+        if changes.plans and kept:
+            say(f"A 1.4.0 não lê um perfil com o planejamento. Para voltar a ela, ponha de volta a cópia: {kept}")
     else:
         say("\nA configuração já está pronta: nada a mudar.")
         if arguments.dry_run:
@@ -331,6 +520,8 @@ def main(argv: Sequence[str] | None = None, *, composition: Composition | None =
         prog="sawe-setup", allow_abbrev=False,
         description="Cria a configuração do SAWE, ou converte a de antes da 1.4.0. Mostra o que vai mudar e pergunta antes de escrever.")
     parser.add_argument("--repository", metavar="DONO/REPO", help="cria um perfil para este repositório, se nenhum for dele")
+    parser.add_argument("--planning", action="store_true",
+                        help="liga o planejamento nos perfis de software: só acrescenta, e para se a política não o aceitar")
     parser.add_argument("--dry-run", action="store_true", help="só mostra o que mudaria")
     parser.add_argument("--yes", action="store_true", help="escreve sem perguntar; não vale para deixar operações abertas")
     parser.add_argument("--keep-pending", metavar="OPERAÇÃO", action="append", default=[],
