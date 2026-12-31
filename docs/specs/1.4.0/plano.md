@@ -63,7 +63,7 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | E0 | SEP-0006, emenda, este plano, prova da API do Orca | — | Você mescla |
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
 | E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
-| E1-c | Corte da execução: despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
+| E1-c | [Corte da execução](especificacao-corte.md): despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
 | E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d | R6-06 e R6-07 |
@@ -133,7 +133,7 @@ Só na E3, e feito por você. O roteiro pronto vem com a candidata; os passos s�
 2. Retirar dos worktrees as regras que o SAWE gerou e deixar vencer ou guardar fora de uso as autorizações abertas. A 1.4.0 não lê nenhuma.
 3. Guardar uma cópia consistente do journal e a wheel da 1.3.0, para consulta. A cópia não desfaz efeito externo.
 4. Classificar cada pendência que sobrou: qual trabalho e quais recursos (worktree, branch, PR) o efeito dela ainda pode alcançar.
-5. Instalar a 1.4.0 com perfil, domínio e política novos, conforme o caso:
+5. Instalar a 1.4.0 com perfil, domínio e política novos. O domínio `acessilia-orca` passa a se chamar `software-development`, na pasta, no `domain.json` e no perfil; do perfil saem `requires`, `permission_sets`, `contracts`, `authorization` e `permissions`. Depois, conforme o caso:
 
 | O que sobrou | O que fazer |
 | --- | --- |
