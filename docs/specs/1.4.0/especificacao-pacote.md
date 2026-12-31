@@ -12,7 +12,7 @@ Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambient
 | --- | --- |
 | D-IN-1 | **Um instalador próprio, `install.sh`, e não o Homebrew.** Um comando traz o Python 3.13 e, se faltar, o OPA, já compilados, para Mac Intel, Mac Apple e Linux. Ele não pede `sudo`, não atualiza nada que já exista e põe a `sawe` em `/opt/homebrew/bin` ou `/usr/local/bin`, onde o painel já procura: nenhuma preferência a preencher e nenhuma mudança no plugin. **O Homebrew foi a primeira escolha, e foi abandonado:** ele não publica mais pacotes prontos para Mac Intel, que é o do mantenedor, e deixa de rodar nele [em ou depois de setembro de 2027](https://docs.brew.sh/Support-Tiers). Lá, instalar compilaria o OPA, e podia atualizar o que a pessoa já usa |
 | D-IN-2 | **Tudo em uma pasta,** `~/.local/share/sawe-engine`, e só links fora dela. Uma versão nova é montada ao lado e provada antes de os links mudarem; se falhar, a anterior continua. Se a pasta dos comandos mudar, os links antigos saem. `--uninstall` tira a pasta e os links, e não toca na configuração nem no journal. Um arquivo que não é do instalador nunca é trocado |
-| D-IN-3 | **O que vem de fora é conferido por SHA-256:** o `uv`, que só monta o ambiente, o OPA, as dependências de Python (`src/sawe_orca/requirements.txt`, que vai na wheel desde a [candidata](candidata.md)), só já compiladas, e o `setuptools`, que só constrói o SAWE e sai em seguida (`packaging/build.txt`). O Python é o que o `uv` publica, conferido por ele. O código do SAWE, até a release, vem do GitHub sem hash, pela `main` ou pelo commit em `SAWE_REF` |
+| D-IN-3 | **O que vem de fora é conferido por SHA-256:** o `uv`, que só monta o ambiente, o OPA, as dependências de Python (`src/sawe_orca/requirements.txt`, que vai na wheel desde a [candidata](candidata.md)), só já compiladas, e o `setuptools`, que só constrói o SAWE e sai em seguida (`packaging/build.txt`). O Python é o que o `uv` publica, conferido por ele. O SAWE é a wheel da release, conferida do mesmo modo. Só com `SAWE_REF` ou `SAWE_SOURCE` ele vem sem hash e é construído ali |
 | D-IN-4 | **O domínio de software e a política vão na wheel** (`sawe_orca/domains`), com um perfil inicial sem nada de um projeto. São iguais, byte a byte, aos que a suíte qualifica. A `sawe` não os lê de lá: quem vale é a cópia na pasta de configuração, que a pessoa pode mudar |
 | D-IN-5 | **`sawe-setup` é um programa à parte**, e não uma capacidade: ele escreve o que cada consumidor pode pedir. Emenda o §4 da SEP-0006 |
 | D-IN-6 | **A conversão só acontece a pedido,** depois de mostrar o que muda e de uma cópia da pasta inteira. Um journal que não se lê a impede, e uma pendência antiga também, salvo a D-IN-10. A `sawe` continua recusando o formato antigo |
@@ -47,7 +47,7 @@ IN-01 a IN-08, IN-10 e IN-11 estão em `tests/test_setup.py`; o que o IN-09 tem 
 
 ## 5. Na release
 
-`install.sh` instala a `main` até a E3. Na release, ele passa a baixar a wheel qualificada e a conferir o SHA-256 dela, e o `setuptools`, que só a constrói, sai. Para a candidata, `SAWE_WHEEL` e `SAWE_WHEEL_SHA256` dizem qual wheel instalar ([candidata.md](candidata.md)).
+Desde a release, `install.sh` baixa a wheel publicada e confere o SHA-256 dela. `SAWE_REF` e `SAWE_SOURCE` continuam, para quem desenvolve e para a CI, e são os únicos que usam o `setuptools`. Para outra wheel, `SAWE_WHEEL` e `SAWE_WHEEL_SHA256` dizem qual ([candidata.md](candidata.md)).
 
 ## 6. Fora
 

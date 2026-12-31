@@ -11,7 +11,9 @@ Where to go next:
 
 ## Versions
 
-The latest release is [`v1.3.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.3.0) (annotated `4dc96c2`, on `8d95060`, the merge of [#186](https://github.com/A11yDevs/sawe/pull/186)): over `v1.2.0`, names with a version that an agent can discover and ask for, and authorizations bound to the configuration they were given under, experimental. What it brings, what was demonstrated and **what was not** are in the [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.3.0.md). The package in `main` is `1.4.0` ([notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.4.0.md)): SAWE observes, records and verifies, and executes nothing; one installer; and a panel for Orca, in a repository of its own. A version in `main` is not a release: the [tags](https://github.com/A11yDevs/sawe/tags) say what is published.
+The latest release is [`v1.4.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.4.0) (annotated `34e5b7b`, on `0b61578`, the merge of [#203](https://github.com/A11yDevs/sawe/pull/203)): SAWE observes, records and verifies, and executes nothing; one installer; and a panel for Orca, in a repository of its own. **It breaks the interface of 1.x.** What it brings, what was demonstrated and **what was not** are in the [release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.4.0.md). A version in `main` is not a release: the [tags](https://github.com/A11yDevs/sawe/tags) say what is published.
+
+`v1.3.0` brought names with a version that an agent can discover and ask for, and authorizations bound to the configuration they were given under, experimental ([release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.3.0.md)).
 
 `v1.2.0` brought less finished work lost when something fails, and `sawe-role` for a role that coordinates, experimental ([release notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.2.0.md)). Its package code is the one of the candidate `1.2.0rc4`, byte for byte.
 
@@ -23,7 +25,7 @@ The release before 1.0.0 is `v0.9.0` (annotated `d85555f`, on `27c7ec2`, the mer
 
 ## Install (macOS/Linux)
 
-Before the release of 1.4.0 this installs a preview, from `main`:
+This installs the last release, checked by its SHA-256:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh

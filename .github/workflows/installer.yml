@@ -39,6 +39,11 @@ jobs:
           sawe host.diagnose@1 '{}' | grep '"status": "ok"'
           "$HOME"/.local/share/sawe-engine/versions/*/venv/bin/python -c 'import jsonschema'
           grep -r "$SAWE_WHEEL_SHA256" "$HOME"/.local/share/sawe-engine/versions/*/venv/lib/python3.13/site-packages/sawe_engine-*.dist-info/direct_url.json
+      - name: The release, with nothing said
+        run: |
+          sh install.sh
+          sawe host.diagnose@1 '{}' | grep '"status": "ok"'
+          grep -r "$(sed -n 's/^RELEASE_SHA=//p' install.sh)" "$HOME"/.local/share/sawe-engine/versions/*/venv/lib/python3.13/site-packages/sawe_engine-*.dist-info/direct_url.json
       - name: Take it out, and leave the configuration
         run: |
           sh install.sh --uninstall

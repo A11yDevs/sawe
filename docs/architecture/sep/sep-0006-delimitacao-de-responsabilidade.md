@@ -2,7 +2,7 @@
 
 **Estado:** aceita. Ratificada pelo mantenedor em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188), com a direção que ele deu nesse dia: remover o legado, quebrar a compatibilidade das interfaces e reduzir o recorte. Cada decisão do §7 vale; o código a cumpre por partes, nas PRs do [plano](../../specs/1.4.0/plano.md#4-prs).\
 **Data:** 30/12/2026.\
-**Horizonte:** release 1.4.0. A 1.3.0 e o que ela garantiu não mudam.\
+**Horizonte:** release 1.4.0, publicada em 31/12/2026 ([v1.4.0](https://github.com/A11yDevs/sawe/releases/tag/v1.4.0)). A 1.3.0 e o que ela garantiu não mudam.\
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) · [SEP-0002](sep-0002-extensibilidade.md) · [SEP-0004](sep-0004-transicoes-declarativas.md) · [SEP-0005](sep-0005-reflective-composable-capabilities.pt-br.md), emendada junto (§13.5 dela) · [plano da 1.4.0, com o inventário](../../specs/1.4.0/plano.md)
 
 ## 1. Objetivo

@@ -4,14 +4,17 @@
 #   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh -s -- --uninstall
 #
-# SAWE_REF: which commit, branch or tag (main). SAWE_SOURCE: a checkout, instead of that. SAWE_WHEEL, with SAWE_WHEEL_SHA256: a wheel, by its
-# address or whole path, instead of both. Its hash covers the ones of the dependencies, that it brings. SAWE_BIN: the folder of the commands.
+# It installs the wheel of the last release, by its hash, that covers the ones of the dependencies. Instead of it, only one of: SAWE_WHEEL, with
+# SAWE_WHEEL_SHA256, a wheel by its address or whole path; SAWE_REF, a commit, branch or tag, built here and checked by no hash; SAWE_SOURCE, a
+# checkout, built the same way. SAWE_BIN: the folder of the commands.
 # SAWE_NO_SETUP=1: do not go on to sawe-setup. What a person reads is in Portuguese. See docs/specs/1.4.0/especificacao-pacote.md.
 set -eu
 umask 022
 
 UV=https://files.pythonhosted.org/packages
 OPA=https://github.com/open-policy-agent/opa/releases/download/v1.23.2
+RELEASE=https://github.com/A11yDevs/sawe/releases/download/v1.4.0/sawe_engine-1.4.0-py3-none-any.whl
+RELEASE_SHA=92e7dae1dbe0cb4c4e9b96ea36537b121a6dc0706f5bf459eb242db659de1d90
 
 die() { echo "Parei: $*" >&2; exit 1; }
 
@@ -69,12 +72,13 @@ main() {
     --uninstall) uninstall; return ;;
     *) die "opção desconhecida: $1. Só há --uninstall" ;;
   esac
-  wheel=${SAWE_WHEEL:-}
+  wheel=${SAWE_WHEEL:-} wheel_sha=${SAWE_WHEEL_SHA256:-}
   if [ -n "$wheel" ]; then
     case $wheel in /*.whl|https://*.whl) ;; *) die "SAWE_WHEEL não é um endereço https nem o caminho completo de uma wheel" ;; esac
     [ -n "${SAWE_WHEEL_SHA256:-}" ] || die "falta o SHA-256 da wheel, em SAWE_WHEEL_SHA256"
     [ -z "${SAWE_SOURCE:-}${SAWE_REF:-}" ] || die "SAWE_WHEEL não vai com SAWE_SOURCE nem com SAWE_REF"
   elif [ -n "${SAWE_WHEEL_SHA256:-}" ]; then die "SAWE_WHEEL_SHA256 sem SAWE_WHEEL: diga também qual é a wheel"
+  elif [ -z "${SAWE_SOURCE:-}${SAWE_REF:-}" ]; then wheel=$RELEASE wheel_sha=$RELEASE_SHA
   fi
   for name in curl tar unzip; do command -v "$name" >/dev/null 2>&1 || die "falta o programa $name"; done
   if [ -e "$app" ] && [ ! -f "$app/.sawe-install" ]; then die "$app já existe, e não foi feita por este instalador"; fi
@@ -112,12 +116,12 @@ main() {
 
   echo "Baixando o SAWE..."
   if [ -n "$wheel" ]; then
-    get "$wheel" "$new/tmp/${wheel##*/}" "$SAWE_WHEEL_SHA256"
+    get "$wheel" "$new/tmp/${wheel##*/}" "$wheel_sha"
     wheel=$new/tmp/${wheel##*/}
     needs=$new/tmp/requirements.txt
     unzip -p "$wheel" sawe_orca/requirements.txt > "$needs" || die "a wheel não traz a lista das dependências"
   elif [ -n "${SAWE_SOURCE:-}" ]; then source=$SAWE_SOURCE; else
-    curl -fsSL --retry 3 -o "$new/tmp/sawe.tar.gz" "https://github.com/A11yDevs/sawe/archive/${SAWE_REF:-main}.tar.gz" || die "não consegui baixar o SAWE"
+    curl -fsSL --retry 3 -o "$new/tmp/sawe.tar.gz" "https://github.com/A11yDevs/sawe/archive/$SAWE_REF.tar.gz" || die "não consegui baixar o SAWE"
     source=$new/tmp/source
     mkdir "$source"
     tar -xzf "$new/tmp/sawe.tar.gz" -C "$source" --strip-components 1
@@ -135,7 +139,7 @@ main() {
   if [ -n "$wheel" ]; then
     # With the hash in the address, the environment keeps which wheel it was. The folder may have what an address has to escape.
     wheel=$("$new/venv/bin/python" -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$wheel") || die "o Python não funciona aqui"
-    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps "sawe-engine @ $wheel#sha256=$SAWE_WHEEL_SHA256" || die "não consegui instalar o SAWE"
+    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps "sawe-engine @ $wheel#sha256=$wheel_sha" || die "não consegui instalar o SAWE"
   else
     "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/build.txt" || die "não consegui instalar o que constrói o SAWE"
     "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --no-build-isolation "$source" || die "não consegui instalar o SAWE"
