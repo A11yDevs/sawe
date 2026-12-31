@@ -66,7 +66,8 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Cada especi
 | E1-c | [Corte da execução](especificacao-corte.md): despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
 | E1-d | [Uma só gramática](especificacao-gramatica.md): comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | [Painel do Orca](especificacao-painel.md), em outro repositório. **Obrigatória** desde 31/12/2026 | E1-d e o repositório; a prova da API já passou, com ressalva | Requisitos PN da especificação, e o painel visto em um workspace real |
-| E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d e E2 | R6-06 e R6-07 |
+| E2-e | [Pacote e configuração inicial](especificacao-pacote.md): instalador e `sawe-setup`. Pedida pelo mantenedor em 31/12/2026, no aceite do painel | E1-d | IN-01 a IN-11, e a instalação vista em um Mac |
+| E3 | Candidata, [caso real](piloto.md), relato, notas e release | E1-d, E2 e E2-e | R6-06 e R6-07 |
 
 A E2 bloqueia a E3: a 1.4.0 não sai sem o painel, por decisão do mantenedor em 31/12/2026. O primeiro lote dela pode correr junto com a E1-d. Usar o SAWE continua sem exigir o painel. Entre a E1-a e a E1-d, `main` teve as duas gramáticas, e nenhuma release saiu nesse intervalo; desde a [#195](https://github.com/A11yDevs/sawe/pull/195), só há os nomes.
 
@@ -133,12 +134,12 @@ Só na E3, e feito por você. O roteiro pronto vem com a candidata; os passos s�
 2. Retirar dos worktrees as regras que o SAWE gerou e deixar vencer ou guardar fora de uso as autorizações abertas. A 1.4.0 não lê nenhuma.
 3. Guardar uma cópia consistente do journal e a wheel da 1.3.0, para consulta. A cópia não desfaz efeito externo.
 4. Classificar cada pendência que sobrou: qual trabalho e quais recursos (worktree, branch, PR) o efeito dela ainda pode alcançar.
-5. Instalar a 1.4.0 com perfil, domínio e política novos. O domínio `acessilia-orca` passa a se chamar `software-development`, na pasta, no `domain.json` e no perfil; do perfil saem `requires`, `permission_sets`, `contracts`, `authorization` e `permissions`. Depois, conforme o caso:
+5. Instalar a 1.4.0 com perfil, domínio e política novos. O [`sawe-setup`](especificacao-pacote.md) faz isso, com cópia de segurança, e para se houver pendência, a não ser que você diga, de cada uma, que ela fica aberta. O domínio `acessilia-orca` passa a se chamar `software-development`, na pasta, no `domain.json` e no perfil; do perfil saem `requires`, `permission_sets`, `contracts`, `authorization` e `permissions`. Depois, conforme o caso:
 
 | O que sobrou | O que fazer |
 | --- | --- |
 | Nada incerto | O mesmo journal continua |
-| Algo incerto, com trabalho e recursos conhecidos | **O escopo afetado não adota a 1.4.0 até ser reconciliado** (AJ-01). Um journal novo, em outra pasta de estado, serve só a trabalhos e recursos comprovadamente independentes, e você anota quais são e quais ficam de fora (AJ-02) |
+| Algo incerto, com trabalho e recursos conhecidos | **O escopo afetado não adota a 1.4.0 até ser reconciliado** (AJ-01). Os outros trabalhos podem seguir com o mesmo journal, onde a pendência continua aberta e segura o dela (D-IN-10). Um journal novo, em outra pasta de estado, serve só a trabalhos e recursos comprovadamente independentes, e você anota quais são e quais ficam de fora (AJ-02) |
 | Algo cuja abrangência não se conhece | Não presumir independência: adiar o corte do que ela pode alcançar, ou o corte todo (AJ-03) |
 
 6. Usar uma só versão por journal dali em diante.

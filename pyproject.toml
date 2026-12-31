@@ -23,12 +23,15 @@ dev = [
 
 [project.scripts]
 sawe = "sawe_orca.cli:main"
+sawe-setup = "sawe_orca.setup:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 "*" = ["rules/*.clp", "machines/*.jsonc"]
+# What sawe-setup copies to the folder of configuration.
+sawe_orca = ["domains/*/domain.json", "domains/*/policies/*.rego", "profiles/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

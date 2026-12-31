@@ -2,7 +2,7 @@
   "schema_version": 2,
   "name": "software-development",
   "version": "0.2.0",
-  "description": "The software domain, as the test suite defines it.",
+  "description": "The software domain: issues, pull requests and their reviews, followed through Orca and GitHub.",
   "capabilities": [
     "dispatch_developer",
     "dispatch_reviewer",

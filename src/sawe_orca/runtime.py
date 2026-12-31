@@ -26,7 +26,7 @@ from sawe.coordination import OUTCOME, Problem, held, holding, released
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
 from sawe.machine import Machine
-from sawe.profile import ProjectProfile
+from sawe.profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 from sawe.managed import OPEN_STATES, UNPROVEN, admitted, assess, compatibility, comply, next_state, unaccepted
 from sawe.mediation import Prepared
 from sawe.transitions import validate_transitions
@@ -111,7 +111,11 @@ class NormativeValidation:
             return None
 
 
-def external_validator(path: str, python: str | None = None):
+# How long the validator has to answer an empty envelope: less than who asks ``host.doctor@1`` waits, which in the panel is 30 seconds.
+PROBE = 15
+
+
+def external_validator(path: str, python: str | None = None, timeout: float = 60):
     """Run the installed ACP validator on one envelope. Stays in the integration.
 
     ``python`` selects an interpreter that has the validator's dependencies. A
@@ -123,8 +127,8 @@ def external_validator(path: str, python: str | None = None):
             name = handle.name
         try:
             proc = subprocess.run([python or sys.executable, path, name],
-                                  capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+                                  capture_output=True, text=True, timeout=timeout)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise ValidatorUnavailable(f"ACP validator did not run: {type(exc).__name__}") from None
         finally:
             os.unlink(name)
@@ -1218,3 +1222,22 @@ class OrcaRuntime:
         except OrcaError as exc:
             checks.append({"check": "orca-workers", "ok": False, "detail": str(exc)})
         return checks
+
+    @staticmethod
+    def doctor_profile(layout: ConfigLayout, name: str) -> list[Mapping[str, Any]]:
+        """Whether the validator of ACP that this profile names runs: without it no report is judged. It is asked of an empty envelope, and
+        what it answers of that does not matter. A profile that cannot be read is told by who looks at the installation."""
+        try:
+            profile = load_profile(layout.profile(name))
+            if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):
+                return []
+        except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
+            return []
+        check, python = {"check": f"profile:{name}:acp-validator", "ok": True}, profile.config.get("acp_validator_python")
+        if not isinstance(path, str) or not isinstance(python, (str, type(None))):
+            return [{**check, "ok": False, "detail": "acp_validator and acp_validator_python have to be text"}]
+        try:
+            external_validator(path, python, timeout=PROBE)({})
+        except ValidatorUnavailable as exc:
+            check.update(ok=False, detail=str(exc))
+        return [check]

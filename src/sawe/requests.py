@@ -162,6 +162,8 @@ def doctor(ctx: Context) -> Mapping[str, Any]:
     for runtime in ctx.composition.runtimes:
         if hasattr(runtime, "doctor"):
             checks.extend(runtime.doctor(ctx.layout))
+        if ctx.args.profile and hasattr(runtime, "doctor_profile"):  # what is run of a profile is only of the one that asks
+            checks.extend(runtime.doctor_profile(ctx.layout, ctx.args.profile))
     return {"checks": checks}
 
 

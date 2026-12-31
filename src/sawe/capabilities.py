@@ -436,7 +436,7 @@ class _Judged:
             of_domain = [f"domain:{n}" for n in host.layout.list_domains() if host.layout.domain(n).resolve() == domain.directory.resolve()]
             mine = (f"profile:{host.profile}", *of_domain)
             return {"checks": [{"check": c["check"], "ok": c["ok"]} for c in result["checks"]
-                               if c["check"] in mine or not c["check"].startswith(("profile:", "domain:"))]}
+                               if c["check"] in mine or c["check"].startswith(f"profile:{host.profile}:") or not c["check"].startswith(("profile:", "domain:"))]}
         if self._name == "workflow.status@1":
             result = {"journal": result["journal"], "pending": result["pending"],
                       "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]

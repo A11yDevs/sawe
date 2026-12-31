@@ -109,9 +109,10 @@ def test_every_file_of_rules_is_named_in_the_source_next_to_it():
 
 
 def test_the_rules_and_the_machines_go_in_the_package():
-    """``rules/*.clp`` and ``machines/*.jsonc`` are package data of every package that has them, and nothing else is."""
+    """``rules/*.clp`` and ``machines/*.jsonc`` are package data of every package that has them, and besides them only what ``sawe-setup`` copies is."""
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
-    assert data == {"*": ["rules/*.clp", "machines/*.jsonc"]}
+    assert data == {"*": ["rules/*.clp", "machines/*.jsonc"],
+                    "sawe_orca": ["domains/*/domain.json", "domains/*/policies/*.rego", "profiles/*.json"]}
     for file in [*SRC.rglob("*.clp"), *SRC.rglob("*.jsonc")]:
         assert (file.parent.parent / "__init__.py").is_file(), file
 
