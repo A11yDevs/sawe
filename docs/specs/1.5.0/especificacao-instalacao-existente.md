@@ -1,6 +1,6 @@
 # P3-b: a avaliação de plano chega a quem usa
 
-**Estado:** proposta. Só documentação: o código não começou. Depende da P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)) e, como ela, **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
+**Estado:** código autorizado pelo mantenedor em 31/12/2026. As D-IE continuam propostas, e se ratificam no merge. A P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)), de que ela depende, já está em `main`, e a 1.4.0 foi publicada. **Base:** a prova foi feita sobre `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
 
 **Mudou em 31/12/2026, com a revisão da #201:** a política que é um link (R201-01) e o `planner` que já existe (R201-06). Depois, o que muda enquanto o comando espera a resposta (D-IE-12). Os três foram reproduzidos no protótipo anterior e corrigidos no atual.
 
@@ -98,6 +98,7 @@ Na tabela de comandos entram "Ask for a plan" e "Ask whether your plan holds". U
 - O que fazer com cada resposta: `valid`, leve ao coordenador, ou, se for você, confira o passo no workflow antes de despachar; `stale`, peça o plano de novo; `unknown`, diga o que falta, e não trate como recusa; `inadmissible`, não siga; leia `reasons`; `invalid_proposal` e `limit`, corrija os passos.
 - `goal_satisfied` é um plano sem passos: não há o que propor. `search_limit` e `abstain` também vêm sem passos, e não são um plano: não os devolva como proposta.
 - Só o primeiro passo fala de agora. Os outros dependem de efeitos que ainda não aconteceram.
+- Passe o JSON como argumento e feche a entrada com `</dev/null`. Sem o argumento, e com a entrada aberta e vazia, o comando espera em silêncio.
 - Registre com `workflow.register@1`, como antes. Um plano não registra nada.
 
 E os exemplos por papel, com as listas do [parecer, §4](parecer-p0.md#4-quem-consulta-o-quê). Só `planner` e `coordinator` vêm prontos; os outros três são exemplo para a pessoa copiar.
@@ -125,7 +126,7 @@ Cada uma tem de derrubar um teste:
 
 Os do [AGENTS.md](../../../AGENTS.md#gates), e o workflow `Installer`. Nada roda na configuração real: os testes usam as pastas temporárias de `tests/test_setup.py`.
 
-**Antes do merge:** conferir o SHA-256 da política na wheel publicada da 1.4.0. Hoje, em `db607e7`, é `7f8979c9…1484da`. Se a 1.4.0 sair de outro commit com outra política, o arquivo de versões muda.
+**Conferido em 31/12/2026:** a política na wheel publicada da 1.4.0 (`92e7dae1…de1d90`) tem o SHA-256 `7f8979c90707c51fa8c0666453cfc371bc6c2e948a48845458b4025e291484da`, o mesmo que o protótipo usa.
 
 ## 7. Fora do escopo
 

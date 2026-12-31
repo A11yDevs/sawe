@@ -1,6 +1,6 @@
 # P3-a: avaliar um plano proposto de fora
 
-**Estado:** proposta. A [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md) foi ratificada em 31/12/2026; as D-VP só se ratificam no merge da PR. Ela pode ser preparada em rascunho, e **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `main@db607e7`. **Anexos:** [prompt](prompt-verificacao-de-plano.md) e [protótipo](prototipo-verificacao-de-plano.patch), descartável.
+**Estado:** implementada na [#202](https://github.com/A11yDevs/sawe/pull/202), mesclada em 31/12/2026. O merge ratificou as D-VP-1 a D-VP-9. **Base:** `main@db607e7`. **Anexos:** [prompt](prompt-verificacao-de-plano.md) e [protótipo](prototipo-verificacao-de-plano.patch), descartável.
 
 **Mudou em 31/12/2026, com a revisão da #201:** a base (R201-02), o que é previsto (R201-03), os limites e o plano vazio (R201-04) e o contrato de `workflow.plan@1` (R201-05). Os quatro achados foram reproduzidos na #202, em `6dc6937`.
 
