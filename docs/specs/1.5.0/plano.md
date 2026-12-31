@@ -106,5 +106,9 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no
 | Ao voltar ao primeiro workspace, o painel fica vazio até a leitura nova chegar, porque guarda só a última leitura do workspace atual | Guardar em memória a última leitura de cada contexto, com limite de quantidade, e mostrá-la com a hora enquanto a nova não chega. Continua sem gravar em disco (D-PN-9) e sem mostrar a leitura de outro contexto | P2, UX-03 |
 | O painel pergunta ao Orca por um só workspace ativo. Duas janelas em workspaces diferentes podem confundir. **Não testado** | Ver o que o Orca responde com duas janelas e mostrar sempre o nome do workspace lido | Roteiro, OR-9; depois P1 |
 | Um workspace sem associação não oferece os trabalhos já associados em outros | Oferecê-los na escolha, marcados com o workspace de origem. A pessoa confirma | P1, UX-02 |
+| A segunda tentativa provou o efeito, mas não valia pela primeira. O contexto traz `not_superseded_by`; o painel pede só "uma pessoa" | Dizer que a outra tentativa provou o efeito e por que ela não supera esta, com o código ao lado (D-PN-10). O painel não decide a superação: só mostra o que o SAWE concluiu | P4, UX-06 |
+| O painel não mostra a PR que entrega a issue, a etapa pendente, `required_checks` nem o HEAD avaliado | Mostrá-los, com o HEAD ao lado das checagens a que se refere. O que não foi lido aparece como desconhecido | P4, UX-06 |
+
+**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Ela pede uma nova candidata, e o merge deste plano e da P3-a espera por ela. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
