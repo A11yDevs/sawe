@@ -1,5 +1,5 @@
 """``sawe-setup``: the configuration of a new installation, and the one of before 1.4.0 written for this version (E2-e, IN-01 to IN-08);
-and planning for who already has SAWE (P3-b of 1.5.0, IE-01 to IE-13).
+and planning for who already has SAWE (P3-b of 1.5.0, IE-01 to IE-14).
 
 The profiles of before are the two that 1.3.0 had in ``integration/profiles``, with what its schema allowed put back in the ones of now.
 Orca and GitHub are simulated, and the folders of XDG are temporary.
@@ -699,6 +699,37 @@ def test_ie_09_what_is_distributed_plans_and_judges(home):
     for name, now in NOW.items():
         home.write(name, {**now, "config": {**now["config"], "repository": REPO}})
         assert home.plans(profile=name) == home.plans("coordinator", name) == "valid", name
+
+
+@needs_opa
+@pytest.mark.parametrize("policy, told", [
+    ("mine, refuses", ["recusa workflow.plan.check@1 de planner, coordinator (UNSUPPORTED_CAPABILITY)", 'em queries: "workflow.plan.check@1",']),
+    ("broken", ["opa check"]), ("mine, accepts", []), ("of 1.4.0", []), ("current", []), ("without opa", ["não consegui rodar o opa"])])
+def test_ie_14_a_new_profile_is_made_and_what_the_policy_refuses_is_said_before_the_question(home, tmp_path, monkeypatch, capsys, policy, told):
+    home.of_140()
+    home.policy.write_bytes(POLICIES.get(policy, CURRENT))
+    if policy == "without opa":
+        monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    before, was = [], home.read("project")
+
+    def ask(text):
+        before.append(capsys.readouterr().out)
+        return "s"
+    answers(monkeypatch, ask)
+    code, _ = home.run("--repository", "own/b")
+    [said] = before
+    assert code == 0 and home.read("b")["config"]["planning"] == "dev.review-cycle@2" and home.read("project") == was
+    assert said.count("O perfil novo ainda não vai poder planejar") == bool(told) and all(t in said for t in told)
+    # Of the ones that were there nothing is asked, nor said.
+    assert "ainda não vai poder planejar" not in home.run("--yes")[1]
+
+
+@needs_opa
+def test_ie_14_a_policy_out_of_its_domain_is_told_once(home):
+    home.of_140()
+    linked(home, "file")
+    code, said = home.run("--repository", "own/b", "--yes")
+    assert code == 0 and said.count("recusa todos os consumidores") == 1 and "ainda não vai poder planejar" not in said
 
 
 @needs_opa

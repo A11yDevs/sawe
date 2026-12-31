@@ -63,6 +63,7 @@ class Changes:
     unsolved: list[str] = field(default_factory=list)
     software: list[str] = field(default_factory=list)  # the profiles of this domain, changed or not
     converts: bool = False  # something of before 1.4.0 is rewritten
+    new: list[str] = field(default_factory=list)  # the profiles that are made now
     without: list[str] = field(default_factory=list)  # the profiles of software that do not plan
     plans: bool = False  # a profile gets what 1.4.0 does not read
 
@@ -293,6 +294,7 @@ def _started(layout: ConfigLayout, repository: str, changes: Changes) -> str | N
     new["name"], new["config"]["repository"] = name, repository
     _writes(layout, layout.profile(name), new, f"perfil {name}: criar, para {repository}, com o planejamento", changes)
     changes.software.append(name)
+    changes.new.append(name)
     changes.plans = True
     return name
 
@@ -360,9 +362,10 @@ class _Policy(OPA):
             raise
 
 
-def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]], changes: Changes) -> None:
+def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]]) -> list[str]:
     """The policy has to accept each query of planning. It is asked with the facts that a request has, and its text is not read
-    (D-IE-7). ``asked``: each profile, the policy to ask, and where it is, or will be, in the configuration."""
+    (D-IE-7). ``asked``: each profile, the policy to ask, and where it is, or will be, in the configuration.
+    Gives what is said of each refusal, or of why there was no answer; nothing is an acceptance."""
     refused: dict[tuple[Path, str, tuple[str, ...]], list[str]] = {}
     for profile, file, real in asked:
         policy = _Policy(file, DECISION)
@@ -371,23 +374,22 @@ def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]], changes: Changes
             for capability in (c for c in needed if c in listed):
                 told = Gate(consumer, listed, policy).ask(capability, f"{profile.config.get('repository')}#1", lambda seen: None)
                 if isinstance(policy.failed, OSError):
-                    changes.unsolved.append("não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
-                                            "Instale o OPA 1.x: https://www.openpolicyagent.org")
-                    return
+                    return ["não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
+                            "Instale o OPA 1.x: https://www.openpolicyagent.org"]
                 if policy.failed is not None:
-                    changes.unsolved.append(f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}")
-                    return
+                    return [f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}"]
                 if told["status"] != "done":
                     who = refused.setdefault((real, capability, tuple(told["reasons"])), [])
                     who += [consumer] if consumer not in who else []
-    for (real, capability, codes), who in refused.items():
-        changes.unsolved.append(f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)})" + (
-            f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else ""))
+    return [f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)})" + (
+        f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else "")
+        for (real, capability, codes), who in refused.items()]
 
 
 def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, planning: bool) -> None:
     """Every domain, and every profile of software, changed or not, is read as ``sawe`` would, in a copy. If one would still be refused,
-    nothing is written. With ``planning``, the catalog has to be of the transitions of each one, and the policy has to accept it."""
+    nothing is written. With ``planning``, the catalog has to be of the transitions of each one, and the policy has to accept it.
+    Without it, that is asked only for a profile that is new, and only told: it was always made (D-IE-8)."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / "sawe"
         if layout.root.is_dir():
@@ -412,10 +414,11 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, pla
             except Exception as exc:  # whatever is wrong in a file, nothing is converted by halves
                 changes.unsolved.append(f"perfil {name}: mesmo convertido, seria recusado ({exc})")
                 continue
-            if not planning:
+            if not planning and name not in changes.new:
                 continue
             try:
-                runtime.check_planning(profile, domain.capabilities)
+                if planning:
+                    runtime.check_planning(profile, domain.capabilities)
             except PlanningError as exc:
                 changes.unsolved.append(f"perfil {name}: o catálogo {profile.config['planning']} não serve a ele ({exc}). "
                                         "Acerte o perfil, ou rode sem --planning")
@@ -427,11 +430,14 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, pla
                 asked.append((profile, domain.directory / POLICY, real))
             elif _apart(directory) is None:
                 asked.append((profile, real, real))
-            elif (said := f"política {real}: está fora da pasta do domínio, por um link, e a sawe não a lê ali. Ponha o arquivo em "
+            elif planning and (said := f"política {real}: está fora da pasta do domínio, por um link, e a sawe não a lê ali. Ponha o arquivo em "
                           f"{directory / POLICY}") not in changes.unsolved:
                 changes.unsolved.append(said)
-        if asked:
-            _judged(asked, changes)
+        said = _judged(asked)
+        if planning:
+            changes.unsolved += said
+        else:
+            changes.notes += [f"O perfil novo ainda não vai poder planejar: {one}" for one in said]
 
 
 def _kept(root: Path) -> Path:
