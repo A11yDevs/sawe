@@ -28,6 +28,8 @@ from test_documents import demo, needs_opa
 ROOT = Path(__file__).resolve().parents[1]
 SPEC, CONTRACTS = ((ROOT / "docs/specs/sep-0005" / f"{name}.md").read_text(encoding="utf-8") for name in ("especificacao-c3a-1", "contratos-c3a-1"))
 MARK = "consumer-of-the-test"
+SINCE = {"workflow.plan.check@1"}  # what never was a command, and is not of that document: its own is in docs/specs/1.5.0
+ADDED = {"workflow.plan@1": {"base"}}  # to what was of 1.4.0, by 1.5.0 (D-VP-9): none of them is required
 
 
 def rows(text, name):
@@ -163,12 +165,12 @@ def test_no_text_says_that_the_name_proves_anything():
 # --- 6 · the names, the types and the grammar ------------------------------------------------------------------------------------
 
 def test_c3a_07_each_name_was_one_command_and_the_document_says_the_same():
-    offered = {n: of for n, of in CAPABILITIES.items() if of.kind != SENSITIVE}
+    offered = {n: of for n, of in CAPABILITIES.items() if of.kind != SENSITIVE and n not in SINCE}
     assert {name.strip("`"): action.strip("`") for name, action, _ in rows(SPEC, "names")} == {name: command for command, name in NAMES.items()}
     assert {name.strip("`"): kind.strip("`") for name, _, kind in rows(SPEC, "names")} == {n: of.kind for n, of in offered.items()}
-    assert set(CARDS) == set(offered)
+    assert set(CARDS) == {*offered, *SINCE}
     inventory = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
-    assert all(f"`{name}`" in inventory for name in CAPABILITIES)
+    assert all(f"`{name}`" in inventory for name in {*CAPABILITIES} - SINCE)
 
 
 def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
@@ -190,7 +192,9 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
             told = {n.rstrip("?"): not n.endswith("?") for n in re.findall(r"`([^`]+)`", takes)}
             assert fields(card.takes) == told and card.extended == ("domínio" in takes) and not problem(dict(card.example), card.takes)
             assert card.takes["additionalProperties"] is False
-        assert set(fields(capabilities._open(card.gives))) == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
+        given, added = fields(capabilities._open(card.gives)), ADDED.get(name, set())
+        assert {n for n in given if n.split(".")[0] not in added} == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
+        assert added <= {n.split(".")[0] for n in given} and not added & set(capabilities._open(card.gives)["required"])
         if name in shown:
             binding, provider = shown[name]
             seen += 1
@@ -267,7 +271,8 @@ def test_c3a_27_a_format_asks_nothing_again_and_a_value_is_only_a_result(desk):
 def asked_for(desk, operation):
     values = {"domain.show@1": {"name": "documents-demo"}, "profile.show@1": {"name": "documents"},
               "planning.verify@1": CARDS["planning.verify@1"].example,
-              "workflow.plan@1": {"target": "report", "ir": True}, **dict.fromkeys(("workflow.operation@1", TRACK), {"operation": operation}),
+              "workflow.plan@1": {"target": "report", "ir": True},
+              "workflow.plan.check@1": {"target": "report", "steps": [{"action": "extract"}]}, **dict.fromkeys(("workflow.operation@1", TRACK), {"operation": operation}),
               **dict.fromkeys(("workflow.context@1", "workflow.next@1"), {"target": "report"})}
     served = {b.descriptor["id"] for b in capabilities._mediated(desk.serve()).bindings}
     values["workflow.register@1"] = {"target": "report", "dispatch": "e1", "purpose": "extract_structure"}

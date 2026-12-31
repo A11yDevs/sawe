@@ -61,7 +61,8 @@ def test_o01_qualified_facts_give_the_same_pddl_and_search(goal):
     result, before = lamp(told(), goal=goal), raw(goal=goal)
     assert result["pddl"] == before["pddl"] and result["steps"] == before["steps"]
     assert result["status"] == before["status"] and result["comparison"] == before["comparison"]
-    assert {k: v for k, v in result.items() if k != "observation_basis"} == before
+    assert {k: v for k, v in result.items() if k not in ("observation_basis", "base")} == {k: v for k, v in before.items() if k != "base"}
+    assert result["base"] != before["base"]  # since 1.5.0: that one is of no work, and says so to nobody else
     assert result["observation_basis"]["facts"]["plugged"] == {"value": False, "sources": ["s"]}
     assert result["observation_basis"]["sources"] == [{"id": "s", "kind": "acquisition", "revision": "r1", "current": True}]
 

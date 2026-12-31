@@ -4,7 +4,7 @@ import rego.v1
 # What a consumer of the profile may ask of this domain, besides what the profile lists for it: this may deny, and opens nothing.
 # The name of a consumer is only declared. No effect is asked for here.
 queries := {
-  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "domain.list@1",
+  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "workflow.plan.check@1", "domain.list@1",
   "domain.show@1", "profile.list@1", "profile.show@1", "planning.verify@1", "workflow.operation@1", "workflow.reconcile.preview@1",
 }
 of_an_operation := {"workflow.track@1", "workflow.associate@1", "workflow.reconcile@1"}

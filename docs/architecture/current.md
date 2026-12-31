@@ -108,7 +108,7 @@ Os IDs F* identificam o planejamento, não pacotes. Uma capacidade só ganha sub
 | F03 | Verificação e reconciliação de efeitos | parcial | `sawe.effect_verification` (com `sawe.contracts` reexportando), `sawe.rules` e as regras `contracts.clp`/`witnesses.clp`; `sawe_dev.effect_verification` (com `sawe_dev.effects` reexportando) e `attribution.clp`/`realization.clp`; `sawe_dev.operations.effects` (caminho legado); `sawe_orca.runtime` (I/O) | `effect_verification`, no núcleo e no domínio de software ([abaixo](#modularizacao-f03)) | [F03](#contratos-de-efeito-f03) |
 | F04 | Eventos do workflow | parcial; ID a confirmar | eventos e transições gravados por `sawe.journal` (`record_observation`, histórico de operações) | `workflow_events` | código |
 | F05 | Coordenação de unidades de trabalho | parcial; ID a confirmar | `sawe.coordination` (reservar, conferir de novo, tentar, registrar), `sawe.work_unit`, exclusividade no journal | `work_coordination` | código |
-| F06 | Planejamento simbólico | modo shadow de uma Work Unit ([#76](https://github.com/A11yDevs/sawe/pull/76), [#73](https://github.com/A11yDevs/sawe/issues/73)); depois da #76, em `main` e na tag `v0.9.0`: observação qualificada e de execuções, reconciliação com escrita e recuperação de recibo (S-1a a S-1b3), vínculo das ações (S-2a, S-2b), a IR v1 com `--ir` (S-3a), a forma conferida e a verificação de um modelo, hoje `planning.verify@1` (S-3b); sem execução guiada por plano | `sawe.planning` (núcleo), `sawe_dev.planning` (catálogo de software), `PLANNING` em `examples/documents` | `planning` | [roadmap](roadmap.md#planejamento-simbólico-pddl), [desenho](f06-planning-shadow.md) |
+| F06 | Planejamento simbólico | modo shadow de uma Work Unit ([#76](https://github.com/A11yDevs/sawe/pull/76), [#73](https://github.com/A11yDevs/sawe/issues/73)); depois da #76, em `main` e na tag `v0.9.0`: observação qualificada e de execuções, reconciliação com escrita e recuperação de recibo (S-1a a S-1b3), vínculo das ações (S-2a, S-2b), a IR v1 com `--ir` (S-3a), a forma conferida e a verificação de um modelo, hoje `planning.verify@1` (S-3b); a [avaliação de um plano proposto de fora](#plano-proposto) (P3-a da 1.5.0); sem execução guiada por plano | `sawe.planning` (núcleo), `sawe_dev.planning` (catálogo de software), `PLANNING` em `examples/documents` | `planning` | [roadmap](roadmap.md#planejamento-simbólico-pddl), [desenho](f06-planning-shadow.md) |
 | F07 | Execução e replanejamento | fora do SAWE desde a 1.4.0 (SEP-0006) | só o acompanhamento de operações externas | `execution_loop` | código, [SEP-0001](sep/sep-0001-escopo-1.0.0.md#3-o-passo-guiado), [roadmap](roadmap.md#execução-supervisionada-e-autorização) |
 | F08 | Transferência de contexto entre agentes | a confirmar | nada próprio; a mais próxima é a reconstrução de contexto da F10 | `handoff` | — |
 | F09 | Métricas e observabilidade | proposta; ID a confirmar | nenhum módulo; só os traços `derivation.runs` dos contratos | `telemetry` | — |
@@ -453,6 +453,28 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 **Distinções que a redação vigente mantém.** O efeito observado (por exemplo, um review publicado) não é a atribuição à tentativa; a atribuição não é o objetivo comprovado; o objetivo comprovado não é a execução encerrada. Um review admissível sem atribuição comprovada pode informar o estado da PR, mas o efeito da tentativa fica indeterminado. Abandono humano não é sucesso e preserva a avaliação. As variantes legadas continuam reconhecíveis: operações sem contrato versionado são legadas, com as limitações já descritas (o `unmet` histórico do piloto não é reclassificado). Em documentos, o log anterior ao recibo não prova escrita, e um contrato `documents.effects` 1 ainda aberto recebe `rules_not_supported`.
 
+<a id="plano-proposto"></a>
+## Plano proposto de fora (P3-a da 1.5.0)
+
+`workflow.plan.check@1` responde se o modelo admite, sobre o que há agora, os passos que outra pessoa ou agente propõe ([especificação](../specs/1.5.0/especificacao-verificacao-de-plano.md), D-VP-1 a D-VP-9). É uma consulta: não registra a proposta, não despacha e **não autoriza**.
+
+- **A base.** `workflow.plan@1` e a avaliação trazem `base`: o `snapshot` e um SHA-256 do trabalho (domínio, unidade e perfil), das fontes lidas e da revisão de cada uma, do `snapshot`, do modelo, dos fatos conhecidos e do que era permitido. O trabalho e as fontes vêm da leitura qualificada (`sawe.planning_basis.observed`), e o perfil, do host. A mesma leitura tem a mesma base para qualquer objetivo. Evidência nova muda a base, mesmo com os mesmos fatos. O que o host observa das execuções não entra nela. É `null` quando nenhuma transição foi avaliada, como numa PR mesclada. Na saída de `workflow.plan@1` ela é declarada, mas opcional, porque `planning.verify@1` recebe esse tipo e aceita planos guardados de antes dela.
+- **O pedido** traz `steps`, cada um com `action` e, se quiser, `capability` e `purpose` (sem o campo, nada é conferido; `null` diz que a ação não declara nenhum, e é conferido); e, opcionais, `goal`, `catalog` (`id@versão`) e `based_on`, o `base.sha256` sobre o qual se pensou. Mais de 64 passos (`MAX_DEPTH`) é `limit`, qualquer que seja o `max_depth` com que o plano foi pedido. Sem passos, a pergunta é se o objetivo já está alcançado.
+- **A resposta** é a primeira que servir. Só `valid` sai com código `0`:
+
+| `status` | Envelope | Quando |
+| --- | --- | --- |
+| `invalid_proposal` | `refused` | Catálogo, objetivo, ação ou vínculo que não é o declarado |
+| `limit` | `refused` | Passos demais |
+| `stale` | `unknown` | A base mudou: leia de novo |
+| `unknown` | `unknown` | A leitura não sustenta um plano, ou um fato exigido não se sabe |
+| `inadmissible` | `blocked` | Um fato está provado ao contrário, a ação estava retida na leitura, ou o objetivo não é alcançado |
+| `valid` | `ok` | O modelo admite todos os passos, e eles chegam ao objetivo |
+
+- **Cada passo** diz se foi admitido (`admitted`) e se depende de algo só previsto (`relies_on_predicted`). Um fato tocado por um passo anterior é previsto, mesmo com o valor que foi lido. `workflow.plan@1` diz o mesmo, pela mesma regra.
+- **As regras** são as do planejador (`sawe.planning.plan`, com `proposed`). Um domínio a oferece se o `plan` do seu runtime aceita `proposed`.
+- **Quem já instalou** só a tem depois de o nome entrar na política do domínio instalado e na lista do consumidor. O `sawe-setup` ainda não faz isso (P3-b).
+
 <a id="passo-guiado-g1"></a>
 ## Passo guiado (G-1, [#89](https://github.com/A11yDevs/sawe/issues/89))
 
@@ -571,11 +593,11 @@ sawe reflect.list@1 '{}'
 - **Quando a configuração é recusada,** um pedido por nome responde só um código. `host.diagnose@1` diz qual definição de domínio ou qual perfil está errado, e o que mudar. Não precisa de perfil, que pode ser o que está errado; não chama programa algum e não escreve. Ela mostra o que está configurado a quem usa a máquina, que já pode ler esses arquivos.
 - **O que não está na lista** responde como o que não existe: `UNKNOWN_CAPABILITY`, com a mesma frase.
 
-São 16 nomes, um para cada consulta e cada registro local ([o que recebem e respondem](public-surface.md), [fichas](../specs/sep-0005/contratos-c3a-1.md)), com `host.whoami@1` e `host.diagnose@1` a mais. O código está em `sawe.capabilities`, sobre o [CTK](https://github.com/A11yDevs/ctk) 0.3.0. As listas e as classes estão em `sawe.consumers`.
+São 17 nomes, um para cada consulta e cada registro local ([o que recebem e respondem](public-surface.md); [fichas](../specs/sep-0005/contratos-c3a-1.md) dos 16 da 1.4.0), com `host.whoami@1` e `host.diagnose@1` a mais. O código está em `sawe.capabilities`, sobre o [CTK](https://github.com/A11yDevs/ctk) 0.3.0. As listas e as classes estão em `sawe.consumers`.
 
 | Classe | Capacidades | Journal |
 | --- | --- | --- |
-| Consulta | `workflow.context@1`, `status`, `operation`, `plan` e `reconcile.preview`; `domain.*`, `profile.*`, `host.doctor@1`, `planning.verify@1` | Uma cópia. Se o arquivo existe e não pode ser lido, é erro, e não um journal vazio |
+| Consulta | `workflow.context@1`, `status`, `operation`, `plan`, `plan.check` e `reconcile.preview`; `domain.*`, `profile.*`, `host.doctor@1`, `planning.verify@1` | Uma cópia. Se o arquivo existe e não pode ser lido, é erro, e não um journal vazio |
 | Registro local, sem operação | `workflow.next@1`, `workflow.register@1` | Aberto só para gravar |
 | Registro local, com operação | `workflow.track@1`, `associate`, `reconcile` | Aberto só no fim, e gravado só sobre a revisão julgada |
 | Sensível | `workflow.dispatch@1`, `close`, `recover` | Não existem mais, e um perfil não as pode listar |
@@ -587,7 +609,7 @@ São 16 nomes, um para cada consulta e cada registro local ([o que recebem e res
 - **Atribuição:** cada transação de um pedido por nome grava também, para cada operação que tocou, um evento `requested`, com o consumidor declarado, a capacidade e os tipos dos eventos que ela causou. `workflow.operation@1` mostra em `events[].by`; `null` é o que veio de dentro do SAWE ou de um comando de antes da 1.4.0. `workflow.next@1` guarda só a unidade de trabalho, que não tem histórico, e por isso não tem atribuição. O consumidor é o declarado (`assurance: "declared"`): não prova quem pediu.
 - **Política:** `policies/consumer.rego`, no domínio, com a decisão em `data.sawe.consumer.decision`. Recebe `consumer`, `kind`, `operation` e, de uma operação, o que a máquina disse. Não é a que decide os efeitos. Pode negar, e não abre o que o perfil não listou. Sem o arquivo, tudo que chega a ela é recusado. Cada domínio tem a sua, no mesmo pacote Rego, e por isso `opa check` e `opa test` rodam um domínio por vez.
 - **Runtime:** diz a máquina em `record_machine`, os fatos em `record_facts`, o alvo do perfil em `own_target` e as entradas do domínio em `inputs`. Só com um `register` que aceita `mediated` a execução de outro é registrada por nome. Sem isso continua válido, e as capacidades que precisam disso não existem nele.
-- **Perfil:** alvo, operação, despacho, perfil e domínio são conferidos antes da política. O que é de outro perfil responde como o que não existe. De outro perfil só se diz quantas operações pendentes há e, de uma que disputa o mesmo alvo, o ID, o estado e a capacidade. `context` e `plan` continuam a considerar toda operação.
+- **Perfil:** alvo, operação, despacho, perfil e domínio são conferidos antes da política. O que é de outro perfil responde como o que não existe. De outro perfil só se diz quantas operações pendentes há e, de uma que disputa o mesmo alvo, o ID, o estado e a capacidade. `context`, `plan` e `plan.check` continuam a considerar toda operação.
 - **Registro:** pede `--mode execute`, e não entra em uma composição. Se falha, o journal é lido de novo: só há `error` se nada mudou; senão é `uncertain`, com o que se sabe. Nada é repetido.
 - **Saída de erro:** uma frase fixa por código. O texto de uma exceção não sai. Um `why` só sai se é um código que o domínio declara (`reasons`, no runtime); se não é, `why_withheld: true` diz que há uma razão que não é mostrada. Nada na `sawe` a mostra.
 

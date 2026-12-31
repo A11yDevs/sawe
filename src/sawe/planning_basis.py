@@ -304,14 +304,15 @@ def journal_revision(journal: Any, *, targets: Iterable[str], unit: tuple[str, s
 
 def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, proposal: Mapping[str, Any], *,
              capabilities: Iterable[str] | None = None, contracts: Mapping[str, str | None] | None = None,
-             executions: Callable[[], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None = None,
+             executions: Callable[[], tuple[list[dict[str, Any]], list[dict[str, Any]]]] | None = None, profile: str | None = None,
              **how: Any) -> dict[str, Any]:
     """``planning.shadow`` over a qualified reading: the facts, snapshot and coverage come from it alone.
 
     ``executions``, when the host observes them (``sawe.stateful_observation.assess``): what was observed of
     the operations of the work, and its reasons to abstain; never a fact. Its answer is ``execution_observation``.
+    ``profile``: the one that the work was read by. The base of the plan has it, with the work and the sources of the reading.
     """
-    for key in ("snapshot", "coverage"):
+    for key in ("snapshot", "coverage", "read"):
         if key in how:
             raise TypeError(f"{key} comes from the reading")
     try:
@@ -325,7 +326,10 @@ def observed(data: Any, transitions: Iterable[Mapping[str, Any]], told: Any, pro
         reasons.append({"code": "snapshot_mismatch"})
     abstain = [*how.pop("abstain", ()), *reasons, *(observed_executions[1] if observed_executions else ())]
     result = planning.shadow(data, transitions, facts, proposal, capabilities=capabilities, contracts=contracts,
-                             abstain=abstain, snapshot=read.snapshot,
+                             abstain=abstain, snapshot=read.snapshot, read={
+                                 "work": {"domain": read.domain, "work_unit": read.work_unit, "profile": profile},
+                                 "sources": [{"id": s.id, "kind": s.kind, "revision": s.revision}
+                                             for s in sorted(read.sources, key=lambda s: s.id)]},
                              coverage={"complete": read.coverage["complete"], "gaps": list(read.coverage["gaps"])}, **how)
     result["observation_basis"] = summary
     if observed_executions is not None:
