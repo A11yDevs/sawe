@@ -56,7 +56,7 @@ De cima para baixo, na ordem em que ajuda a decidir:
 2. **Próximo passo:** `now.next` e `now.next_kind`. Só `action` é apresentado como recomendação. Os outros dizem o que são: `waiting`, espera; `reconciliation`, alguém precisa resolver uma contradição ou uma dúvida; `pending_stage`, etapa que falta; `terminal`, acabou; `unknown`, não se sabe, como em uma issue ainda sem PR; `unavailable`, não foi lido. Um valor fora desta lista aparece como veio. O que está em `decisions` é decisão de uma pessoa, também quando `next_kind` é `action`, e o painel diz isso.
 3. **Impedimentos e achados** em aberto, com a contagem.
 4. **Operações:** finalidade, estado gravado, o que o executor diz agora, e `superseded_by`, se houver. Abrir uma chama `workflow.operation@1` e mostra os eventos.
-5. **O que não se sabe:** fontes não lidas ou lidas em parte, e lacunas. Com `why_withheld`, diz que há uma razão que só a CLI mostra.
+5. **O que não se sabe:** fontes não lidas ou lidas em parte, e lacunas. Com `why_withheld`, diz que há uma razão, e que a resposta não a traz.
 
 O texto de `quote` é de terceiros: aparece como texto, marcado como citação, e nunca como HTML ou link. `reduced` é dito, para ninguém tomar a lista curta por inteira.
 
@@ -74,7 +74,7 @@ Cada linha é um teste, com respostas gravadas. A primeira que servir vale.
 | E-06 | `whoami` com `recognized: false` | O código (`UNKNOWN_CONSUMER`, `PROFILE_UNREADABLE`, `CONSUMERS_INVALID`, `ROLE_ACTIONS`…), a pasta de configuração usada, o que mudar no perfil, e a opção de trocar de perfil | Não |
 | E-07 | Perfil reconhecido, sem trabalho associado | Escolha do trabalho, com as sugestões de `workflow.status@1` daquele perfil. Se elas falharem, o código, e o campo para digitar continua. Sem sugestões, "nenhuma operação pendente registrada nesta pasta de estado", com a pasta | Não |
 | E-08 | `POLICY_UNAVAILABLE` | Falta o `opa` nas pastas informadas, ou a política do domínio | Feita |
-| E-09 | `REQUEST_FAILED` | O alvo não é deste perfil, ou a consulta falhou; trocar o trabalho ou ver a CLI | Feita |
+| E-09 | `REQUEST_FAILED` | O alvo não é deste perfil, ou a consulta falhou; trocar o trabalho ou o perfil, e ver o diagnóstico | Feita |
 | E-10 | Outro erro ou recusa, também um código novo | O código como veio | Feita |
 | E-11 | `ok`, com `next_kind: unavailable` | Que fonte não foi lida e, com `host.doctor@1`, que verificação falhou. Nenhuma recomendação | Feita |
 | E-12 | `ok`, com qualquer outro `next_kind` e alguma fonte `partial` ou `unavailable` | O contexto, com o aviso junto do próximo passo e, com `host.doctor@1`, que verificação falhou | Feita |
@@ -84,7 +84,7 @@ Cada linha é um teste, com respostas gravadas. A primeira que servir vale.
 
 **Journal ausente não é journal vazio.** `workflow.context@1` responde com a fonte `journal` lida e `why: "there is no journal yet"`. Em qualquer linha com contexto, o painel diz então "não há journal nesta pasta de estado", com a pasta, junto do próximo passo, e nunca "nenhuma operação". `workflow.status@1` não distingue os dois casos, e por isso a frase do E-07 só fala do que está registrado.
 
-**`host.doctor@1`** tem respostas próprias. Tudo funciona: `ok`, com `result.checks`. Algo falhou: `blocked`, código de saída 2, com `details.checks`. O perfil não a lista para o `panel`: `UNKNOWN_CAPABILITY`, e o painel diz como acrescentá-la. Nenhuma das três muda a linha do trabalho na tabela.
+**`host.doctor@1`** tem respostas próprias. Tudo funciona: `ok`, com `result.checks`. Algo falhou: `blocked`, código de saída 1, com `details.checks`. O perfil não a lista para o `panel`: `UNKNOWN_CAPABILITY`, e o painel diz como acrescentá-la. Nenhuma das três muda a linha do trabalho na tabela.
 
 O E-12 existe porque o Orca não é necessário para calcular o próximo passo: ele pode falhar e a resposta ainda trazer uma ação.
 
