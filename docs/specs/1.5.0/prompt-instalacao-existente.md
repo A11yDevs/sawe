@@ -2,7 +2,7 @@
 
 Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da P3-b](especificacao-instalacao-existente.md) pede, e nada além. **Título:** `feat: sawe-setup brings planning to who already has SAWE`.
 
-**Antes de começar, confira** que o mantenedor autorizou o código da P3-b.
+O mantenedor autorizou o código da P3-b em 31/12/2026.
 
 **De onde partir:** de `main`, que já tem a [#202](https://github.com/A11yDevs/sawe/pull/202).
 
