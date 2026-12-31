@@ -1,6 +1,6 @@
 # E3: a candidata da 1.4.0
 
-**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 e a D-CA-7 são propostas, e o merge da PR que as traz as ratifica. O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
+**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 e a D-CA-7, pelo merge da [#203](https://github.com/A11yDevs/sawe/pull/203). O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
 
 ## 1. Decisões
 
@@ -56,9 +56,23 @@ A primeira saiu de `db607e7`, com o SHA-256 `4057bcddb3c2a3b7cfdd4bc31afc645ab0f
 
 **O defeito.** O primeiro despacho falhou, e o segundo entregou. Mesmo assim, a primeira tentativa continuou segurando o trabalho, com `not_current_then`. O segundo worker tinha publicado o relatório, enviado mais um commit e publicado um `correction-report` antes de terminar. O SAWE sabia pelo git qual era o HEAD entregue, mas nenhum relatório esperado falava dele, e a base ficou desconhecida. "Não sei" foi tratado como "não era a revisão atual", e `workflow.next@1` pedia uma pessoa sem necessidade.
 
-| ID | Decisão proposta |
+| ID | Decisão |
 | --- | --- |
 | D-CA-6 | **Quando o HEAD entregue é conhecido pelo git e a base não, vale a base que os relatórios que provaram a própria operação declaram, se declaram uma só.** Ela é comparada com a revisão gravada quando a operação foi julgada. Base diferente, HEAD de outra pessoa ou base não declarada continuam sem superar. Nada é gravado de outro jeito, e a operação que já está no journal é solta sem novo `workflow.track@1`. Se a evidência foi contestada ou não foi lida, é isso que a resposta diz, antes de olhar a revisão |
 | D-CA-7 | **O aceite do painel não é repetido inteiro com a segunda candidata.** É a exceção à D-CA-2, à D-IN-8 e ao R6-07, só para esta mudança. No Mac, conferem-se três coisas: a instalação, com `host.diagnose@1` e `host.doctor@1`; o que o painel mostra da primeira tentativa, comparado com `workflow.context@1`; e o resto do caso real, que ficou parado à espera dela. Os 17 passos aceitos com a primeira valem para a segunda, porque o plugin é o mesmo e, no pacote, só mudaram a regra acima e a ordem dos motivos. Se mais alguma coisa mudar no pacote, a exceção não vale |
 
-A qualificação do §2 é repetida inteira.
+A qualificação do §2 foi repetida inteira.
+
+**A segunda saiu de `0b61578`, com o SHA-256 `92e7dae1dbe0cb4c4e9b96ea36537b121a6dc0706f5bf459eb242db659de1d90`.** É a que se propõe publicar, com a tag nesse commit.
+
+| ID | Resultado, em 31/12/2026 |
+| --- | --- |
+| Q1 | Dois builds, um SHA-256; setuptools 84.2.1, Python 3.13.18, Linux |
+| Q2 | 5 de 5 |
+| Q3 | 18 nomes perguntados, 34 comandos antigos recusados, 0 erros |
+| Q4 | 3.912 passaram, 154 pulados, 0 falhas |
+| Q5 | 56 passaram |
+| Q6 | Instalou; com outro hash, recusou e nada mudou |
+| Q7 | Verdes |
+
+No Mac, pela D-CA-7: `host.diagnose@1` e `host.doctor@1` responderam bem nos quatro perfis, a configuração e o journal ficaram iguais, e o painel e `workflow.context@1` mostraram a primeira tentativa como superada. O resto está no [relato do caso real](caso-real.md).
