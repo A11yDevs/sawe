@@ -456,10 +456,10 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 <a id="plano-proposto"></a>
 ## Plano proposto de fora (P3-a da 1.5.0)
 
-`workflow.plan.check@1` responde se o modelo admite, sobre o que há agora, os passos que outra pessoa ou agente propõe ([especificação](../specs/1.5.0/especificacao-verificacao-de-plano.md), D-VP-1 a D-VP-7). É uma consulta: não registra a proposta, não despacha e **não autoriza**.
+`workflow.plan.check@1` responde se o modelo admite, sobre o que há agora, os passos que outra pessoa ou agente propõe ([especificação](../specs/1.5.0/especificacao-verificacao-de-plano.md), D-VP-1 a D-VP-9). É uma consulta: não registra a proposta, não despacha e **não autoriza**.
 
-- **A base.** `workflow.plan@1` e a avaliação trazem `base`: o `snapshot` e um SHA-256 da revisão lida, do modelo, dos fatos conhecidos e do que era permitido. A mesma leitura tem a mesma base para qualquer objetivo. É `null` quando nenhuma transição foi avaliada, como numa PR mesclada. O tipo de `workflow.plan@1` não a exige, porque é também a entrada de `planning.verify@1`, que recebe planos guardados de antes.
-- **O pedido** traz `steps`, de 1 a 64, cada um com `action` e, se quiser, `capability` e `purpose`; e, opcionais, `goal`, `catalog` (`id@versão`) e `based_on`, o `base.sha256` sobre o qual se pensou. Mais de oito passos é `limit`.
+- **A base.** `workflow.plan@1` e a avaliação trazem `base`: o `snapshot` e um SHA-256 do trabalho (domínio, unidade e perfil), das fontes lidas e da revisão de cada uma, do `snapshot`, do modelo, dos fatos conhecidos e do que era permitido. O trabalho e as fontes vêm da leitura qualificada (`sawe.planning_basis.observed`), e o perfil, do host. A mesma leitura tem a mesma base para qualquer objetivo. Evidência nova muda a base, mesmo com os mesmos fatos. O que o host observa das execuções não entra nela. É `null` quando nenhuma transição foi avaliada, como numa PR mesclada. Na saída de `workflow.plan@1` ela é declarada, mas opcional, porque `planning.verify@1` recebe esse tipo e aceita planos guardados de antes dela.
+- **O pedido** traz `steps`, cada um com `action` e, se quiser, `capability` e `purpose`; e, opcionais, `goal`, `catalog` (`id@versão`) e `based_on`, o `base.sha256` sobre o qual se pensou. Mais de 64 passos (`MAX_DEPTH`) é `limit`, qualquer que seja o `max_depth` com que o plano foi pedido. Sem passos, a pergunta é se o objetivo já está alcançado.
 - **A resposta** é a primeira que servir. Só `valid` sai com código `0`:
 
 | `status` | Envelope | Quando |
@@ -471,7 +471,7 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 | `inadmissible` | `blocked` | Um fato está provado ao contrário, a ação estava retida na leitura, ou o objetivo não é alcançado |
 | `valid` | `ok` | O modelo admite todos os passos, e eles chegam ao objetivo |
 
-- **Cada passo** diz se foi admitido (`admitted`) e se depende de algo só previsto (`relies_on_predicted`). Um fato tocado por um passo anterior é previsto, mesmo com o valor que foi lido. `workflow.plan@1` só marca o que mudou de valor, e por isso pode dizer `predicted_only: false` onde a avaliação diz `true`.
+- **Cada passo** diz se foi admitido (`admitted`) e se depende de algo só previsto (`relies_on_predicted`). Um fato tocado por um passo anterior é previsto, mesmo com o valor que foi lido. `workflow.plan@1` diz o mesmo, pela mesma regra.
 - **As regras** são as do planejador (`sawe.planning.plan`, com `proposed`). Um domínio a oferece se o `plan` do seu runtime aceita `proposed`.
 - **Quem já instalou** só a tem depois de o nome entrar na política do domínio instalado e na lista do consumidor. O `sawe-setup` ainda não faz isso (P3-b).
 

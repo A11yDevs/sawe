@@ -1,4 +1,4 @@
-"""P3-a of 1.5.0: steps that somebody else proposes, judged over what is there now (VP-01 to VP-12), and the base of a plan.
+"""P3-a of 1.5.0: steps that somebody else proposes, judged over what is there now (VP-01 to VP-13), and the base of a plan.
 
 The rules are asked over the lamp of ``test_planning``, against an oracle that knows nothing of SAWE; what is told by name, over
 the example of documents and over software, with GitHub simulated. Nothing here executes, records or publishes.
@@ -25,6 +25,7 @@ from sawe import capabilities, planning, planning_ir
 from sawe.consumers import CAPABILITIES, QUERY
 from sawe.journal import Journal
 from sawe.planning import Limits
+from sawe.planning_basis import observed
 from sawe.work_unit import ResourceRef
 from test_capabilities import desk  # noqa: F401
 from test_consumers import EVERY, codes
@@ -81,7 +82,7 @@ def test_vp_01_the_oracle_imports_nothing_of_sawe():
 
 
 READ = [dict(zip(("plugged", "lit", "inspected", "broken"), values)) for values in itertools.product((True, False, None), repeat=4)]
-SEQUENCES = [s for n in (1, 2, 3) for s in itertools.product(ACTIONS, repeat=n)]
+SEQUENCES = [s for n in (0, 1, 2, 3) for s in itertools.product(ACTIONS, repeat=n)]
 
 
 # One goal has two facts, so that at the end one may be contrary while the other is not known.
@@ -91,14 +92,14 @@ GOALS = {**lamp_catalog()["goals"], "sound": {"inspected": True, "broken": False
 @pytest.mark.parametrize("goal", GOALS)
 @pytest.mark.parametrize("plugged", [True, False, None])
 def test_vp_01_every_sequence_from_every_state_is_what_the_table_says(goal, plugged):
-    """Rows 5 to 9: 84 sequences of up to three actions from each of the 81 states, for each goal."""
+    """Rows 5 to 9: 85 sequences of up to three actions from each of the 81 states, for each goal."""
     data, seen = lamp_catalog(goals=GOALS), set()
     built = planning.catalog(data, TRANSITIONS, capabilities=CAPS)
     for state in (s for s in READ if s["plugged"] is plugged):
         observed = facts(**state)
         for names in SEQUENCES:
             wanted = oracle.expected({"steps": steps(*names), "goal": goal}, catalog=data, transitions=TRANSITIONS, human=HUMAN,
-                                     facts=observed, base=None, max_depth=8)
+                                     facts=observed, base=None)
             got = told_of(planning.plan(built, observed, goal=goal, human=HUMAN, proposed={"steps": steps(*names)}))
             assert got == wanted, (state, names, goal)
             seen.add(got[0])
@@ -112,7 +113,7 @@ def test_vp_01_a_transition_that_is_held_is_what_the_table_says():
             for names in SEQUENCES[:20]:
                 observed = facts(**state)
                 wanted = oracle.expected({"steps": steps(*names)}, catalog=data, transitions=TRANSITIONS, human=HUMAN, facts=observed,
-                                         base=None, max_depth=8, held={action})
+                                         base=None, held={action})
                 assert told_of(judged(*names, observed=observed, **how)) == wanted, (state, names, how)
                 seen |= {r[0] for r in wanted[1]}
     assert {"not_allowed_at_snapshot", "requirement_unmet", "requirement_unknown"} <= seen
@@ -120,7 +121,8 @@ def test_vp_01_a_transition_that_is_held_is_what_the_table_says():
 
 GOOD = {"plug": steps("plug", "switch_on"), "nothing": steps("fly"), "capability": [{"action": "plug", "capability": "switch"}],
         "purpose": [{"action": "inspect", "purpose": "repair"}], "declared": [{"action": "inspect", "capability": "look", "purpose": "routine"}],
-        "undeclared": [{"action": "plug", "purpose": "routine"}], "as long as may be": steps(*["plug"] * 8), "long": steps(*["plug"] * 9), "long and wrong": steps(*["plug"] * 8, "fly")}
+        "undeclared": [{"action": "plug", "purpose": "routine"}], "none": [],
+        "as long as may be": steps(*["plug"] * 64), "long": steps(*["plug"] * 65), "long and wrong": steps(*["plug"] * 64, "fly")}
 
 
 def test_vp_01_the_rows_come_in_the_order_of_the_table():
@@ -134,7 +136,7 @@ def test_vp_01_the_rows_come_in_the_order_of_the_table():
         base = lamp(observed, **how)["base"]["sha256"]
         proposal = {"steps": given, "catalog": catalog, "based_on": base if on == "now" else on}
         wanted = oracle.expected({**proposal, "goal": goal}, catalog=data, transitions=TRANSITIONS, human=HUMAN, facts=observed, base=base,
-                                 max_depth=8, unsupported=codes_of)
+                                 unsupported=codes_of)
         got = lamp(observed, {k: v for k, v in proposal.items() if v is not None}, goal=goal, **how)
         assert told_of(got) == wanted, (case, catalog, goal, on, how)
         assert got["base"]["sha256"] == base  # whatever it is answered
@@ -154,14 +156,41 @@ def test_vp_01_d_vp_6_only_what_is_valid_is_ok(status, envelope):
 
 # --- the edges of §5, and VP-02, VP-04 and VP-05 -----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("goal", ["lit", "inspected"])
-def test_vp_02_the_plan_that_is_found_is_valid_on_its_base(goal):
-    found = lamp(goal=goal)
-    names = [s["action"] for s in found["steps"]]
-    told = judged(*names, goal=goal, based_on=found["base"]["sha256"], catalog="lamp.planning@1")
-    assert found["status"] == "plan_found" and told["status"] == "valid" and told["reasons"] == []
-    assert [s["admitted"] for s in told["steps"]] == [True] * len(names) and "search" not in told
-    assert [s["predicted_only"] for s in told["steps"]] == [s["predicted_only"] for s in found["steps"]]
+def returned(found, ask):
+    """The plan that was found, asked about on its base: it is valid, and what is predicted is the same in both (VP-02, VP-04)."""
+    told = ask([{k: s[k] for k in ("action", "capability", "purpose") if s.get(k) is not None} for s in found["steps"]], found["base"]["sha256"])
+    assert (told["status"], told["reasons"], told["base"]) == ("valid", [], found["base"]) and "search" not in told
+    assert [(s["action"], s["admitted"], s["predicted_only"], s.get("relies_on_predicted")) for s in told["steps"]] == [
+        (s["action"], True, s["predicted_only"], s.get("relies_on_predicted")) for s in found["steps"]]
+
+
+@pytest.mark.parametrize("goal", GOALS)
+def test_vp_02_vp_04_every_plan_that_is_found_is_valid_on_its_base_and_predicts_the_same(goal):
+    data, seen = lamp_catalog(goals=GOALS), set()
+    for state in READ:
+        observed = facts(**state)
+        found = lamp(observed, data=data, goal=goal)
+        if found["status"] in ("plan_found", "goal_satisfied"):
+            returned(found, lambda given, on: lamp(observed, {"steps": given, "based_on": on, "catalog": "lamp.planning@1"}, data=data, goal=goal))
+            seen.add(len(found["steps"]))
+    assert {0, 1} <= seen
+
+
+@pytest.mark.parametrize("many, how", [(0, {}), (1, {}), (8, {}), (9, {"max_depth": 9}), (12, {"max_depth": 20}), (64, {"max_depth": 64})])
+def test_vp_02_d_vp_8_a_plan_as_long_as_one_may_be_is_valid_with_no_depth_said(many, how):
+    """A row of things to do, each after the one before it."""
+    names = [f"do_{i}" for i in range(64)]
+    row = [{"name": n, "requires": {f"done_{i - 1}": True} if i else {"ready": True}} for i, n in enumerate(names)]
+    data = {**STOCK, "default_goal": "all", "goals": {"all": {f"done_{max(many, 1) - 1}": True}},
+            "actions": [{"transition": n, "effects": {f"done_{i}": True}} for i, n in enumerate(names)]}
+    observed = {**READY, **{f"done_{i}": many == 0 and i == 0 for i in range(64)}}
+    # Each is held but the ones that are needed: otherwise the search is of every way to do the rest.
+    how = {"held": {n: ["op_1"] for n in names[many:]}, "limits": Limits(**how)}
+    built = planning.catalog(data, row, capabilities=())
+    found = planning.plan(built, observed, **how)
+    assert (found["status"], len(found["steps"])) == ("plan_found" if many else "goal_satisfied", many)
+    returned(found, lambda given, on: planning.plan(built, observed, held=how["held"], proposed={
+        "steps": steps(*(s["action"] for s in given)), "based_on": on}))
 
 
 # Two things that are done again and again: the second one asks for what the first one leaves, or for what it takes away.
@@ -184,6 +213,16 @@ def test_vp_04_a_fact_that_was_touched_is_predicted_also_with_the_value_that_was
                                    "found": False, "predicted": True}]
 
 
+def test_vp_04_a_plan_says_predicted_of_a_fact_that_was_touched_as_the_judgement_does():
+    """``ready`` was read true, and the first step leaves it true: from there on it is what is expected, and not what was read."""
+    transitions = ({"name": "open", "requires": {"opened": False}}, {"name": "use", "requires": {"ready": True, "opened": True}})
+    data = {**STOCK, "default_goal": "used", "goals": {"used": {"used": True}}, "actions": [
+        {"transition": "open", "effects": {"ready": True, "opened": True}}, {"transition": "use", "effects": {"used": True}}]}
+    how = {"data": data, "transitions": transitions, "observed": {**READY, "opened": False, "used": False}}
+    for told in (stock(**how), stock("open", "use", **how)):
+        assert [(s["predicted_only"], s.get("relies_on_predicted")) for s in told["steps"]] == [(False, None), (True, ["opened", "ready"])]
+
+
 def test_the_second_time_is_judged_on_what_the_first_one_leaves():
     assert told_of(stock("spend", "spend")) == ("inadmissible", {("requirement_unmet", 1, "ready")}, [
         ("spend", True, []), ("spend", False, ["ready"])])
@@ -199,9 +238,18 @@ def test_what_is_contrary_at_the_end_wins_over_what_is_not_known():
     assert told_of(told) == ("inadmissible", {("goal_not_reached", "inspected")}, [("plug", True, [])])
 
 
-@pytest.mark.parametrize("many, status", [(1, "valid"), (8, "valid"), (9, "limit")])
+@pytest.mark.parametrize("many, status", [(1, "valid"), (9, "valid"), (64, "valid"), (65, "limit")])
 def test_as_many_steps_as_may_be_are_judged_and_one_more_is_the_limit(many, status):
-    assert stock(*["renew"] * many)["status"] == status
+    told = stock(*["renew"] * many)
+    assert told["status"] == status
+    assert status == "valid" or told["reasons"] == [{"code": "too_many_steps", "steps": 65, "max_depth": 64}]
+
+
+@pytest.mark.parametrize("ready, wanted", [(True, ("valid", set(), [])), (False, ("inadmissible", {("goal_not_reached", "ready")}, [])),
+                                           (None, ("unknown", {("goal_unknown", "ready")}, []))])
+def test_d_vp_8_no_steps_ask_whether_the_goal_is_reached_already(ready, wanted):
+    built = planning.catalog(STOCK, AGAIN)
+    assert told_of(planning.plan(built, {**READY, "ready": ready}, proposed={"steps": []})) == wanted
 
 
 def test_a_step_that_only_a_person_takes_may_be_valid_and_says_so():
@@ -236,7 +284,8 @@ def test_what_was_thought_on_garbage_is_stale_and_told_both():
 
 @pytest.mark.parametrize("given, status", [({"steps": steps("plug")}, "unknown"), ({"steps": steps("plug"), "based_on": "0" * 64}, "unknown"),
                                            ({"steps": steps("fly"), "based_on": "0" * 64}, "invalid_proposal"),
-                                           ({"steps": steps(*["plug"] * 9), "based_on": "0" * 64}, "limit")])
+                                           ({"steps": steps(*["plug"] * 65), "based_on": "0" * 64}, "limit"),
+                                           ({"steps": steps(*["plug"] * 64)}, "unknown"), ({"steps": []}, "unknown")])
 def test_when_no_transition_was_evaluated_there_is_no_base_and_the_first_two_rows_still_come_first(given, status):
     result = planning.abstention(lamp_catalog(), PROPOSAL, [{"code": "terminal"}], proposed=given, transitions=TRANSITIONS, capabilities=CAPS)
     assert (result["status"], result["base"]) == (status, None)
@@ -279,11 +328,45 @@ def test_vp_03_the_base_is_the_digest_of_the_canonical_form_of_what_the_decision
     found = lamp(held={"plug": ["op_1"]})
     model = found["model"]
     assert found["base"] == {"snapshot": "s1", "sha256": hashlib.sha256(planning_ir.canonical({
-        "snapshot": "s1", "domain": model["domain"], "init": model["problem"]["init"], "allowed": model["problem"]["allowed"]}).encode()).hexdigest()}
+        "work": None, "sources": None, "snapshot": "s1", "domain": model["domain"], "init": model["problem"]["init"], "allowed": model["problem"]["allowed"]}).encode()).hexdigest()}
+
+
+SOURCE = {"id": "s", "kind": "acquisition", "revision": "r1", "scope": "u", "current": True}
+MORE = {**SOURCE, "id": "a", "kind": "journal"}
+
+
+def read_of(proposed=None, profile="p", **told_as):
+    """A plan, or a judgement, over the qualified reading that every host makes."""
+    return observed(lamp_catalog(), TRANSITIONS, {**told(sources=[SOURCE, MORE]), **told_as}, PROPOSAL, capabilities=CAPS, human=HUMAN,
+                    profile=profile, proposed=proposed)
+
+
+def test_vp_03_the_base_is_of_one_work_of_one_profile_and_of_the_revision_of_each_source():
+    """The facts and the snapshot are the same in all of them, and so is the model."""
+    first = read_of()
+    of_another = {"work_unit": "another", "sources": [{**s, "scope": "another"} for s in (SOURCE, MORE)]}
+    others = [read_of(**of_another), read_of(domain="another"), read_of(profile="q"), read_of(sources=[SOURCE]),
+              read_of(sources=[SOURCE, {**MORE, "revision": "r2"}]), read_of(sources=[SOURCE, {**MORE, "kind": "acquisition"}]),
+              read_of(sources=[SOURCE, {**MORE, "id": "b"}])]
+    assert all(o["model"] == first["model"] and o["steps"] == first["steps"] for o in others)
+    assert len({o["base"]["sha256"] for o in (first, *others)}) == 1 + len(others)
+    given = {"steps": steps("plug", "switch_on"), "based_on": first["base"]["sha256"]}
+    assert read_of(given)["status"] == "valid" and read_of(given, **of_another)["status"] == "stale"
+    # Neither the order of the sources nor what was observed of executions is of the base.
+    assert read_of(sources=[MORE, SOURCE])["base"] == first["base"]
+    assert first["base"]["sha256"] == hashlib.sha256(planning_ir.canonical({
+        "work": {"domain": "lamp", "work_unit": "u", "profile": "p"}, "snapshot": "s1", "domain": first["model"]["domain"],
+        "sources": [{"id": "a", "kind": "journal", "revision": "r1"}, {"id": "s", "kind": "acquisition", "revision": "r1"}],
+        "init": first["model"]["problem"]["init"], "allowed": first["model"]["problem"]["allowed"]}).encode()).hexdigest()
+
+
+def test_what_was_observed_of_executions_is_not_of_the_base():
+    seen = [observed(lamp_catalog(), TRANSITIONS, told(), PROPOSAL, capabilities=CAPS, human=HUMAN, executions=lambda found=found: found)
+            for found in (([], []), ([{"operation": "op_1"}], [{"code": "execution_unknown"}]))]
+    assert seen[0]["base"] == seen[1]["base"] and [s["status"] for s in seen] == ["plan_found", "abstain"]
 
 
 def test_a_reading_that_changed_in_the_middle_does_not_sustain_a_judgement():
-    from sawe.planning_basis import observed
     reading = told(sources=[{"id": "s", "kind": "acquisition", "revision": "r1", "scope": "u", "current": False}])
     found = observed(lamp_catalog(), TRANSITIONS, reading, PROPOSAL, capabilities=CAPS, human=HUMAN, proposed={"steps": steps("plug", "switch_on")})
     assert (found["status"], [r["code"] for r in found["reasons"]], found["steps"]) == ("unknown", ["source_stale"], [])
@@ -328,11 +411,11 @@ def test_vp_01_documents_what_is_not_of_the_catalog_is_refused_with_its_step(des
     other = desk.ask(CHECK, {"target": "report", "steps": [{"action": "extract", "capability": "export_document"}]})
     assert ended(other) == ("refused", "invalid_proposal", ["another_binding"])
     assert other["details"]["reasons"][0] | {"field": "capability", "told": "export_document", "declared": "extract_structure"} == other["details"]["reasons"][0]
-    assert ended(check(desk, *["extract"] * 64)) == ("refused", "limit", ["too_many_steps"]) and desk.code == 2
+    assert ended(check(desk, *["extract"] * 65)) == ("refused", "limit", ["too_many_steps"]) and desk.code == 2
 
 
 @pytest.mark.parametrize("value", [
-    {"steps": steps(*["extract"] * 65)}, {"steps": []}, {}, {"steps": "extract and then validate"}, {"steps": ["extract"]},
+    {}, {"steps": "extract and then validate"}, {"steps": ["extract"]},
     {"steps": [{"action": "extract", "effects": {"validated": True}}]}, {"steps": [{"capability": "extract_structure"}]},
     {"steps": steps("extract"), "facts": {}}, {"steps": steps("extract"), "max_depth": 64}])
 def test_d_vp_2_what_is_taken_is_closed(desk, value):  # noqa: F811
@@ -413,10 +496,58 @@ def test_vp_12_what_is_taken_given_and_shown_is_of_the_register(desk):  # noqa: 
     card = capabilities.CARDS[CHECK]
     assert problem(dict(card.example), card.takes) is None
     shown = desk.ask("reflect.describe@1", {"capability": CHECK})["result"]
-    assert shown["capability"]["examples"] == [card.example] and shown["input"]["schema"]["properties"]["steps"]["maxItems"] == 64
+    assert shown["capability"]["examples"] == [card.example] and shown["input"]["schema"]["properties"]["steps"]["type"] == "array"
     file = json.loads((ROOT / "tests/fixtures/public_surface/surface-2.json").read_text(encoding="utf-8"))
     assert set(file["capabilities"][CHECK]["takes"]) == {
         "target", "steps[].action", "steps[].capability?", "steps[].purpose?", "goal?", "catalog?", "based_on?"}
+
+
+def test_vp_02_documents_no_steps_are_valid_when_the_goal_is_reached(desk):  # noqa: F811
+    assert ended(check(desk, goal="validated")) == ("blocked", "inadmissible", ["goal_not_reached"])
+    demo.extract(desk.document, "a")
+    demo.validate(desk.document, "b")
+    plan = desk.ask(PLAN, {"target": "report", "goal": "validated"})
+    assert ended(plan)[:2] == ("ok", "goal_satisfied") and plan["result"]["steps"] == []
+    assert ended(check(desk, goal="validated", based_on=plan["result"]["base"]["sha256"])) == ("ok", "valid", [])
+
+
+def test_vp_03_documents_the_base_of_one_document_or_profile_is_stale_in_another(desk):  # noqa: F811
+    """The same content, and so the same facts and the same revision of each file."""
+    shutil.copytree(desk.document, desk.document.parent / "other")
+    again = json.loads((desk.path / "profiles/documents.json").read_text(encoding="utf-8"))
+    (desk.path / "profiles/again.json").write_text(json.dumps({**again, "name": "again"}), encoding="utf-8")
+    one, other = (desk.ask(PLAN, {"target": t, "goal": "validated"})["result"] for t in ("report", "other"))
+    by = desk.ask(PLAN, {"target": "report", "goal": "validated"}, profile="again")["result"]
+    assert one["snapshot"] == other["snapshot"] == by["snapshot"] and one["model"] == other["model"] == by["model"]
+    assert len({r["base"]["sha256"] for r in (one, other, by)}) == 3
+    given = {"goal": "validated", "based_on": one["base"]["sha256"], "steps": steps("extract", "validate")}
+    assert ended(desk.ask(CHECK, {"target": "report", **given}))[1] == "valid"
+    assert ended(desk.ask(CHECK, {"target": "other", **given})) == ("unknown", "stale", ["base_changed"])
+    assert ended(desk.ask(CHECK, {"target": "report", **given}, profile="again"))[1] == "stale"
+
+
+def test_vp_13_the_base_is_declared_and_a_plan_kept_from_before_it_is_still_verified(desk):  # noqa: F811
+    gives = desk.ask("reflect.describe@1", {"capability": PLAN})["result"]["output"]["schema"]
+    assert gives["properties"]["base"] == {"type": ["object", "null"], "properties": {"sha256": {"type": "string"}}, "required": ["sha256"]}
+    assert "base" not in gives["required"]
+    file = json.loads((ROOT / "tests/fixtures/public_surface/surface-2.json").read_text(encoding="utf-8"))
+    assert file["capabilities"][PLAN]["gives"]["base?.sha256"] == "string"
+    plan = desk.ask(PLAN, {"target": "report", "goal": "validated", "ir": True})["result"]
+    before = {k: v for k, v in plan.items() if k != "base"}
+    for kept in (plan, {**plan, "base": None}, before):
+        assert desk.ask("planning.verify@1", kept)["result"]["status"] == "verified"
+    assert codes(desk.ask("planning.verify@1", {**plan, "base": {}})) == ["INVALID_INPUT"]
+
+
+def test_vp_13_a_plan_of_documents_always_has_its_base(desk, monkeypatch):  # noqa: F811
+    def told(**given):
+        answer = desk.ask(PLAN, {"target": "report", **given})
+        return answer["result"] if answer["status"] == "ok" else answer["details"]
+    assert told(goal="validated")["base"]["sha256"]  # a plan
+    assert told(max_states=1)["base"]["sha256"]  # none, for want of states
+    assert told(goal="nowhere")["base"] is None  # nothing was read for it
+    monkeypatch.setitem(demo.PLANNING, "default_goal", "nowhere")
+    assert told()["base"] is None
 
 
 @needs_opa
@@ -449,11 +580,12 @@ class Asked(Software):
         told = json.loads(file.read_text(encoding="utf-8"))
         told["config"]["operations"] = {"consumers": {"planner": {"capabilities": ["workflow.context@1", PLAN, CHECK]}}}
         file.write_text(json.dumps(told), encoding="utf-8")
+        (path / "profiles/q.json").write_text(json.dumps({**told, "name": "q"}), encoding="utf-8")
 
-    def ask(self, name, **value):
+    def ask(self, name, profile="p", **value):
         """Its answer, and every call that it made to GitHub. Orca is never asked: it would fail."""
         before = len(self.pull.calls)
-        capabilities.main(["--profile", "p", "--consumer", "planner", name, json.dumps({"target": f"{REPO}#{PR}", **value})],
+        capabilities.main(["--profile", profile, "--consumer", "planner", name, json.dumps({"target": f"{REPO}#{PR}", **value})],
                           runtimes=[self.runtime()], config_dir=self.path, state_dir=self.path / "state")
         self.made = self.pull.calls[before:]
         return json.loads(self.capsys.readouterr().out)
@@ -472,6 +604,8 @@ def test_vp_02_vp_06_vp_07_software_its_own_plan_is_valid_with_the_same_calls_an
     answer = software.check(*names, based_on=plan["base"]["sha256"], catalog="dev.review-cycle@1")
     assert ended(answer) == ("ok", "valid", []) and answer["result"]["base"] == plan["base"]
     assert software.made == calls and len(calls) == 10 and software.orca == [] and not (tmp_path / "state").exists()
+    returned(plan, lambda given, on: software.ask(CHECK, steps=given, based_on=on)["result"])
+    assert ended(software.check(*names, based_on=plan["base"]["sha256"], profile="q"))[1] == "stale"
     half = software.check(names[0], based_on=plan["base"]["sha256"])  # what it leaves owed was read, and is no guess
     assert ended(half) == ("blocked", "inadmissible", ["goal_not_reached"])
     assert half["details"]["reasons"][0] == {"code": "goal_not_reached", "fact": "consolidation_required", "expected": False, "found": True,
@@ -524,7 +658,8 @@ def test_software_of_a_merged_pr_nothing_was_evaluated_and_it_is_unknown(tmp_pat
     assert ended(answer) == ("unknown", "unknown", ["terminal", "no_transition_applies"]) and answer["details"]["base"] is None
     assert ended(software.check("fly", **on)) == ("refused", "invalid_proposal", ["unknown_action"])
     assert ended(software.ask(CHECK, steps=[{"action": "request_correction", "capability": "x"}], **on))[2] == ["another_binding"]
-    assert ended(software.check(*["request_correction"] * 9, **on))[1] == "limit"
+    assert ended(software.check(*["request_correction"] * 65, **on))[1] == "limit"
+    assert ended(software.check(**on)) == ended(answer)  # nor is it known that the goal is reached
     assert software.ask(PLAN)["details"]["base"] is None
 
 

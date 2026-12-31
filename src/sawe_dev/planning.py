@@ -90,13 +90,13 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
            capabilities: Iterable[str], goal: str | None = None,
            limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]],
            sources: Mapping[str, tuple[str | None, bool | None]], executions: Any = None,
-           proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
+           profile: str | None = None, proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The plan for the PR of ``result`` (``reconstruct(..., basis=True)``), compared with its ``next``.
 
     ``untold`` is what the reading could not say; then the observation is partial. The facts
     enter the plan through the qualified ``reading``, with ``sources`` as ``reading`` takes them.
     ``executions``: what the host observed of the operations of the work, as ``planning_basis.observed`` takes it.
-    ``capabilities``: those the domain declares. ``proposed``: steps of somebody else to judge, as ``planning.plan`` takes them.
+    ``capabilities``: those the domain declares. ``profile``: the name of the one that is asked. ``proposed``: steps of somebody else to judge, as ``planning.plan`` takes them.
     """
     data = planning.enabled(config, OFFERED)
     snapshot = {k: result["snapshot"][k] for k in ("head", "base")}
@@ -119,5 +119,5 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
         data, basis["transitions"], told, proposal, capabilities=capabilities, goal=goal, limits=limits,
         guards={k: v for k, v in GUARDS.items() if k in facts}, human=MERGE_READINESS, waived=basis["waived"],
         held=basis["held"], prevented=basis["prevented"], holds=HOLDS,
-        abstain=reasons, executions=executions, proposed=proposed)
+        abstain=reasons, executions=executions, profile=profile, proposed=proposed)
 

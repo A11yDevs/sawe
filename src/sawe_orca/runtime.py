@@ -942,7 +942,7 @@ class OrcaRuntime:
                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
         sources[planned.JOURNAL] = _journal_source(journal, scope)
         shadow = planned.shadow(result, untold, profile.config, capabilities=set(declared), goal=goal, limits=limits,
-                                records=rows, sources=sources, executions=assessed, proposed=proposed)
+                                records=rows, sources=sources, executions=assessed, profile=profile.name, proposed=proposed)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
     def context(self, journal: JournalReading, profile: ProjectProfile, target: str) -> Mapping[str, Any]:

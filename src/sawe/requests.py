@@ -101,8 +101,8 @@ def _planned(ctx: Context, capability: str, **more: Any) -> dict[str, Any]:
     """What the domain answers over a copy of the journal: nothing is created, written or executed."""
     limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
     with closing(JournalReading(ctx.journal_path)) as journal:
-        return dict(ctx.ask("plan", ctx.args.target, capability=capability, journal=journal, goal=ctx.args.goal,
-                            limits=limits, declared=ctx._resolved[1].capabilities, **more))
+        return {"base": None, **ctx.ask("plan", ctx.args.target, capability=capability, journal=journal, goal=ctx.args.goal,
+                                        limits=limits, declared=ctx._resolved[1].capabilities, **more)}
 
 
 def plan(ctx: Context) -> Mapping[str, Any]:
@@ -122,7 +122,7 @@ CHECKED = ("shadow", "domain", "work_unit", "profile", "catalog", "goal", "base"
 def check(ctx: Context) -> Mapping[str, Any]:
     """Whether the model admits, over what is there now, the steps that somebody proposes. It authorizes nothing."""
     given = {k: v for k in ("steps", "catalog", "based_on") if (v := getattr(ctx.args, k, None)) is not None}
-    result = {"base": None, **_planned(ctx, "workflow.plan.check@1", proposed=given)}
+    result = _planned(ctx, "workflow.plan.check@1", proposed=given)
     return {k: result[k] for k in CHECKED}
 
 

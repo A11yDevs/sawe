@@ -47,7 +47,10 @@ def _closed(required: str = "", **properties: Any) -> dict[str, Any]:
 
 
 def _open(fields: Mapping[str, Any]) -> dict[str, Any]:
-    """An object with these fields, each by its path, as ``events[].at``. It may have others: domains add theirs."""
+    """An object with these fields, each by its path, as ``events[].at``. It may have others: domains add theirs.
+
+    One whose name ends in ``?`` may be missing.
+    """
     inner: dict[str, Any] = {}
     for path, schema in fields.items():
         first, _, rest = path.partition(".")
@@ -55,8 +58,8 @@ def _open(fields: Mapping[str, Any]) -> dict[str, Any]:
             inner.setdefault(first, {})[rest] = schema
         else:
             inner[first] = schema
-    return {"type": "object", "required": [name.removesuffix("[]") for name in inner], "properties": {
-        name.removesuffix("[]"): {"type": "array", "items": _open(found)} if name.endswith("[]") else
+    return {"type": "object", "required": [name.removesuffix("[]") for name in inner if name[-1] != "?"], "properties": {
+        name.rstrip("?").removesuffix("[]"): {"type": "array", "items": _open(found)} if name.endswith("[]") else
         found if "type" in found and not isinstance(found["type"], dict) else _open(found) for name, found in inner.items()}}
 
 
@@ -71,13 +74,15 @@ class Card(NamedTuple):
 
 
 TARGET, NAMED, OF, EMPTY = {"target": S}, _closed("name", name=S), _closed("operation", operation=S), _closed()
+# What a plan rests on. Null when nothing was read that one could start from.
+BASE = {"type": ["object", "null"], "properties": {"sha256": S}, "required": ["sha256"]}
 LIMITED = {"goal": S, "max_depth": COUNT, "max_states": COUNT}
 PLAN = {"shadow": B, "domain": S, "work_unit": S_OR_NULL, "profile": S, "status": S, "reasons[].code": S, "comparison.result": S,
         "steps[].action": S, "steps[].capability": S_OR_NULL, "steps[].stage": S, "steps[].human_only": B, "steps[].expected_only": B,
-        "steps[].predicted_only": B}
+        "steps[].predicted_only": B, "base?": BASE}  # ``planning.verify@1`` takes this too, also of a plan kept from before the base
 STEP = _closed("action", action=S, capability=S, purpose=S)
 # What is said of a proposal that is not ``valid``: up to the step that ended it, if any was looked at.
-JUDGED = {"status": S, "base": {"type": ["object", "null"]}, "reasons[].code": S, "steps[].action": S,
+JUDGED = {"status": S, "base": BASE, "reasons[].code": S, "steps[].action": S,
           "steps[].admitted": {"type": ["boolean", "null"]}}
 CHECKS = {"checks[].check": S, "checks[].ok": B}
 WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
@@ -100,9 +105,9 @@ CARDS: Mapping[str, Card] = {
     "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B), PLAN,
                             {"target": WORK, "ir": True}, {"status": S}),
     "workflow.plan.check@1": Card("Whether proposed steps are admitted now. It authorizes nothing.", _closed(
-        "target steps", **TARGET, steps={"type": "array", "minItems": 1, "maxItems": planning.MAX_DEPTH, "items": STEP},
+        "target steps", **TARGET, steps={"type": "array", "items": STEP},
         goal=S, catalog=S, based_on={**S, "description": "base.sha256 of the plan or of the answer that they were thought on"}), {
-        **{k: v for k, v in PLAN.items() if k != "comparison.result"}, "steps[].admitted": B, "base.sha256": S},
+        **{k: v for k, v in PLAN.items() if k not in ("comparison.result", "base?")}, "steps[].admitted": B, "base.sha256": S},
         {"target": WORK, "steps": [{"action": "validate"}]}, JUDGED),
     "planning.verify@1": Card("Whether a plan has the model it says.", {}, {"status": S}, {
         "shadow": True, "domain": "demo", "work_unit": "report", "profile": "demo", "status": "abstain", "reasons": [], "steps": [],

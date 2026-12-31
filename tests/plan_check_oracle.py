@@ -5,6 +5,7 @@ would prove nothing. An unknown is ``None`` in the facts, and is never taken for
 """
 from __future__ import annotations
 
+LONGEST = 64  # steps
 GUARDS = {"conflicting_operation_pending": False, "operation_outcome_unproven": False}
 ENVELOPE = {"invalid_proposal": "refused", "limit": "refused", "stale": "unknown", "unknown": "unknown", "inadmissible": "blocked", "valid": "ok"}
 
@@ -25,12 +26,12 @@ def malformed(proposal, catalog, declared):
     return found
 
 
-def expected(proposal, *, catalog, transitions, human, facts, base, max_depth, held=(), unsupported=()):
+def expected(proposal, *, catalog, transitions, human, facts, base, held=(), unsupported=()):
     """(status, reasons as tuples, steps as (action, admitted, what of it is predicted)). ``unsupported``: the codes of the reading."""
     declared = {t["name"]: t for t in transitions}
     if wrong := malformed(proposal, catalog, declared):  # 1
         return "invalid_proposal", wrong, []
-    if len(proposal["steps"]) > max_depth:  # 2
+    if len(proposal["steps"]) > LONGEST:  # 2
         return "limit", {("too_many_steps",)}, []
     if proposal.get("based_on") is not None and proposal["based_on"] != base:  # 3
         return "stale", {("base_changed",)}, []

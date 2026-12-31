@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC, CONTRACTS = ((ROOT / "docs/specs/sep-0005" / f"{name}.md").read_text(encoding="utf-8") for name in ("especificacao-c3a-1", "contratos-c3a-1"))
 MARK = "consumer-of-the-test"
 SINCE = {"workflow.plan.check@1"}  # what never was a command, and is not of that document: its own is in docs/specs/1.5.0
+ADDED = {"workflow.plan@1": {"base"}}  # to what was of 1.4.0, by 1.5.0 (D-VP-9): none of them is required
 
 
 def rows(text, name):
@@ -191,7 +192,9 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
             told = {n.rstrip("?"): not n.endswith("?") for n in re.findall(r"`([^`]+)`", takes)}
             assert fields(card.takes) == told and card.extended == ("domínio" in takes) and not problem(dict(card.example), card.takes)
             assert card.takes["additionalProperties"] is False
-        assert set(fields(capabilities._open(card.gives))) == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
+        given, added = fields(capabilities._open(card.gives)), ADDED.get(name, set())
+        assert {n for n in given if n.split(".")[0] not in added} == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
+        assert added <= {n.split(".")[0] for n in given} and not added & set(capabilities._open(card.gives)["required"])
         if name in shown:
             binding, provider = shown[name]
             seen += 1

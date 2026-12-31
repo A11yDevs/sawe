@@ -464,7 +464,8 @@ class DocumentsHost:
         result = planning_basis.observed(
             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
             capabilities=set(declared), contracts=contracts,
-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed, proposed=proposed)
+            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed,
+            profile=profile.name, proposed=proposed)
         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
 
     @staticmethod

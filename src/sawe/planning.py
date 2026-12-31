@@ -18,7 +18,7 @@ records or asks anybody for anything.
 
 A sequence that somebody else proposes is judged by the same model over the same
 facts, step by step, with no search. A plan and a judgement say what they rest on:
-the ``base``, which is the same for any goal, and changes with what was read.
+the ``base``, which is the same for any goal, and changes with the work and with what was read.
 """
 from __future__ import annotations
 
@@ -267,7 +267,7 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
          held: Mapping[str, Any] | None = None, prevented: Mapping[str, Sequence[str]] | None = None,
          holds: Mapping[str, bool] | None = None, abstain: Iterable[Mapping[str, Any]] = (),
          snapshot: Any = None, coverage: Mapping[str, Any] | None = None,
-         proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
+         read: Mapping[str, Any] | None = None, proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Plan for one goal over what was observed. Writes nothing and returns plain data.
 
     ``guards``, ``human``, ``waived``, ``held`` and ``prevented`` are those the domain
@@ -275,6 +275,7 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
     domain needs at these values before anything is planned, such as no reconciliation
     being required. ``abstain`` are reasons the domain already has not to plan.
     ``coverage`` says how much was read; one that is not complete is a reason too.
+    ``read``: the ``work`` that the facts are of and the ``sources`` they were read from. Only the base has them.
     ``proposed``: ``steps`` of somebody else, with the ``catalog`` and the base (``based_on``) they were
     thought on, if told. Then nothing is searched: the answer is whether the model admits them.
     """
@@ -343,9 +344,9 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
                       "domain_sha256": _digest(domain_text), "problem_sha256": _digest(problem_text)}
     result["model"] = {"ir": planning_ir.REF, "domain_sha256": planning_ir.digest(domain),
                        "problem_sha256": planning_ir.digest(problem), "domain": domain, "problem": problem}
-    result["base"] = _base(catalog, facts, requirements, vocabulary, allowed, snapshot)
+    result["base"] = _base(catalog, facts, requirements, vocabulary, allowed, snapshot, read)
     if proposed is not None:
-        refused = _refused(catalog, goal, limits, proposed)
+        refused = _refused(catalog, goal, proposed)
         if refused is None and proposed.get("based_on") not in (None, result["base"]["sha256"]):
             refused = {"status": "stale", "reasons": [
                 _reason("base_changed", told=proposed["based_on"], now=result["base"]["sha256"])]}
@@ -404,12 +405,14 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
         path, node = [], found
         while parents[node] is not None:
             previous, name = parents[node]
-            path.append((name, dict(previous)))
+            path.append(name)
             node = previous
         path.reverse()
-        for i, (name, before) in enumerate(path):
+        touched: set[str] = set()
+        for name in path:
             action = by_name[name]
-            relies = sorted(f for f in requirements[name] if before.get(f) != state.get(f))
+            relies = sorted(touched & set(requirements[name]))
+            touched.update(f for f, _ in action.effects)
             result["steps"].append({
                 "action": name, "stage": action.stage, "capability": action.capability,
                 **({"purpose": action.purpose} if action.purpose is not None else {}),
@@ -428,16 +431,24 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
 
 
 def _base(catalog: Catalog, facts: Mapping[str, Any], requirements: Mapping[str, Mapping[str, bool]],
-          vocabulary: Sequence[str], allowed: Sequence[str], snapshot: Any) -> dict[str, Any]:
-    """What a plan rests on, whatever its goal: the facts of every goal of the catalog are in it, and no goal is."""
+          vocabulary: Sequence[str], allowed: Sequence[str], snapshot: Any, read: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What a plan rests on, whatever its goal: the facts of every goal of the catalog are in it, and no goal is.
+
+    The work and the revision of each source are in it too: the same facts of another work, or read of other evidence, are
+    another base.
+    """
     every = sorted({*vocabulary, *(f for g in catalog.goals for f, _ in g.facts)})
     return {"snapshot": snapshot, "sha256": planning_ir.digest({
+        "work": (read or {}).get("work"), "sources": (read or {}).get("sources"),
         "snapshot": snapshot, "domain": planning_ir.domain_ir(catalog, requirements, every), "allowed": list(allowed),
         "init": [{"fact": f, "value": facts[f]} for f in every if type(facts.get(f)) is bool]})}
 
 
-def _refused(catalog: Catalog, goal: str | None, limits: Limits, proposed: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Why steps that somebody proposes are not judged at all, whatever was read: they are not of the catalog, or too many."""
+def _refused(catalog: Catalog, goal: str | None, proposed: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Why steps that somebody proposes are not judged at all, whatever was read: they are not of the catalog, or too many.
+
+    As many as any plan may have are judged, whatever depth a plan is searched to when nobody says.
+    """
     if proposed.get("catalog") not in (None, catalog.ref):
         return {"status": "invalid_proposal", "reasons": [_reason("another_catalog", told=proposed["catalog"], catalog=catalog.ref)]}
     known, wrong = {a.name: a for a in catalog.actions}, []
@@ -452,8 +463,8 @@ def _refused(catalog: Catalog, goal: str | None, limits: Limits, proposed: Mappi
                   for k in ("capability", "purpose") if k in step and step[k] != getattr(action, k)]
     if wrong:
         return {"status": "invalid_proposal", "reasons": wrong}
-    if len(proposed["steps"]) > limits.max_depth:
-        return {"status": "limit", "reasons": [_reason("too_many_steps", steps=len(proposed["steps"]), max_depth=limits.max_depth)]}
+    if len(proposed["steps"]) > MAX_DEPTH:
+        return {"status": "limit", "reasons": [_reason("too_many_steps", steps=len(proposed["steps"]), max_depth=MAX_DEPTH)]}
     return None
 
 
@@ -562,7 +573,7 @@ def abstention(data: Mapping[str, Any], proposal: Mapping[str, Any], reasons: Se
             built = catalog(data, transitions, capabilities=capabilities)
         except PlanningError as exc:
             return invalid_model(exc, data, proposal, goal=goal, snapshot=snapshot)
-        result.update(_refused(built, goal, limits, proposed) or {"status": "unknown"})
+        result.update(_refused(built, goal, proposed) or {"status": "unknown"})
     result["comparison"] = compare(result, proposal)
     return result
 

@@ -194,7 +194,8 @@
         "steps[].stage": "string",
         "steps[].human_only": "boolean",
         "steps[].expected_only": "boolean",
-        "steps[].predicted_only": "boolean"
+        "steps[].predicted_only": "boolean",
+        "base?.sha256": "string"
       }
     },
     "workflow.plan.check@1": {
