@@ -13,7 +13,7 @@ The maintainer declares them in the profile, and the names that are not listed a
 ```json
 {"operations": {"consumers": {
   "coordinator": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "workflow.next@1", "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1"]},
-  "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1"]}}}}
+  "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"]}}}}
 ```
 
 Below, each one is called by its name alone. This is how it is written, with `P` the profile, `C` the consumer, `T` the work (`OWNER/REPO#N`), `D` the dispatch (`ctx_…`) and `O` the operation, which may also be given by its dispatch:

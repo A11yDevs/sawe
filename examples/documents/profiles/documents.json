@@ -27,7 +27,8 @@
           "capabilities": [
             "workflow.context@1",
             "workflow.status@1",
-            "workflow.operation@1"
+            "workflow.operation@1",
+            "host.doctor@1"
           ]
         }
       }

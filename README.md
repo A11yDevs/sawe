@@ -128,7 +128,7 @@ Details of each one, its fields and its limits are in [current.md](docs/architec
     "consumers": {
       "coordinator": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "workflow.next@1",
                                        "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1"]},
-      "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1"]}
+      "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"]}
     }
   }}
   ```

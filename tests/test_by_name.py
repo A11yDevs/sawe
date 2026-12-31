@@ -178,6 +178,9 @@ def test_c3a_22_each_document_tells_mediation_from_isolation():
 QUERIES = {name for name, of in CAPABILITIES.items() if of.kind == "query"}
 
 
+PANEL = {"workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"}
+
+
 def test_cg_12_the_skill_and_the_readme_teach_a_consumer_and_that_it_proves_nothing():
     said = {"README.md": "does not prove who asks", "integration/SKILL.md": "It does not prove who you are"}
     for name, words in said.items():
@@ -186,7 +189,8 @@ def test_cg_12_the_skill_and_the_readme_teach_a_consumer_and_that_it_proves_noth
         found = declared(profile)
         assert "--consumer" in text and words in text, name
         assert set(found) == {"coordinator", "panel"} and found["panel"] <= QUERIES and not found["coordinator"] <= QUERIES, name
+        assert found["panel"] == PANEL, name
     for file in (*(ROOT / "integration/profiles").glob("*.json"), ROOT / "examples/documents/profiles/documents.json"):
         found = declared(load_profile(file).config)
         assert set(found) == {"coordinator", "panel"} and found["panel"] <= QUERIES and not found["coordinator"] <= QUERIES, file.name
-        assert "workflow.next@1" not in found["panel"]
+        assert found["panel"] == PANEL, file.name  # without the diagnosis it could not say which tool is missing (D-PN-5)
