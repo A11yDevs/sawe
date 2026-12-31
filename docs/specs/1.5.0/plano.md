@@ -14,7 +14,7 @@
 | Lote | Onde | Entrega | Depende de | Pronto quando |
 | --- | --- | --- | --- | --- |
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
-| **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12 |
+| **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12. **Implementada em PR de rascunho**; as D-VP se ratificam no merge |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-8 respondidas |

@@ -27,7 +27,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | --- | --- |
 | [parecer-p0.md](1.5.0/parecer-p0.md) | O que já existe da C5, as lacunas reais, a prova, as medidas, o MCP e a #103 |
 | [plano.md](1.5.0/plano.md) | Lotes, ordem, isolamento da 1.4, critérios e riscos |
-| [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
+| [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. Implementada, em PR de rascunho até a 1.4.0 sair. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
 | [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que falta ver em um Orca aberto antes de especificar o painel, e o que cada resultado muda |
 
 ## Publicada: 1.3.0 (SEP-0005)
