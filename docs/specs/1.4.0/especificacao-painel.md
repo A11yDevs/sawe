@@ -1,6 +1,6 @@
 # E2: o painel do Orca
 
-**Estado:** a E2 passou a ser obrigatória na 1.4.0 por pedido do mantenedor em 31/12/2026, para que o piloto seja mais útil e ergonômico. As decisões D-PN abaixo são propostas, e o merge da PR que traz este texto as ratifica. **O lote E2-a foi autorizado em 31/12/2026;** os outros, não. **Base:** `main@db1383d`. **Anexo:** [prompt](prompt-painel.md). A prova da API do Orca está em [plugin-orca.md](plugin-orca.md); onde o recorte dela (§3) divergir daqui, vale este texto.
+**Estado:** a E2 passou a ser obrigatória na 1.4.0 por pedido do mantenedor em 31/12/2026, para que o piloto seja mais útil e ergonômico. As decisões D-PN foram ratificadas no merge da [#194](https://github.com/A11yDevs/sawe/pull/194). **O lote E2-a foi autorizado em 31/12/2026;** os outros, não. **Base:** `main@db1383d`. **Anexo:** [prompt](prompt-painel.md). A prova da API do Orca está em [plugin-orca.md](plugin-orca.md); onde o recorte dela (§3) divergir daqui, vale este texto.
 
 ## 1. O problema
 
@@ -32,7 +32,7 @@ O contrato de `main` foi chamado com um ambiente limpo: no exemplo documental, p
 - Um pedido do painel ao worker espera 30 s por padrão e 120 s no máximo, e é cancelado se o painel fecha. A resposta tem até 1 MiB; daí o limite de 900 KiB para a saída da `sawe`, no E-03. Um worker pode ser encerrado a qualquer momento, e o que está na memória dele se perde.
 - `workspace.changed` diz ao painel quando o workspace em foco muda.
 
-## 2. Decisões propostas
+## 2. Decisões
 
 | ID | Decisão |
 | --- | --- |

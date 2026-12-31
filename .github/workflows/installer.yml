@@ -29,6 +29,16 @@ jobs:
           sawe host.diagnose@1 '{}' | grep '"status": "ok"'
           sawe --profile project --consumer panel host.whoami@1 '{}' | grep '"recognized": true'
           "$HOME"/.local/share/sawe-engine/versions/*/venv/bin/python -c 'import jsonschema'
+      - name: The same from a wheel, by its hash (docs/specs/1.4.0/candidata.md)
+        run: |
+          pipx run build --wheel --outdir "$RUNNER_TEMP/wheel"
+          export SAWE_WHEEL="$(ls "$RUNNER_TEMP"/wheel/*.whl)"
+          if SAWE_WHEEL_SHA256=0 sh install.sh; then exit 1; fi
+          export SAWE_WHEEL_SHA256="$(sha256sum "$SAWE_WHEEL" | cut -d ' ' -f 1)"
+          sh install.sh
+          sawe host.diagnose@1 '{}' | grep '"status": "ok"'
+          "$HOME"/.local/share/sawe-engine/versions/*/venv/bin/python -c 'import jsonschema'
+          grep -r "$SAWE_WHEEL_SHA256" "$HOME"/.local/share/sawe-engine/versions/*/venv/lib/python3.13/site-packages/sawe_engine-*.dist-info/direct_url.json
       - name: Take it out, and leave the configuration
         run: |
           sh install.sh --uninstall

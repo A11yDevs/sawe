@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -80,12 +81,15 @@ def whole(place, tmp_path):
     (source / "packaging").mkdir(parents=True)
     (tools / "curl").write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nprintf "#!/bin/sh\\nexit ${OPA_ENDS:-0}\\n" > "$2"\n')
     (tools / "unzip").write_text("""#!/bin/sh
+[ "$1" != -p ] || { echo "of the wheel"; exit "${LIST_ENDS:-0}"; }
 mkdir -p "$4"
 cat > "$4/uv" <<'END'
 #!/bin/sh
+echo "$@" >> "$HOME/uv.log"
 case $1 in venv)
   for last; do :; done
   mkdir -p "$last/bin"
+  cp "$HOME/python" "$last/bin/python"
 cat > "$last/bin/sawe" <<'SAWE'
 #!/bin/sh
 echo '"check": "rules", "ok": true'
@@ -95,6 +99,9 @@ SAWE
 esac
 END
 """)
+    # By its whole path: a link to the python3 of macOS, that goes by the name it is called with, does not run (R199-05).
+    (tmp_path / "python").write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n")
+    (tmp_path / "python").chmod(0o755)
     # The script as it is, but for the hashes, that nothing simulated can have.
     copy = tmp_path / "install.sh"
     copy.write_text(re.sub(r'  \[ "\$\{found%% \*\}" = "\$3" \].*\n', "", SCRIPT.read_text(encoding="utf-8")))
@@ -116,6 +123,42 @@ def test_a_broken_link_of_somebody_else_is_not_replaced(whole):
     code, said = whole()
     assert code == 0 and "opa já existe" in said and os.readlink(whole.bin / "opa") == "/nowhere/opa", said
     assert (whole.bin / "sawe").exists()
+
+
+def test_a_wheel_is_installed_by_its_hash_with_the_dependencies_that_it_lists(whole, tmp_path):
+    wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
+    wheel.write_text("wheel")
+    of_it = {"SAWE_WHEEL": str(wheel), "SAWE_WHEEL_SHA256": "abc", "SAWE_SOURCE": ""}
+    code, said = whole(**of_it)
+    asked = (tmp_path / "uv.log").read_text()
+    assert code == 0 and (whole.bin / "sawe").exists(), said
+    assert f"/{wheel.name}#sha256=abc" in asked and "--require-hashes" in asked and "build.txt" not in asked
+    before = (whole.bin / "sawe").readlink()
+    code, said = whole(LIST_ENDS="1", **of_it)
+    assert code == 1 and "lista das dependências" in said and (whole.bin / "sawe").readlink() == before
+
+
+def test_the_address_of_the_wheel_escapes_what_the_folder_has(whole, tmp_path):
+    wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
+    wheel.write_text("wheel")
+    code, said = whole(SAWE_WHEEL=str(wheel), SAWE_WHEEL_SHA256="abc", SAWE_SOURCE="", XDG_DATA_HOME=str(tmp_path / "a #b%"))
+    asked = (tmp_path / "uv.log").read_text()
+    assert code == 0 and "sawe-engine @ file:///" in asked and "/a%20%23b%25/" in asked, said + asked
+
+
+def test_a_wheel_that_is_not_the_one_that_was_said_is_not_installed(place, tmp_path):
+    wheel = tmp_path / "sawe_engine-1-py3-none-any.whl"
+    wheel.write_text("wheel")
+    code, said = place(SAWE_WHEEL=str(wheel), SAWE_WHEEL_SHA256="abc")
+    assert code == 1 and "SHA-256" in said and "REACHED" not in said and not (place.bin / "sawe").exists()
+
+
+@pytest.mark.parametrize("more", [{"SAWE_WHEEL": "x.whl", "SAWE_WHEEL_SHA256": "a"}, {"SAWE_WHEEL": "http://x/x.whl", "SAWE_WHEEL_SHA256": "a"},
+                                  {"SAWE_WHEEL": "/x.whl"}, {"SAWE_WHEEL": "/x.whl", "SAWE_WHEEL_SHA256": "a", "SAWE_REF": "main"},
+                                  {"SAWE_WHEEL_SHA256": "a"}, {"SAWE_WHEEL": "", "SAWE_WHEEL_SHA256": "a"}])
+def test_a_wheel_that_is_not_well_said_changes_nothing(place, more):
+    code, said = place(**more)
+    assert code == 1 and "SAWE_WHEEL" in said and "REACHED" not in said and not place.app.exists()
 
 
 def test_the_opa_that_was_brought_has_to_run_before_anything_changes(whole):
@@ -155,7 +198,7 @@ def test_what_it_does_not_understand_does_nothing(place, words, more):
 
 
 def test_the_requirements_are_the_ones_of_the_package_each_with_its_hash():
-    text = (ROOT / "packaging/requirements.txt").read_text(encoding="utf-8")
+    text = (ROOT / "src/sawe_orca/requirements.txt").read_text(encoding="utf-8")
     pinned = re.findall(r"(?m)^([\w-]+)(?:==| @ )(\S+)((?: ;[^\\]*)?) \\\n    --hash=sha256:", text)
     lines = [one for one in text.splitlines() if one and not one.startswith(("#", " "))]
     assert len(pinned) == len(lines) and "jsonschema" in dict((n, v) for n, v, _ in pinned)

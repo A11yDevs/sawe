@@ -4,7 +4,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh -s -- --uninstall
 #
-# SAWE_REF: which commit, branch or tag (main). SAWE_SOURCE: a checkout, instead of that. SAWE_BIN: the folder of the commands.
+# SAWE_REF: which commit, branch or tag (main). SAWE_SOURCE: a checkout, instead of that. SAWE_WHEEL, with SAWE_WHEEL_SHA256: a wheel, by its
+# address or whole path, instead of both. Its hash covers the ones of the dependencies, that it brings. SAWE_BIN: the folder of the commands.
 # SAWE_NO_SETUP=1: do not go on to sawe-setup. What a person reads is in Portuguese. See docs/specs/1.4.0/especificacao-pacote.md.
 set -eu
 umask 022
@@ -14,8 +15,11 @@ OPA=https://github.com/open-policy-agent/opa/releases/download/v1.23.2
 
 die() { echo "Parei: $*" >&2; exit 1; }
 
-get() { # URL FILE SHA256
-  curl -fsSL --retry 3 -o "$2" "$1" || die "não consegui baixar $1"
+get() { # URL, or the whole path of a file here; FILE SHA256
+  case $1 in
+    /*) cp "$1" "$2" || die "não consegui ler $1" ;;
+    *) curl -fsSL --retry 3 -o "$2" "$1" || die "não consegui baixar $1" ;;
+  esac
   if command -v sha256sum >/dev/null 2>&1; then found=$(sha256sum "$2"); else found=$(shasum -a 256 "$2"); fi
   [ "${found%% *}" = "$3" ] || die "o que veio de $1 não é o esperado (SHA-256)"
 }
@@ -65,6 +69,13 @@ main() {
     --uninstall) uninstall; return ;;
     *) die "opção desconhecida: $1. Só há --uninstall" ;;
   esac
+  wheel=${SAWE_WHEEL:-}
+  if [ -n "$wheel" ]; then
+    case $wheel in /*.whl|https://*.whl) ;; *) die "SAWE_WHEEL não é um endereço https nem o caminho completo de uma wheel" ;; esac
+    [ -n "${SAWE_WHEEL_SHA256:-}" ] || die "falta o SHA-256 da wheel, em SAWE_WHEEL_SHA256"
+    [ -z "${SAWE_SOURCE:-}${SAWE_REF:-}" ] || die "SAWE_WHEEL não vai com SAWE_SOURCE nem com SAWE_REF"
+  elif [ -n "${SAWE_WHEEL_SHA256:-}" ]; then die "SAWE_WHEEL_SHA256 sem SAWE_WHEEL: diga também qual é a wheel"
+  fi
   for name in curl tar unzip; do command -v "$name" >/dev/null 2>&1 || die "falta o programa $name"; done
   if [ -e "$app" ] && [ ! -f "$app/.sawe-install" ]; then die "$app já existe, e não foi feita por este instalador"; fi
   for name in sawe sawe-setup; do
@@ -100,12 +111,18 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   echo "Baixando o SAWE..."
-  if [ -n "${SAWE_SOURCE:-}" ]; then source=$SAWE_SOURCE; else
+  if [ -n "$wheel" ]; then
+    get "$wheel" "$new/tmp/${wheel##*/}" "$SAWE_WHEEL_SHA256"
+    wheel=$new/tmp/${wheel##*/}
+    needs=$new/tmp/requirements.txt
+    unzip -p "$wheel" sawe_orca/requirements.txt > "$needs" || die "a wheel não traz a lista das dependências"
+  elif [ -n "${SAWE_SOURCE:-}" ]; then source=$SAWE_SOURCE; else
     curl -fsSL --retry 3 -o "$new/tmp/sawe.tar.gz" "https://github.com/A11yDevs/sawe/archive/${SAWE_REF:-main}.tar.gz" || die "não consegui baixar o SAWE"
     source=$new/tmp/source
     mkdir "$source"
     tar -xzf "$new/tmp/sawe.tar.gz" -C "$source" --strip-components 1
   fi
+  [ -n "$wheel" ] || needs=$source/src/sawe_orca/requirements.txt
   get "$uv" "$new/tmp/uv.zip" "$uv_sha"
   unzip -q "$new/tmp/uv.zip" -d "$new/tmp/uv"
   uv=$(find "$new/tmp/uv" -type f -name uv)
@@ -114,10 +131,16 @@ main() {
   echo "Instalando com um Python próprio..."
   export UV_CACHE_DIR="$new/tmp/cache" UV_PYTHON_INSTALL_DIR="$new/python" UV_NO_CONFIG=1
   "$uv" venv -q --managed-python --python 3.13 "$new/venv" || die "não consegui instalar o Python"
-  "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/requirements.txt" || die "não consegui instalar as dependências"
-  "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/build.txt" || die "não consegui instalar o que constrói o SAWE"
-  "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --no-build-isolation "$source" || die "não consegui instalar o SAWE"
-  "$uv" pip uninstall -q --python "$new/venv/bin/python" setuptools
+  "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$needs" || die "não consegui instalar as dependências"
+  if [ -n "$wheel" ]; then
+    # With the hash in the address, the environment keeps which wheel it was. The folder may have what an address has to escape.
+    wheel=$("$new/venv/bin/python" -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$wheel") || die "o Python não funciona aqui"
+    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps "sawe-engine @ $wheel#sha256=$SAWE_WHEEL_SHA256" || die "não consegui instalar o SAWE"
+  else
+    "$uv" pip install -q --python "$new/venv/bin/python" --only-binary :all: --require-hashes -r "$source/packaging/build.txt" || die "não consegui instalar o que constrói o SAWE"
+    "$uv" pip install -q --python "$new/venv/bin/python" --no-deps --no-build-isolation "$source" || die "não consegui instalar o SAWE"
+    "$uv" pip uninstall -q --python "$new/venv/bin/python" setuptools
+  fi
 
   # An OPA that is there is used, unless it is the one that this script brought before.
   there=$(command -v opa || true)
