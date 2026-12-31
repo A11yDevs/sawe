@@ -90,7 +90,7 @@ Segue o molde do [piloto da 1.4.0](../1.4.0/piloto.md): uma issue que já seria 
 
 ## 8. O que o caso real da 1.4.0 já mostrou
 
-Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no provedor do modelo, comparando o painel 0.1.0 com a CLI. É um relato parcial, recebido enquanto o caso corre; o relato final da 1.4.0 vale mais que este resumo. Painel e CLI concordaram. **Nada disto muda a 1.4.0.**
+Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge, a primeira falha no provedor do modelo, comparando o painel 0.1.0 com a CLI. O caso já terminou; o relato final da 1.4.0 vale mais que este resumo. Painel e CLI concordaram. **Nada disto muda a 1.4.0.**
 
 | O que se viu | O que falta | Onde entra |
 | --- | --- | --- |
@@ -108,7 +108,11 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, a primeira falha no
 | Um workspace sem associação não oferece os trabalhos já associados em outros | Oferecê-los na escolha, marcados com o workspace de origem. A pessoa confirma | P1, UX-02 |
 | A segunda tentativa provou o efeito, mas não valia pela primeira. O contexto traz `not_superseded_by`; o painel pede só "uma pessoa" | Dizer que a outra tentativa provou o efeito e por que ela não supera esta, com o código ao lado (D-PN-10). O painel não decide a superação: só mostra o que o SAWE concluiu | P4, UX-06 |
 | O painel não mostra a PR que entrega a issue, a etapa pendente, `required_checks` nem o HEAD avaliado | Mostrá-los, com o HEAD ao lado das checagens a que se refere. O que não foi lido aparece como desconhecido | P4, UX-06 |
+| O painel não percebe o merge sozinho: mostra a leitura antiga até alguém escolher Atualizar ou trocar de workspace | Atualizar por sinal, e sempre dizer a hora da leitura. Um merge feito fora do Orca pode não dar sinal nenhum: a especificação diz o que acontece nesse caso, sem prometer tempo real | P2, UX-03 |
+| Depois do merge em `develop`, a CLI diz que a issue continua aberta, e o painel não | Mostrar, junto de "acabou", que a issue continua aberta, e por quê | P4, UX-06 |
+| A operação que sai da resposta por tamanho aparece só como "Mais 1 terminada", sem dizer que é a revisão | Dizer a etapa de cada operação omitida, ou dar o caminho para ler a operação inteira. Se a resposta reduzida não traz a etapa, falta no contrato | P4, UX-06; o contrato, com a P3-c |
+| `sawe CAPACIDADE` sem o JSON espera a entrada padrão em silêncio, e parece travada | Em um terminal, dizer em `stderr` que espera o JSON e como terminar ou consultar a ajuda. Com a entrada redirecionada, nada muda, e o `stdout` nunca. A leitura é do CTK, que está fora do escopo: a mensagem sai do `sawe`, antes de chamá-lo | SAWE, junto da P3-c |
 
-**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Ela pede uma nova candidata, e o merge deste plano e da P3-a espera por ela. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
+**Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. O merge da P3-a espera a publicação da 1.4.0. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
