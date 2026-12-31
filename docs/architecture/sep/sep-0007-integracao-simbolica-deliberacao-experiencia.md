@@ -1,6 +1,6 @@
 # SEP-0007 — Integração simbólica, deliberação agêntica e experiência do usuário
 
-**Estado:** proposta. A direção foi aprovada pelo mantenedor em 31/12/2026: integração simbólica, apoio à deliberação dos agentes e painel do Orca obrigatório. As decisões detalhadas do §8 esperam a ratificação, no merge da PR que traz este texto.\
+**Estado:** aceita. Ratificada pelo mantenedor em 31/12/2026: valem as D-SEP7-01 a D-SEP7-09, com as emendas do §6. A D-SEP7-10 espera decisão própria. A [#201](https://github.com/A11yDevs/sawe/pull/201), que traz este texto, só é mesclada depois da publicação da 1.4.0.\
 **Data:** 31/12/2026.\
 **Horizonte:** release 1.5.0. A 1.4.0 e os critérios dela não mudam.\
 **Relação:** [SEP-0003](sep-0003-qualificacao-simbolica.md) · [SEP-0004](sep-0004-transicoes-declarativas.md) · [SEP-0005](sep-0005-reflective-composable-capabilities.pt-br.md), cuja C5 esta SEP promove · [SEP-0006](sep-0006-delimitacao-de-responsabilidade.md), que continua valendo · [plano da 1.5.0](../../specs/1.5.0/plano.md) · [parecer P0](../../specs/1.5.0/parecer-p0.md)
@@ -84,7 +84,7 @@ Quando faltar dado ao painel, a falta é suprida por um incremento pequeno no co
 
 ## 5. Eixo C: MCP (condicional)
 
-A C4 só entra com um consumidor concreto, que não consiga usar a CLI ou o SDK, e com decisão própria. Se entrar: adaptador fino no CTK, local, por stdio, só de consultas e composições puras, na revisão do protocolo que esse cliente comprovadamente fala, e com equivalência provada entre transportes. O P0 não achou esse consumidor, e a proposta é manter a C4 adiada. A 1.5.0 não depende dela.
+A C4 só entra com um consumidor concreto, que não consiga usar a CLI ou o SDK, e com decisão própria. Se entrar: adaptador fino no CTK, local, por stdio, só de consultas e composições puras, na revisão do protocolo que esse cliente comprovadamente fala, e com equivalência provada entre transportes. O P0 não achou esse consumidor, e a C4 continua adiada. A 1.5.0 não depende dela.
 
 Um segundo cliente do mesmo contrato não é a prova da C6.
 
@@ -120,15 +120,15 @@ Um critério não demonstrado é dito assim. Só o mantenedor pode dispensá-lo.
 
 | ID | Decisão | Estado |
 | --- | --- | --- |
-| D-SEP7-01 | A 1.5.0 se centra na C5, no apoio à deliberação dos agentes e na ergonomia do painel. | Direção aprovada pelo mantenedor em 31/12/2026; a ratificar no texto |
-| D-SEP7-02 | O painel melhorado é obrigatório para a release e opcional para quem usa o SAWE. | Direção aprovada pelo mantenedor em 31/12/2026; a ratificar no texto |
-| D-SEP7-03 | O SAWE avalia uma sequência proposta de fora, com as seis respostas do §3.2, sem autorizar nem registrar. O catálogo do domínio é a única fonte de ações planejáveis; não há IR nem planejador novo. | Proposta |
-| D-SEP7-04 | Plano e avaliação levam o identificador da base (§3.3). | Proposta |
-| D-SEP7-05 | O painel cumpre o §4 como cliente do contrato, com lista fixa de consultas e sem regra do processo. Emendas às D-PN-4, 7 e 8 só para a 1.5.0. | Proposta |
-| D-SEP7-06 | Escrita pelo painel fica fora da 1.5.0. A C3b continua fechada. | Proposta |
-| D-SEP7-07 | A C4 continua adiada, até existir o consumidor do §5. | Proposta |
-| D-SEP7-08 | A 1.5 é preparada em paralelo e isolada. Nenhum código dela entra em `main` antes da tag e da publicação da 1.4.0. | Diretriz do mantenedor; a ratificar no texto |
-| D-SEP7-09 | Incrementos pequenos, com oráculos, mutações focais e medida de custo. R7-01 a R7-08 são os critérios de saída. | Proposta |
+| D-SEP7-01 | A 1.5.0 se centra na C5, no apoio à deliberação dos agentes e na ergonomia do painel. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-02 | O painel melhorado é obrigatório para a release e opcional para quem usa o SAWE. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-03 | O SAWE avalia uma sequência proposta de fora, com as seis respostas do §3.2, sem autorizar nem registrar. O catálogo do domínio é a única fonte de ações planejáveis; não há IR nem planejador novo. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-04 | Plano e avaliação levam o identificador da base (§3.3). | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-05 | O painel cumpre o §4 como cliente do contrato, com lista fixa de consultas e sem regra do processo. Emendas às D-PN-4, 7 e 8 só para a 1.5.0. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-06 | Escrita pelo painel fica fora da 1.5.0. A C3b continua fechada. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-07 | A C4 continua adiada, até existir o consumidor do §5. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-08 | A 1.5 é preparada em paralelo e isolada. Nenhum código dela entra em `main` antes da tag e da publicação da 1.4.0. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
+| D-SEP7-09 | Incrementos pequenos, com oráculos, mutações focais e medida de custo. R7-01 a R7-08 são os critérios de saída. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
 | D-SEP7-10 | A #103 é encerrada como **não realizada**, superada pela SEP-0006, com a história e os critérios preservados. O caso da R7-07 é uma qualificação nova, e não a substitui como prova. | Pendente de decisão do mantenedor |
 
 ## 9. Fora do escopo

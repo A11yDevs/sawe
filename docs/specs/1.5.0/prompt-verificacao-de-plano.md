@@ -2,7 +2,11 @@
 
 Você é o Developer do SAWE. Faça **uma PR**, com o que a [especificação da P3-a](especificacao-verificacao-de-plano.md) pede, e nada além. **Título:** `feat: a plan proposed from outside is judged over what is there now`.
 
-**Antes de começar, confira:** a SEP-0007 está ratificada; e se a 1.4.0 já foi publicada. Se não foi, a PR fica em **rascunho** e ninguém a mescla. Não toque em nada que a candidata use: versão, notas, pin do CTK, `docs/specs/1.4.0`.
+**Antes de começar, confira se a 1.4.0 já foi publicada.** Se não foi, a PR fica em **rascunho** e ninguém a mescla. A SEP-0007 já está ratificada.
+
+**De onde partir:** se a [#201](https://github.com/A11yDevs/sawe/pull/201) já foi mesclada, de `main`. Se não, do ramo dela, `claude/project-thread-lvbrz6`, que traz a especificação e este prompt; a sua PR aponta então para esse ramo, e passa para `main` quando a #201 for mesclada. Não envie nada para o ramo da #201.
+
+Não toque em nada que a candidata use: versão, notas, pin do CTK, `docs/specs/1.4.0`.
 
 **Leia antes, nesta ordem:** `AGENTS.md`; a especificação, que vale mais que este prompt; a SEP-0007, §3; `src/sawe/planning.py`, `planning_basis.py` e `planning_ir.py`; `plan` em `requests.py`, `capabilities.py` e nos dois domínios.
 

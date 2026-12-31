@@ -1,6 +1,6 @@
 # P3-a: avaliar um plano proposto de fora
 
-**Estado:** proposta. Depende da ratificação da [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A PR pode ser preparada em rascunho, e **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `main@db607e7`. **Anexos:** [prompt](prompt-verificacao-de-plano.md) e [protótipo](prototipo-verificacao-de-plano.patch), descartável.
+**Estado:** proposta. A [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md) foi ratificada em 31/12/2026; as D-VP só se ratificam no merge da PR. Ela pode ser preparada em rascunho, e **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `main@db607e7`. **Anexos:** [prompt](prompt-verificacao-de-plano.md) e [protótipo](prototipo-verificacao-de-plano.patch), descartável.
 
 ## 1. O problema
 

@@ -19,9 +19,9 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
 | [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
-## Proposta: 1.5.0 (SEP-0007)
+## Em preparação: 1.5.0 (SEP-0007)
 
-Integração simbólica, deliberação agêntica e experiência do usuário ([SEP-0007](../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md)). É só documentação: nenhum código da 1.5 entra em `main` antes da publicação da 1.4.0.
+Integração simbólica, deliberação agêntica e experiência do usuário ([SEP-0007](../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md)). Ratificada em 31/12/2026. Nenhum código da 1.5 entra em `main` antes da publicação da 1.4.0.
 
 | Arquivo | O que é |
 | --- | --- |

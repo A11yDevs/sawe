@@ -1,10 +1,10 @@
 # 1.5.0: plano
 
-**Data:** 31/12/2026. **Destinatário:** mantenedor. **Estado:** proposta, com a [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A base e as medidas estão no [parecer P0](parecer-p0.md). O andamento fica no épico, a [#200](https://github.com/A11yDevs/sawe/issues/200).
+**Data:** 31/12/2026. **Destinatário:** mantenedor. **Estado:** em vigor desde 31/12/2026, com a ratificação da [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A base e as medidas estão no [parecer P0](parecer-p0.md). O andamento fica no épico, a [#200](https://github.com/A11yDevs/sawe/issues/200).
 
 ## 1. Ordem recomendada
 
-1. **Agora:** ratificar a SEP-0007, com esta documentação.
+1. **Feito em 31/12/2026:** a SEP-0007 foi ratificada. O merge desta documentação espera a publicação da 1.4.0.
 2. **Em paralelo com a E3 da 1.4.0:** P3-a no SAWE, em rascunho; e o plugin de prova do [roteiro](roteiro-orca.md), no repositório do painel.
 3. **Depois da publicação da 1.4.0:** a P3-a é atualizada sobre `main`, requalificada e mesclada. O roteiro roda no Mac, se o mantenedor autorizar.
 4. **Com o resultado do roteiro:** especificar P1 e P2. Antes dele, os prompts do painel seriam suposição.
@@ -13,7 +13,7 @@
 
 | Lote | Onde | Entrega | Depende de | Pronto quando |
 | --- | --- | --- | --- | --- |
-| **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | O mantenedor ratifica |
+| **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12 |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
@@ -36,7 +36,7 @@ O `sawe-setup` não altera uma política que já existe, para não apagar o que 
 | Risco | O que o evita |
 | --- | --- |
 | Código da 1.5 na candidata | Nenhum merge de código da 1.5 antes da tag e da publicação. PRs em rascunho |
-| Documentação da 1.5 em `main` durante a E3 | A PR da SEP também fica em rascunho. Se o mantenedor quiser ratificar antes da release, ela não muda a wheel; mas muda o commit de `main`, e a tag continua sendo a do commit qualificado |
+| Documentação da 1.5 em `main` durante a E3 | A PR da SEP fica em rascunho até a publicação, embora a SEP já esteja ratificada |
 | Dois trabalhos nos mesmos arquivos | A 1.5 não edita `docs/specs/1.4.0`, a #170, a versão, as notas ou o pin do CTK. Os índices que as duas editam são acertados na 1.5 |
 | Mudar o painel que está em aceite | Trabalho novo em ramo próprio e com outra versão. A tag `v0.1.0` não se move |
 | Duas versões no mesmo journal | Testes em pastas isoladas. Nada da 1.5 roda na máquina do mantenedor sem pedido dele |
@@ -61,9 +61,9 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 
 **Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
 
-**Propostas, ratificadas pelo merge da documentação:** D-SEP7-03 a D-SEP7-07 e D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP só se ratificam no merge da P3-a.
+**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP só se ratificam no merge da P3-a.
 
-**À parte:** o destino da #103 (D-SEP7-10). O merge da documentação não a encerra.
+**À parte:** o destino da #103 (D-SEP7-10). A ratificação não a encerra.
 
 **Desvios em relação à especificação recebida:**
 
