@@ -62,7 +62,7 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 | --- | --- | --- | --- |
 | E0 | SEP-0006, emenda, este plano, prova da API do Orca | — | Você mescla |
 | E1-a | [Consumidor declarado](especificacao-consumidor.md): consulta e registro sem OpenCode; `sawe-role` sai; exemplo documental registra; razões voltam | E0 | Oráculos da especificação |
-| E1-b | Superação por evidência, no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
+| E1-b | [Superação por evidência](especificacao-superacao.md), no kernel e nos dois domínios | E1-a | As tabelas do §4.1 nos dois domínios |
 | E1-c | Corte da execução: despacho, permissões, publicação, grants, recuperação; domínio escolhido pelo nome | E1-b | Nenhum caminho do pacote inicia worker ou escreve no GitHub; oráculos portados; `authorization` e `permissions` saem de perfis, políticas e `held`, e uma observação antiga que as tenha não segura nada por elas |
 | E1-d | Uma só gramática: comandos antigos saem; ajuda e diagnóstico; `surface-2`; skill, README e `current.md` | E1-c | Cada comando antigo responde erro com a ajuda nova, sem efeito |
 | E2 | Painel do Orca, em outro repositório | E1-a e o repositório; a prova já passou, com ressalva | [Plano do plugin](plugin-orca.md) |
@@ -71,6 +71,8 @@ Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a prime
 E2 não bloqueia nenhuma outra. Entre a E1-a e a E1-d, `main` tem as duas gramáticas; nenhuma release sai nesse intervalo.
 
 ### 4.1 O recorte da E1-b
+
+A [especificação](especificacao-superacao.md) detalha este recorte e vale mais que ele.
 
 Uma função no kernel responde **se a falta de prova de uma operação foi superada, e por qual**. Ela entra só onde hoje se calcula `operation_outcome_unproven`. A operação superada **não sai** da lista: `held` continua a julgar a conformidade dela, e o contexto, o CLIPS e a base do plano a recebem com a resposta da superação. A função reaproveita `managed.admitted`, para o fim da primeira, e a observação que `track` já grava, para a prova da outra. Nada novo no journal, nenhum comando.
 
