@@ -11,26 +11,26 @@ it records an execution that somebody else made, and tells what it proves.
 Try it on a copy, because it writes next to the source:
 
     cp -r examples/documents /tmp/documents && cd /tmp/documents
-    python documents_demo.py --config-dir . --state-dir state next report --profile documents
-    python documents_demo.py --config-dir . --state-dir state context report --profile documents
-    python documents_demo.py --config-dir . document inspect report --profile documents
+    alias documents='python documents_demo.py --profile documents --consumer coordinator'
+    documents workflow.context@1 '{"target": "report"}'
+    documents --mode execute workflow.next@1 '{"target": "report"}'
     python run.py library/report extract_structure run-1
-    python documents_demo.py --config-dir . --state-dir state operation register report --profile documents \\
-        --dispatch run-1 --purpose extract_structure
-    python documents_demo.py --config-dir . --state-dir state operation track run-1 --profile documents
+    documents --mode execute workflow.register@1 '{"target": "report", "dispatch": "run-1", "purpose": "extract_structure"}'
+    documents --mode execute workflow.track@1 '{"operation": "run-1"}'
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import closing
+import sys
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable, Collection, Mapping
 
 from sawe import context as contexts
 from sawe import supersession
-from sawe.cli import main
+from sawe.capabilities import main
 from sawe.contracts import SHOWN, WITNESSES, bind, requirements, witnesses
 from sawe.contracts import evaluate as judge
 from sawe.coordination import OUTCOME, PLAN, held, holding, pending_facts, released
@@ -583,17 +583,6 @@ class DocumentsHost:
             raise OSError(f"unreadable log of {attempt_id}")
         return {"claimed": log.get("outcome")} if found else None
 
-    def inspect(self, profile, target: str) -> dict[str, Any]:
-        """What is in the document now. It records nothing and needs no journal."""
-        folder = self._folder(profile, target)
-        _, structure, _ = _artifact(folder, "structure")
-        _, validation, _ = _artifact(folder, "validation")
-        facts = document_facts(folder)
-        return {"document": target, "snapshot": _revisions(folder), "facts": facts,
-                "outline": [b["text"] for b in structure.get("blocks", ()) if b["type"] == "heading"],
-                # Of another revision, they would say nothing of this one.
-                "findings": validation.get("findings", []) if facts["validated"] else None}
-
     # What somebody did of it.
 
     @staticmethod
@@ -770,24 +759,12 @@ class DocumentsHost:
             record["operation_id"], observation, states=("worker_completed", state) if ended and state != record["state"] else (),
             revision=at, references=produced))
 
-    def status(self, journal: Journal) -> dict[str, Any]:
-        return {"executor": EXECUTOR}
+    def check_profile(self, profile) -> None:
+        _rules(profile.config)
 
     def doctor(self, layout) -> list[dict[str, Any]]:
         return [{"check": "tools", "ok": set(TOOLS) == set(PRODUCES)}]
 
-
-class DocumentCommands:
-    """``sawe document``: what only documents have. Each command delegates; none decides."""
-
-    namespace, help, domain = "document", "inspect documents", DOMAIN
-
-    def register_commands(self, commands, parents) -> None:
-        command = commands.add_parser("inspect", parents=parents, help="structure and findings")
-        command.set_defaults(handler=lambda ctx: ctx.runtime.inspect(ctx.profile, ctx.args.document))
-        command.add_argument("document")
-        command.add_argument("--profile", required=True, help="project profile name")
-
-
 if __name__ == "__main__":
-    raise SystemExit(main(runtimes=[DocumentsHost()], extensions=[DocumentCommands()]))
+    # The configuration and the journal are those beside this file.
+    raise SystemExit(main(sys.argv[1:], runtimes=[DocumentsHost()], config_dir=Path(__file__).parent, state_dir=Path(__file__).parent / "state"))

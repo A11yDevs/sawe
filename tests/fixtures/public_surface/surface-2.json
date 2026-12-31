@@ -1,0 +1,287 @@
+{
+  "surface": 2,
+  "since": "1.4.0",
+  "experimental": true,
+  "options": {
+    "before the name": [
+      "--profile",
+      "--consumer",
+      "--mode"
+    ],
+    "after the name": [
+      "--value",
+      "--format",
+      "--help"
+    ]
+  },
+  "codes": {
+    "0": [
+      "ok"
+    ],
+    "1": [
+      "error",
+      "unknown",
+      "blocked",
+      "uncertain"
+    ],
+    "2": [
+      "denied",
+      "refused"
+    ]
+  },
+  "of_the_ctk": [
+    "compose.check@1",
+    "compose.run@1",
+    "reflect.describe@1",
+    "reflect.help@1",
+    "reflect.list@1",
+    "reflect.validate@1"
+  ],
+  "capabilities": {
+    "host.whoami@1": {
+      "class": "query",
+      "neutral": true,
+      "takes": {},
+      "gives": {
+        "recognized": "boolean",
+        "why": "string or null",
+        "consumer": "string or null",
+        "profile": "string or null",
+        "assurance": "string"
+      }
+    },
+    "host.diagnose@1": {
+      "class": "query",
+      "neutral": true,
+      "takes": {},
+      "gives": {
+        "checks[].check": "string",
+        "checks[].ok": "boolean"
+      }
+    },
+    "domain.list@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {},
+      "gives": {
+        "domains": "array"
+      }
+    },
+    "domain.show@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "name": "string"
+      },
+      "gives": {
+        "name": "string",
+        "version": "string",
+        "capabilities": "array"
+      }
+    },
+    "profile.list@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {},
+      "gives": {
+        "profiles": "array"
+      }
+    },
+    "profile.show@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "name": "string"
+      },
+      "gives": {
+        "name": "string",
+        "domain": "string",
+        "config_keys": "array"
+      }
+    },
+    "workflow.context@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "target": "string",
+        "compact?": "boolean"
+      },
+      "gives": {
+        "domain": "string",
+        "work_unit": "string",
+        "profile": "string",
+        "now.next": "string or null",
+        "now.next_kind": "string",
+        "snapshot": "object",
+        "sources": "object",
+        "gaps": "array"
+      }
+    },
+    "workflow.operation@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "operation": "string"
+      },
+      "gives": {
+        "operation_id": "string",
+        "state": "string",
+        "capability": "string",
+        "target": "string",
+        "profile": "string or null",
+        "domain": "string",
+        "unit_id": "string",
+        "dispatch_id": "string or null",
+        "events[].at": "number",
+        "events[].kind": "string",
+        "events[].by": "object or null"
+      }
+    },
+    "workflow.status@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {},
+      "gives": {
+        "journal": "object",
+        "pending[].operation_id": "string",
+        "pending[].state": "string",
+        "pending_elsewhere": "integer"
+      }
+    },
+    "host.doctor@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {},
+      "gives": {
+        "checks[].check": "string",
+        "checks[].ok": "boolean"
+      }
+    },
+    "workflow.reconcile.preview@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "operation": "string"
+      },
+      "domains": [
+        "software-development"
+      ],
+      "gives": {
+        "observations": "array"
+      }
+    },
+    "workflow.plan@1": {
+      "class": "query",
+      "neutral": false,
+      "takes": {
+        "target": "string",
+        "goal?": "string",
+        "max_depth?": "integer",
+        "max_states?": "integer",
+        "pddl?": "boolean",
+        "ir?": "boolean"
+      },
+      "gives": {
+        "shadow": "boolean",
+        "domain": "string",
+        "work_unit": "string or null",
+        "profile": "string",
+        "status": "string",
+        "reasons[].code": "string",
+        "comparison.result": "string",
+        "steps[].action": "string",
+        "steps[].capability": "string or null",
+        "steps[].stage": "string",
+        "steps[].human_only": "boolean",
+        "steps[].expected_only": "boolean",
+        "steps[].predicted_only": "boolean"
+      }
+    },
+    "planning.verify@1": {
+      "class": "query",
+      "neutral": true,
+      "takes": "workflow.plan.output@1",
+      "gives": {
+        "status": "string"
+      }
+    },
+    "workflow.next@1": {
+      "class": "local",
+      "neutral": false,
+      "takes": {
+        "target": "string",
+        "compact?": "boolean"
+      },
+      "gives": {
+        "work_unit": "string",
+        "next": "string",
+        "next_kind": "string"
+      }
+    },
+    "workflow.register@1": {
+      "class": "local",
+      "neutral": false,
+      "takes": {
+        "target": "string",
+        "dispatch": "string",
+        "purpose": "string"
+      },
+      "added": {
+        "software-development": {
+          "finding?": "array",
+          "head?": "string",
+          "base?": "string"
+        }
+      },
+      "gives": {
+        "created": "boolean",
+        "operation_id": "string",
+        "state": "string",
+        "target": "string"
+      }
+    },
+    "workflow.track@1": {
+      "class": "local",
+      "neutral": false,
+      "takes": {
+        "operation": "string"
+      },
+      "gives": {
+        "operation_id": "string",
+        "state": "string",
+        "observation.worker.status": "string",
+        "observation.delivery.status": "string",
+        "observation.objective.status": "string"
+      }
+    },
+    "workflow.associate@1": {
+      "class": "local",
+      "neutral": false,
+      "takes": {
+        "operation": "string"
+      },
+      "added": {
+        "software-development": {
+          "pr": "integer"
+        }
+      },
+      "domains": [
+        "software-development"
+      ],
+      "gives": {}
+    },
+    "workflow.reconcile@1": {
+      "class": "local",
+      "neutral": false,
+      "takes": {
+        "operation": "string"
+      },
+      "domains": [
+        "software-development"
+      ],
+      "gives": {
+        "observations": "array"
+      }
+    }
+  }
+}

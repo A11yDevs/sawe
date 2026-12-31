@@ -7,7 +7,6 @@ import io
 import json
 import re
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 
@@ -17,11 +16,12 @@ from ctk.registry import Binding, RegistryError
 from ctk.schema import problem
 from ctk.sdk import Client
 
-from sawe import capabilities, cli, context, mediation
+from sawe import capabilities, context, mediation
 from sawe.capabilities import ADVICE, CARDS, WHY, Host
 from sawe.consumers import CAPABILITIES, LOCAL, QUERY, SENSITIVE
 from sawe.engine import Decision
 from sawe.journal import Journal, StaleError
+from commands import NAMES
 from test_consumers import EVERY, TRACK, Room, codes
 from test_documents import demo, needs_opa
 
@@ -110,7 +110,7 @@ def test_d_cg_2_whoami_says_the_consumer_or_the_first_reason_that_applies(desk, 
     if why:
         assert codes(desk.ask("workflow.status@1", profile=profile, consumer=consumer)) == ["UNKNOWN_CAPABILITY"]
         seen = {c["id"] for c in desk.ask("reflect.list@1", profile=profile, consumer=consumer)["result"]["capabilities"]}
-        assert {n for n in seen if not n.startswith(("reflect.", "compose."))} == {"host.whoami@1", "planning.verify@1"}
+        assert {n for n in seen if not n.startswith(("reflect.", "compose."))} == {"host.whoami@1", "host.diagnose@1", "planning.verify@1"}
     assert not desk.judged and not desk.ran and not (desk.path / "state").exists()
 
 
@@ -162,9 +162,9 @@ def test_no_text_says_that_the_name_proves_anything():
 
 # --- 6 · the names, the types and the grammar ------------------------------------------------------------------------------------
 
-def test_c3a_07_each_name_is_one_command_and_the_document_says_the_same():
+def test_c3a_07_each_name_was_one_command_and_the_document_says_the_same():
     offered = {n: of for n, of in CAPABILITIES.items() if of.kind != SENSITIVE}
-    assert {name.strip("`"): action.strip("`") for name, action, _ in rows(SPEC, "names")} == {n: of.command for n, of in offered.items()}
+    assert {name.strip("`"): action.strip("`") for name, action, _ in rows(SPEC, "names")} == {name: command for command, name in NAMES.items()}
     assert {name.strip("`"): kind.strip("`") for name, _, kind in rows(SPEC, "names")} == {n: of.kind for n, of in offered.items()}
     assert set(CARDS) == set(offered)
     inventory = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
@@ -260,15 +260,6 @@ def test_c3a_27_a_format_asks_nothing_again_and_a_value_is_only_a_result(desk):
     assert run("workflow.plan@1", "--value", json.dumps({"target": "report", "max_depth": 1})) == 1
     out, err = desk.capsys.readouterr()
     assert not out and '"unknown"' in err
-
-
-def test_c3a_06_without_a_name_with_a_version_nothing_changes_and_the_ctk_is_not_imported(desk):
-    assert [cli.named(w) for w in (["status"], ["--config-dir", "a@1", "status"], [], ["--help"], ["next", "a@1"], ["--consumer", "a@1", "status"], ["--profile", "p", "plan", "R#1"])] == [False] * 7
-    assert all(cli.named(w) for w in (["a.b@1"], ["--profile", "p", "a.b@1"], ["--consumer", "c", "a.b@1"], ["--consumer=c", "a.b@1"], ["--config-dir", "x", "a.b@1"], ["--profile=p", "a.b@1"]))
-    code = ("import sys; sys.modules['ctk'] = None; sys.argv = ['sawe', '--config-dir', 'x', 'domain', 'list']\n"
-            "from sawe_orca.cli import main; print(main()); print('sawe.capabilities' in sys.modules)")
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
-    assert (done.returncode, done.stdout) == (0, '{"domains": []}\n0\nFalse\n'), done.stderr
 
 
 # --- 7.1 · one gate (C3A-10 to 12 and 25) ------------------------------------------------------------------------------------------
@@ -667,7 +658,7 @@ def test_what_is_neutral_reads_no_profile(desk, monkeypatch):
 
 
 def test_c3a_16_no_advice_tells_to_run_what_records():
-    known = {**{n: of.kind for n, of in CAPABILITIES.items()}, **{f"sawe {of.command}": of.kind for of in CAPABILITIES.values()}}
+    known = {n: of.kind for n, of in CAPABILITIES.items()}
     for code, text in ADVICE.items():
         named = [n for n in known if n in text]
         assert all(known[n] == QUERY for n in named), code

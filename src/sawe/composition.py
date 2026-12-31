@@ -1,21 +1,17 @@
-"""What a host puts together: the domains it serves and the commands they add.
+"""What a host puts together: the domains it serves.
 
 Everything is given as objects already built. A profile chooses among them; it
 never loads code.
 """
 from __future__ import annotations
 
-import argparse
-import re
 from pathlib import Path
-from typing import Any, Collection, Iterable, Mapping, Protocol, Sequence
+from typing import Any, Collection, Iterable, Mapping, Protocol
 
 from .domain import Domain
 from .journal import Journal, JournalReading
 from .layout import ConfigLayout
 from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
-
-_NAMESPACE = re.compile(r"[a-z][a-z0-9-]*")
 
 
 class CompositionError(ValueError):
@@ -26,22 +22,22 @@ class Runtime(Protocol):
     """One domain, with its observers.
 
     Targets are names only the runtime reads. It may leave out any method after
-    ``domain``: the command that needs it is then not offered, or refused
-    for its profiles when another domain offers it.
+    ``domain``: the capability that needs it is then not there for its profiles.
     """
 
     domain: str  # what it writes as the domain of its Work Units
 
-    def options(self, command: str, parser: argparse.ArgumentParser) -> None:
-        """Add the options of the domain to a command that every domain has."""
+    inputs: Mapping[str, Mapping[str, Any]]
+    """What the domain adds to what a capability takes: by its name, ``properties``, ``required`` and ``example``."""
 
-    def parameters(self, command: str, args: argparse.Namespace) -> dict[str, Any]:
-        """Those options, as the arguments of the method that answers ``command``."""
+    def parameters(self, capability: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        """What was given of that, as the arguments of the method that answers ``capability``. What was not given is not there."""
+
+    def check_profile(self, profile: ProjectProfile) -> None:
+        """``ValueError``, with what to change, for a profile that every request would refuse. It reads nothing else."""
 
     def record(self, row: Mapping[str, Any]) -> Mapping[str, Any]:
         """A journal record in the words of the domain."""
-
-    def status(self, journal: Journal) -> Mapping[str, Any]: ...
 
     # What the runtime says of itself. It is False when it is left out.
     supports_dry_run: bool  # ``reconcile`` takes ``dry_run``
@@ -70,41 +66,12 @@ class Runtime(Protocol):
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]: ...
 
 
-class Extension(Protocol):
-    """Commands of one domain or integration, under a name of their own."""
-
-    namespace: str
-    help: str
-    domain: str | None  # the only one its profiles may be of; None for any
-
-    def register_commands(self, commands: Any, parents: Sequence[argparse.ArgumentParser]) -> None:
-        """Add each command with ``commands.add_parser(name, parents=parents)`` and ``set_defaults(handler=...)``.
-
-        A handler receives a ``sawe.cli.Context`` and returns what is printed. It
-        delegates, and has no effect outside the journal.
-        """
-
-
 class Composition:
-    def __init__(self, runtimes: Iterable[Runtime] = (), extensions: Iterable[Extension] = (),
-                 reserved: Collection[str] = ()):
-        self.runtimes, self.extensions = tuple(runtimes), tuple(extensions)
+    def __init__(self, runtimes: Iterable[Runtime] = ()):
+        self.runtimes = tuple(runtimes)
         domains = [r.domain for r in self.runtimes]
-        names = [e.namespace for e in self.extensions]
-        for what, given in (("domain", domains), ("namespace", names)):
-            repeated = sorted({n for n in given if given.count(n) > 1})
-            if repeated:
-                raise CompositionError(f"{what} registered twice: {', '.join(repeated)}")
-        for extension in self.extensions:
-            if not _NAMESPACE.fullmatch(extension.namespace):
-                raise CompositionError(f"invalid namespace: {extension.namespace!r}")
-            if extension.namespace in reserved:
-                raise CompositionError(f"reserved namespace: {extension.namespace}")
-            if extension.domain is not None and extension.domain not in domains:
-                raise CompositionError(f"{extension.namespace} needs a domain that is not here: {extension.domain}")
-
-    def offers(self, method: str) -> bool:
-        return any(hasattr(r, method) for r in self.runtimes)
+        if repeated := sorted({n for n in domains if domains.count(n) > 1}):
+            raise CompositionError(f"domain registered twice: {', '.join(repeated)}")
 
     def of(self, domain: str | None) -> Runtime | None:
         return next((r for r in self.runtimes if r.domain == domain), None)

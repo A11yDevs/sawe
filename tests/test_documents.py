@@ -11,7 +11,7 @@ import pytest
 
 from orca_fixtures import listing, needs_opa
 from sawe import coordination
-from sawe.cli import main
+from commands import main
 from sawe.contracts import digest
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.profile import load_profile
@@ -47,7 +47,7 @@ class Library:
 
     def run(self, *args, code=0):
         got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],
-                   runtimes=[self.host], extensions=[demo.DocumentCommands()])
+                   runtimes=[self.host])
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out
@@ -599,18 +599,18 @@ for name in ("sawe_dev", "sawe_orca", "http", "http.client", "urllib.request"):
     sys.modules[name] = None
 sys.path[:0] = {paths!r}
 import documents_demo as demo
-composition = dict(runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
+from commands import main
+composition = dict(runtimes=[demo.DocumentsHost()])
 def sawe(*args, code=0):
-    got = demo.main(["--config-dir", {root!r}, "--state-dir", {root!r} + "/state", *args], **composition)
+    got = main(["--config-dir", {root!r}, "--state-dir", {root!r} + "/state", *args], **composition)
     assert got == code, (args, got)
 for n, capability in enumerate(("extract_structure", "validate_structure", "correct_structure", "validate_structure")):
     demo.run(demo.Path({root!r}) / "library/report", capability, f"run-{{n}}")
     sawe("operation", "register", "report", "--profile", "documents", "--dispatch", f"run-{{n}}", "--purpose", capability)
     sawe("operation", "track", f"run-{{n}}", "--profile", "documents")
-sawe("document", "inspect", "report", "--profile", "documents")
 sawe("doctor")
 sawe("status")
-'''.format(paths=[str(ROOT / 'src'), str(SOURCE)], root=str(library.path))
+'''.format(paths=[str(ROOT / 'src'), str(SOURCE), str(ROOT / 'tests')], root=str(library.path))
     done = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
     assert library.next()['next'] == 'decide_export'

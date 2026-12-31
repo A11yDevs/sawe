@@ -5,11 +5,10 @@ what the profile lists for that consumer, and checks types and intention. Then `
 does: that a capability is visible, or that ``decide`` has nothing against it, authorizes nothing. It mediates what comes by here,
 and is no sandbox.
 
-A host imports this module only for a name with a version (``sawe.cli.named``): it is the one that needs the CTK.
+It is the only command line of SAWE (SEP-0006, D-SEP6-05): the commands of before 1.4.0 are gone, with no alias.
 """
 from __future__ import annotations
 
-import argparse
 import inspect
 import json
 import sys
@@ -17,13 +16,14 @@ from contextlib import closing
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Collection, Iterable, Mapping, NamedTuple, Sequence
 
 from ctk import Binding, Outcome, Provider, Service, snapshot
 from ctk.cli import main as command
 from ctk.schema import problem
 
-from . import cli, consumers, context, mediation, planning, planning_ir
+from . import consumers, context, mediation, planning, planning_ir, requests
 from .composition import Composition, Runtime
 from .consumers import CAPABILITIES, LOCAL, QUERY
 from .domain import Domain
@@ -33,7 +33,7 @@ from .mediation import Prepared, Seen
 from .profile import ProfileError, ProjectProfile
 
 FAILURES = (Exception, SystemExit)
-NEUTRAL, OBSERVE = "planning.verify@1", "workflow.operation@1"
+NEUTRAL, OBSERVE, DIAGNOSE = "planning.verify@1", "workflow.operation@1", "host.diagnose@1"
 PROFILE = consumers.NAME
 
 # --- the types ---
@@ -146,9 +146,9 @@ class _Outside(Exception):
 class Host:
     """What one process resolved: the profile, its domain, its policy and the folders, together, once."""
 
-    def __init__(self, *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (), profile: str | None = None,
+    def __init__(self, *, runtimes: Iterable[Runtime], profile: str | None = None,
                  consumer: str | None = None, config_dir: Path | None = None, state_dir: Path | None = None):
-        self.composition = Composition(runtimes, extensions, cli.COMMANDS)
+        self.composition = Composition(runtimes)
         self.layout = ConfigLayout() if config_dir is None else ConfigLayout(Path(config_dir))
         self.state_dir = default_state_root() if state_dir is None else Path(state_dir)
         self.profile, self.consumer = profile, consumer
@@ -189,8 +189,8 @@ class Host:
 
     @cached_property
     def service(self) -> Service:
-        # What is neutral needs no profile: if only that is asked for, none is read. Without a consumer nothing else is there.
-        providers = [_neutral(self), *([] if self.only == NEUTRAL or self.context.caller.consumer is None else [_mediated(self)])]
+        # What is neutral needs no profile: if only that is asked for, none is chosen. Without a consumer nothing else is there.
+        providers = [_neutral(self), *([] if self.only in (NEUTRAL, DIAGNOSE) or self.context.caller.consumer is None else [_mediated(self)])]
         for provider in providers:
             for binding in provider.bindings:
                 if not binding.neutral and type(binding.run) is not _Judged:
@@ -237,8 +237,13 @@ def _neutral(host: Host) -> Provider:
             return found
         code = found.get("code") or "NOT_VERIFIED"
         return Outcome("unknown" if found["status"] == "incomplete" else "refused", reasons=({"code": code},), details={**found, "code": code})
-    card = CARDS[NEUTRAL]
-    types, bindings = dict(TYPES), [
+
+    def diagnose(value: Any, call: Any) -> Any:
+        return _examined({"checks": json.loads(requests.as_json(requests.installation(
+            host.composition, host.layout, Path(host.state_dir).expanduser() / "journal.db")))})
+    card, checked = CARDS[NEUTRAL], Card("What is wrong in what is installed and configured, and why. It needs no profile.", {}, {}, {})
+    types, bindings = {**TYPES, "host.diagnose.input@1": EMPTY, "host.diagnose.output@1": _open(CHECKS), "host.diagnose.details@1": _open(CHECKS)}, [
+        Binding(_shown(DIAGNOSE, checked, QUERY, examples=[{}], detailsType="host.diagnose.details@1"), QUERY, diagnose, neutral=True),
         Binding(_shown("host.whoami@1", Card("Which consumer was declared.", {}, {}, {}), QUERY, examples=[{}]), QUERY, whoami, neutral=True)]
     if host.only in (None, NEUTRAL, "workflow.plan@1"):  # what one gives is what the other takes
         types |= {"workflow.plan.output@1": _open(PLAN), "planning.verify.output@1": _open(card.gives),
@@ -274,36 +279,36 @@ class _Apart(JournalReading):
         return super().attempts(operation_id) if row is not None and self._own(row) else []
 
 
-def _context(ctx: cli.Context) -> Mapping[str, Any]:
+def _context(ctx: requests.Context) -> Mapping[str, Any]:
     with closing(_Apart(ctx.journal_path, ctx.runtime.domain, ctx.profile.name)) as journal:
-        result = ctx.ask("context", ctx.args.target, command="context", journal=journal)
+        result = ctx.ask("context", ctx.args.target, capability="workflow.context@1", journal=journal)
     return context.compact(result) if ctx.args.compact else result
 
 
-def _register(ctx: cli.Context) -> Mapping[str, Any]:
-    """As its command, but in two steps, each judged: the work, if it has to be recorded first, and then the execution."""
-    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, command="operation register", mediated=True)
+def _register(ctx: requests.Context) -> Mapping[str, Any]:
+    """In two steps, each judged: the work, if it has to be recorded first, and then the execution."""
+    return ctx.ask("register", ctx.args.target, ctx.args.dispatch, ctx.args.purpose, capability="workflow.register@1", mediated=True)
 
 
-HANDLERS: Mapping[str, Callable[[cli.Context], Any]] = {
-    "domain list": cli._domain, "domain show": cli._domain, "profile list": cli._profile, "profile show": cli._profile,
-    "context": _context, "operation show": cli._show, "status": cli._status, "doctor": cli._doctor,
-    "plan": cli._plan, "next": cli._next, "operation register": _register}
+HANDLERS: Mapping[str, Callable[[requests.Context], Any]] = {
+    "domain.list@1": requests.domains, "domain.show@1": requests.domain, "profile.list@1": requests.profiles, "profile.show@1": requests.profile,
+    "workflow.context@1": _context, "workflow.operation@1": requests.operation, "workflow.status@1": requests.status,
+    "host.doctor@1": requests.doctor, "workflow.plan@1": requests.plan, "workflow.next@1": requests.next_of, "workflow.register@1": _register}
 # What the runtime has to have. One that lacks it does not have the capability.
-NEEDS = {"context": ("context",), "plan": ("plan",), "next": ("next", "compact"),
-         "operation register": ("register",), "operation track": ("track", "record_facts"),
-         "operation associate": ("associate", "record_facts"), "reconcile": ("reconcile", "record_facts"),
-         "reconcile --dry-run": ("reconcile",)}
+NEEDS = {"workflow.context@1": ("context",), "workflow.plan@1": ("plan",), "workflow.next@1": ("next", "compact"),
+         "workflow.register@1": ("register",), "workflow.track@1": ("track", "record_facts"),
+         "workflow.associate@1": ("associate", "record_facts"), "workflow.reconcile@1": ("reconcile", "record_facts"),
+         "workflow.reconcile.preview@1": ("reconcile",)}
 
 
 def _serves(runtime: Any, name: str, card: Card) -> bool:
-    action, event, machine = CAPABILITIES[name].command, mediation.event_of(name), getattr(runtime, "record_machine", None)
-    return (all(callable(getattr(runtime, name, None)) for name in NEEDS.get(action, ()))
+    event, machine = mediation.event_of(name), getattr(runtime, "record_machine", None)
+    return (all(callable(getattr(runtime, needed, None)) for needed in NEEDS.get(name, ()))
             and ("target" not in card.takes["properties"] or callable(getattr(runtime, "own_target", None)))
             and (event not in ("track", "associate", "reconcile") or machine is not None and event in machine.events)
             and (event != "preview" or machine is not None and "reconcile" in machine.events)
-            and (action != "operation register" or "mediated" in inspect.signature(runtime.register).parameters)
-            and (action != "reconcile --dry-run" or getattr(runtime, "supports_dry_run", False) is True))
+            and (name != "workflow.register@1" or "mediated" in inspect.signature(runtime.register).parameters)
+            and (name != "workflow.reconcile.preview@1" or getattr(runtime, "supports_dry_run", False) is True))
 
 
 def _mediated(host: Host) -> Provider:
@@ -346,7 +351,7 @@ class _Mine(mediation._Own):
 class _Query(mediation.Query):
     @cached_property
     def journal(self) -> JournalReading:  # type: ignore[override]
-        kind, of = (_Mine, (self.runtime.domain, self.profile.name)) if self.args.cmd == "status" else (JournalReading, ())
+        kind, of = (_Mine, (self.runtime.domain, self.profile.name)) if self.args.capability == "workflow.status@1" else (JournalReading, ())
         return mediation._read(self.journal_path, kind, *of)
 
 
@@ -354,7 +359,7 @@ class _Judged:
     """What answers a name: its scope, then the gate, then what may be told of the answer."""
 
     def __init__(self, host: Host, name: str, kind: str, gives: Mapping[str, Any]):
-        self._host, self._name, self._action, self._kind, self._gives = host, name, CAPABILITIES[name].command, kind, gives
+        self._host, self._name, self._kind, self._gives = host, name, kind, gives
 
     def __call__(self, value: Mapping[str, Any], call: Any) -> Any:
         host, caller, watch = self._host, call.context.caller, None
@@ -370,27 +375,28 @@ class _Judged:
                                     **({} if watch is None else {"doing": watch.doing}))
             if said["status"] != "done":
                 return _refused(said, self._kind, args.operation)
-            told = json.loads(cli._json(self._told(ctx, said["result"])))
+            told = json.loads(requests.as_json(self._told(ctx, said["result"])))
             if watch is not None and (wrong := problem(snapshot(told), self._gives)):
                 raise ValueError(f"not of its type, at {wrong.path}")
-            return OUTCOMES.get(self._action, lambda told: told)(told)
+            return OUTCOMES.get(self._name, lambda told: told)(told)
         except _Outside as exc:
             return _error(exc.args[0])
         except RecordedOtherwise as exc:
             return watch.otherwise(exc.operation_id)  # type: ignore[union-attr]
         except FAILURES as exc:
             # A dispatch that is of another profile and one that is not there have to end the same, also in what is said of it.
-            if self._action != "operation register":
+            if self._name != "workflow.register@1":
                 host.failed(exc)
             return _error("REQUEST_FAILED") if watch is None else watch.after()
 
-    def _scoped(self, value: Mapping[str, Any], profile: ProjectProfile, domain: Domain, runtime: Any) -> argparse.Namespace:
-        """The arguments of the command, once everything that they name is of the profile. Nothing was asked of anybody yet."""
-        host, words, given = self._host, self._action.partition(" --")[0].split(), dict(value)
+    def _scoped(self, value: Mapping[str, Any], profile: ProjectProfile, domain: Domain, runtime: Any) -> SimpleNamespace:
+        """The arguments of the request, once everything that they name is of the profile. Nothing was asked of anybody yet."""
+        host, given = self._host, dict(value)
         if "name" in given:
-            if given["name"] != (host.profile if words[0] == "profile" else domain.name):
+            of_profile = self._name == "profile.show@1"
+            if given["name"] != (host.profile if of_profile else domain.name):
                 raise _Outside("NOT_FOUND")
-            given["name"] = host.profile if words[0] == "profile" else str(domain.directory)
+            given["name"] = host.profile if of_profile else str(domain.directory)
         mine, journal = (runtime.domain, profile.name), Path(host.state_dir).expanduser() / "journal.db"
         if "operation" in given:
             with closing(mediation._read(journal)) as copy:
@@ -411,35 +417,30 @@ class _Judged:
                     raise _Outside("REQUEST_FAILED") from None
             if record is not None and (record["domain"], record["profile"]) != mine:
                 raise _Outside("REQUEST_FAILED")
-        parser = argparse.ArgumentParser(add_help=False)
-        if hasattr(runtime, "options"):
-            runtime.options(" ".join(words), parser)
-        return argparse.Namespace(**{
+        return SimpleNamespace(**{
             "operation": None, "compact": False, "goal": None, "max_depth": planning.Limits.max_depth,
-            "max_states": planning.Limits.max_states, "pddl": False, "ir": False,
-            **{a.dest: a.default for a in parser._actions}, **given,
-            "cmd": words[0], f"{words[0]}_cmd": words[-1], "handler": HANDLERS.get(self._action), "profile": host.profile,
-            "config_dir": host.layout.root, "state_dir": host.state_dir})
+            "max_states": planning.Limits.max_states, "pddl": False, "ir": False, **given, "capability": self._name,
+            "handler": HANDLERS.get(self._name), "profile": host.profile, "config_dir": host.layout.root, "state_dir": host.state_dir})
 
-    def _told(self, ctx: cli.Context, result: Any) -> Any:
+    def _told(self, ctx: requests.Context, result: Any) -> Any:
         """What may be told of the answer. A query may have read the whole installation; the profile sees its own part."""
         host = self._host
         profile, domain, runtime = host.resolved  # type: ignore[misc]
-        if self._action in ("domain list", "profile list"):
-            return {"domains": [domain.name]} if self._action == "domain list" else {"profiles": [host.profile]}
-        if self._action == "domain show":
-            return {k: result[k] for k in ("name", "version", "description", "capabilities")}
-        if self._action == "profile show":
+        if self._name in ("domain.list@1", "profile.list@1"):
+            return {"domains": [domain.name]} if self._name == "domain.list@1" else {"profiles": [host.profile]}
+        if self._name == "domain.show@1":
+            return result
+        if self._name == "profile.show@1":
             return {"name": host.profile, "domain": result["domain"], "config_keys": result["config_keys"]}
-        if self._action == "doctor":
+        if self._name == "host.doctor@1":
             of_domain = [f"domain:{n}" for n in host.layout.list_domains() if host.layout.domain(n).resolve() == domain.directory.resolve()]
             mine = (f"profile:{host.profile}", *of_domain)
             return {"checks": [{"check": c["check"], "ok": c["ok"]} for c in result["checks"]
                                if c["check"] in mine or not c["check"].startswith(("profile:", "domain:"))]}
-        if self._action == "status":
+        if self._name == "workflow.status@1":
             result = {"journal": result["journal"], "pending": result["pending"],
                       "pending_elsewhere": ctx.journal.elsewhere}  # type: ignore[attr-defined]
-        if self._action == "operation show":
+        if self._name == "workflow.operation@1":
             result = {**result, "events": [{**event, "by": by} for event, by in zip(result["events"], attributed(result["events"]))]}
         with closing(mediation._read(ctx.journal_path)) as copy:
             rows = {row["operation_id"]: row for row in copy.every()}
@@ -548,7 +549,7 @@ def _examined(told: Mapping[str, Any]) -> Any:
     return told if all(c["ok"] for c in told["checks"]) else Outcome("blocked", reasons=({"code": "CHECK_FAILED"},), details=told)
 
 
-OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"plan": _planned, "doctor": _examined}
+OUTCOMES: Mapping[str, Callable[[Any], Any]] = {"workflow.plan@1": _planned, "host.doctor@1": _examined}
 
 
 class _Marks(NamedTuple):
@@ -624,7 +625,7 @@ class _Watch:
 LOOK, OTHERWISE = "Observe it again before asking for it", "RECORDED_OTHERWISE"
 # One fixed line for each code, with what to do next. Nothing that records is ever told to be run.
 ADVICE = {
-    "UNKNOWN_CAPABILITY": "See host.whoami@1 and reflect.list@1. A person can use the commands of sawe --help",
+    "UNKNOWN_CAPABILITY": "See host.whoami@1 and reflect.list@1",
     "INVALID_INPUT": "See its type with reflect.describe@1", "EXECUTE_REQUIRED": "What records needs --mode execute before its name",
     "POLICY_UNAVAILABLE": "Check policies/consumer.rego of the domain, and that opa is installed",
     "NOT_ADMITTED": LOOK, "STATE_UNKNOWN": LOOK, "CHANGED_MEANWHILE": LOOK, "REQUEST_FAILED": LOOK,
@@ -635,21 +636,25 @@ ADVICE = {
     (OTHERWISE, "prepared"): "That execution is already recorded with another purpose, target or findings, and was not changed. The work was"
                              f" recorded before this was known. Observe the operation with {OBSERVE}",
     "NO_PROFILE": "Give --profile NAME before the name", "NO_CONSUMER": "Give --consumer NAME before the name, one that the profile declares",
-    "PROFILE_UNREADABLE": "The profile or its domain could not be read. See sawe doctor",
+    "PROFILE_UNREADABLE": "The profile or its domain could not be read. See host.diagnose@1",
     "ROLE_ACTIONS": "In the profile, move roles.NAME.actions to operations.consumers.NAME.capabilities, by names as workflow.context@1",
-    "CONSUMERS_INVALID": "See operations.consumers in the profile, and what sawe doctor says of it: none of them is taken",
+    "CONSUMERS_INVALID": "See operations.consumers in the profile, and what host.diagnose@1 says of it: none of them is taken",
     "UNKNOWN_CONSUMER": "The profile declares no consumer of that name"}
 USAGE = "usage: sawe [--profile NAME] [--consumer NAME] [--mode observe|execute] NAME@VERSION [--value] [--format json|human] [JSON]"
 
 
 def _front(argv: Sequence[str]) -> tuple[str | None, str | None, bool, list[str]]:
     """The profile, the consumer, whether the execution is asked for, and what is left to the CTK. ``ValueError``: it is not of the grammar."""
-    words, found = list(argv), {}
-    while words and words[0].startswith("-"):
+    words, found = ["--help" if word == "-h" else word for word in argv], {}
+    while words and words[0].startswith("-") and words[0] != "--help":
         option = words.pop(0)
+        if option in ("--config-dir", "--state-dir"):
+            raise ValueError(f"{option} is gone: the folders are those of XDG_CONFIG_HOME and XDG_STATE_HOME")
         if option not in ("--profile", "--consumer", "--mode") or option in found or not words:
             raise ValueError("before the name go --profile NAME, --consumer NAME and --mode observe|execute, each once")
         found[option] = words.pop(0)
+    if not words or "@" not in words[0] and words != ["--help"]:
+        raise ValueError("a name with its version is expected, as workflow.status@1. The commands of before 1.4.0 are gone")
     if any(o in found and not PROFILE.fullmatch(found[o]) for o in ("--profile", "--consumer")) or found.get("--mode", "observe") not in (
             "observe", "execute"):
         raise ValueError("that is no name of a profile or of a consumer, or no mode")
@@ -664,20 +669,20 @@ class _Listened:
 
     def invoke(self, name: str, value: Any, *, execute: bool = False) -> dict[str, Any]:
         # A reflection or a composition needs every one. One that this consumer does not have is looked for as one that does not exist.
-        self._host.only = name if name == NEUTRAL or name in CAPABILITIES and name in self._host.context.caller.allows else None
+        self._host.only = name if name in (NEUTRAL, DIAGNOSE) or name in CAPABILITIES and name in self._host.context.caller.allows else None
         self.answer = self._host.service.invoke(name, value, execute=execute)
         return self.answer
 
 
-def main(argv: Sequence[str], *, runtimes: Iterable[Runtime], extensions: Iterable[Any] = (),
+def main(argv: Sequence[str], *, runtimes: Iterable[Runtime],
          config_dir: Path | None = None, state_dir: Path | None = None) -> int:
-    """Answer ``sawe [context] NAME@VERSION ...``. The folders are of the host, and there is no option for them."""
+    """Answer ``sawe [context] NAME@VERSION ...``. The folders are of the host, or those of XDG: there is no option for them."""
     try:
         profile, consumer, execute, words = _front(argv)
     except ValueError as exc:
-        print(f"{exc}\n{USAGE}", file=sys.stderr)
+        print(f"{exc}\n{USAGE}\nTry --help, or NAME@VERSION --help", file=sys.stderr)
         return 1
-    host = Host(runtimes=runtimes, extensions=extensions, profile=profile, consumer=consumer,
+    host = Host(runtimes=runtimes, profile=profile, consumer=consumer,
                 config_dir=config_dir, state_dir=state_dir)
     listened = _Listened(host)
     code = command(listened, words, execute=execute, prog=USAGE.removeprefix("usage: ").partition(" NAME@")[0])  # type: ignore[arg-type]

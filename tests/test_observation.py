@@ -122,7 +122,7 @@ def test_next_rejects_repository_mismatch(tmp_path):
 
 
 def test_cli_forwards_the_target_and_the_domain_reads_it(tmp_path, capsys):
-    from sawe.cli import main
+    from commands import main
     from acp_fixtures import define_domain
     import json as _json
     profile = {'schema_version': 1, 'name': 'p', 'domain': 'software-development', 'config': {'repository': 'demo/repo'}}

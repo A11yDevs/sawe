@@ -1,4 +1,4 @@
-"""``sawe reconcile`` of the operations dispatched through Orca, over ``sawe.reconciliation`` (S-1b2).
+"""``reconcile`` of the operations dispatched through Orca, over ``sawe.reconciliation`` (S-1b2).
 
 The observer reads Orca only, by ``worker-show``, and answers one reading in the form of the S-1b1. Orca knows the
 dispatch (``dispatchId``) and its task, and nothing of the journal: the identity of the source is the dispatch. That
@@ -65,7 +65,7 @@ def unit_of(row: Mapping[str, Any]) -> Any:
 class Observer:
     """Reads Orca, by the dispatch the journal identified; never writes, starts or stops anything.
 
-    ``told``: by operation, what Orca answered at each call, in the form ``sawe reconcile`` always said it.
+    ``told``: by operation, what Orca answered at each call, in the form ``reconcile`` always said it.
     ``binding``: its version, as ``plan --bindings`` tells it (S-2b).
     """
 
@@ -80,7 +80,7 @@ class Observer:
         self.told.setdefault(row["operation_id"], []).append(said)
         try:
             # Of an execution the receipt bound, the whole record (``--full``): its run and task are checked, as
-            # ``track`` checks them. Of any other, its state and liveness, as ``sawe reconcile`` always read them.
+            # ``track`` checks them. Of any other, its state and liveness, as ``reconcile`` always read them.
             found = self._full(dispatch) if execution is not None else summarized(self.orca.seen(dispatch), dispatch)
         except OrcaMismatch as exc:
             said.update(orca="unavailable", detail=str(exc))

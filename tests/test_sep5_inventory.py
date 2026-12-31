@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from sawe import cli
+from commands import NAMES
 from sawe.consumers import CAPABILITIES, SENSITIVE
 from sawe_orca.runtime import OrcaRuntime
 
@@ -18,7 +18,7 @@ PAGE = (ROOT / "docs/specs/sep-0005/inventario.md").read_text(encoding="utf-8")
 COMMANDS = json.loads((ROOT / "tests/fixtures/public_surface/surface-1.json").read_text(encoding="utf-8"))["commands"]
 WENT = ("check", "dispatch", "step", "operation close", "operation recover")  # in 1.4.0
 NOT_DONE = {"operation close": ("abstain", "refused"), "operation recover": ("abstain", "refused", "not_recoverable")}  # the surface says ``*``
-CLASSES = {of.command: of.kind for of in CAPABILITIES.values() if of.kind != SENSITIVE}
+CLASSES = {command: CAPABILITIES[name].kind for command, name in NAMES.items()}
 OUTCOMES = {"ok", "observed", "denied", "refused", "unknown", "blocked", "pending", "uncertain", "error"}
 
 
@@ -77,7 +77,10 @@ def test_every_binding_is_in_the_code_and_none_of_what_went_is():
         names = re.findall(r"`([^`]+)`", binding)
         assert names, form
         for name in {*names} - (kept if form.startswith(WENT) else set()):
-            there = getattr(OrcaRuntime, name.removeprefix("Runtime."), None) if name.startswith("Runtime.") else getattr(cli, name, None)
+            # Of the parser of the commands, and the list of the workers that ``sawe status`` told: 1.4.0 took them out (E1-d, D-UG-7).
+            if not name.startswith("Runtime.") or name == "Runtime.status":
+                continue
+            there = getattr(OrcaRuntime, name.removeprefix("Runtime."), None)
             assert (there is None) if form.startswith(WENT) else callable(there), (form, name)
 
 

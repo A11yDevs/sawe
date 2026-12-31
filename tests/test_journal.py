@@ -34,8 +34,9 @@ def old_journal(path, release):
 
 
 def sawe(capsys, state, *args, code=0):
-    from sawe_orca.cli import main
-    assert main(['--state-dir', str(state), '--config-dir', str(state), *args]) == code
+    from commands import main
+    from sawe_orca.runtime import OrcaRuntime
+    assert main(['--state-dir', str(state), '--config-dir', str(state), *args], runtimes=[OrcaRuntime()]) == code
     return json.loads(capsys.readouterr().out)
 
 

@@ -12,7 +12,7 @@ import pytest
 import before_140
 from acp_fixtures import (BASE, H1, H2, H3, PR, PROFILE, REPO, Observer, PullRequest, considers, define_domain, finding, proposal,
                           responds_to)
-from sawe.cli import main
+from commands import main
 from sawe.journal import Journal, JournalError, ResourceBusyError
 from sawe.work_unit import ResourceRef
 from sawe.managed import assess, compatibility, comply, next_state, unaccepted

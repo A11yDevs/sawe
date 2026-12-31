@@ -41,7 +41,7 @@ jobs:
             opa test $policies -v
           done
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
-      - run: sawe demo README.md
+      - run: sawe --help
 
   # TLC checks the models of the kernel (SEP-0003, Q2-B) and of the mediation (SEP-0004, E3a). Only this job needs Java. It is
   # asked of every push and PR, whatever changed, and nothing of an answer is kept from one run to another: only the .jar is,
@@ -112,7 +112,7 @@ jobs:
           EOF
       - name: Ask the installed wheel for what it offers, and for what it does not any more
         run: python -I tests/wheel_surface.py examples/documents
-      - run: sawe demo README.md
+      - run: sawe --help
       - uses: actions/upload-artifact@v4
         with:
           name: sawe-engine-dist

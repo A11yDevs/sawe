@@ -1,168 +1,94 @@
-"""Pure verification and Markdown table generation for ``tests/fixtures/public_surface/surface-1.json`` (#91 / V1-01)."""
+"""What ``surface-2.json`` says of the names of 1.4.0, against what a host answers of itself, and its tables (SEP-0006, E1-d, D-UG-6).
+
+``surface-1.json`` is the surface of the 1.x. It is history, and nothing here reads it.
+"""
 from __future__ import annotations
 
 import json
 import sys
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
-TYPES = {"string": str, "boolean": bool, "object": dict, "array": list}
-# What 1.4.0 took out of the surface of the 1.x (SEP-0006, D-CE-5 to D-CE-7). The file of that surface stays as it was: it is history.
-WENT = ("operation close", "operation recover", "check", "dispatch", "step")
-WENT_OPTIONS = ("--authorization", "--config", "--bindings")
-# Every invocation of what went, with what it needed: each is a usage error now, wherever it is written.
+FILE = Path(__file__).resolve().parent / "fixtures/public_surface/surface-2.json"
+KIND = {"string": "texto", "boolean": "booleano", "integer": "inteiro", "number": "número", "object": "objeto", "array": "lista"}
+OWN = ("reflect.", "compose.")  # of the CTK, which says what they are
+
+# Every command of before 1.4.0, with what it needed: each is an error of use now.
 REFUSED = (
+    ["domain", "list"], ["domain", "show", "d"], ["profile", "list"], ["profile", "show", "p"], ["next", "a/b#1", "--profile", "p"],
+    ["context", "a/b#1", "--profile", "p"], ["plan", "a/b#1", "--profile", "p"], ["operation", "register", "a/b#1", "--profile", "p"],
+    ["operation", "track", "op_1", "--profile", "p"], ["operation", "associate", "op_1", "--profile", "p"], ["operation", "show", "op_1"],
+    ["status"], ["doctor"], ["reconcile"], ["reconcile", "--dry-run"], ["model", "verify", "plan.json"], ["demo", "README.md"],
+    ["document", "inspect", "report", "--profile", "p"], ["--profile", "p", "next", "a/b#1"], ["--mode", "execute", "status"],
+    ["--config-dir", ".", "status"], ["--state-dir", ".", "host.whoami@1", "{}"], ["--config-dir", ".", "host.whoami@1", "{}"],
     ["dispatch", "a/b#1", "--profile", "p", "--live"], ["check", "a/b#1", "--profile", "p"], ["step", "a/b#1", "--profile", "p"],
     ["operation", "close", "op_1", "--profile", "p", "--reason", "r"], ["operation", "recover", "op_1", "--profile", "p"],
-    ["worker", "dispatch", "a/b#1"], ["worker", "permissions", "show"], ["review", "publish", "a/b#1"], ["permissions", "show"],
-    ["--authorization", "grant.json", "status"], ["--config", "grant.json", "status"], ["status", "--authorization", "grant.json"],
-    ["plan", "a/b#1", "--profile", "p", "--bindings"])
-KIND = {"string": "texto", "boolean": "booleano", "integer": "inteiro", "number": "número", "object": "objeto", "array": "lista"}
+    ["worker", "dispatch", "a/b#1"], ["review", "publish", "a/b#1"], ["permissions", "show"],
+    ["--authorization", "grant.json", "status"], ["--config", "grant.json", "status"], [])
 
 
-def reach(value: Any, path: str) -> list[Any]:
-    """Every value at ``path``; ``[]`` goes into each item of an array. ``KeyError`` when a step is missing."""
-    head, _, rest = path.partition(".")
-    each = head.endswith("[]")
-    value = value[head.removesuffix("[]")]
-    items = value if each else [value]
-    return [found for item in items for found in (reach(item, rest) if rest else [item])]
-
-
-def typed(value: Any, spec: str | Mapping[str, Any]) -> bool:
-    spec = {"type": spec} if isinstance(spec, str) else spec
-    if value is None:
-        return bool(spec.get("null"))
-    kind = spec["type"]
-    if kind in ("integer", "number"):
-        good = type(value) is int or (kind == "number" and type(value) is float)
-    else:
-        good = type(value) is TYPES[kind]
-    return good and ("values" not in spec or value in spec["values"])
-
-
-def missing(answer: Mapping[str, Any], fields: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    found: list[tuple[str, Any]] = []
-    for path, spec in fields.items():
-        optional = path.endswith("?")
-        parts = path.removesuffix("?")
-        try:
-            if optional:
-                head, _, last = parts.rpartition("[].")
-                values = [i[last] for i in answer[head] if last in i]
-            else:
-                values = reach(answer, parts)
-        except (KeyError, TypeError):
-            found.append((path, "absent"))
-            continue
-        found += [(path, v) for v in values if not typed(v, spec)]
-    return found
-
-
-def applies(row: Mapping[str, Any], answer: Mapping[str, Any], argv: Sequence[str], code: int) -> bool:
-    when = row.get("when") or {}
-    codes = row["code"] if isinstance(row["code"], list) else [row["code"]]
-    for key, wanted in when.items():
-        if key == "has":
-            if wanted not in answer:
-                return False
-        elif key.startswith("--"):
-            if key not in argv:
-                return False
-        elif wanted == "*":
-            if key not in answer or code not in codes:
-                return False
-        elif answer.get(key) not in (wanted if isinstance(wanted, list) else [wanted]):
-            return False
-    return True
-
-
-def matching_rows(surface: Mapping[str, Any], command: str, answer: Mapping[str, Any], code: int,
-                  argv: Sequence[str] = ()) -> list[Mapping[str, Any]]:
-    return [r for r in surface["commands"][command]["answers"] if applies(r, answer, argv, code)]
-
-
-def problems(surface: Mapping[str, Any], command: str, answer: Any, code: int,
-             argv: Sequence[str] = (), software: bool = False) -> list[tuple[str, Any]]:
-    """Everything in which one invocation is not what the table says."""
-    if isinstance(answer, dict) and answer.get("status") == "error":
-        bad = missing(answer, surface["error"]["fields"])
-        return bad + ([("code", code)] if code != surface["error"]["code"] else [])
-    rows = matching_rows(surface, command, answer, code, argv)
-    if not rows:
-        return [("no row", {k: answer.get(k) for k in ("status", "kind")})]
-    found: list[tuple[str, Any]] = []
-    for row in rows:
-        if code not in (row["code"] if isinstance(row["code"], list) else [row["code"]]):
-            found.append((row["name"], f"code {code}"))
-        found += missing(answer, {**row["fields"], **(row.get("software", {}) if software else {})})
-    return found
-
-
-def left(table: Mapping[str, Any]) -> dict[str, Any]:
-    """What of the surface of the 1.x is still there until ``surface-2`` (D-CE-12): it answers as it did, but for the capabilities of
-    a domain, which are a list of names (D-CE-5)."""
-    commands = json.loads(json.dumps({name: spec for name, spec in table["commands"].items() if name not in WENT}))
-    for spec in commands.values():
-        spec["options"] = [o for o in spec["options"] if o not in WENT_OPTIONS]
-        spec["answers"] = [row for row in spec["answers"] if not set(row.get("when") or ()) & set(WENT_OPTIONS)]
-    commands["domain show"]["answers"][0]["fields"]["capabilities"] = "array"
-    return {"error": table["error"], "global_options": [o for o in table["global_options"] if o not in WENT_OPTIONS], "commands": commands}
-
-
-# --- Markdown table rendering for docs/architecture/public-surface.md -------------------------------------------
-
-def told(spec: str | Mapping[str, Any]) -> str:
-    spec = {"type": spec} if isinstance(spec, str) else spec
-    base = ", ".join(f"`{v}`" for v in spec["values"]) if "values" in spec else KIND[spec["type"]]
-    return base + (" ou `null`" if spec.get("null") else "")
-
-
-def when_label(row: Mapping[str, Any]) -> tuple[str, str]:
-    codes = " ou ".join(f"`{c}`" for c in (row["code"] if isinstance(row["code"], list) else [row["code"]]))
-    parts = []
-    for key, value in (row.get("when") or {}).items():
-        if key == "has":
-            parts.append(f"traz `{value}`")
-        elif key.startswith("--"):
-            parts.append(f"com `{key}`")
-        elif value != "*":
-            vals = value if isinstance(value, list) else [value]
-            parts.append(f"`{key}`: " + ", ".join(f"`{v}`" for v in vals))
+def fields(schema: Mapping[str, Any], at: str = "") -> dict[str, str]:
+    """Each field of a type, by its path, with what it is; ``?`` after one that may be left out, or be null."""
+    found: dict[str, str] = {}
+    for name, inner in schema.get("properties", {}).items():
+        path = f"{at}{name}" + ("" if name in schema.get("required", ()) else "?")
+        of = inner.get("items", {}) if inner.get("type") == "array" else inner
+        if "properties" in of:
+            found |= fields(of, f"{path}{'[]' if of is not inner else ''}.")
         else:
-            parts.append("nos outros casos")
-    return codes, "; ".join(parts) or "sempre"
+            kind = "string" if "enum" in inner else inner["type"]
+            kind = kind if isinstance(kind, list) else [kind]
+            found[path] = " or ".join(kind)
+    return found
 
 
-def commands_table(table: Mapping[str, Any]) -> Iterator[str]:
-    yield "| Comando | Argumento | Opções | Opções do domínio de software |\n| --- | --- | --- | --- |"
-    for name, c in table["commands"].items():
-        cell = lambda items: ", ".join(f"`{i}`" for i in items) or "—"  # noqa: E731
-        yield f"| `{name}` | {cell(c['positionals'])} | {cell(c['options'])} | {cell(c.get('software_options', ()))} |"
+def portrait(ask: Callable[[str, Mapping[str, Any]], Mapping[str, Any]]) -> dict[str, Any]:
+    """What a host offers, as it says it itself. ``ask(name, value)`` gives the result of a query of the CTK."""
+    listed = [one["id"] for one in ask("reflect.list@1", {})["capabilities"]]
+    found: dict[str, Any] = {"of_the_ctk": sorted(n for n in listed if n.startswith(OWN)), "capabilities": {}}
+    for name in sorted(n for n in listed if not n.startswith(OWN)):
+        told = ask("reflect.describe@1", {"capability": name})
+        takes = told["input"]
+        found["capabilities"][name] = {
+            "class": told["capability"]["effects"]["class"],
+            "takes": fields(takes["schema"]) if ".input@" in takes["id"] else takes["id"], "gives": fields(told["output"]["schema"])}
+    return found
 
 
-def fields_table(table: Mapping[str, Any]) -> Iterator[str]:
-    yield "| Comando | Código | Quando | Campo | Valor |\n| --- | --- | --- | --- | --- |"
-    for name, c in table["commands"].items():
-        for row in c["answers"]:
-            codes, cond = when_label(row)
-            for group, mark in ((row["fields"], ""), (row.get("software", {}), " (software)")):
-                for path, spec in group.items():
-                    optional = " (se houver)" if path.endswith("?") else ""
-                    yield f"| `{name}` | {codes} | {cond} | `{path.rstrip('?')}`{optional}{mark} | {told(spec)} |"
+def expected(table: Mapping[str, Any], domain: str | None) -> dict[str, Any]:
+    """What the file says that a host of ``domain`` has; without one, only what is neutral."""
+    found: dict[str, Any] = {"of_the_ctk": table["of_the_ctk"], "capabilities": {}}
+    for name, of in table["capabilities"].items():
+        if of["neutral"] or domain is not None and domain in of.get("domains", (domain,)):
+            added = of.get("added", {}).get(domain, {})
+            takes = of["takes"] if isinstance(of["takes"], str) else {**of["takes"], **added}
+            found["capabilities"][name] = {"class": of["class"], "takes": takes, "gives": of["gives"]}
+    return found
 
 
-def render_commands(table: Mapping[str, Any]) -> str:
-    return "\n".join(commands_table(table))
+# --- the tables of docs/architecture/public-surface.md ---
+
+def _kind(told: str) -> str:
+    return " ou ".join("`null`" if one == "null" else KIND[one] for one in told.split(" or "))
 
 
-def render_fields(table: Mapping[str, Any]) -> str:
-    return "\n".join(fields_table(table))
+def _takes(of: Mapping[str, Any]) -> str:
+    if isinstance(of["takes"], str):
+        return f"`{of['takes']}`"
+    own = [f"`{name}`" for name in of["takes"]]
+    return ", ".join([*own, *(f"`{name}` ({domain})" for domain, more in of.get("added", {}).items() for name in more)]) or "vazia"
 
 
-def render_tables(table: Mapping[str, Any]) -> str:
-    return render_commands(table) + "\n\n\n" + render_fields(table)
+def render(table: Mapping[str, Any]) -> str:
+    lines = ["| Nome | Classe | Entrada | Só no domínio |", "| --- | --- | --- | --- |"]
+    for name, of in table["capabilities"].items():
+        kind = f"`{of['class']}`" + (", neutra" if of["neutral"] else "")
+        lines.append(f"| `{name}` | {kind} | {_takes(of)} | {', '.join(f'`{d}`' for d in of.get('domains', ())) or '—'} |")
+    lines += ["", "| Nome | Campo exigido em `ok` | Valor |", "| --- | --- | --- |"]
+    for name, of in table["capabilities"].items():
+        lines += [f"| `{name}` | `{path}` | {_kind(kind)} |" for path, kind in of["gives"].items()]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    print(render_tables(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))))
+    print(render(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))))

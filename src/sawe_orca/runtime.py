@@ -6,7 +6,6 @@ records goes to the journal of the kernel, which keeps parsing and mediation.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -39,7 +38,7 @@ from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
 from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
                                  is_followed, moment, recorded_proofs, resolved_by_substitute, since, stage_mismatch, stands, undated,
-                                 witness)
+                                 witness, well_formed)
 from sawe_dev.operations import purpose as purpose_of
 from sawe_dev.projection import compact
 from sawe_dev.published import REVIEW, Published, describe_pull
@@ -193,28 +192,13 @@ class OrcaRuntime:
     domain = DOMAIN
 
     @staticmethod
-    def options(command: str, parser: argparse.ArgumentParser) -> None:
-        """Options of this domain for a generic command."""
-        if command == "operation register":
-            parser.add_argument("--finding", action="append", default=[], help="finding key to address (repeatable)")
-            parser.add_argument("--head", help="HEAD when it was dispatched, if it is not the current one")
-            parser.add_argument("--base", help="base when it was dispatched")
-        elif command == "operation associate":
-            parser.add_argument("--pr", type=int, required=True)
-        elif command == "context":
-            parser.add_argument("--dispatch", help="a dispatch you know of, to be looked up even if nobody registered it")
-
-    @staticmethod
-    def parameters(command: str, args: argparse.Namespace) -> dict[str, Any]:
-        if command == "operation register":
-            if (args.base or args.head) and not re.fullmatch(r"[0-9a-f]{40}", args.head or ""):
-                raise ValueError("--head must be a full commit SHA")
-            return {"findings": args.finding, "snapshot": {"head": args.head, "base": args.base} if args.head else None}
-        if command == "operation associate":
-            return {"pr": args.pr}
-        if command == "context":
-            return {"dispatch": args.dispatch}
-        return {}
+    def parameters(capability: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        if capability == "workflow.register@1":
+            head, base = given.get("head"), given.get("base")
+            if (base or head) and not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+                raise ValueError("head must be a full commit SHA")
+            return {"findings": given.get("finding", []), "snapshot": {"head": head, "base": base} if head else None}
+        return {"pr": given["pr"]} if capability == "workflow.associate@1" else {}
 
     @staticmethod
     def record(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -544,7 +528,7 @@ class OrcaRuntime:
             return self._described(operation)  # settled: what was proven then is not judged again
         execution, notes, identity = expectation["execution"], [], None
         # Only the execution the journal identified is asked of: the dispatch an earlier attempt kept says nothing of
-        # the current one until it has a receipt of its own (S-1b2, the gate of ``sawe reconcile``).
+        # the current one until it has a receipt of its own (S-1b2, the gate of ``reconcile``).
         _, missing = stateful_observation.identity(operation, journal.attempts(operation["operation_id"]))
         if missing:
             notes.append(f"the execution of attempt {operation['attempt']} is not identified ({', '.join(missing)}):"
@@ -652,8 +636,12 @@ class OrcaRuntime:
     def _rules(cls, profile: ProjectProfile) -> dict[str, dict[str, list[str]]]:
         """The rules of compliance of the profile. Whoever takes a profile asks first, before it reads or records
         anything: what is refused here is refused by all, and nothing is written (R193-01, R193-04, R193-05)."""
+        well_formed(profile.config)
         resolved_by_substitute(profile.config)
         return compliance_rules(profile.config, cls._names(profile))
+
+    def check_profile(self, profile: ProjectProfile) -> None:
+        self._rules(profile)
 
     @staticmethod
     def _compatibility(expectation: Mapping[str, Any], seen: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -950,11 +938,10 @@ class OrcaRuntime:
                                 records=rows, sources=sources, executions=assessed)
         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
 
-    def context(self, journal: JournalReading, profile: ProjectProfile, target: str,
-                dispatch: str | None = None) -> Mapping[str, Any]:
+    def context(self, journal: JournalReading, profile: ProjectProfile, target: str) -> Mapping[str, Any]:
         """What is known of an issue or a PR, each resource asked for by what is known of it.
 
-        ``next`` is calculated as ``sawe next`` does, over a reading of the journal:
+        ``next`` is calculated as ``next`` does, over a reading of the journal:
         nothing is followed, recorded or associated here.
         """
         self._rules(profile)  # also of what has no PR, or was not read: nothing else reads them then
@@ -993,9 +980,6 @@ class OrcaRuntime:
                                         else {"answer": contexts.NOT_SUPPORTED})
             operations.append(view)
         gaps += projected.operation_gaps(operations, self.runtimes)
-        asked = self._asked(journal, orca, dispatch, {row["operation_id"] for row in rows}) if dispatch else {}
-        if asked and "operation" not in asked:
-            gaps.append(contexts.gap("possible_writer", "dispatch_not_registered_for_this_work", "operation register", dispatch=dispatch))
         resources = self._places(orca, rows, repository, (read.pull if read else {}), found["issue"])
         records = reports.records() if reports else []
         # With a gap, a finding may be missing: an empty list would not mean that there is none.
@@ -1005,7 +989,7 @@ class OrcaRuntime:
             gaps += [contexts.gap("published_evidence", g["reason"], "human", about=projected.reference(g["source"]))
                      for g in result["findings"]["gaps"]]
             gaps += reports.unexplained(result["findings"]["items"])
-        gaps.append(contexts.gap("global_capacity", "not_consulted", "sawe status"))
+        gaps.append(contexts.gap("global_capacity", "not_consulted"))
         sources["orca"] = orca.source("no dispatch or worktree is known")
         sources["github"] = {**sources["github"], **contexts.source(
             sources["github"]["status"], asked=self.github.asked,
@@ -1018,7 +1002,6 @@ class OrcaRuntime:
             work=self._work(read.pull if read else None, pr, found, result),
             references=contexts.references(journal, DOMAIN, identifier),
             records=records, findings=findings, operations=operations, resources=resources,
-            **({"dispatch": asked} if asked else {}),
             **({"unclassified": projected.unclassified(read.published, {
                 a["id"] for r in read.accepted for a in r["artifacts"]} | {r["artifact"]["id"] for r in read.rejected})} if read else {}),
             decisions=projected.decisions(result, records, findings["items"], operations, resources),
@@ -1084,7 +1067,7 @@ class OrcaRuntime:
             if found["read"] is not None and was["status"] != contexts.READ:
                 found["github"] = {**was, "status": contexts.PARTIAL}  # the PR was read, the issue was not
         elif found["candidates"]:
-            found["gaps"].append(contexts.gap("delivering_pr", "only_candidates_are_known", "operation associate"))
+            found["gaps"].append(contexts.gap("delivering_pr", "only_candidates_are_known", "workflow.associate@1"))
         return found
 
     @staticmethod
@@ -1106,15 +1089,6 @@ class OrcaRuntime:
             worker = summarized(self.orca.seen(dispatch), dispatch)
             return worker and {"claimed": worker["state"], "liveness": worker["liveness"]}
         return orca(("dispatch", dispatch), ask)
-
-    def _asked(self, journal: JournalReading, orca: contexts.Lookup, dispatch: str, known: set[str]) -> dict[str, Any]:
-        """A dispatch that whoever asks says is related. Nothing else says so."""
-        record = journal.by_dispatch(dispatch, EXECUTOR)
-        if record is not None and record["operation_id"] in known:
-            return {"id": dispatch, "operation": record["operation_id"]}
-        return {"id": dispatch, "relation": "declared_by_the_caller",
-                "registered": "for_other_work" if record is not None else False if journal.available else None,
-                **self._seen(orca, dispatch)}
 
     def _places(self, orca: contexts.Lookup, rows: Sequence[Mapping[str, Any]], repository: str,
                 pull: Mapping[str, Any], issue: Mapping[str, Any] | None) -> list[dict[str, Any]]:
@@ -1185,17 +1159,6 @@ class OrcaRuntime:
         # What has a contract is of before 1.4.0, and was proven only by the call that SAWE itself made: the two are not compared (D-CE-2).
         return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False,
                                        holds=holds, resolves=resolves)
-
-    def status(self, journal: Journal) -> Mapping[str, Any]:
-        result: dict[str, Any] = {"journal": journal.summary()}
-        try:
-            inventory = self.orca.inventory()
-            # The ones known to run come first; the others may be many, and old.
-            result["workers"] = {**inventory.summary(), "items": sorted(
-                inventory.active, key=lambda w: w["liveness"] == "unverifiable")[:20]}
-        except OrcaError as exc:
-            result["workers"] = {"error": str(exc)}
-        return result
 
     # ``reconcile`` decides the same on a copy of the journal, and writes nothing there (S-1b2, D-R4).
     supports_dry_run = True
