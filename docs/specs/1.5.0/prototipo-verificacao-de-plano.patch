@@ -1,0 +1,260 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index f836f67..955464b 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -433,7 +433,7 @@ class DocumentsHost:
+         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
+ 
+     def plan(self, journal: JournalReading, profile, target: str, *, declared: Collection[str],
+-             goal: str | None = None, limits: planning.Limits = planning.Limits()) -> dict[str, Any]:
++             goal: str | None = None, limits: planning.Limits = planning.Limits(), proposed: Any = None) -> dict[str, Any]:
+         """A shadow plan over what ``next`` would see. It registers, writes and runs nothing.
+ 
+         ``declared``: the capabilities that the domain names.
+@@ -464,7 +464,7 @@ class DocumentsHost:
+         result = planning_basis.observed(
+             data, TRANSITIONS, told, planning.proposal_of(now["transitions"], now["next"], now["next_kind"], now["snapshot"]),
+             capabilities=set(declared), contracts=contracts,
+-            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed)
++            goal=goal, limits=limits, human=HUMAN, held=holds, abstain=reasons, executions=assessed, proposed=proposed)
+         return {"domain": DOMAIN, "work_unit": target, "profile": profile.name, **result}
+ 
+     @staticmethod
+diff --git a/examples/documents/domains/documents-demo/policies/consumer.rego b/examples/documents/domains/documents-demo/policies/consumer.rego
+index 1364c1f..44df42c 100644
+--- a/examples/documents/domains/documents-demo/policies/consumer.rego
++++ b/examples/documents/domains/documents-demo/policies/consumer.rego
+@@ -4,7 +4,7 @@ import rego.v1
+ # What a consumer of the profile may ask of this domain, besides what the profile lists for it: this may deny, and opens nothing.
+ # The name of a consumer is only declared. No effect is asked for here.
+ queries := {
+-  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "domain.list@1",
++  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "workflow.plan.check@1", "domain.list@1",
+   "domain.show@1", "profile.list@1", "profile.show@1", "planning.verify@1", "workflow.operation@1", "workflow.reconcile.preview@1",
+ }
+ of_an_operation := {"workflow.track@1"}
+diff --git a/src/sawe/capabilities.py b/src/sawe/capabilities.py
+index d7400d0..b81180b 100644
+--- a/src/sawe/capabilities.py
++++ b/src/sawe/capabilities.py
+@@ -95,6 +95,9 @@ CARDS: Mapping[str, Card] = {
+     "workflow.reconcile.preview@1": Card("What a reconcile would record.", OF, {"observations": A}, OPERATION),
+     "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B), PLAN,
+                             {"target": WORK, "ir": True}, {"status": S}),
++    "workflow.plan.check@1": Card("Whether a plan that somebody proposes is admitted now. It authorizes nothing.", _closed(
++        "target steps", **TARGET, goal=S, catalog=S, based_on=S, steps={"type": "array", "items": _closed("action", action=S, capability=S, purpose=S)}),
++        {"shadow": B, "domain": S, "work_unit": S_OR_NULL, "profile": S, "status": S, "reasons[].code": S}, {"target": WORK, "steps": [{"action": "validate"}]}),
+     "planning.verify@1": Card("Whether a plan has the model it says.", {}, {"status": S}, {
+         "shadow": True, "domain": "demo", "work_unit": "report", "profile": "demo", "status": "abstain", "reasons": [], "steps": [],
+         "comparison": {"result": "abstain"}}, {"status": S, "code": S}),
+@@ -293,9 +296,9 @@ def _register(ctx: requests.Context) -> Mapping[str, Any]:
+ HANDLERS: Mapping[str, Callable[[requests.Context], Any]] = {
+     "domain.list@1": requests.domains, "domain.show@1": requests.domain, "profile.list@1": requests.profiles, "profile.show@1": requests.profile,
+     "workflow.context@1": _context, "workflow.operation@1": requests.operation, "workflow.status@1": requests.status,
+-    "host.doctor@1": requests.doctor, "workflow.plan@1": requests.plan, "workflow.next@1": requests.next_of, "workflow.register@1": _register}
++    "host.doctor@1": requests.doctor, "workflow.plan@1": requests.plan, "workflow.plan.check@1": requests.check, "workflow.next@1": requests.next_of, "workflow.register@1": _register}
+ # What the runtime has to have. One that lacks it does not have the capability.
+-NEEDS = {"workflow.context@1": ("context",), "workflow.plan@1": ("plan",), "workflow.next@1": ("next", "compact"),
++NEEDS = {"workflow.context@1": ("context",), "workflow.plan@1": ("plan",), "workflow.plan.check@1": ("plan",), "workflow.next@1": ("next", "compact"),
+          "workflow.register@1": ("register",), "workflow.track@1": ("track", "record_facts"),
+          "workflow.associate@1": ("associate", "record_facts"), "workflow.reconcile@1": ("reconcile", "record_facts"),
+          "workflow.reconcile.preview@1": ("reconcile",)}
+diff --git a/src/sawe/consumers.py b/src/sawe/consumers.py
+index b760f1b..71cc729 100644
+--- a/src/sawe/consumers.py
++++ b/src/sawe/consumers.py
+@@ -27,7 +27,7 @@ CAPABILITIES: Mapping[str, Capability] = {
+     "workflow.context@1": Capability(QUERY), "workflow.operation@1": Capability(QUERY, True),
+     "workflow.status@1": Capability(QUERY), "host.doctor@1": Capability(QUERY),
+     "workflow.reconcile.preview@1": Capability(QUERY, True),
+-    "workflow.plan@1": Capability(QUERY), "planning.verify@1": Capability(QUERY),
++    "workflow.plan@1": Capability(QUERY), "workflow.plan.check@1": Capability(QUERY), "planning.verify@1": Capability(QUERY),
+     "workflow.next@1": Capability(LOCAL),
+     "workflow.register@1": Capability(LOCAL), "workflow.track@1": Capability(LOCAL, True),
+     "workflow.associate@1": Capability(LOCAL, True), "workflow.reconcile@1": Capability(LOCAL, True),
+diff --git a/src/sawe/planning.py b/src/sawe/planning.py
+index db693f8..31928c9 100644
+--- a/src/sawe/planning.py
++++ b/src/sawe/planning.py
+@@ -262,7 +262,8 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
+          guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None, waived: Iterable[str] = (),
+          held: Mapping[str, Any] | None = None, prevented: Mapping[str, Sequence[str]] | None = None,
+          holds: Mapping[str, bool] | None = None, abstain: Iterable[Mapping[str, Any]] = (),
+-         snapshot: Any = None, coverage: Mapping[str, Any] | None = None) -> dict[str, Any]:
++         snapshot: Any = None, coverage: Mapping[str, Any] | None = None,
++         proposed: Mapping[str, Any] | None = None) -> dict[str, Any]:
+     """Plan for one goal over what was observed. Writes nothing and returns plain data.
+ 
+     ``guards``, ``human``, ``waived``, ``held`` and ``prevented`` are those the domain
+@@ -334,6 +335,15 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
+                       "domain_sha256": _digest(domain_text), "problem_sha256": _digest(problem_text)}
+     result["model"] = {"ir": planning_ir.REF, "domain_sha256": planning_ir.digest(domain),
+                        "problem_sha256": planning_ir.digest(problem), "domain": domain, "problem": problem}
++    result["base"] = {"snapshot": snapshot, "sha256": _digest(planning_ir.canonical(
++        {"snapshot": snapshot, "domain": domain, "init": problem["init"], "allowed": problem["allowed"]}))}
++    if proposed is not None:
++        wrong = _malformed(proposed, catalog)
++        if wrong:
++            return {**result, "status": "invalid_proposal", "reasons": wrong}
++        based_on = proposed.get("based_on")
++        if based_on is not None and based_on != result["base"]["sha256"]:
++            return {**result, "status": "stale", "reasons": [_reason("base_changed", told=based_on, now=result["base"]["sha256"])]}
+     result["observation"] = {"facts": dict(sorted(state.items()))}
+     result["blocked_at_snapshot"] = {name: reasons for name, reasons in sorted(blocked.items()) if reasons}
+ 
+@@ -343,7 +353,11 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
+     reasons += [_reason("guard_unproven", fact=f, expected=v, observed=state.get(f))
+                 for f, v in sorted(bound.items()) if state.get(f) is not v]
+     if reasons:
+-        return {**result, "status": "abstain", "reasons": reasons}
++        return {**result, "status": "abstain" if proposed is None else "unknown", "reasons": reasons}
++    if proposed is not None:
++        return {**result, **_replayed(catalog, chosen, state, proposed["steps"], requirements, blocked, limits,
++                                      lambda now: evaluate(now, catalog.transitions, guards=guards, human=human, waived=waived,
++                                                           held=held, prevented=prevented))}
+     satisfied = lambda s: all(s.get(f) is v for f, v in chosen.facts)  # noqa: E731
+     if satisfied(state):
+         return {**result, "status": "goal_satisfied"}
+@@ -407,6 +421,53 @@ def plan(catalog: Catalog, facts: Mapping[str, Any], *, goal: str | None = None,
+             "reasons": [_reason("exhausted", states=len(parents), facts=len(vocabulary))]}
+ 
+ 
++def _malformed(proposed: Mapping[str, Any], catalog: Catalog) -> list[dict[str, Any]]:
++    """What of a proposal names nothing of the catalog, or something else than it says. Nothing is guessed."""
++    if proposed.get("catalog") not in (None, catalog.ref):
++        return [_reason("another_catalog", told=proposed["catalog"], catalog=catalog.ref)]
++    known, wrong = {a.name: a for a in catalog.actions}, []
++    for i, step in enumerate(proposed["steps"]):
++        action = known.get(step["action"])
++        if action is None:
++            wrong.append(_reason("unknown_action", step=i, action=step["action"]))
++            continue
++        wrong += [_reason("another_binding", step=i, action=action.name, field=k, told=step[k], declared=getattr(action, k))
++                  for k in ("capability", "purpose") if k in step and step[k] != getattr(action, k)]
++    return wrong
++
++
++def _replayed(catalog: Catalog, goal: Goal, state: Mapping[str, Any], steps: Sequence[Mapping[str, Any]], requirements: Any,
++              blocked: Mapping[str, Sequence[str]], limits: Limits, evaluated: Any) -> dict[str, Any]:
++    """The steps in their order over a simulated copy. The first one that cannot be admitted ends it."""
++    if len(steps) > limits.max_depth:
++        return {"status": "limit", "reasons": [_reason("too_many_steps", steps=len(steps), max_depth=limits.max_depth)]}
++    now, told = dict(state), []
++    by_name = {a.name: a for a in catalog.actions}
++    for i, step in enumerate(steps):
++        action = by_name[step["action"]]
++        found = next(t for t in evaluated(now) if t["name"] == action.name)
++        needs = requirements[action.name]
++        relies = sorted(f for f in needs if now.get(f) != state.get(f))
++        view = {"action": action.name, "stage": action.stage, "capability": action.capability, "human_only": action.human_only,
++                "expected_only": True, "predicted_only": bool(relies), **({"relies_on_predicted": relies} if relies else {})}
++        if not found["eligible"]:
++            unmet = [{"fact": f, "expected": needs[f], "found": now.get(f), "predicted": now.get(f) != state.get(f)}
++                     for f in sorted(needs) if now.get(f) is not needs[f]]
++            contrary = [u for u in unmet if u["found"] is not None]
++            why = list(blocked[action.name])
++            status = "inadmissible" if contrary or why else "unknown"
++            return {"status": status, "steps": [*told, {**view, "admitted": False if status == "inadmissible" else None}], "reasons": [
++                *(_reason("requirement_unmet" if u["found"] is not None else "requirement_unknown", step=i, action=action.name, **u) for u in unmet),
++                *([_reason("not_allowed_at_snapshot", step=i, action=action.name, because=why)] if why else [])]}
++        told.append({**view, "admitted": True})
++        now.update(dict(action.effects))
++    short = [{"fact": f, "expected": v, "found": now.get(f)} for f, v in goal.facts if now.get(f) is not v]
++    if short:
++        return {"status": "inadmissible" if any(s["found"] is not None for s in short) else "unknown", "steps": told,
++                "reasons": [_reason("goal_not_reached", **s) for s in short]}
++    return {"status": "valid", "steps": told}
++
++
+ def compare(result: Mapping[str, Any], proposal: Mapping[str, Any]) -> dict[str, Any]:
+     """The first planned action against the recommendation of ``propose`` on the same snapshot.
+ 
+diff --git a/src/sawe/requests.py b/src/sawe/requests.py
+index e4d14e2..8242dc3 100644
+--- a/src/sawe/requests.py
++++ b/src/sawe/requests.py
+@@ -110,6 +110,15 @@ def plan(ctx: Context) -> Mapping[str, Any]:
+     return result
+ 
+ 
++def check(ctx: Context) -> Mapping[str, Any]:
++    """Whether a sequence that somebody else proposes is admitted by the model over what is there now. It writes nothing."""
++    given = {k: v for k in ("steps", "catalog", "based_on") if (v := getattr(ctx.args, k, None)) is not None}
++    with closing(JournalReading(ctx.journal_path)) as journal:
++        result = dict(ctx.ask("plan", ctx.args.target, capability="workflow.plan.check@1", journal=journal, goal=ctx.args.goal,
++                              declared=ctx._resolved[1].capabilities, proposed=given))
++    return {k: result[k] for k in ("shadow", "domain", "work_unit", "profile", "catalog", "goal", "base", "status", "steps", "reasons") if k in result}
++
++
+ def operation(ctx: Context) -> Mapping[str, Any]:
+     record = ctx.journal.get(ctx.args.operation) or ctx.journal.by_dispatch(ctx.args.operation)
+     if record is None:
+diff --git a/src/sawe_dev/planning.py b/src/sawe_dev/planning.py
+index 00cbb5a..c82e98e 100644
+--- a/src/sawe_dev/planning.py
++++ b/src/sawe_dev/planning.py
+@@ -89,7 +89,8 @@ def reading(result: Mapping[str, Any], untold: Mapping[str, str], records: Seque
+ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping[str, Any], *,
+            capabilities: Iterable[str], goal: str | None = None,
+            limits: planning.Limits = planning.Limits(), records: Sequence[Mapping[str, Any]],
+-           sources: Mapping[str, tuple[str | None, bool | None]], executions: Any = None) -> dict[str, Any]:
++           sources: Mapping[str, tuple[str | None, bool | None]], executions: Any = None,
++           proposed: Any = None) -> dict[str, Any]:
+     """The plan for the PR of ``result`` (``reconstruct(..., basis=True)``), compared with its ``next``.
+ 
+     ``untold`` is what the reading could not say; then the observation is partial. The facts
+@@ -117,5 +118,5 @@ def shadow(result: Mapping[str, Any], untold: Mapping[str, str], config: Mapping
+         data, basis["transitions"], told, proposal, capabilities=capabilities, goal=goal, limits=limits,
+         guards={k: v for k, v in GUARDS.items() if k in facts}, human=MERGE_READINESS, waived=basis["waived"],
+         held=basis["held"], prevented=basis["prevented"], holds=HOLDS,
+-        abstain=reasons, executions=executions)
++        abstain=reasons, executions=executions, proposed=proposed)
+ 
+diff --git a/src/sawe_orca/domains/software-development/policies/consumer.rego b/src/sawe_orca/domains/software-development/policies/consumer.rego
+index 2adb39e..d0712c2 100644
+--- a/src/sawe_orca/domains/software-development/policies/consumer.rego
++++ b/src/sawe_orca/domains/software-development/policies/consumer.rego
+@@ -4,7 +4,7 @@ import rego.v1
+ # What a consumer of the profile may ask of this domain, besides what the profile lists for it: this may deny, and opens nothing.
+ # The name of a consumer is only declared. No effect is asked for here.
+ queries := {
+-  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "domain.list@1",
++  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "workflow.plan.check@1", "domain.list@1",
+   "domain.show@1", "profile.list@1", "profile.show@1", "planning.verify@1", "workflow.operation@1", "workflow.reconcile.preview@1",
+ }
+ of_an_operation := {"workflow.track@1", "workflow.associate@1", "workflow.reconcile@1"}
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 6eedac1..01ca86e 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -901,7 +901,7 @@ class OrcaRuntime:
+         return result, normalized, untold
+ 
+     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Iterable[str],
+-             goal: str | None = None, limits: planning.Limits = planning.Limits()) -> Mapping[str, Any]:
++             goal: str | None = None, limits: planning.Limits = planning.Limits(), proposed: Any = None) -> Mapping[str, Any]:
+         """A shadow plan for one PR, over the reading ``next`` would make, compared with its answer.
+ 
+         Nothing is registered, followed, associated, dispatched or published: the Work Unit
+@@ -939,7 +939,7 @@ class OrcaRuntime:
+                 return stateful_observation.assess(journal, rows, executions, last, unit=link["unit"])
+         sources[planned.JOURNAL] = _journal_source(journal, scope)
+         shadow = planned.shadow(result, untold, profile.config, capabilities=set(declared), goal=goal, limits=limits,
+-                                records=rows, sources=sources, executions=assessed)
++                                records=rows, sources=sources, executions=assessed, proposed=proposed)
+         return {"domain": DOMAIN, "work_unit": link["unit"], "profile": profile.name, "pr": f"{repository}#{pr}", **shadow}
+ 
+     def context(self, journal: JournalReading, profile: ProjectProfile, target: str) -> Mapping[str, Any]:
+diff --git a/tests/fixtures/domains/software-development/policies/consumer.rego b/tests/fixtures/domains/software-development/policies/consumer.rego
+index 2adb39e..d0712c2 100644
+--- a/tests/fixtures/domains/software-development/policies/consumer.rego
++++ b/tests/fixtures/domains/software-development/policies/consumer.rego
+@@ -4,7 +4,7 @@ import rego.v1
+ # What a consumer of the profile may ask of this domain, besides what the profile lists for it: this may deny, and opens nothing.
+ # The name of a consumer is only declared. No effect is asked for here.
+ queries := {
+-  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "domain.list@1",
++  "workflow.status@1", "host.doctor@1", "workflow.context@1", "workflow.plan@1", "workflow.plan.check@1", "domain.list@1",
+   "domain.show@1", "profile.list@1", "profile.show@1", "planning.verify@1", "workflow.operation@1", "workflow.reconcile.preview@1",
+ }
+ of_an_operation := {"workflow.track@1", "workflow.associate@1", "workflow.reconcile@1"}

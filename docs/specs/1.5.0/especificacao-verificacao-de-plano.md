@@ -1,0 +1,108 @@
+# P3-a: avaliar um plano proposto de fora
+
+**Estado:** proposta. Depende da ratificação da [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A PR pode ser preparada em rascunho, e **só entra em `main` depois da tag e da publicação da 1.4.0**. **Base:** `main@db607e7`. **Anexos:** [prompt](prompt-verificacao-de-plano.md) e [protótipo](prototipo-verificacao-de-plano.patch), descartável.
+
+## 1. O problema
+
+`workflow.plan@1` gera um plano. `planning.verify@1` confere se um modelo guardado está íntegro. Nenhuma das duas responde a um agente que pergunta: "esta sequência cabe no estado de agora?". E um plano não diz sobre que base foi feito, então ninguém sabe se ele envelheceu.
+
+O protótipo respondeu às duas nos dois domínios ([parecer, §3](parecer-p0.md#3-a-prova)).
+
+## 2. Decisões
+
+| ID | Decisão |
+| --- | --- |
+| D-VP-1 | **Uma consulta nova, `workflow.plan.check@1`.** `planning.verify@1` não muda: é neutra e não lê trabalho nenhum |
+| D-VP-2 | **A entrada é fechada:** `target`; `steps`, de 1 a 64 itens, cada um com `action` e, se quiser, `capability` e `purpose`; e, opcionais, `goal`, `catalog` e `based_on`. Não há texto livre, efeito, fato ou precondição vindos de quem propõe |
+| D-VP-3 | **`base`, nova em `workflow.plan@1` e na avaliação:** `snapshot` e um SHA-256 da forma canônica de revisão, domínio da IR, estado inicial e o que era permitido na leitura. O objetivo não entra: a mesma leitura tem a mesma base para qualquer objetivo |
+| D-VP-4 | **Seis respostas,** na ordem do §3. A primeira que servir vale |
+| D-VP-5 | **O avaliador é o do planejador.** Precondições, guardas, retenções e efeitos vêm das mesmas funções. Não há segunda tabela de regras |
+| D-VP-6 | **Só `valid` responde `ok`.** Quem olha só o código de saída não toma uma recusa por aprovação |
+| D-VP-7 | A capacidade entra nas políticas distribuídas e na `surface-2`. A instalação que já existe, os perfis e a skill são da P3-b |
+
+## 3. As respostas
+
+`details.status` diz qual foi; em `valid`, `result.status`.
+
+| # | Condição | `status` | Envelope | Razões |
+| --- | --- | --- | --- | --- |
+| 1 | Catálogo, objetivo ou ação que não existe, ou `capability` ou `purpose` diferente do declarado | `invalid_proposal` | `refused` | `another_catalog`, `unknown_goal`, `unknown_action`, `another_binding` |
+| 2 | Mais passos que `max_depth` | `limit` | `refused` | `too_many_steps` |
+| 3 | `based_on` diferente da base de agora | `stale` | `unknown` | `base_changed`, com as duas |
+| 4 | A leitura não sustenta um plano: fonte incompleta, mudança no meio, operação aberta, guarda sem prova | `unknown` | `unknown` | As de `workflow.plan@1` |
+| 5 | Um passo exige um fato provado ao contrário, ou uma ação retida na leitura | `inadmissible` | `blocked` | `requirement_unmet`, `not_allowed_at_snapshot` |
+| 6 | Um passo exige um fato que não se sabe, e nenhum contrário | `unknown` | `unknown` | `requirement_unknown` |
+| 7 | Todos passam, e o objetivo fica provado ao contrário | `inadmissible` | `blocked` | `goal_not_reached` |
+| 8 | Todos passam, e não se sabe se o objetivo foi alcançado | `unknown` | `unknown` | `goal_unknown` |
+| 9 | Todos passam, e o objetivo é alcançado | `valid` | `ok` | — |
+
+`stale` usa o envelope `unknown` pelo mesmo motivo de `CHANGED_MEANWHILE`: é preciso ler de novo. O perfil sem catálogo continua respondendo `PLANNING_NOT_ENABLED`, e um catálogo do domínio que não vale, `INVALID_MODEL`.
+
+**Cada passo** traz `action`, `stage`, `capability`, `human_only`, `expected_only`, `predicted_only`, `relies_on_predicted`, se houver, e `admitted`: `true`, `false` ou `null`. A avaliação para no primeiro que não passa. Os seguintes não aparecem.
+
+## 4. Requisitos
+
+| ID | Requisito |
+| --- | --- |
+| VP-01 | As nove linhas do §3, nesta ordem, com os envelopes ditos |
+| VP-02 | O plano que `workflow.plan@1` acha, devolvido com a base dele e sem mudança no mundo, é `valid` |
+| VP-03 | A base muda com a revisão, com um fato, com uma retenção e com a versão do catálogo. Não muda com o objetivo, com os limites nem ao repetir a leitura |
+| VP-04 | Um fato tocado por um efeito anterior é previsto, mesmo que o valor seja igual ao lido. O passo que o usa diz isso |
+| VP-05 | Desconhecido nunca vira falso: a linha 6 não responde `inadmissible`, e um fato contrário no mesmo passo ganha do desconhecido |
+| VP-06 | A consulta não escreve: journal igual, byte a byte, antes e depois; sem journal, nenhum arquivo é criado |
+| VP-07 | As mesmas chamadas ao `gh` e ao `orca` que `workflow.plan@1` no mesmo caso |
+| VP-08 | A resposta nunca traz autorização, comando ou instrução de despacho, e o resumo da capacidade diz que ela não autoriza |
+| VP-09 | `sawe` não ganha palavra de domínio, e o exemplo documental passa com `sawe_dev` e `sawe_orca` bloqueados |
+| VP-10 | Um consumidor que não a lista recebe a mesma recusa que receberia para qualquer outra |
+| VP-11 | Em `workflow.plan@1` só entra `base`. O golden de planejamento não muda |
+| VP-12 | Entrada, saída, exemplo e ajuda vêm do registro. `surface-2.json` e a página são regenerados |
+
+## 5. Oráculos
+
+**Tabela, sem domínio.** Sobre o catálogo pequeno de `test_planning.py`, enumerar as sequências de até três ações a partir de cada estado com valores verdadeiro, falso e desconhecido. O esperado vem de um **avaliador escrito no teste**, a partir da tabela do §3, sem importar `sawe.planning`. As duas respostas têm de coincidir em todas.
+
+**Cenários.** Os doze do [parecer, §3](parecer-p0.md#3-a-prova), nos dois domínios, com as fixtures que existem.
+
+**Casos-limite:**
+
+- objetivo já alcançado, com um passo a mais que o desfaz: `inadmissible`;
+- a mesma ação duas vezes, com o primeiro efeito tornando a segunda inadmissível;
+- ação só de pessoa: pode ser válida, com `human_only: true`;
+- `based_on` malformado: só não coincide, logo `stale`;
+- proposta malformada com base antiga: `invalid_proposal`;
+- 64 e 65 passos: o primeiro vai à linha 2, o segundo o schema recusa;
+- leitura que não chega a produzir transições: `unknown`, e nunca o `abstain` do planejador.
+
+**Modelo formal.** Nenhum estado novo e nenhuma escrita: `Kernel.tla` e o modelo da mediação não mudam. Se mudarem, parar e relatar.
+
+## 6. Mutações focais
+
+Cada uma tem de derrubar um teste:
+
+1. tratar um fato desconhecido como falso;
+2. avaliar os passos antes de comparar a base;
+3. tirar a revisão da base; e, à parte, pôr o objetivo nela;
+4. usar o estado lido, e não o simulado, no segundo passo;
+5. não marcar como previsto um fato tocado com o mesmo valor;
+6. responder `ok` para `inadmissible`;
+7. ignorar `purpose` diferente do declarado;
+8. não conferir o objetivo no fim;
+9. abrir o journal para escrita;
+10. ignorar uma ação retida na leitura.
+
+## 7. Gates e medida
+
+Os do [AGENTS.md](../../../AGENTS.md#gates), com OPA obrigatório; CI e Compatibility verdes. O relatório da PR traz a latência das duas consultas, com 30 amostras no exemplo documental e a máquina usada, e a contagem de chamadas da VP-07. Meta: p95 até 1,25 vez o de `workflow.plan@1`.
+
+## 8. Defeitos conhecidos do protótipo
+
+- Compara valores para saber o que é previsto, e perde o caso da VP-04.
+- Responde `ok` para tudo, e `invalid_model` para um objetivo desconhecido.
+- Compara a base antes de recusar o excesso de passos.
+- Diz `goal_not_reached` também quando só não se sabe.
+- Deixa passar `abstain` quando a leitura não produz transições.
+- Copia para a resposta uma lista fixa de campos, que não falha se um faltar.
+
+## 9. Fora do escopo
+
+Gravar uma proposta ou avaliação; mudar `propose`; planejar mais de um trabalho; parâmetros na IR; ligar EFSM ou Rego ao plano; perfis, skill e `sawe-setup` (P3-b); etapas para o painel (P3-c); qualquer mudança no CTK.

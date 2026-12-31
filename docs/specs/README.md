@@ -19,6 +19,17 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [piloto.md](1.4.0/piloto.md) | O caso real e o relato |
 | [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
+## Proposta: 1.5.0 (SEP-0007)
+
+Integração simbólica, deliberação agêntica e experiência do usuário ([SEP-0007](../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md)). É só documentação: nenhum código da 1.5 entra em `main` antes da publicação da 1.4.0.
+
+| Arquivo | O que é |
+| --- | --- |
+| [parecer-p0.md](1.5.0/parecer-p0.md) | O que já existe da C5, as lacunas reais, a prova, as medidas, o MCP e a #103 |
+| [plano.md](1.5.0/plano.md) | Lotes, ordem, isolamento da 1.4, critérios e riscos |
+| [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
+| [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que falta ver em um Orca aberto antes de especificar o painel, e o que cada resultado muda |
+
 ## Publicada: 1.3.0 (SEP-0005)
 
 As [notas](../releases/1.3.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.3.0) saiu em 30/12/2026, com a wheel `e48319f2…312f5118a`, do commit `8d95060`: CI, formal e Compatibility verdes nele, e a wheel baixada dela tem esse SHA-256.

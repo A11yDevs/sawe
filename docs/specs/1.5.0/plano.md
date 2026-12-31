@@ -1,0 +1,89 @@
+# 1.5.0: plano
+
+**Data:** 31/12/2026. **Destinatário:** mantenedor. **Estado:** proposta, com a [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A base e as medidas estão no [parecer P0](parecer-p0.md). O andamento fica no épico, a [#200](https://github.com/A11yDevs/sawe/issues/200).
+
+## 1. Ordem recomendada
+
+1. **Agora:** ratificar a SEP-0007, com esta documentação.
+2. **Em paralelo com a E3 da 1.4.0:** P3-a no SAWE, em rascunho; e o plugin de prova do [roteiro](roteiro-orca.md), no repositório do painel.
+3. **Depois da publicação da 1.4.0:** a P3-a é atualizada sobre `main`, requalificada e mesclada. O roteiro roda no Mac, se o mantenedor autorizar.
+4. **Com o resultado do roteiro:** especificar P1 e P2. Antes dele, os prompts do painel seriam suposição.
+
+## 2. Lotes
+
+| Lote | Onde | Entrega | Depende de | Pronto quando |
+| --- | --- | --- | --- | --- |
+| **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | O mantenedor ratifica |
+| **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-12 |
+| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
+| **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
+| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-8 respondidas |
+| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) | P1-0; painel da 1.4.0 aceito | Aceite em instalação nova e existente |
+| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) | P1 | Dois perfis com journals diferentes não se misturam |
+| **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
+| **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
+| **P7** | Todos | Candidata, release do painel, caso real, relato e notas | Todos os de cima; 1.4.0 publicada | R7-01 a R7-08 |
+| P5 | CTK e SAWE | MCP | Um consumidor concreto e decisão própria | Fora da release, pela D-SEP7-07 |
+
+**Paralelo:** a trilha P3 e a trilha P1 e P2 não têm arquivo em comum. Elas se encontram na P4. Dentro de cada repositório, uma PR por vez nos mesmos arquivos.
+
+### O que a P3-b precisa resolver
+
+O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O mesmo vale para o catálogo e as listas do perfil, sempre mostrados antes de gravar.
+
+## 3. A 1.4.0 não é tocada
+
+| Risco | O que o evita |
+| --- | --- |
+| Código da 1.5 na candidata | Nenhum merge de código da 1.5 antes da tag e da publicação. PRs em rascunho |
+| Documentação da 1.5 em `main` durante a E3 | A PR da SEP também fica em rascunho. Se o mantenedor quiser ratificar antes da release, ela não muda a wheel; mas muda o commit de `main`, e a tag continua sendo a do commit qualificado |
+| Dois trabalhos nos mesmos arquivos | A 1.5 não edita `docs/specs/1.4.0`, a #170, a versão, as notas ou o pin do CTK. Os índices que as duas editam são acertados na 1.5 |
+| Mudar o painel que está em aceite | Trabalho novo em ramo próprio e com outra versão. A tag `v0.1.0` não se move |
+| Duas versões no mesmo journal | Testes em pastas isoladas. Nada da 1.5 roda na máquina do mantenedor sem pedido dele |
+
+O relato do caso real da 1.4.0 pode mudar a prioridade dentro da P1, da P2 e da P4. A falta dele não segura a P3-a.
+
+## 4. Oráculos por lote
+
+Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-ponto-da-especificação-que-muda) para a SY-03.
+
+| Oráculo | O que confere | Lote |
+| --- | --- | --- |
+| SY-01, SY-02, SY-04, SY-06 | Desconhecido, vínculo errado, previsão tomada por fato, proposta malformada | P3-a |
+| SY-03, SY-05, SY-07 | O mundo ou a guarda mudou; mesma base, mesma conclusão | P3-a |
+| SY-08 | O exemplo documental sem `sawe_dev` nem `sawe_orca` | P3-a e P3-c |
+| UI-01, UI-03, UI-04 | Resposta de outro contexto, pedidos em rajada, alvo ambíguo | P1 e P2 |
+| UI-02, UI-05 | Fonte parcial, texto de terceiros, pedido fora da lista | P2 e P4 |
+| UI-06 | Aviso repetido ou de leitura velha | P6 |
+| CT-01 | Equivalência entre transportes | Só com a C4 |
+
+## 5. Decisões
+
+**Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
+
+**Propostas, ratificadas pelo merge da documentação:** D-SEP7-03 a D-SEP7-07 e D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP só se ratificam no merge da P3-a.
+
+**À parte:** o destino da #103 (D-SEP7-10). O merge da documentação não a encerra.
+
+**Desvios em relação à especificação recebida:**
+
+| O que ela dizia | O que se propõe | Por quê |
+| --- | --- | --- |
+| SY-03: mudança de EFSM ou Rego invalida o plano | Mudança de fato ou guarda do domínio; a de política recusa a consulta | Nenhum dos dois participa do plano |
+| UX-02: sugerir a partir do contexto do host | Só por operação pendente no mesmo caminho e máquina | O Orca não diz a issue ou a PR ao plugin |
+| UX-07: abrir pelo Orca | Só endereço externo, com clique, ou cópia | `workspace.open` exige permissão de alterar workspaces |
+
+## 6. Riscos
+
+| Risco | Mitigação |
+| --- | --- |
+| Alguém ler "válida" como autorização | Só `valid` responde `ok`, o texto diz que não autoriza, e só o primeiro passo fala de agora |
+| O plano pesar no GitHub: 10 chamadas contra 5 do contexto, no caso de teste | Pedido só ao abrir a visão do plano, ou por ação da pessoa. Nunca na visão consolidada |
+| O roteiro mostrar uma API diferente da documentada | Cada linha dele já tem a alternativa |
+| O painel virar um segundo motor | Lista fixa de consultas e teste com os dois domínios |
+| A visão consolidada parecer completa | Cobertura e falha ditas por trabalho e por perfil |
+| Escopo crescer | P5 e escrita pelo painel ficam fora. Um lote novo pede decisão |
+
+## 7. O caso real
+
+Segue o molde do [piloto da 1.4.0](../1.4.0/piloto.md): uma issue que já seria feita, autorizada pelo mantenedor, com a candidata e o painel qualificados. Observa também: quantas propostas foram avaliadas e com que resposta; se alguma recusa mudou uma decisão; comandos, trocas de janela e tempo até achar um impedimento. Se nenhuma recusa ocorrer, o relato diz isso. Nada é provocado.
