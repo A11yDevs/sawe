@@ -24,9 +24,10 @@ NOT_CURRENT_THEN, CONTRADICTED, NOT_READ = "not_current_then", "evidence_contrad
 ORDER_UNKNOWN, NOT_AFTER, KNOWN_LATE = "order_unknown", "not_after", "end_known_after_the_proof"
 REASONS = frozenset({ANOTHER_CONTRACT, CONTRACT_NOT_COMPARED, EFFECTS_NOT_PROVEN, ANOTHER_WORK, NOT_COVERED, NOT_CURRENT_THEN,
                      CONTRADICTED, NOT_READ, ORDER_UNKNOWN, NOT_AFTER, KNOWN_LATE})
-# What the domain answers of the two, in the order it is looked at: (question, why if no, why if it is not known).
+# What the domain answers of the two, in the order it is looked at: (question, why if no, why if it is not known). Whether the
+# evidence stands comes before what is told by it (R203-01).
 QUESTIONS = (("same_work", ANOTHER_WORK, ANOTHER_WORK), ("covers", NOT_COVERED, NOT_COVERED),
-             ("current_then", NOT_CURRENT_THEN, NOT_CURRENT_THEN), ("stands", CONTRADICTED, NOT_READ))
+             ("stands", CONTRADICTED, NOT_READ), ("current_then", NOT_CURRENT_THEN, NOT_CURRENT_THEN))
 # What an answer tells of an operation, and only if there is something to tell (``told``).
 FIELDS = ("superseded_by", "releases", "not_superseded_by")
 
