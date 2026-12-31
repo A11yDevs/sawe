@@ -259,10 +259,11 @@ def resolved_by_substitute(config: Mapping[str, Any]) -> tuple[str, ...]:
                                     "operations.resolved_by_substitute")
 
 
-def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], repository: str, pr: int, *,
-           whole: bool) -> tuple[bool | None, float | None]:
+def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], artifacts: Sequence[Mapping[str, Any]], repository: str,
+           pr: int, *, whole: bool) -> tuple[bool | None, float | None]:
     """(whether every delivery that proved an operation still witnesses it, when the first of them was published), by a reading of
-    now. None if that does not tell: it is not ``whole``, what proved it is of another PR, or it is there and nobody could judge it."""
+    now. None if that does not tell: it is not ``whole``, what proved it is of another PR, or it is there and nobody could judge it.
+    ``artifacts``: all that was published on the PR, whatever is read in it now."""
     delivery = json.loads(record["observation"])["delivery"]
     if not whole or not delivery["confirmed"]:
         return None, None
@@ -270,7 +271,7 @@ def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], rep
     told, dates = True, []
     for report in delivery["confirmed"]:
         proofs = [p for p in recorded_proofs(delivery) if p["report"] == report]
-        if any(_dismissed(p, accepted, repository, pr) for p in proofs):  # contested: it does not stand any more (SEP-0006, §6)
+        if any(_dismissed(p, artifacts, repository, pr) for p in proofs):  # contested: it does not stand any more (SEP-0006, §6)
             return False, None
         found = [witness(p, published, repository, pr) for p in proofs]
         there = next((artifact for artifact, _ in found if artifact is not None), None)
@@ -316,13 +317,13 @@ def witness(proof: Mapping[str, Any], published: Mapping[str, Mapping[str, Any]]
     return None, "not_found"
 
 
-def _dismissed(proof: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], repository: str, pr: int) -> bool:
-    """Whether the review that a proof is of was dismissed, also when not enough is known of it, or of its report, to say what
-    ``witness`` says. It is the one with the same number, and with the same node if both are told."""
+def _dismissed(proof: Mapping[str, Any], artifacts: Sequence[Mapping[str, Any]], repository: str, pr: int) -> bool:
+    """Whether the review that a proof is of was dismissed, also when not enough is known of it to say what ``witness`` says, or
+    its text is no report any more (R192-04). It is the one with the same number, and with the same node if both are told."""
     was = proof["publication"] or {}
     if was.get("number") is None:
         return False
-    for artifact in (a for r in accepted if r["report_id"] == proof["report"] for a in r["artifacts"]):
+    for artifact in artifacts:
         now = bound(artifact, repository, pr)
         if artifact.get("state") == DISMISSED and all(now[k] == was.get(k) for k in ("repository", "pr", "kind", "number")) and (
                 None in (now["node"], was.get("node")) or now["node"] == was["node"]):
