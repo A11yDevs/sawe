@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from sawe import planning, planning_basis, supersession
-from sawe.coordination import held, pending_facts, released
+from sawe.coordination import held, holding, pending_facts, released
 from sawe.profile import ProfileError
 
 CHECKS = ("executor", "paper")
@@ -237,13 +237,16 @@ def test_of_several_that_serve_it_is_the_first_that_was_concluded_in_any_order()
     assert relation(of)["A"]["by"] == "B"
 
 
-def test_r190_01_it_is_the_first_of_those_that_satisfied_what_the_profile_declares():
+def test_r190_01_it_is_the_first_of_those_that_satisfied_what_holds_it_and_is_declared():
     of = case()
     of["others"] = [record("C", "committed", observation(checks={"executor": "unknown", "paper": "satisfied"}))]
     of["events"]["C"] = [{"at": 215, "kind": "committed", "detail": ""}]
-    for resolves, by in (((), "C"), (("paper",), "C"), (("executor",), "B"), (("executor", "paper"), "B"), (("executor", "nobody"), "C")):
-        of["how"]["resolves"] = resolves
-        assert relation(of)["A"]["by"] == by, resolves
+    every = ("executor", "paper", "nobody")
+    for holds, resolves, by in (((), (), "C"), (("executor",), (), "C"), ((), every, "C"), (("paper",), every, "C"),
+                                (("executor",), every, "B"), (("executor", "paper"), every, "B"), (every, ("executor",), "B"),
+                                (every, ("paper",), "C"), (every, every, "C")):
+        of["how"].update(holds={"A": holds, "B": every, "C": every}, resolves=resolves)
+        assert relation(of)["A"]["by"] == by, (holds, resolves)
 
 
 def test_se_05_each_one_that_does_not_serve_says_why():
@@ -270,7 +273,7 @@ NAMES = ("go", "stop")
 def let_go(own, others, resolves=(), rules=None, objective="unproven"):
     a = row(record("A", "worker_completed", observation(objective, "none", checks=own)))
     by = {"A": {"by": "B", "checks": others}}
-    gone = released([a], by, rules or {}, NAMES, CHECKS, resolves)
+    gone = released([a], by, holding([a], rules or {}, NAMES, CHECKS), resolves)
     return gone["A"], held([a], rules or {}, NAMES, CHECKS, gone), pending_facts([a], gone)
 
 
@@ -304,8 +307,8 @@ def test_d_se_5_one_that_proved_its_objective_has_only_its_checks_to_let_go():
 
 def test_one_that_is_not_superseded_lets_nothing_go():
     a = row(case()["a"])
-    assert released([a], {"A": {"not_by": [{"operation": "B", "why": "not_after"}]}}, {}, NAMES, CHECKS, CHECKS) == {}
-    assert released([a], {}, {}, NAMES, CHECKS, CHECKS) == {}
+    assert released([a], {"A": {"not_by": [{"operation": "B", "why": "not_after"}]}}, holding([a], {}, NAMES, CHECKS), CHECKS) == {}
+    assert released([a], {}, holding([a], {}, NAMES, CHECKS), CHECKS) == {}
     assert pending_facts([a])["operation_outcome_unproven"] is True
 
 

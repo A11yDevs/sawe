@@ -379,6 +379,18 @@ def test_r190_01_another_that_satisfied_what_the_first_could_not_lets_it_go(plac
     assert place.answer(a)[:3] == ({"superseded_by": first, "releases": [OUTCOME]}, False, True)
 
 
+def test_r190_01_a_check_that_the_project_accepts_unknown_of_everybody_is_not_asked_of_the_substitute(desk):
+    a, first, second = desk.fails(), desk.proves(), desk.proves()
+    for operation, runtime in ((a, "violated"), (first, "unknown"), (second, "satisfied")):
+        desk.change(operation, "observation", "compliance", "checks", "runtime", runtime)
+        desk.change(operation, "observation", "compliance", "checks", "model", "unknown")
+    desk.configured("operations", "compliance", "*", "model", value=["satisfied", "unknown"])
+    desk.declared("runtime", "model")
+    assert desk.answer(a) == ({"superseded_by": second, "releases": [OUTCOME, PLAN, "runtime"]}, False, False, [])
+    desk.change(a, "observation", "compliance", "checks", "runtime", "satisfied")  # nothing holds it: the first concluded
+    assert desk.answer(a) == ({"superseded_by": first, "releases": [OUTCOME, PLAN]}, False, False, [])
+
+
 def test_d_se_5_one_that_proved_it_under_another_profile_is_done_again_as_asked(desk):
     a, execution = desk.starts("2026-01-02 10:00:00", role="reviewer")
     desk.deliver(execution)

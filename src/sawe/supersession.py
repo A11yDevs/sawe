@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from types import MappingProxyType
+from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from .managed import PROVEN, SATISFIED, admitted
 from .profile import ProfileError
@@ -108,18 +109,20 @@ def _after(a: Record, b: Record, told: Mapping[str, Any], margin: float, ended: 
 
 def superseded(ended: Iterable[Record], settled: Callable[[], Sequence[Record]],
                told: Callable[[Record, Record], Mapping[str, Any]], events: Callable[[str], Sequence[Mapping[str, Any]]], *,
-               margin: float = 0, contracts: bool = True, resolves: Iterable[str] = ()) -> dict[str, dict[str, Any]]:
+               margin: float = 0, contracts: bool = True,
+               holds: Mapping[str, Collection[str]] = MappingProxyType({}), resolves: Collection[str] = ()) -> dict[str, dict[str, Any]]:
     """By operation that ended: ``{"by": the one that supersedes it, "checks": its compliance}``, or ``{"not_by": [...]}`` with why
     each one that proved its own objective does not. One of which there is nothing to say is not there.
 
     ``settled``: the concluded operations of the work, asked for only if one may be superseded, as ``events`` of each only if it
     decides. ``told``: what the domain says of the two: ``QUESTIONS`` and the dates of ``_after``. ``margin``: seconds by which
     the clock of what is delivered may differ from the one of the executor. ``contracts``: whether this domain compares them.
-    Of several that serve it is the first that was concluded of those that satisfied every check of ``resolves``, what the profile
-    says that a substitute resolves; if none did, the first that was concluded. The order they were recorded in says nothing.
+    Of several that serve it is the first that was concluded of those that satisfied every check that holds the one that ended
+    (``holds``, by operation) and that the profile says a substitute resolves (``resolves``); if none did, the first that was
+    concluded. The order they were recorded in says nothing.
     """
     found: dict[str, dict[str, Any]] = {}
-    others, resolves = None, tuple(resolves)
+    others: Sequence[Record] | None = None
     for a in ended:
         if not _over(a):
             continue
@@ -138,8 +141,9 @@ def superseded(ended: Iterable[Record], settled: Callable[[], Sequence[Record]],
         serve = [{"by": name, "checks": (_object(b["observation"]).get("compliance") or {}).get("checks") or {}}
                  for _, name, why, b in looked if why is None]
         if serve:
+            needed = [check for check in holds.get(a["operation_id"], ()) if check in resolves]
             found[a["operation_id"]] = next(
-                (one for one in serve if all(one["checks"].get(check) == SATISFIED for check in resolves)), serve[0])
+                (one for one in serve if all(one["checks"].get(check) == SATISFIED for check in needed)), serve[0])
         elif looked:
             found[a["operation_id"]] = {"not_by": [{"operation": name, "why": why} for _, name, why, _ in looked]}
     return found

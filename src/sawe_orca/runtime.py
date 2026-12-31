@@ -30,7 +30,7 @@ from sawe import context as contexts
 from sawe import planning, planning_basis, planning_binding, stateful_observation, supersession
 from sawe.authorization import AuthorizationError, check_binding, valid_at
 from sawe.effective import check_configuration
-from sawe.coordination import OUTCOME, Problem, held, released
+from sawe.coordination import OUTCOME, Problem, held, holding, released
 from sawe.engine import Capability
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
@@ -1542,8 +1542,9 @@ class OrcaRuntime:
         followed = [r for r in records if is_followed(r)]
         if not followed:
             return {}, {}, {}
-        found = self._superseded(journal, read, link, followed, targets, resolves)
-        gone = released(followed, found, *self._policy(profile, transitions), CHECKS, resolves)
+        holds = holding(followed, *self._policy(profile, transitions), CHECKS)
+        found = self._superseded(journal, read, link, followed, targets, holds, resolves)
+        gone = released(followed, found, holds, resolves)
         return ({r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in followed}, gone,
                 self._held(profile, followed, transitions, gone))
 
@@ -1559,7 +1560,7 @@ class OrcaRuntime:
 
     @staticmethod
     def _superseded(journal: Journal, read: Reading, link: Mapping[str, Any], records: Sequence[Mapping[str, Any]],
-                    targets: Iterable[str], resolves: Iterable[str]) -> dict[str, dict[str, Any]]:
+                    targets: Iterable[str], holds: Mapping[str, Sequence[str]], resolves: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Which of them another one superseded, by what the journal recorded and by the publications of now."""
         repository, pr = read.repository, read.number
         # The issue and the PR are the same work only if what links them is more than a statement.
@@ -1577,7 +1578,7 @@ class OrcaRuntime:
                     **({"ended": worker["ended_at"]} if "ended_at" in worker else {})}
         # An operation with a contract is proven only by the call that SAWE itself makes, and the two are not compared yet (D-SE-7).
         return supersession.superseded(records, lambda: journal.settled(targets), told, journal.events, margin=CLOCKS, contracts=False,
-                                       resolves=resolves)
+                                       holds=holds, resolves=resolves)
 
     def status(self, journal: Journal) -> Mapping[str, Any]:
         result: dict[str, Any] = {"journal": journal.summary()}

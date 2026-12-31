@@ -30,7 +30,7 @@ from sawe.effective import check_configuration
 from sawe.cli import main
 from sawe.contracts import SHOWN, WITNESSES, bind, definition_unsupported, requirements, witnesses
 from sawe.contracts import evaluate as judge
-from sawe.coordination import PLAN, NotStarted, attempt, held, operation_key, pending_facts, released, submit
+from sawe.coordination import PLAN, NotStarted, attempt, held, holding, operation_key, pending_facts, released, submit
 from sawe.engine import Action, Capability
 from sawe.journal import ACTIVE, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe import planning, planning_basis, planning_binding, stateful_observation
@@ -347,8 +347,9 @@ class DocumentsHost:
         ended operation is told with, as ``supersession.told``: it is decided here, once for each reading."""
         records = [r for r in self._records(journal, target) if r["operation_id"] != but]
         resolves = supersession.resolved_by(profile.config.get("resolved_by_substitute"), RESOLVABLE, "resolved_by_substitute")
-        found = self._superseded(journal, self._folder(profile, target), target, records, resolves)
-        gone = released(records, found, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, resolves)
+        holds = holding(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS)
+        found = self._superseded(journal, self._folder(profile, target), target, records, holds, resolves)
+        gone = released(records, found, holds, resolves)
         facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, gone)}
         told = {r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in records}
         return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=self._holds(profile, records, gone)), records, told
@@ -357,7 +358,7 @@ class DocumentsHost:
     def _holds(profile, records, gone: Mapping[str, Any]) -> dict[str, list[str]]:
         return held(records, profile.config.get("compliance") or {}, [t["name"] for t in TRANSITIONS], CHECKS, gone)
 
-    def _superseded(self, journal: Journal, folder: Path, target: str, records, resolves) -> dict[str, dict[str, Any]]:
+    def _superseded(self, journal: Journal, folder: Path, target: str, records, holds, resolves) -> dict[str, dict[str, Any]]:
         """Which ended operations another one superseded. One clock dates every execution, in its record, so there is no margin."""
         def told(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
             first, last = (self._last(journal, r)["attempt_id"] for r in (a, b))
@@ -369,7 +370,8 @@ class DocumentsHost:
                     "stands": _stands(folder, PRODUCES[b["capability"]][0], last, seen["delivery"]["confirmed"]),
                     "began": log.get("started_at"), "other_began": other.get("started_at"), "other_delivered": other.get("ended_at"),
                     **({"ended": log["ended_at"]} if "ended_at" in log else {})}
-        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events, resolves=resolves)
+        return supersession.superseded(records, lambda: journal.settled([target]), told, journal.events,
+                                       holds=holds, resolves=resolves)
 
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
