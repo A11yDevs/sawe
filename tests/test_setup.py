@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from sawe import requests
+from sawe import capabilities, requests
 from sawe.composition import Composition
 from sawe.journal import Journal
 from sawe.layout import ConfigLayout
+from orca_fixtures import needs_opa
 from sawe_orca import setup
 from sawe_orca.runtime import OrcaRuntime
 
@@ -212,3 +213,26 @@ def test_in_08_a_profile_that_is_a_link_stays_one(home, tmp_path):
 @pytest.mark.parametrize("given", ["x", "a/b/c", "../x", "a/ b", "/b", ""])
 def test_a_repository_has_a_form(home, given):
     assert home.run("--repository", given, "--yes")[0] == 1 and home.files() == {}
+
+
+@needs_opa
+def test_in_10_the_doctor_tells_a_validator_that_does_not_run_and_only_to_its_profile(home, tmp_path, capsys):
+    class Quiet(OrcaRuntime):
+        def __init__(self):
+            super().__init__(orca=type("Orca", (), {"status": lambda s: {}, "inventory": lambda s: type("I", (), {"summary": lambda s: {
+                "complete": True, "total": 0}})()})(), github=type("GitHub", (), {"auth_status": lambda s: ""})())
+    scripts = {"runs": "raise SystemExit(0)", "refuses": "print('not valid'); raise SystemExit(1)", "misses": "raise SystemExit('Dependency missing: jsonschema')"}
+    home.run("--repository", "a/none", "--yes")
+    for name, text in scripts.items():
+        (tmp_path / f"{name}.py").write_text(text)
+        profile = home.read("none")
+        profile["name"], profile["config"]["acp_validator"] = name, str(tmp_path / f"{name}.py")
+        home.write(name, profile)
+    told = {c["check"]: c for c in Quiet().doctor(ConfigLayout())}
+    assert {name: told[f"profile:{name}:acp-validator"]["ok"] for name in scripts} == {"runs": True, "refuses": True, "misses": False}
+    assert "jsonschema" in told["profile:misses:acp-validator"]["detail"] and "profile:none:acp-validator" not in told
+    for name in (*scripts, "none"):
+        capabilities.main(["--profile", name, "--consumer", "panel", "host.doctor@1", "{}"], runtimes=[Quiet()])
+        answer = json.loads(capsys.readouterr().out)
+        assert answer["status"] == ("blocked" if name == "misses" else "ok"), answer
+        assert [n for n in scripts if f"profile:{n}:" in json.dumps(answer)] == ([name] if name in scripts else [])

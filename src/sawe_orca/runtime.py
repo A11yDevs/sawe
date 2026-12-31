@@ -26,7 +26,7 @@ from sawe.coordination import OUTCOME, Problem, held, holding, released
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
 from sawe.machine import Machine
-from sawe.profile import ProjectProfile
+from sawe.profile import ProfileError, ProjectProfile, load_profile, resolve_domain
 from sawe.managed import OPEN_STATES, UNPROVEN, admitted, assess, compatibility, comply, next_state, unaccepted
 from sawe.mediation import Prepared
 from sawe.transitions import validate_transitions
@@ -1217,4 +1217,22 @@ class OrcaRuntime:
                            **{k: summary[k] for k in ("pages", "unverifiable", "non_occupying", "detail") if k in summary}})
         except OrcaError as exc:
             checks.append({"check": "orca-workers", "ok": False, "detail": str(exc)})
-        return checks
+        return [*checks, *self._validators(layout)]
+
+    @staticmethod
+    def _validators(layout: ConfigLayout | None) -> Iterable[dict[str, Any]]:
+        """Whether the validator of ACP that a profile names runs: without it no report is judged. It is asked of an empty envelope, and
+        what it answers of that does not matter. A profile that cannot be read is told by who looks at the installation."""
+        for name in layout.list_profiles() if layout else ():
+            try:
+                profile = load_profile(layout.profile(name))
+                if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):
+                    continue
+            except ProfileError:
+                continue
+            check = {"check": f"profile:{name}:acp-validator", "ok": True}
+            try:
+                external_validator(path, profile.config.get("acp_validator_python"))({})
+            except ValidatorUnavailable as exc:
+                check.update(ok=False, detail=str(exc))
+            yield check
