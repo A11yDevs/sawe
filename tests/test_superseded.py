@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from acp_fixtures import H1, H3, PR, REPO
+from acp_fixtures import H1, H2, H3, PR, REPO
 from sawe import supersession
 from sawe.journal import Journal
 from sawe.transitions import NOT_ACCEPTED
+from sawe_dev import operations
 from sawe_dev.operations import RESOLVABLE
 from sawe_orca.github import GitHubError
 from sawe_orca.orca import OrcaError
@@ -281,12 +282,17 @@ def test_aj_04_what_was_delivered_on_a_revision_that_was_not_the_one_of_then(she
         desk.change(b, "state", "abandoned")
 
 
-def again(desk, *, base=None, changed=None, mine=True):
+def again(desk, *, base=None, mine=True, more=None, **report):
     """The real case of 1.4.0: the worker that replaces the first publishes its report, pushes again, says so in another, and ends."""
     a = desk.fails(target=f"{REPO}#{ISSUE}")
     b, execution = desk.starts(None, target=f"{REPO}#{ISSUE}")
     desk.open_pull(execution)
-    desk.deliver(execution)
+    desk.pull.head = H2
+    desk.commits.append(H2)
+    desk.host.push(execution, H2)
+    for said in (report, *([] if more is None else [more])):  # ``more``: it publishes the report that it was asked for twice
+        desk.pull.report("implementation-report", **said)
+        desk.host.publish(execution, desk.pull)
     desk.pull.head = H3
     desk.commits.append(H3)
     if mine:
@@ -312,6 +318,47 @@ def test_e3_one_that_pushed_again_after_its_report_supersedes(desk):
 def test_e3_nor_if_the_base_moved_or_the_last_push_is_of_somebody_else(desk, how):
     a, _ = again(desk, **how)
     desk.holds(a, "not_current_then")
+
+
+@pytest.mark.parametrize("said, why", [
+    ({"more": {}}, None), ({"more": {"base": {"ref": "develop", "sha": "e" * 40}}}, "not_current_then")])
+def test_r203_02_the_base_is_the_only_one_that_its_reports_say(desk, said, why):
+    a, b = again(desk, **said)
+    assert len(desk.told(b)["delivery"]["confirmed"]) == (2 if "more" in said else 1)
+    desk.holds(a, why) if why else desk.lets_go(a, b)
+
+
+def test_r203_02_a_report_that_says_no_base_tells_none(desk):
+    a, b = again(desk)
+    record = Journal(desk.path / "state/journal.db").get(b)
+    report = desk.pull.reports[0]
+    said = {"report_id": report["report_id"], "report_type": report["report_type"], "role": report["role"], "head_sha": report["head_sha"],
+            "artifacts": [{"snapshot": "2999-01-01T00:00:00Z"}]}
+    assert operations.current_then(record, [{**said, "content": report}]) is True
+    for base in (None, {}, {"ref": "develop"}):
+        assert operations.current_then(record, [{**said, "content": {**report, "base": base}}]) is None
+
+
+def test_r203_01_evidence_that_is_gone_or_was_not_read_is_told_as_such(desk):
+    """The base is read in the reports of now: without them it is not known, and that is not why this one does not supersede."""
+    a, b = again(desk)
+    said = desk.pull.comments[0]
+    desk.pull.comments.remove(said)
+    desk.holds(a, "evidence_contradicted")
+    desk.pull.comments.insert(0, said)
+    desk.lets_go(a, b)
+    told, validate = desk.pull.published, desk.validate
+
+    def failing(asked, size=100):
+        if " comments(" in asked["query"]:
+            raise GitHubError("HTTP 502")
+        return told(asked, size)
+    for name, of, value, back in (("published", desk.pull, failing, told), ("validate", desk, None, validate)):
+        setattr(of, name, value)
+        entry = next(o for o in desk.run("next", TARGET, "--profile", "p")["operations"] if o["operation_id"] == a)
+        assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_not_read"}], name
+        setattr(of, name, back)
+    desk.lets_go(a, b)
 
 
 def test_e3_a_head_that_is_not_known_from_git_or_of_then_is_no_answer(desk):

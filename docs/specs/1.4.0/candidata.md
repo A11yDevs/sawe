@@ -1,6 +1,6 @@
 # E3: a candidata da 1.4.0
 
-**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 é proposta, e o merge da PR que a traz a ratifica. O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
+**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 e a D-CA-7 são propostas, e o merge da PR que as traz as ratifica. O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
 
 ## 1. Decisões
 
@@ -58,6 +58,7 @@ A primeira saiu de `db607e7`, com o SHA-256 `4057bcddb3c2a3b7cfdd4bc31afc645ab0f
 
 | ID | Decisão proposta |
 | --- | --- |
-| D-CA-6 | **Quando o HEAD entregue é conhecido pelo git e a base não, vale a base que os relatórios que provaram a própria operação declaram, se declaram uma só.** Ela é comparada com a revisão gravada quando a operação foi julgada. Base diferente, HEAD de outra pessoa ou base não declarada continuam sem superar. Nada é gravado de outro jeito, e a operação que já está no journal é solta sem novo `workflow.track@1` |
+| D-CA-6 | **Quando o HEAD entregue é conhecido pelo git e a base não, vale a base que os relatórios que provaram a própria operação declaram, se declaram uma só.** Ela é comparada com a revisão gravada quando a operação foi julgada. Base diferente, HEAD de outra pessoa ou base não declarada continuam sem superar. Nada é gravado de outro jeito, e a operação que já está no journal é solta sem novo `workflow.track@1`. Se a evidência foi contestada ou não foi lida, é isso que a resposta diz, antes de olhar a revisão |
+| D-CA-7 | **O aceite do painel não é repetido inteiro com a segunda candidata.** É a exceção à D-CA-2, à D-IN-8 e ao R6-07, só para esta mudança. No Mac, conferem-se três coisas: a instalação, com `host.diagnose@1` e `host.doctor@1`; o que o painel mostra da primeira tentativa, comparado com `workflow.context@1`; e o resto do caso real, que ficou parado à espera dela. Os 17 passos aceitos com a primeira valem para a segunda, porque o plugin é o mesmo e, no pacote, só mudaram a regra acima e a ordem dos motivos. Se mais alguma coisa mudar no pacote, a exceção não vale |
 
-Pela D-CA-2, a correção faz outra candidata. Ela repete a qualificação inteira. No Mac, confere-se a instalação, o que o painel mostra da primeira tentativa e o caso real, que ficou parado à espera dela. Os outros passos do aceite não são repetidos: só mudou a regra acima.
+A qualificação do §2 é repetida inteira.
