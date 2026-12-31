@@ -52,7 +52,7 @@ Nada disso cria comando, capacidade, evento, tabela, grant ou despacho.
 | --- | --- | --- |
 | `same_work` | Mesma finalidade, e mesmo alvo; ou um é a issue e o outro a PR da mesma unidade, com associação verificada (`units.VERIFIED`) | Mesmo documento |
 | `covers` | Os achados de B contêm os de A | Sim: a capacidade é a finalidade |
-| `current_then` | `snapshots.applies_to_current` gravado em B é verdadeiro | O que B entregou é da revisão vista quando foi julgada |
+| `current_then` | `snapshots.applies_to_current` gravado em B é verdadeiro. Se ficou desconhecido só porque B enviou outro commit depois do relatório, a base é a que os relatórios que a provaram declaram ([D-CA-6](candidata.md#5-a-segunda-candidata)) | O que B entregou é da revisão vista quando foi julgada |
 | `stands` | Cada publicação confirmada de B ainda testemunha, por `witness`, sobre a leitura **de agora**. Se as publicações não foram todas lidas, não sei | O artefato de B está lá como ela o deixou, ou o que está lá é de outra execução, cujo registro tem o recibo deste mesmo conteúdo: artefato, produtor e hash. Editado, retirado, sem registro ou com recibo de outra coisa: não. Ilegível, ou de uma execução que não falhou e ainda não disse o que escreveu: não sei |
 
 `stands` é o que faz a superação cair quando a evidência é contradita. Revisão nova não a derruba.

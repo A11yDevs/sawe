@@ -36,7 +36,7 @@ from sawe_dev import context as projected
 from sawe_dev import planning as planned
 from sawe_dev.findings import Normalized, Snapshot, derive_facts
 from sawe_dev.observation import reconstruct, required_states
-from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, deliveries, describe, effects, engaged,
+from sawe_dev.operations import (CHECKS, CORRECTING, bound, compliance_rules, current_then, deliveries, describe, effects, engaged,
                                  is_followed, moment, recorded_proofs, resolved_by_substitute, since, stage_mismatch, stands, undated,
                                  witness, well_formed)
 from sawe_dev.operations import purpose as purpose_of
@@ -1160,7 +1160,7 @@ class OrcaRuntime:
             return {"same_work": asked["purpose"] == other["purpose"] and (
                         a["target"] == b["target"] or a["unit_id"] == link["unit"] and {a["target"], b["target"]} == linked),
                     "covers": set(asked.get("findings") or ()) <= set(other.get("findings") or ()),
-                    "current_then": (json.loads(b["observation"]).get("snapshots") or {}).get("applies_to_current"), "stands": there,
+                    "current_then": current_then(b, read.accepted), "stands": there,
                     "began": asked.get("started_at"), "other_began": other.get("started_at"), "other_delivered": delivered,
                     **({"ended": worker["ended_at"]} if "ended_at" in worker else {})}
         # What has a contract is of before 1.4.0, and was proven only by the call that SAWE itself made: the two are not compared (D-CE-2).
