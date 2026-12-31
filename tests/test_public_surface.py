@@ -1,322 +1,244 @@
-"""What is left of the command line of the 1.x until ``surface-2`` (E1-d), and what 1.4.0 took out of it (SEP-0006, D-CE-5 to D-CE-7, D-CE-12).
+"""One grammar: names with a version, and nothing else (SEP-0006, D-SEP6-05; E1-d, UG-01 to UG-07).
 
-The surface of 1.0.0 (SP-01 to SP-15, #91) stays written as it was, in ``tests/fixtures/public_surface/surface-1.json`` and in
-``docs/architecture/public-surface.md``. It is history: its promise ends in 1.3.0. The commands that remain still answer with its
-codes and its fields. Everything runs in temporary directories with simulated Orca and GitHub.
+What each name takes and gives is written in ``tests/fixtures/public_surface/surface-2.json``, and here it is compared with what a
+host answers of itself. Everything runs in temporary directories with simulated Orca and GitHub. The wheel is asked the same by
+``wheel_surface.py``.
 """
 from __future__ import annotations
 
-import argparse
+import importlib.util
 import inspect
 import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 import public_surface as S
-from acp_fixtures import PR, REPO, finding
-from orca_fixtures import worker, workers_answer
-from sawe import journal, managed, planning, planning_ir
-from sawe.cli import COMMANDS, _parser, main
-from sawe.composition import Composition, Extension, Runtime
-from sawe.profile import ProjectProfile
-from sawe_orca.cli import main as installed
+from ctk.cli import CODES
+from sawe import capabilities, requests
+from sawe.composition import Composition, CompositionError, Runtime
+from sawe.consumers import CAPABILITIES, SENSITIVE
+from sawe_orca import cli as installed
 from sawe_orca.runtime import OrcaRuntime
 from test_documents import demo
-from test_managed import ISSUE, TARGET, Desk
 
 ROOT = Path(__file__).resolve().parents[1]
-SURFACE_PATH = ROOT / "tests/fixtures/public_surface/surface-1.json"
-PAGE_PATH = ROOT / "docs/architecture/public-surface.md"
-HISTORY = json.loads(SURFACE_PATH.read_text(encoding="utf-8"))
-TABLE = S.left(HISTORY)
-
-
-def _between(text: str, start: str, end: str) -> str:
-    assert start in text and end in text, (start, end)
-    return text.split(start, 1)[1].split(end, 1)[0].strip()
-
-
-class _DocsRunner:
-    def __init__(self, tmp_path: Path, capsys):
-        self.cfg, self.state, self.capsys = tmp_path / "docs_cfg", tmp_path / "state", capsys
-        shutil.copytree(ROOT / "examples/documents", self.cfg, ignore=shutil.ignore_patterns("__pycache__"))
-        file = self.cfg / "profiles/documents.json"
-        data = json.loads(file.read_text(encoding="utf-8"))
-        data["config"]["planning"] = "documents.planning@1"
-        file.write_text(json.dumps(data), encoding="utf-8")
-
-    def run(self, command: str, *argv: str, runtimes=None, extensions=None, code: int = 0) -> dict[str, Any]:
-        found = main(["--config-dir", str(self.cfg), "--state-dir", str(self.state), *command.split(), *argv],
-                     runtimes=[demo.DocumentsHost()] if runtimes is None else runtimes,
-                     extensions=[demo.DocumentCommands()] if extensions is None else extensions)
-        answer = json.loads(self.capsys.readouterr().out)
-        assert found == code, (command, argv, found, answer)
-        return answer
-
-
-class _Listed(Desk):
-    """A desk whose Orca also lists its workers."""
-
-    def transports(self):
-        ask = self.host.orca
-
-        def orca(args):
-            if args[1:3] == ["orchestration", "worker-list"]:
-                return workers_answer(args, [worker(d, w["worker"]["state"], w["projection"]["liveness"]["verdict"], w["dispatch"]["taskId"])
-                                             for d, w in self.host.workers.items()])
-            return ask(args)
-        told = super().transports()
-        told["orca"].runner = orca
-        return told
-
-
-# --- SP-01 · the page and the file of the 1.x are still the same --------------------------------------------------------------------
-
-def test_sp01_the_page_of_the_1_x_is_its_file_and_says_that_it_ended():
-    page = PAGE_PATH.read_text(encoding="utf-8")
-    assert "Válida a partir da 1.0.0" in page and "termina na 1.3.0" in page
-    for d in range(1, 9):
-        assert f"D-SP-{d}" in page
-    assert _between(page, "<!-- public-surface:commands:start -->", "<!-- public-surface:commands:end -->") == S.render_commands(HISTORY)
-    assert _between(page, "<!-- public-surface:fields:start -->", "<!-- public-surface:fields:end -->") == S.render_fields(HISTORY)
-    told = _between(page, "<!-- public-surface:went:start -->", "<!-- public-surface:went:end -->")
-    assert {f"`{name}`" for name in (*S.WENT, *S.WENT_OPTIONS)} <= set(re.findall(r"`[^`]+`", told))
-
-
-# --- SP-02, SP-03 · every command that is left answers as it did -----------------------------------------------------------------------
-
-def test_sp02_every_command_that_is_left_answers_with_the_codes_and_the_fields_it_had(tmp_path, capsys):
-    rows, software_rows, lists = set(), set(), set()
-
-    def record(command, answer, code, argv=(), software=False):
-        assert S.problems(TABLE, command, answer, code, argv, software=software) == [], (command, argv, answer)
-        for row in S.matching_rows(TABLE, command, answer, code, argv):
-            rows.add((command, row["name"]))
-            if software and row.get("software"):
-                software_rows.add((command, row["name"]))
-        lists.update(name for name in ("pending", "steps", "events", "checks", "observations") if answer.get(name))
-
-    docs, P = _DocsRunner(tmp_path / "docs", capsys), ("report", "--profile", "documents")
-
-    def asked(command, *argv, code=0):
-        answer = docs.run(command, *argv, code=code)
-        record(command, answer, code, argv)
-        return answer
-    for command, *argv in (["domain list"], ["domain show", "documents-demo"], ["profile list"], ["profile show", "documents"], ["next", *P],
-                           ["next", *P, "--compact"], ["context", *P], ["context", *P, "--compact"]):
-        asked(command, *argv)
-    assert asked("domain show", "no-such-domain", code=1)["status"] == "error"
-    (tmp_path / "plan.json").write_text(json.dumps(asked("plan", *P, "--goal", "validated", "--ir", "--pddl")), encoding="utf-8")
-    asked("model verify", str(tmp_path / "plan.json"))
-    (tmp_path / "bad.json").write_text("{}", encoding="utf-8")
-    asked("model verify", str(tmp_path / "bad.json"), code=1)
-    demo.run(docs.cfg / "library/report", "extract_structure", "run-1")
-    made = asked("operation register", *P, "--dispatch", "run-1", "--purpose", "extract_structure")["operation_id"]
-    asked("status")
-    asked("operation show", made)
-    asked("operation track", made, "--profile", "documents")
-
-    desk = _Listed(tmp_path / "software", capsys, planning="dev.review-cycle@1")
-    desk.pull.report("implementation-report")
-    desk.pull.report("technical-review", [finding()])
-
-    def told(command, *argv):
-        answer = desk.run(*command.split(), *argv)
-        record(command, answer, 0, argv, software=True)
-        return answer
-    for command, *argv in (["next", TARGET, "--profile", "p"], ["next", TARGET, "--profile", "p", "--compact"],
-                           ["context", TARGET, "--profile", "p"], ["plan", TARGET, "--profile", "p", "--ir"]):
-        told(command, *argv)
-    dispatch = desk.host.dispatch(1, "developer")
-    made = told("operation register", f"{REPO}#{ISSUE}", "--profile", "p", "--dispatch", dispatch, "--purpose", "implementation")["operation_id"]
-    told("operation associate", made, "--profile", "p", "--pr", str(PR))
-    told("reconcile", "--dry-run")
-    desk.host.finish(dispatch)
-    told("reconcile")
-    told("operation track", made, "--profile", "p")
-
-    record("doctor", docs.run("doctor", runtimes=[_Doctor(True)], extensions=[]), 0)
-    of = {(name, row["name"]): row for name, spec in TABLE["commands"].items() for row in spec["answers"]}
-    assert rows == set(of) and software_rows == {key for key, row in of.items() if row.get("software")}
-    assert lists == {"pending", "steps", "events", "checks", "observations"}  # an empty list proves no field
-
-
-# --- SP-04 · the closed lists are those of the code -----------------------------------------------------------------------------------
-
-def test_sp04_closed_value_lists_match_code_constants():
-    def values(command, field, name="answer", group="fields"):
-        return next(r for r in TABLE["commands"][command]["answers"] if r["name"] == name)[group][field]["values"]
-    for command, field, group in (("operation register", "state", "fields"), ("operation track", "state", "fields"),
-                                  ("operation show", "state", "fields"), ("reconcile", "observations[].state", "software")):
-        assert values(command, field, group=group) == list(journal.STATES), command
-    assert values("status", "pending[].state") == list(journal.ACTIVE)
-    assert values("plan", "status") == list(planning.STATUSES)
-    assert {*values("model verify", "status", "verified"), *values("model verify", "status", "not verified")} == {
-        row[2] for row in planning_ir.M_ROWS}
-    assert set(values("operation track", "observation.objective.status")) == {managed.PROVEN, managed.UNMET, managed.UNPROVEN, managed.PENDING}
-
-
-# --- SP-05 · the commands and their options are these, and no other -------------------------------------------------------------------
-
-def _commands(parser: argparse.ArgumentParser, path: str = "") -> dict[str, argparse.ArgumentParser]:
-    inner = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
-    return {k: v for a in inner for name, one in a.choices.items() for k, v in _commands(one, f"{path} {name}".strip()).items()} if inner else {
-        path: parser}
-
-
-def _options(parser: argparse.ArgumentParser) -> set[str]:
-    return {o for a in parser._actions for o in a.option_strings} - {"-h", "--help"}
-
-
-def test_ce_12_the_installed_command_line_has_what_is_left_and_nothing_else():
-    runtime = OrcaRuntime()
-    parser = _parser(Composition([runtime], [], COMMANDS), runtime)
-    found, shared = _commands(parser), set(TABLE["global_options"])
-    assert _options(parser) == shared
-    assert set(found) == {*TABLE["commands"], "demo"}  # which is no part of the surface
-    for command, spec in TABLE["commands"].items():
-        assert _options(found[command]) - shared == {*spec["options"], *spec.get("software_options", ())}, command
-        assert len([a for a in found[command]._actions if not a.option_strings]) == len(spec["positionals"]), command
+TABLE = json.loads(S.FILE.read_text(encoding="utf-8"))
+PAGE = (ROOT / "docs/architecture/public-surface.md").read_text(encoding="utf-8")
+EVERY = [name for name, of in CAPABILITIES.items() if of.kind != SENSITIVE]
 
 
 def _nothing(*args, **kwargs):
     raise AssertionError(f"it was reached: {args} {kwargs}")
 
 
-@pytest.mark.parametrize("argv", S.REFUSED, ids=lambda argv: " ".join(argv))
+class Home:
+    """The two domains, each with a profile whose consumer lists everything, under the folders of XDG."""
+
+    def __init__(self, tmp_path, capsys, monkeypatch):
+        self.root, self.state, self.capsys = tmp_path / "config/sawe", tmp_path / "state/sawe", capsys
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+        shutil.copytree(ROOT / "examples/documents", self.root, ignore=shutil.ignore_patterns("__pycache__", "state"))
+        shutil.copytree(ROOT / "tests/fixtures/domains/software-development", self.root / "domains/software-development")
+        self.profile("documents", "documents-demo", library="../library")
+        self.profile("p", "software-development", repository="a/b")
+
+    def profile(self, name, domain, operations=None, **config):
+        (self.root / f"profiles/{name}.json").write_text(json.dumps({"schema_version": 1, "name": name, "domain": domain, "config": {
+            **config, "operations": {"consumers": {"c": {"capabilities": EVERY}}, **(operations or {})}}}), encoding="utf-8")
+
+    def run(self, *words, runtime=OrcaRuntime):
+        code = capabilities.main(list(words), runtimes=[runtime()])
+        out, err = self.capsys.readouterr()
+        return code, json.loads(out) if out else None, err
+
+    def ask(self, runtime, profile):
+        front = ("--profile", profile, "--consumer", "c") if profile else ()
+
+        def ask(name, value):
+            code, told, _ = self.run(*front, name, json.dumps(value), runtime=runtime)
+            assert (code, told["status"]) == (0, "ok"), told
+            return told["result"]
+        return ask
+
+
+@pytest.fixture
+def home(tmp_path, capsys, monkeypatch):
+    return Home(tmp_path, capsys, monkeypatch)
+
+
+# --- UG-01 · what went is an error of use -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("argv", S.REFUSED, ids=lambda argv: " ".join(argv) or "nothing")
 @pytest.mark.parametrize("host", ["installed", "documents"])
-def test_ce_12_what_went_is_a_usage_error_that_opens_no_journal_and_calls_nothing(tmp_path, capsys, monkeypatch, argv, host):
-    """D-CE-7: with a profile that is good and a grant that would have been one, too."""
-    if host == "installed":
-        desk = Desk(tmp_path, capsys)
-        run, config = installed, desk.path
-    else:
-        docs = _DocsRunner(tmp_path, capsys)
-        config = docs.cfg
-        (config / "profiles/p.json").write_text((config / "profiles/documents.json").read_text().replace('"name": "documents"', '"name": "p"'))
-        run = lambda words: main(words, runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCommands()])  # noqa: E731
-    (tmp_path / "grant.json").write_text(json.dumps({"approved": True, "expires_at": "2999-01-01T00:00:00Z", "capabilities": ["dispatch_developer"]}))
-    monkeypatch.chdir(tmp_path)
+def test_ug_01_a_command_is_an_error_of_use_that_reads_and_runs_nothing(home, monkeypatch, argv, host):
+    """With a good profile, with and without a journal: it says what to write now, and answers nothing."""
+    monkeypatch.chdir(home.root)
+    for name in ("subprocess.run", "subprocess.Popen", "sawe.capabilities.Host"):
+        monkeypatch.setattr(name, _nothing)
+    code = installed.main(argv) if host == "installed" else capabilities.main(argv, runtimes=[demo.DocumentsHost()])
+    out, err = home.capsys.readouterr()
+    assert (code, out) == (1, "") and capabilities.USAGE in err and "--help" in err
+    assert not home.state.exists()
+
+
+def test_ug_01_a_word_that_is_no_name_is_told_what_became_of_the_commands(home):
+    for words in (["status"], ["--profile", "p", "next", "a/b#1"], ["whatever"]):
+        assert "The commands of before 1.4.0 are gone" in home.run(*words)[2]
+
+
+@pytest.mark.parametrize("name", ["sawe.cli", "sawe.guided"])
+def test_ug_01_nothing_is_left_of_the_parser(name):
+    assert importlib.util.find_spec(name) is None
+    assert not [f for f in (ROOT / "src").rglob("*.py") if re.search(r"^\s*(import|from) argparse", f.read_text(encoding="utf-8"), re.M)]
+
+
+# --- UG-02 · the help -------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word", ["--help", "-h"])
+def test_ug_02_the_help_needs_no_profile_and_lists_what_can_be_asked(home, word):
+    def helped(*words):
+        assert capabilities.main([*words, word], runtimes=[OrcaRuntime()]) == 0
+        return home.capsys.readouterr().out
+    alone, all_of_it = helped(), helped("--profile", "p", "--consumer", "c")
+    assert alone.startswith(capabilities.USAGE) and "host.diagnose@1" in alone and "workflow.next@1" not in alone
+    assert all(name in all_of_it for name in EVERY)
+    assert "target" in helped("--profile", "p", "--consumer", "c", "workflow.next@1") and not home.state.exists()
+
+
+# --- UG-03, UG-04 · what is wrong, without a profile ----------------------------------------------------------------------------------------
+
+def checks(home, runtime=OrcaRuntime, *front):
+    code, told, err = home.run(*front, "host.diagnose@1", "{}", runtime=runtime)
+    assert (code, told["status"]) in ((0, "ok"), (1, "blocked"))
+    return {one["check"]: one for one in told["result" if code == 0 else "details"]["checks"]}, told["status"]
+
+
+def test_ug_03_the_diagnosis_needs_no_profile_asks_no_program_and_writes_nothing(home, monkeypatch):
     monkeypatch.setattr("subprocess.run", _nothing)
     monkeypatch.setattr("subprocess.Popen", _nothing)
-    with pytest.raises(SystemExit) as refused:
-        run(["--config-dir", str(config), "--state-dir", str(tmp_path / "used"), *argv])
-    told = capsys.readouterr()
-    assert refused.value.code == 1 and json.loads(told.out)["type"] == "UsageError" and told.err.strip()
-    assert not (tmp_path / "used").exists()
+    monkeypatch.setattr("sawe.requests.shutil.which", lambda name: name)
+    found, status = checks(home)
+    assert status == "ok" and {"config-dir", "domain:documents-demo", "domain:software-development", "profile:p", "profile:documents", "rules",
+                               "opa", "journal"} == set(found)
+    assert found["config-dir"]["path"] == str(home.root) and not home.state.exists()
+    assert found["profile:p"]["runtime"] == "software-development" and found["profile:documents"]["runtime"] is None  # of another host
 
 
-# --- SP-07, SP-08 · codes ----------------------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("several", [False, True])
-@pytest.mark.parametrize("argv", [
-    ["status", "--bogus"], ["next", "report", "--prof", "documents"], ["operation", "track"], ["next", "report", "--profile"],
-    ["unknown-command"], ["document", "inspect"], ["document", "export", "report", "--profile", "documents"]])
-def test_sp08_usage_errors_exit_1_with_json_and_no_state_created(tmp_path, capsys, several, argv):
-    docs = _DocsRunner(tmp_path, capsys)
-    with pytest.raises(SystemExit) as exited:
-        docs.run(argv[0], *argv[1:], runtimes=[demo.DocumentsHost(), *([OrcaRuntime()] if several else [])])
-    assert exited.value.code == 1
-    captured = capsys.readouterr()
-    assert captured.err.strip()
-    [line] = [one for one in captured.out.splitlines() if one.strip()]
-    answer = json.loads(line)
-    assert answer["type"] == "UsageError" and S.problems(TABLE, "status", answer, 1) == []
-    assert not docs.state.exists()
+# (what is wrong in the profile, what the answer has to say): the same that every request refuses, with no reason, by its name
+WRONG = [
+    ({"operations": {"contracts": {}}}, "contracts"), ({"operations": {"permission_sets": {}}}, "permission_sets"),
+    ({"operations": {"compliance": {"*": {"authorization": ["unknown"]}}}}, "authorization"),
+    ({"operations": {"resolved_by_substitute": ["permissions"]}}, "must list, each once, some of: profile"),
+    ({"operations": {"consumers": {"c": {"capabilities": ["workflow.check@1"]}}}}, "workflow.plan@1"),
+    ({"operations": {"roles": {"r": {"actions": ["next"]}}}}, "operations.consumers"), ({"approved": True}, "takes no authorization")]
 
 
-class _Doctor:
-    domain = "mini"
-
-    def __init__(self, ok: bool):
-        self._ok = ok
-
-    def doctor(self, layout):
-        return [{"check": "runtime_probe", "ok": self._ok}]
-
-
-def test_sp09_doctor_exit_code_matches_all_checks_ok(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr("sawe.cli.shutil.which", lambda name: name)
-    docs = _DocsRunner(tmp_path, capsys)
-    for ok in (True, False):
-        answer = docs.run("doctor", runtimes=[_Doctor(ok)], extensions=[], code=0 if ok else 1)
-        assert all(one["ok"] for one in answer["checks"]) is ok
-        assert S.problems(TABLE, "doctor", answer, 0 if ok else 1) == []
+@pytest.mark.parametrize("config, says", WRONG, ids=[says for _, says in WRONG])
+def test_ug_04_a_profile_that_every_request_refuses_is_told_why(home, config, says):
+    home.profile("p", "software-development", **{"repository": "a/b", **config})
+    found, status = checks(home, OrcaRuntime, "--profile", "p", "--consumer", "c")
+    assert status == "blocked" and not found["profile:p"]["ok"] and says in found["profile:p"]["detail"]
+    assert found["profile:documents"]["ok"]
+    code, told, err = home.run("--profile", "p", "--consumer", "c", "--mode", "execute", "workflow.next@1", '{"target":"a/b#1"}')
+    assert code == 1 and says not in json.dumps(told) + err and not home.state.exists()
 
 
-def test_sp10_model_verify_exit_codes(tmp_path, capsys):
-    docs = _DocsRunner(tmp_path, capsys)
-    good = docs.run("plan", "report", "--profile", "documents", "--goal", "validated", "--ir")
-    without = {**good, "model": {k: v for k, v in good["model"].items() if not k.endswith("_sha256")}}
-    other = {**good, "model": {**good["model"], "domain_sha256": "0" * 64}}
-    for told, status in ((good, "verified"), ({}, "invalid"), (without, "incomplete"), (other, "mismatch")):
-        (tmp_path / "m.json").write_text(json.dumps(told), encoding="utf-8")
-        code = 0 if status == "verified" else 1
-        answer = docs.run("model verify", str(tmp_path / "m.json"), code=code)
-        assert answer["status"] == status and S.problems(TABLE, "model verify", answer, code) == []
+@pytest.mark.parametrize("config, says", [({"compliance": {"*": {"permissions": ["unknown"]}}}, "permissions"),
+                                          ({"resolved_by_substitute": ["authorization"]}, "some of: executor")])
+def test_ug_04_the_same_in_the_other_domain(home, config, says):
+    home.profile("documents", "documents-demo", library="../library", **config)
+    found, status = checks(home, demo.DocumentsHost)
+    assert status == "blocked" and says in found["profile:documents"]["detail"]
 
 
-# --- SP-13, SP-14 · what a host is ----------------------------------------------------------------------------------------------------------
+def test_ug_04_a_file_that_cannot_be_read_is_one_check_and_not_a_failure(home):
+    (home.root / "profiles/broken.json").write_bytes(b"\xff\xfe")
+    (home.root / "profiles/half.json").write_text("{")
+    (home.root / "domains/old").mkdir()
+    (home.root / "domains/old/domain.json").write_text('{"schema_version": 1, "name": "old", "policy": {}, "capabilities": {}}')
+    home.state.mkdir(parents=True)
+    (home.state / "journal.db").write_text("no journal")
+    found, status = checks(home)
+    assert status == "blocked" and {n for n, one in found.items() if not one["ok"]} - {"opa"} == {
+        "profile:broken", "profile:half", "domain:old", "journal"}
+    assert "write 2" in found["domain:old"]["detail"] and (home.state / "journal.db").read_text() == "no journal"
 
-def test_sp13_protocol_declares_everything_kernel_asks_and_hosts_match():
-    source = "".join((ROOT / "src/sawe" / f).read_text(encoding="utf-8") for f in ("cli.py", "composition.py"))
-    asked = set(re.findall(r'(?:has|get)attr\((?:\w+\.)*(?:runtime|r|selected), "(\w+)"', source))
-    asked |= set(re.findall(r'offers\("(\w+)"\)', source)) | set(re.findall(r'(?:ctx\.ask|_followed)\("(\w+)"', source))
+
+# --- UG-05 · the names are these, with what they take and give ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("runtime, profile, domain", [(demo.DocumentsHost, "documents", "documents-demo"), (OrcaRuntime, "p", "software-development"),
+                                                      (OrcaRuntime, None, None)])
+def test_ug_05_a_host_offers_what_the_surface_says_and_nothing_else(home, runtime, profile, domain):
+    assert S.portrait(home.ask(runtime, profile)) == S.expected(TABLE, domain)
+
+
+def test_ug_05_the_options_and_the_codes_are_these():
+    assert {status: int(code) for code, statuses in TABLE["codes"].items() for status in statuses} == {
+        status: CODES.get(status, 1) for statuses in TABLE["codes"].values() for status in statuses}
+    assert set(TABLE["options"]["before the name"]) == set(re.findall(r"--\w+", capabilities.USAGE.partition(" NAME@")[0]))
+    assert set(TABLE["options"]["after the name"]) == {*re.findall(r"--\w+", capabilities.USAGE.partition(" NAME@")[2]), "--help"}
+
+
+def test_ug_05_the_page_is_the_file():
+    told = PAGE.split("<!-- surface-2:start -->", 1)[1].split("<!-- surface-2:end -->", 1)[0].strip()
+    assert told == S.render(TABLE) and "termina na 1.3.0" in PAGE and "v1.3.0/docs/architecture/public-surface.md" in PAGE
+
+
+# --- UG-06 · what a host is --------------------------------------------------------------------------------------------------------------
+
+def test_ug_06_the_protocol_declares_everything_that_the_kernel_asks_and_hosts_match():
+    source = "".join((ROOT / "src/sawe" / f).read_text(encoding="utf-8") for f in ("requests.py", "capabilities.py", "composition.py"))
+    asked = set(re.findall(r'(?:has|get)attr\((?:\w+\.)*(?:runtime|r), "(\w+)"', source)) | set(re.findall(r'ctx\.ask\("(\w+)"', source))
     declared = set(Runtime.__annotations__) | {n for n in vars(Runtime) if not n.startswith("_")}
-    assert {"next", "register", "track", "plan", "doctor", "reconcile"} <= asked
-    assert asked <= declared, asked - declared
-    assert not declared & {"capabilities", "capability", "attestations", "close", "recover", "settling", "not_started", "undelivered", "unanswered",
-                           "guided_parameters", "guided_operations", "supports_bindings", "supports_guided"}  # D-CE-5 to D-CE-7
-    assert {"namespace", "help", "domain"} <= set(Extension.__annotations__) and callable(Extension.register_commands)
-    assert list(inspect.signature(main).parameters) == ["argv", "runtimes", "extensions"]
-    assert list(inspect.signature(Composition.__init__).parameters)[1:] == ["runtimes", "extensions", "reserved"]
+    by_name = {"own_target", "record_facts", "record_machine", "hidden", "reasons"}  # of ``sawe.mediation`` and of what is told by name
+    assert {"next", "register", "context", "plan", "doctor", "parameters", "check_profile", "inputs"} <= asked
+    assert asked - by_name <= declared, asked - declared
+    assert not declared & {"options", "capabilities", "capability", "close", "recover"}
+    assert list(inspect.signature(capabilities.main).parameters) == ["argv", "runtimes", "config_dir", "state_dir"]
+    assert list(inspect.signature(Composition.__init__).parameters)[1:] == ["runtimes"]
     for runtime in (OrcaRuntime, demo.DocumentsHost):
         for name, told in inspect.getmembers(Runtime, inspect.isfunction):
             if name.startswith("_") or not hasattr(runtime, name):
                 continue
-            real = inspect.signature(getattr(runtime, name)).parameters.values()
-            kinds = {p.name: p.kind for p in real}
+            kinds = {p.name: p.kind for p in inspect.signature(getattr(runtime, name)).parameters.values()}
             for p in list(inspect.signature(told).parameters.values())[1:]:
                 if p.kind is p.KEYWORD_ONLY:
                     assert p.name in kinds or p.VAR_KEYWORD in kinds.values(), (runtime.__name__, name, p.name)
 
 
-def test_sp14_a_minimal_host_is_a_name_and_what_it_answers(tmp_path, capsys):
-    (tmp_path / "domains/mini").mkdir(parents=True)
-    (tmp_path / "profiles").mkdir()
-    (tmp_path / "domains/mini/domain.json").write_text(json.dumps({"schema_version": 2, "name": "mini", "capabilities": ["ping"]}))
-    (tmp_path / "profiles/p.json").write_text(json.dumps({"schema_version": 1, "name": "p", "domain": "mini", "config": {}}))
-
-    class Mini:
-        domain = "mini"
-
-        def next(self, journal_, profile: ProjectProfile, target: str):
-            return {"work_unit": f"mini:{target}", "next": "ping", "next_kind": "action"}
-
-    class Tools:
-        namespace, help, domain = "mini-ext", "minimal extension", "mini"
-
-        def register_commands(self, commands, parents):
-            found = commands.add_parser("look", parents=parents)
-            found.add_argument("target")
-            found.add_argument("--profile", required=True)
-            found.set_defaults(handler=lambda ctx: {"seen": ctx.args.target, "profile": ctx.profile.name})
-
-    def invoke(*args):
-        code = main(["--config-dir", str(tmp_path), "--state-dir", str(tmp_path / "state"), *args], runtimes=[Mini()], extensions=[Tools()])
-        return code, json.loads(capsys.readouterr().out)
-    code, answer = invoke("next", "item-1", "--profile", "p")
-    assert code == 0 and S.problems(TABLE, "next", answer, code) == []
-    assert invoke("mini-ext", "look", "item-1", "--profile", "p") == (0, {"seen": "item-1", "profile": "p"})
+def test_ug_06_two_runtimes_of_one_domain_are_refused():
+    with pytest.raises(CompositionError, match="domain registered twice: documents-demo"):
+        capabilities.main(["host.whoami@1", "{}"], runtimes=[demo.DocumentsHost(), demo.DocumentsHost()])
 
 
-# --- SP-15 · the wheel is asked the same --------------------------------------------------------------------------------------------------
+# --- UG-07 · no text sends anybody to a command that is not there -----------------------------------------------------------------------------
 
-def test_sp15_ci_asks_the_wheel_for_what_is_left():
+OLD = re.compile(r"\bsawe (?:--\S+ \S+ )*(domain|profile|next|context|plan|operation|status|doctor|reconcile|demo|model|document|dispatch|check|step)\b(?!\.)")
+
+
+def test_ug_07_nothing_that_is_installed_or_taught_writes_a_command():
+    files = [*(ROOT / "src").rglob("*.py"), *(ROOT / "examples").rglob("*.py"), ROOT / "integration/SKILL.md",
+             ROOT / "AGENTS.md", *(ROOT / ".github/workflows").glob("*.yml")]
+    assert {f.relative_to(ROOT).as_posix(): m[0] for f in files if (m := OLD.search(f.read_text(encoding="utf-8")))} == {}
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not OLD.search(readme.split("\n## Quick start", 1)[1].split("\n### Moving between versions", 1)[0])
+
+
+def test_ug_07_what_a_gap_needs_is_a_name_that_there_is():
+    said = "".join(f.read_text(encoding="utf-8") for f in (ROOT / "src").rglob("*.py"))
+    needed = set(re.findall(r'gap\("[^)]*?"((?:workflow|host)\.[a-z.]+@1)"', said))
+    assert not re.findall(r'"operation (?:track|register|associate|show|close|recover)"', said)  # a command, in the place of a name
+    assert needed == {"workflow.track@1", "workflow.associate@1", "workflow.status@1"} and needed <= set(EVERY)
+
+
+def test_ug_08_ci_asks_the_wheel_the_same():
     package = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\n  package:\n", 1)[1]
-    assert "open-policy-agent/setup-opa@v2" in package
-    assert "python -I tests/wheel_surface.py examples/documents" in package and "surface-1.json" not in package
+    assert "open-policy-agent/setup-opa@v2" in package and "python -I tests/wheel_surface.py examples/documents" in package
+
+
+def test_the_answer_is_json_also_of_what_was_recorded_and_is_none():
+    assert json.loads(requests.as_json({"a": float("nan"), "b": "\ud800"})) == {"a": "NaN", "b": "\ud800"}

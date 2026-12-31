@@ -7,7 +7,6 @@ scenario of the suite, by ``Observer.next`` (C08).
 import json
 import os
 import sqlite3
-from pathlib import Path
 
 import pytest
 
@@ -15,7 +14,7 @@ from acp_fixtures import (BASE, H1, H2, H3, PR, REPO, Observer, PullRequest, ass
                           responds_to)
 from orca_fixtures import worktree
 from sawe import context as contexts
-from sawe.cli import main
+from commands import main
 from sawe.journal import Journal, JournalReading
 from sawe.work_unit import ResourceRef, WorkUnit
 from sawe_dev.findings import STATES, evaluate_transitions
@@ -689,19 +688,6 @@ def test_it_asks_for_what_next_does_and_one_thing_more_per_known_resource(room):
     assert len(room.hub) == asked
     assert sorted(a[:2] for a in room.asked) == [('orchestration', 'worker-show'), ('worktree', 'show')]
     assert ('worktree', 'show', '--worktree', f'id:{TREE_ID}', '--json') in room.asked
-
-
-def test_an_unknown_dispatch_is_looked_up_and_never_becomes_an_operation(room):
-    other = room.host.dispatch(7, 'developer')
-    before = room.context()
-    found = room.context('--dispatch', other)
-    assert found['dispatch'] == {'id': other, 'relation': 'declared_by_the_caller', 'registered': False,
-                                 'answer': 'found', 'claimed': 'ready', 'liveness': 'live'}
-    assert found['operations']['status'] == 'none_recorded' and found['now'] == before['now']
-    assert ('possible_writer', 'dispatch_not_registered_for_this_work') in gaps(found)
-    assert room.context('--dispatch', 'ctx_none')['dispatch']['answer'] == 'not_found'
-    room.register(other)
-    assert room.context('--dispatch', other)['dispatch']['operation'].startswith('op_')
 
 
 def test_the_four_answers_about_a_resource_are_told_apart(room):

@@ -18,7 +18,7 @@ import pytest
 
 from orca_fixtures import listing, worker
 from sawe import reconciliation, stateful_observation
-from sawe.cli import main
+from commands import main
 from sawe.journal import Journal, JournalError, JournalReading
 from sawe.rules import Rules
 from sawe.work_unit import ResourceRef

@@ -32,4 +32,4 @@ jobs:
             opa test $policies -v
           done
       - run: SAWE_REQUIRE_OPA=1 python -m pytest -q
-      - run: sawe demo README.md
+      - run: sawe --help

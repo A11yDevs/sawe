@@ -16,26 +16,24 @@ CONSUMERS, ROLE_ACTIONS = "CONSUMERS_INVALID", "ROLE_ACTIONS"
 
 @dataclass(frozen=True)
 class Capability:
-    """``kind``: its class, and here is the only place that says it. ``command``: what answers it, by its words in the command line.
-    ``operation``: it is about one that exists, of the profile that is asked with."""
+    """``kind``: its class, and here is the only place that says it. ``operation``: it is about one that exists, of the profile that is asked with."""
     kind: str
-    command: str = ""
     operation: bool = False
 
 
 CAPABILITIES: Mapping[str, Capability] = {
-    "domain.list@1": Capability(QUERY, "domain list"), "domain.show@1": Capability(QUERY, "domain show"),
-    "profile.list@1": Capability(QUERY, "profile list"), "profile.show@1": Capability(QUERY, "profile show"),
-    "workflow.context@1": Capability(QUERY, "context"), "workflow.operation@1": Capability(QUERY, "operation show", True),
-    "workflow.status@1": Capability(QUERY, "status"), "host.doctor@1": Capability(QUERY, "doctor"),
-    "workflow.reconcile.preview@1": Capability(QUERY, "reconcile --dry-run", True),
-    "workflow.plan@1": Capability(QUERY, "plan"), "planning.verify@1": Capability(QUERY, "model verify"),
-    "workflow.next@1": Capability(LOCAL, "next"),
-    "workflow.register@1": Capability(LOCAL, "operation register"), "workflow.track@1": Capability(LOCAL, "operation track", True),
-    "workflow.associate@1": Capability(LOCAL, "operation associate", True), "workflow.reconcile@1": Capability(LOCAL, "reconcile", True),
+    "domain.list@1": Capability(QUERY), "domain.show@1": Capability(QUERY),
+    "profile.list@1": Capability(QUERY), "profile.show@1": Capability(QUERY),
+    "workflow.context@1": Capability(QUERY), "workflow.operation@1": Capability(QUERY, True),
+    "workflow.status@1": Capability(QUERY), "host.doctor@1": Capability(QUERY),
+    "workflow.reconcile.preview@1": Capability(QUERY, True),
+    "workflow.plan@1": Capability(QUERY), "planning.verify@1": Capability(QUERY),
+    "workflow.next@1": Capability(LOCAL),
+    "workflow.register@1": Capability(LOCAL), "workflow.track@1": Capability(LOCAL, True),
+    "workflow.associate@1": Capability(LOCAL, True), "workflow.reconcile@1": Capability(LOCAL, True),
     # They are not offered. Their names are kept, so that a profile that lists one is told why it is wrong.
-    "workflow.dispatch@1": Capability(SENSITIVE, "dispatch"), "workflow.close@1": Capability(SENSITIVE, "operation close"),
-    "workflow.recover@1": Capability(SENSITIVE, "operation recover")}
+    "workflow.dispatch@1": Capability(SENSITIVE), "workflow.close@1": Capability(SENSITIVE),
+    "workflow.recover@1": Capability(SENSITIVE)}
 # What judged and prepared a dispatch, before SAWE left it to who coordinates (SEP-0006, E1-c), and what tells the same now.
 GONE: Mapping[str, str] = {"workflow.check@1": "workflow.plan@1", "workflow.propose@1": "workflow.plan@1"}
 

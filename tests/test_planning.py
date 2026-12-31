@@ -18,7 +18,7 @@ import pytest
 from acp_fixtures import (H2, PASSED, PR, PROFILE, REPO, PullRequest, considers, define_domain, finding, proposal,
                           responds_to, supersedes)
 from sawe import planning
-from sawe.cli import main
+from commands import main
 from sawe.journal import Journal
 from sawe.planning import Limits, PlanningError, catalog, plan, shadow
 from sawe.profile import ProjectProfile
@@ -377,7 +377,7 @@ class Documents:
 
     def run(self, *args, code=0, host=None):
         got = main(["--config-dir", str(self.path), "--state-dir", str(self.path / "state"), *args],
-                   runtimes=[host or demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
+                   runtimes=[host or demo.DocumentsHost()])
         out = json.loads(self.capsys.readouterr().out)
         assert got == code, out
         return out
@@ -521,15 +521,15 @@ def test_a14_documents_plan_imports_nothing_of_software(tmp_path, capsys):
     docs = Documents(tmp_path, capsys)
     script = (
         "import json, runpy, sys\n"
-        f"sys.argv = ['documents_demo.py', '--config-dir', {str(docs.path)!r}, '--state-dir', {str(docs.path / 'state')!r},"
-        " 'plan', 'report', '--profile', 'documents', '--goal', 'validated']\n"
+        "sys.argv = ['documents_demo.py', '--profile', 'documents', '--consumer', 'coordinator', 'workflow.plan@1',"
+        " json.dumps({'target': 'report', 'goal': 'validated'})]\n"
         f"try:\n    runpy.run_path({str(docs.path / 'documents_demo.py')!r}, run_name='__main__')\n"
         "except SystemExit as exc:\n    assert exc.code == 0\n"
         "print(json.dumps(sorted(n for n in sys.modules if n.split('.')[0] in ('sawe_dev', 'sawe_orca'))))\n")
-    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True,
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL,
                          env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
     planned, modules = out.stdout.strip().splitlines()
-    assert json.loads(planned)["status"] == "plan_found" and json.loads(modules) == []
+    assert json.loads(planned)["result"]["status"] == "plan_found" and json.loads(modules) == []
 
 
 def test_a14_the_kernel_module_knows_no_domain():
@@ -650,19 +650,6 @@ def test_a12_software_profile_without_catalog_refuses_and_next_is_unchanged(tmp_
     first, second = plain.next(), opted.next()
     assert {k: v for k, v in first.items() if k not in ("profile", "work_unit_record")} == {
         k: v for k, v in second.items() if k not in ("profile", "work_unit_record")}
-
-
-def test_a12_plan_is_a_command_only_where_a_runtime_plans():
-    class Plain:
-        domain = "plain"
-        capabilities = ()
-
-    from sawe.cli import _parser
-    from sawe.composition import Composition
-    from sawe.cli import COMMANDS
-    names = lambda c: set(next(a for a in _parser(c, None)._actions if a.dest == "cmd").choices)  # noqa: E731
-    assert "plan" not in names(Composition([Plain()], [], COMMANDS))
-    assert "plan" in names(Composition([demo.DocumentsHost()], [], COMMANDS))
 
 
 def test_software_terminal_or_unknown_snapshot_abstains(tmp_path, capsys):

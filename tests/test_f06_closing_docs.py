@@ -36,12 +36,12 @@ def test_fc_the_docs_say_what_main_has(check):
     elif check == "FC-03":
         current = (ROOT / "docs/architecture/current.md").read_text()
         assert "`sawe model verify` verifica um modelo emitido (S-3b" in current
-        assert "a forma conferida e `sawe model verify` (S-3b)" in current
+        assert "hoje `planning.verify@1` (S-3b)" in current
         assert current.count("as fatias S-1b2 a S-3b estão em `main`, na tag `v0.9.0`") == 1
     elif check == "FC-04":
         readme = (ROOT / "README.md").read_text()
-        assert "| `sawe plan TARGET --profile NAME [--goal G] [--pddl] [--ir]` |" in readme
-        assert "| `sawe model verify FILE` |" in readme and "exits 0 only for `verified`" in readme
+        assert "| `workflow.plan@1` |" in readme
+        assert "| `planning.verify@1` |" in readme and "exits 0 only for `verified`" in readme
         assert readme.count("docs/architecture/f06-planning-shadow.md") >= 2
     else:
         agents = (ROOT / "AGENTS.md").read_text()

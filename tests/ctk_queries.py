@@ -1,18 +1,18 @@
-"""Three queries of SAWE as capabilities of the CTK, through the handlers of its CLI (SEP-0005, C1, 7), and a composition of them
+"""Three queries of SAWE as capabilities of the CTK, through what answers them in SAWE (SEP-0005, C1, 7), and a composition of them
 (C2, 8). Only tests use it.
 
 The profile and the folders are of the context that the host resolved, and never of the payload.
 """
 from __future__ import annotations
 
-import argparse
 from contextlib import closing
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from types import SimpleNamespace
 
 from ctk import QUERY, Binding, Outcome, Provider, compose, step
-from sawe import cli
+from sawe import requests
 from sawe.composition import Composition
 from sawe.journal import JournalReading
 from sawe.planning import PlanningError
@@ -63,7 +63,7 @@ class Host:
     profile: str
 
 
-class _Reading(cli.Context):
+class _Reading(requests.Context):
     @cached_property
     def journal(self):  # a copy: a query creates no journal (inventory, 4.2)
         copy = JournalReading(self.journal_path)
@@ -74,27 +74,26 @@ class _Reading(cli.Context):
 
 
 def queries(runtimes) -> Provider:
-    composition = Composition(runtimes, (), cli.COMMANDS)
+    composition = Composition(runtimes)
 
     def context(call, **asked) -> _Reading:
         host = call.context
-        return _Reading(argparse.Namespace(config_dir=host.config_dir, state_dir=host.state_dir, profile=host.profile,
-                                           authorization=None, config=None, **asked), composition)
+        return _Reading(SimpleNamespace(config_dir=host.config_dir, state_dir=host.state_dir, profile=host.profile, **asked), composition)
 
     def domains(value, call):
-        return cli._domain(context(call, cmd="domain", domain_cmd="list"))
+        return requests.domains(context(call))
 
     def operation(value, call):
-        ctx = context(call, cmd="operation", operation=value["operation"])
+        ctx = context(call, operation=value["operation"])
         with closing(ctx.journal):
             if (ctx.journal.get(value["operation"]) or ctx.journal.by_dispatch(value["operation"])) is None:
                 return Outcome("error", reasons=({"code": "UNKNOWN_OPERATION"},))
-            return cli._show(ctx)
+            return requests.operation(ctx)
 
     def plan(value, call):
         asked = {"goal": None, "max_depth": 8, "max_states": 1000, **value}
         try:
-            answer = cli._plan(context(call, cmd="plan", pddl=False, ir=False, bindings=False, **asked))
+            answer = requests.plan(context(call, pddl=False, ir=False, **asked))
         except PlanningError:
             return Outcome("error", reasons=({"code": "PLANNING_NOT_ENABLED"},))
         status = PLANS[answer["status"]]

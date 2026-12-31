@@ -5,7 +5,7 @@
 
 É um retrato para decidir, e não um contrato. Os IDs e os nomes de tipos são candidatos, e a C1 e a C3a os fixam. `tests/test_sep5_inventory.py` compara as tabelas do §2, do §3.1 e as razões do §3.3 com a superfície pública e com o código, para que um comando novo não fique de fora. O resto foi lido no código.
 
-**Desde a 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md)), o SAWE não executa, e o retrato fica como era. Saíram `check`, `dispatch`, `step`, `operation close` e `operation recover`, com todas as suas formas, a opção `--bindings` de `plan` e o que o §2.2 lista de `worker`, `review` e `grants`. O teste confere que saíram estas formas, e só elas, e que as outras continuam no código com a mesma classe.
+**Desde a 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md)), o SAWE não executa, e o retrato fica como era. Saíram `check`, `dispatch`, `step`, `operation close` e `operation recover`, com todas as suas formas, a opção `--bindings` de `plan` e o que o §2.2 lista de `worker`, `review` e `grants`. O teste confere que saíram estas formas, e só elas, e que as outras continuam no código com a mesma classe. A [E1-d](../1.4.0/especificacao-gramatica.md) retirou os comandos que restavam: as capacidades respondem só pelo nome.
 
 ## 1. O que se conclui
 

@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from sawe import planning_ir
-from sawe.cli import COMMANDS, main
+from sawe import capabilities, planning_ir
+from commands import main
 from test_planning import Documents, demo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -336,8 +336,7 @@ def _verify(tmp_path, capsys, monkeypatch, file, runtimes=()):
     return code, json.loads(out.out), out
 
 
-def test_s3b_08_model_verify_is_a_command_of_every_composition(tmp_path, capsys, monkeypatch):
-    assert "model" in COMMANDS
+def test_s3b_08_a_model_is_verified_in_every_composition(tmp_path, capsys, monkeypatch):
     file = tmp_path / "answer.json"
     file.write_text(json.dumps(saved()))
     for name, runtimes in _compositions(tmp_path).items():
@@ -367,14 +366,11 @@ def test_s3b_08_what_sawe_plan_ir_emits_is_verified(tmp_path, capsys, monkeypatc
     assert told["facts"]["pddl"] == "equal"  # by its texts and digests, or by its digests alone
 
 
-@pytest.mark.parametrize("content", [b"{not json SECRET-MARKER", b'{"model": NaN, "x": "SECRET-MARKER"}',
-                                     b'["SECRET-MARKER"]', b"\xff\xfe SECRET-MARKER"])
-def test_s3b_09_what_is_not_a_json_object_is_an_error_told_without_its_content(tmp_path, capsys, monkeypatch, content):
-    file = tmp_path / "answer.json"
-    file.write_bytes(content)
-    code, told, out = _verify(tmp_path, capsys, monkeypatch, file)
-    assert code == 1 and told["status"] == "error" and "Traceback" not in out.out + out.err
-    assert "SECRET-MARKER" not in out.out + out.err
+@pytest.mark.parametrize("content", ["{not json SECRET-MARKER", '{"model": NaN, "x": "SECRET-MARKER"}', '["SECRET-MARKER"]'])
+def test_s3b_09_what_is_not_a_json_object_is_an_error_told_without_its_content(capsys, content):
+    assert capabilities.main(["planning.verify@1", content], runtimes=[]) == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out)["status"] == "error" and "SECRET-MARKER" not in out.out + out.err
 
 
 # --- S3B-10, S3B-11 -------------------------------------------------------------------------------------------------

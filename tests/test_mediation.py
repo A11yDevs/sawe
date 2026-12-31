@@ -3,7 +3,6 @@
 What it decides is in ``test_consumers.py``."""
 from __future__ import annotations
 
-import argparse
 import importlib
 import json
 import os
@@ -15,13 +14,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from sawe import cli, consumers, mediation
-from sawe.composition import Composition
+from sawe import capabilities, consumers, mediation
 from sawe.engine import Decision
 from sawe.journal import StaleError
 from sawe.machine import ADMITTED, REFUSED, UNKNOWN
 from sawe.mediation import Gate, Prepared, Seen
-from sawe_orca.runtime import OrcaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACK = "workflow.track@1"
@@ -124,17 +121,8 @@ def test_the_modules_of_the_entry_are_not_there(name):
         importlib.import_module(name)
 
 
-# The commands that take a name, as they were in 1.3.0
-
-def test_each_capability_that_is_offered_is_of_a_command_that_is_there():
-    """D-CE-7: those that are not, kept by name to be refused, are of commands that went."""
-    parser = cli._parser(Composition([OrcaRuntime()], [], cli.COMMANDS), None)
-    [commands] = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
-    for name, of in consumers.CAPABILITIES.items():
-        first, _, second = of.command.partition(" --")[0].partition(" ")
-        found = commands.choices.get(first)
-        if second:
-            [inner] = [a for a in found._actions if isinstance(a, argparse._SubParsersAction)]
-            found = inner.choices.get(second)
-        assert (found is None) is (of.kind == consumers.SENSITIVE), name
+def test_what_is_kept_by_name_to_be_refused_is_answered_by_nothing():
+    """D-CE-7: a sensitive one has a name, so that a profile that lists it is told why, and nothing that answers it."""
+    offered = {name for name, of in consumers.CAPABILITIES.items() if of.kind != consumers.SENSITIVE}
+    assert set(capabilities.CARDS) == offered and set(capabilities.HANDLERS) | set(capabilities.NEEDS) <= offered
     assert not [name for name in vars(mediation) if "role" in name.lower()]

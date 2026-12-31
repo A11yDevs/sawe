@@ -241,7 +241,7 @@ def _sha256(text: str) -> str:
 
 
 def verify(saved: Any) -> dict[str, Any]:
-    """Whether ``saved``, an answer of ``sawe plan --ir`` (with ``--pddl`` or without), is a model well formed and the
+    """Whether ``saved``, an answer of ``workflow.plan@1`` with ``ir`` (with ``pddl`` or without), is a model well formed and the
     one its digests and PDDL say (S-3b, D-S3b-3). Pure: it never plans, never reads a catalog, a profile or a journal,
     and never trusts a digest it was given without computing it again. It answers no part of the IR or of the PDDL."""
     model = saved.get("model") if isinstance(saved, dict) else None

@@ -18,7 +18,7 @@ from ctk.cli import main as command
 from ctk.sdk import Client
 
 import ctk_queries
-from sawe.cli import main as legacy
+from commands import main as legacy
 from sawe.journal import Journal
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +61,7 @@ class Both:
 
     def old(self, *args):
         code = legacy(["--config-dir", str(self.path), "--state-dir", str(self.path / "state"), *args],
-                      runtimes=[demo.DocumentsHost()], extensions=[demo.DocumentCommands()])
+                      runtimes=[demo.DocumentsHost()])
         return code, json.loads(self.capsys.readouterr().out)
 
     def new(self, name, **value):

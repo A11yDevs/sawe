@@ -1,7 +1,7 @@
 """What matters of one PR, or of the issue it comes from, for whoever resumes it.
 
 Nothing is decided here: the next step, the findings and the gates are copied from
-what ``sawe next`` calculates. This adds who said each thing, about which revision,
+what ``next`` calculates. This adds who said each thing, about which revision,
 and what is declared next to what is calculated.
 """
 from __future__ import annotations
@@ -222,10 +222,10 @@ def operation_gaps(operations: Sequence[Mapping[str, Any]], readable: Iterable[s
             found.append(gap("delivery_attribution", "runtime_not_supported", "human", operation=view["id"], runtime=launched)
                          if launched not in readable else
                          gap("delivery_attribution", "not_tracked_yet" if view["recorded"]["worker"] == NOT_OBSERVED
-                             else "not_proven", "operation track", operation=view["id"]))
+                             else "not_proven", "workflow.track@1", operation=view["id"]))
         fresh = view.get("observed_now") or {}
         if fresh.get("liveness") == "exited" and view["recorded"]["worker"] != "ended":
-            found.append(gap("recorded_outcome", "older_than_the_end_of_the_worker", "operation track", operation=view["id"]))
+            found.append(gap("recorded_outcome", "older_than_the_end_of_the_worker", "workflow.track@1", operation=view["id"]))
     return found
 
 

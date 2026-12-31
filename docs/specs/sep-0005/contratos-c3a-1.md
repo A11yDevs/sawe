@@ -1,7 +1,7 @@
 # SEP-0005, fatia C3a, primeira parte — Fichas das capacidades
 
 **Data:** 30/12/2026. **Estado:** ratificada em 30/12/2026, no merge da [#178](https://github.com/A11yDevs/sawe/pull/178), anexa à [especificação](especificacao-c3a-1.md), §6 (R178-06).
-**Mudança da 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md), D-CE-5 e 6)**:** saíram `workflow.check@1` e `workflow.propose@1`, que julgavam e preparavam um despacho, e a opção `bindings` de `workflow.plan@1`; `capabilities`, em `domain.show@1`, passou a ser uma lista de nomes. São rupturas experimentais. Restam 16 fichas, das 18 ratificadas.
+**Mudança da 1.4.0** ([E1-c](../1.4.0/especificacao-corte.md), D-CE-5 e 6)**:** saíram `workflow.check@1` e `workflow.propose@1`, que julgavam e preparavam um despacho, e a opção `bindings` de `workflow.plan@1`; `capabilities`, em `domain.show@1`, passou a ser uma lista de nomes. São rupturas experimentais. Restam 16 fichas, das 18 ratificadas. A [E1-d](../1.4.0/especificacao-gramatica.md) (D-UG-4) acrescenta `host.diagnose@1`, neutra, sem ficha aqui: o que recebe e responde está na [página dos nomes](../../architecture/public-surface.md).
 **De onde vem cada coluna,** sem uma segunda fonte: a ação e a entrada, do [inventário, §2.1](inventario.md#21-superfície-estável); a classe, de `sawe.mediation.ACTIONS`; os campos de saída, da superfície pública (`tests/fixtures/public_surface/surface-1.json`); os resultados, do [inventário, §3.1](inventario.md#31-resultado-de-cada-resposta-atual). O teste da C3A-28 compara esta página com elas.
 
 ## 1. Regras comuns
@@ -68,7 +68,7 @@ Cada um vale contra o tipo da capacidade, sem os campos do domínio, e vai em `e
 | `reflect.list@1`, `reflect.describe@1`, `reflect.validate@1`, `reflect.help@1` | O catálogo visível | Mostram a mesma visão da invocação |
 | `compose.check@1`, `compose.run@1` | A definição e o catálogo visível | Cada folha tem a sua mediação |
 
-`host.doctor@1`, `profile.list@1` e `domain.list@1` **não** são neutras: dizem o que a instalação tem.
+`host.doctor@1`, `profile.list@1` e `domain.list@1` **não** são neutras: dizem o que a instalação tem. Desde a 1.4.0, `host.diagnose@1` é a exceção declarada: diz a quem usa a máquina por que a configuração é recusada.
 
 ## 4. Como um contrato experimental muda
 

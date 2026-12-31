@@ -15,7 +15,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Collection, Mapping, Protocol
 
-from . import cli
+from . import requests
 from .consumers import CAPABILITIES, QUERY, SENSITIVE
 from .domain import Domain
 from .engine import Action, DecisionEngine
@@ -132,19 +132,19 @@ class _Own(JournalReading):
         return len(super().pending()) - len(self.pending())
 
 
-class Query(cli.Context):
+class Query(requests.Context):
     """What a query reads of the journal is a copy. One that is there and cannot be read is an error, and never an empty one.
 
     It is all of it, because what others do counts for what is asked. Only ``status`` lists those of the profile."""
 
     @cached_property
     def journal(self) -> JournalReading:  # type: ignore[override]
-        if self.args.cmd != "status":
+        if self.args.capability != "workflow.status@1":
             return _read(self.journal_path)
         return _read(self.journal_path, _Own, self.runtime.domain, self.profile.name)
 
 
-class Request(cli.Context):
+class Request(requests.Context):
     """What a request that records by name writes in: the journal says for which consumer it was, and by what name."""
 
     def __init__(self, args: Any, composition: Any, *, consumer: str, capability: str):
@@ -171,20 +171,20 @@ def _policy(domain: Domain) -> OPA:
     return OPA(file, DECISION)
 
 
-def _reconciled(ctx: cli.Context, operation: str) -> dict[str, Any]:
+def _reconciled(ctx: requests.Context, operation: str) -> dict[str, Any]:
     with closing(_read(ctx.journal_path)) as copy:
         return {"dry_run": True, "observations": ctx.runtime.reconcile(copy, dry_run=True, operation=operation)}  # type: ignore[call-arg]
 
 
-def _recorded(ctx: cli.Context, capability: str, record: Mapping[str, Any], seen: Seen) -> Any:
+def _recorded(ctx: requests.Context, capability: str, record: Mapping[str, Any], seen: Seen) -> Any:
     """What was asked, on the revision that was judged. Only here is the journal opened to be written."""
     if capability == "workflow.reconcile@1":
         return {"observations": ctx.runtime.reconcile(  # type: ignore[call-arg]
             ctx.journal, operation=record["operation_id"], revision=seen.revision)}
-    return ctx.ask(event_of(capability), record, command=CAPABILITIES[capability].command, revision=seen.revision)
+    return ctx.ask(event_of(capability), record, capability=capability, revision=seen.revision)
 
 
-def answer(ctx: cli.Context, capability: str, consumer: str, allows: Collection[str],
+def answer(ctx: requests.Context, capability: str, consumer: str, allows: Collection[str],
            doing: Callable[[Callable[[Seen | None], Any], Seen | None], Any] = lambda act, seen: act(seen)) -> dict[str, Any]:
     """``allows``: what the profile lists for the consumer. ``doing`` runs what the gate let through, each time that it does: an
     entry that has to know what a failure left looks at the journal there."""

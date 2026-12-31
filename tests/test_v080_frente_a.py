@@ -152,7 +152,7 @@ class ClaudeDesk(Desk):
     def run(self, *args, code=0):
         self.host.save_pi()
         self.save_claude()
-        from sawe.cli import main
+        from commands import main
         runtime = OrcaRuntime(**self.transports(), validator=lambda report: True, runtimes={
             'opencode': OpenCode(runner=self.host.opencode), 'pi': Pi(self.host.pi), 'claude': ClaudeCode(self.claude)})
         got = main(['--config-dir', str(self.path), '--state-dir', str(self.path / 'state'), *args],

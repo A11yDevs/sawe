@@ -19,7 +19,7 @@ _PROOFS = """publication_not_named another_text edited edition_unknown edition_n
     receipt_not_submitted receipt_submission_unknown receipt_before_the_execution reviews_not_read comments_not_read
     report_not_accepted"""
 _CONTEXT = """not_traced_to_this_finding runtime_not_supported not_tracked_yet not_proven older_than_the_end_of_the_worker
-    dispatch_not_registered_for_this_work taken_as_a_pr_without_an_answer only_candidates_are_known not_configured"""
+    taken_as_a_pr_without_an_answer only_candidates_are_known not_configured"""
 _SENTENCES = ("no PR was read", "no report to judge", "no dispatch or worktree is known", "no PR is known to deliver this")
 
 REASONS = frozenset((*" ".join((_FINDINGS, _REPORTS, _LINKS, _OPERATIONS, _PROOFS, _CONTEXT)).split(), *_SENTENCES))

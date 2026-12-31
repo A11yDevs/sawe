@@ -182,7 +182,7 @@ def test_worker_completed_releases_the_slot(tmp_path):
 # --- P2-06: saída do doctor ----------------------------------------------
 
 def test_doctor_returns_nonzero_on_failure(tmp_path, capsys):
-    from sawe.cli import main
+    from commands import main
 
     class Runtime:
         domain, capabilities = 'd', ()
