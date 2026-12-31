@@ -33,7 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/A11yDevs/sawe/main/install.sh | sh
 
 It brings its own Python and, if there is none, OPA, on Intel and Apple Silicon Macs and on Linux. It asks for no `sudo` and updates nothing that is there: all of it is in `~/.local/share/sawe-engine`, with links in `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin`. Then it runs `sawe-setup`, which writes the first configuration, or converts the one of before 1.4.0. The [`gh`](https://cli.github.com) has to be there, after `gh auth login`. The same command updates SAWE, and with `| sh -s -- --uninstall` it takes it out, without touching the configuration or the journal.
 
-`sawe-setup` shows what it would write and asks first. It keeps a copy of the whole folder, never writes in the journal, and, if an operation of before 1.4.0 is still open, converts only after you say that it stays open: it is not closed, and it still holds its own work. `--dry-run` only shows, and `--repository OWNER/REPO` adds a profile for a repository. For the panel, install the [plugin of Orca](https://github.com/A11yDevs/sawe-orca-plugin): if SAWE went to one of the first two folders and its own folders are the usual ones, its settings can stay empty.
+`sawe-setup` shows what it would write and asks first. It keeps a copy of the whole folder, never writes in the journal, and, if an operation of before 1.4.0 is still open, converts only after you say that it stays open: it is not closed, and it still holds its own work. `--dry-run` only shows, and `--repository OWNER/REPO` adds a profile for a repository. A policy that you did not change is replaced by the one of the version you installed; one that you changed, or that is behind a link, stays as it is.
+
+`sawe-setup --planning` lets who already has SAWE ask for a plan and for whether another one holds (`workflow.plan@1`, `workflow.plan.check@1`). It only adds, to each profile of software: a catalog, if there is none, the consumer `planner`, and those queries. If your policy does not accept them, or the catalog does not serve a profile, it writes nothing and says what to change. 1.4.0 does not read a profile with planning: to go back to it, put back the copy that `sawe-setup` made. For the panel, install the [plugin of Orca](https://github.com/A11yDevs/sawe-orca-plugin): if SAWE went to one of the first two folders and its own folders are the usual ones, its settings can stay empty.
 
 ## Quick start (macOS/Linux, Python 3.11 to 3.14)
 
@@ -141,8 +143,10 @@ Details of each one, its fields and its limits are in [current.md](docs/architec
   {"operations": {
     "consumers": {
       "coordinator": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "workflow.next@1",
-                                       "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1"]},
-      "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"]}
+                                       "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1",
+                                       "workflow.plan@1", "workflow.plan.check@1"]},
+      "planner": {"capabilities": ["workflow.context@1", "workflow.plan@1", "workflow.plan.check@1"]},
+      "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1", "workflow.plan@1"]}
     }
   }}
   ```

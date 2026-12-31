@@ -1,8 +1,10 @@
 # P3-b: a avaliação de plano chega a quem usa
 
-**Estado:** código autorizado pelo mantenedor em 31/12/2026. As D-IE continuam propostas, e se ratificam no merge. A P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)), de que ela depende, já está em `main`, e a 1.4.0 foi publicada. **Base:** a prova foi feita sobre `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
+**Estado:** código autorizado pelo mantenedor em 31/12/2026, e escrito na PR que traz esta mudança. As D-IE continuam propostas, e se ratificam no merge. A P3-a ([#202](https://github.com/A11yDevs/sawe/pull/202)), de que ela depende, já está em `main`, e a 1.4.0 foi publicada. **Base:** a prova foi feita sobre `36c10d3`, na #202. **Anexos:** [prompt](prompt-instalacao-existente.md) e [protótipo](prototipo-instalacao-existente.patch), descartável.
 
 **Mudou em 31/12/2026, com a revisão da #201:** a política que é um link (R201-01) e o `planner` que já existe (R201-06). Depois, o que muda enquanto o comando espera a resposta (D-IE-12). Os três foram reproduzidos no protótipo anterior e corrigidos no atual.
+
+**Mudou com o código, de acordo com o Architect:** a política fora da pasta do domínio, por um link, que a `sawe` não lê (§3 e D-IE-7), e a retirada de um domínio antigo através de um link (D-IE-10 e IE-11).
 
 ## 1. O problema
 
@@ -39,10 +41,10 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 | D-IE-4 | **A opção só acrescenta,** em cada perfil de software: `planning`, se não houver; o consumidor `planner`, se não houver; e as consultas que faltam em `planner`, `coordinator` e `panel`, quando já existem. Um catálogo já escolhido fica. Nada sai |
 | D-IE-5 | **Listas:** `planner` tem, novo ou de antes, `workflow.context@1`, `workflow.plan@1` e `workflow.plan.check@1`. `coordinator` ganha as duas últimas. `panel` ganha só `workflow.plan@1`, já para a P4, e assim a pessoa não precisa migrar de novo. São todas consultas |
 | D-IE-6 | **O catálogo é `dev.review-cycle@2`,** porque liga cada ação à capacidade e à finalidade, e a avaliação confere as duas |
-| D-IE-7 | **Tudo ou nada, também aqui** (D-IN-7). Com `--planning`, o resultado é experimentado na cópia: o catálogo tem de valer para as transições do perfil, e a política tem de aceitar cada consulta acrescentada. Se não, nada é escrito, e a mensagem diz o perfil ou o consumidor, e o que mudar |
+| D-IE-7 | **Tudo ou nada, também aqui** (D-IN-7). Com `--planning`, o resultado é experimentado na cópia: o catálogo tem de valer para as transições do perfil, e a política tem de aceitar cada consulta acrescentada. Se não, nada é escrito, e a mensagem diz o perfil ou o consumidor, e o que mudar. A pergunta à política é a que a `sawe` faria na configuração real, com o domínio no lugar dele: a cópia não tem os links, e esconderia uma política que a `sawe` não lê. De uma que vai ser trocada ou criada, vale a que será escrita |
 | D-IE-8 | **Um perfil novo já nasce com o planejamento.** Os de `integration/profiles` também o ganham |
 | D-IE-9 | **Voltar para a 1.4.0 pede a cópia da configuração.** O `sawe-setup` diz isso ao ligar o planejamento, com o caminho da cópia, e as notas da 1.5.0 repetem. O journal não muda e serve às duas |
-| D-IE-10 | **O `sawe-setup` nunca escreve no domínio através de um link.** Um arquivo do domínio só é trocado ou criado se o seu caminho real for o lugar dele dentro da configuração, isto é, se nem ele nem uma pasta entre ele e a raiz da configuração for um link. A própria raiz pode ser: é onde a pessoa escolheu guardar tudo. Com link, a política existente fica como está, e o `sawe-setup` diz isso, e aponta o arquivo real; se faltar um arquivo, ele para. |
+| D-IE-10 | **O `sawe-setup` nunca escreve no domínio através de um link.** Um arquivo do domínio só é trocado ou criado se o seu caminho real for o lugar dele dentro da configuração, isto é, se nem ele nem uma pasta entre ele e a raiz da configuração for um link. A própria raiz pode ser: é onde a pessoa escolheu guardar tudo. Com link, a política existente fica como está, e o `sawe-setup` diz isso, e aponta o arquivo real; se faltar um arquivo, ele para. **Vale também para retirar:** nada é apagado através de um link na pasta `domains`, nem acima do que sai, abaixo da raiz. Ele para e diz o caminho. Se a pasta do domínio antigo é ela mesma o link, sai só o link, como na 1.4.0 |
 | D-IE-11 | **Um perfil que é link continua a ser escrito no arquivo real,** como na 1.4.0 (IN-08), porque ali a mudança é o que a pessoa pediu. O aviso passa a dizer o caminho real antes da pergunta |
 | D-IE-12 | **Só se escreve sobre o que foi mostrado.** Antes de ler qualquer coisa para decidir, o `sawe-setup` guarda o caminho real e o SHA-256 de cada arquivo da configuração, a política entre eles. Depois da pergunta e da cópia de segurança, imediatamente antes de escrever, ele confere tudo de novo. Se um conteúdo ou um destino mudou, ou se um arquivo apareceu ou sumiu, ele para, não muda a configuração, diz quais e pede para rodar de novo. Vale também com `--yes`, e para os perfis. A cópia já feita fica, e ele diz onde |
 
@@ -58,7 +60,8 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 | Mudada, e recusa alguma | Nada | Para. Diz qual consulta, de qual consumidor, e o código da recusa. Se for `UNSUPPORTED_CAPABILITY`, diz a linha a acrescentar em `queries` |
 | Ilegível para o OPA, ou sem `opa` | Nada | Para, e diz qual dos dois |
 | Ausente | Cria, como hoje | Cria, e liga |
-| **Alcançada por um link,** com qualquer conteúdo | Nada. Se for a da 1.4.0, diz que não a trocou, por ser um link, e o caminho real | Pergunta a ela, como a uma mudada: se aceita, liga; se recusa, para, com o que acrescentar |
+| **Alcançada por um link, dentro da pasta real do domínio:** a pasta do domínio, ou uma acima dela, é o link, ou ele aponta para outro arquivo do próprio domínio | Nada. Se for a da 1.4.0, diz que não a trocou, por ser um link, e o caminho real | Pergunta a ela, como a uma mudada: se aceita, liga; se recusa, para, com o que acrescentar |
+| **Alcançada por um link, fora dela:** o arquivo ou a pasta `policies` é o link | Nada. Diz também que a `sawe` já recusa todos os consumidores por isso (`POLICY_UNAVAILABLE`), com qualquer conteúdo | Para, e diz o caminho real e o motivo |
 | Ausente, com o link quebrado ou a pasta sendo um link | Para, e diz o caminho | Para, e diz o caminho |
 
 | Perfil | Com `--planning` |
@@ -86,7 +89,7 @@ O protótipo não pergunta à política, não confere o catálogo e não mexe na
 | IE-08 | A política atual está no arquivo de versões; a da 1.4.0 também, com o SHA-256 da wheel **publicada** |
 | IE-09 | O perfil inicial e os de `integration/profiles` planejam e avaliam, na mesma fixture |
 | IE-10 | A skill diz como pedir um plano e uma avaliação, o que cada resposta pede, e que `valid` não autoriza. Os comandos dela rodam em teste, como os que já estão lá |
-| IE-11 | Nenhum arquivo fora da configuração é criado ou mudado por causa do domínio: com o link no arquivo, na pasta `policies` e na pasta do domínio, com a política presente e ausente, com e sem `--planning`. O link continua link. Com a raiz da configuração atrás de um link, tudo funciona como sem ele |
+| IE-11 | Nenhum arquivo fora da configuração é criado, mudado ou apagado por causa do domínio: com o link no arquivo, na pasta `policies` e na pasta do domínio, com a política presente e ausente, com e sem `--planning`. O link continua link. Com a raiz da configuração atrás de um link, tudo funciona como sem ele |
 | IE-12 | Um `planner` que já existia, com qualquer lista, recebe um plano e uma avaliação depois de `--planning` |
 | IE-13 | Com a pergunta aberta, cada uma destas mudanças para o comando, e a configuração fica como a pessoa a deixou, byte a byte: política editada, apagada ou trocada por um link com o mesmo conteúdo; pasta `policies` trocada por um link; perfil editado; perfil novo. Sem mudança, a escrita segue |
 
@@ -120,7 +123,9 @@ Cada uma tem de derrubar um teste:
 11. conferir o link só no arquivo, e não nas pastas acima dele;
 12. não conferir de novo depois da pergunta; e, à parte, conferir só o conteúdo, ou só o destino;
 13. recusar também a raiz atrás de um link;
-14. deixar como está um `planner` que já existia.
+14. deixar como está um `planner` que já existia;
+15. perguntar à política só na cópia;
+16. apagar um domínio antigo através de um link.
 
 ## 6. Gates
 
