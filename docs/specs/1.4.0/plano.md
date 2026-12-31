@@ -56,7 +56,7 @@ Impacto geral: quem usa a 1.3.0 precisa trocar perfil, política, `domain.json`,
 
 ## 4. PRs
 
-Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Só a primeira está especificada: as outras dependem do que ela mostrar.
+Uma de cada vez, nesta ordem, cada uma com especificação e prompt. Cada especificação é escrita quando chega a vez dela, com o que a anterior mostrou; as que existem estão ligadas na tabela.
 
 | PR | Responsabilidade | Depende de | Pronta quando |
 | --- | --- | --- | --- |

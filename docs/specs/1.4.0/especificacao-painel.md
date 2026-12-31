@@ -23,13 +23,13 @@ O contrato de `main` foi chamado com um ambiente limpo: no exemplo documental, p
 | E se só faltarem `gh` e `orca`? | A resposta é `ok`, com `next_kind: unavailable`, a fonte `unavailable` e `why_withheld: true`. O painel saberia que o GitHub não foi lido, e não por quê |
 | Que consulta diz por quê? | `host.doctor@1`: `orca`, `gh-auth` e `orca-workers` com `ok: false`. O consumidor `panel` dos perfis de exemplo **não** a tem hoje |
 | Como achar o trabalho deste workspace? | O Orca dá id, branch e caminho, e a `sawe` pede `DONO/REPO#N`. Nada na resposta liga um ao outro com certeza. `workflow.status@1` lista o alvo de cada operação pendente, e serve de sugestão |
-| Toda saída da `sawe` é uma resposta do contrato? | **Não.** Um erro de uso sai em outro JSON, sem `protocol`, com código 1 |
+| Toda saída da `sawe` é uma resposta do contrato? | **Não.** Um erro de uso sai com código 1 e a saída vazia, com texto só no `stderr`; ou, pela gramática antiga, em outro JSON, sem `protocol` |
 
 **O que a documentação e o código do Orca 1.4.326 dizem,** lidos na tag em 31/12/2026, e ainda não vistos em um Orca aberto:
 
 - O worker recebe uma lista fechada de variáveis. `PATH`, `HOME` e `USER` passam. `GH_TOKEN`, `GITHUB_TOKEN`, `XDG_CONFIG_HOME` e `XDG_STATE_HOME` não: quem depende delas precisa do `gh auth login`, ou de um programa que as defina e chame a `sawe`.
 - As preferências declaradas no manifesto (`contributes.settings`) aparecem no Settings do Orca, que as guarda.
-- Um pedido do painel ao worker espera 30 s por padrão e 120 s no máximo, e é cancelado se o painel fecha. A resposta tem até 1 MiB. Um worker pode ser encerrado a qualquer momento, e o que está na memória dele se perde.
+- Um pedido do painel ao worker espera 30 s por padrão e 120 s no máximo, e é cancelado se o painel fecha. A resposta tem até 1 MiB; daí o limite de 900 KiB para a saída da `sawe`, no E-03. Um worker pode ser encerrado a qualquer momento, e o que está na memória dele se perde.
 - `workspace.changed` diz ao painel quando o workspace em foco muda.
 
 ## 2. Decisões propostas
@@ -39,7 +39,7 @@ O contrato de `main` foi chamado com um ambiente limpo: no exemplo documental, p
 | D-PN-1 | **A E2 é obrigatória na 1.4.0** e vem antes da E3. Se ela não puder terminar, a release espera, ou o mantenedor decide de novo. Não há adiamento automático |
 | D-PN-2 | **Repositório próprio,** `A11yDevs/sawe-orca-plugin`, criado pelo mantenedor, com versão, CI e release próprios. Nenhum código do SAWE dentro, e nenhuma dependência do SAWE em relação a ele (D-SEP6-07) |
 | D-PN-3 | **JavaScript puro, sem dependência de execução e sem etapa de build.** O que a pessoa aprova no Orca é o que está no commit. Testes com `node --test` |
-| D-PN-4 | **Só cinco consultas:** `host.whoami@1`, `host.doctor@1`, `workflow.context@1`, `workflow.status@1` e `workflow.operation@1`, em uma lista fixa no worker. O consumidor é sempre `panel`, e `--mode` nunca é passado. O painel pede "contexto deste alvo", e nunca um comando ou um nome livre |
+| D-PN-4 | **Só cinco consultas:** `host.whoami@1`, `host.doctor@1`, `workflow.context@1`, `workflow.status@1` e `workflow.operation@1`, em uma lista fixa no worker. O consumidor é sempre `panel`, e `--mode` nunca é passado. O painel pede "contexto deste alvo", e nunca um comando ou um nome livre. O contexto é pedido com `compact: true` |
 | D-PN-5 | **`host.doctor@1` entra na lista do `panel`** nos perfis de `integration/profiles`, no exemplo documental, na skill e no README. É consulta, e é a única que diz qual ferramenta falta. Se o perfil da pessoa não a tiver, o painel funciona e diz como acrescentá-la. Vai em uma PR pequena no SAWE, depois da E1-d, que mexe nos mesmos arquivos |
 | D-PN-6 | **Duas preferências de máquina:** o caminho da `sawe` e as pastas onde ela acha `opa`, `gh` e `orca`. O padrão das pastas é o `PATH` do worker, mais a pasta da `sawe`, `/opt/homebrew/bin` e `/usr/local/bin`. O painel não abre um shell de login, não lê arquivos de configuração do shell e não guarda nem pede credencial |
 | D-PN-7 | **A pessoa associa o workspace a um perfil e um trabalho,** uma vez. O painel sugere os alvos pendentes daquele perfil e aceita um digitado. Ele não deduz o alvo pelo nome da branch. A associação fica na preferência local, pelo id do workspace, e não dá autoridade |
@@ -53,7 +53,7 @@ O contrato de `main` foi chamado com um ambiente limpo: no exemplo documental, p
 De cima para baixo, na ordem em que ajuda a decidir:
 
 1. **Trabalho:** alvo, perfil, hora da leitura, e os botões Atualizar e Trocar trabalho.
-2. **Próximo passo:** `now.next` e `now.next_kind`. Só `action` é apresentado como recomendação. Os outros dizem o que são: espera, decisão de uma pessoa, indisponível.
+2. **Próximo passo:** `now.next` e `now.next_kind`. Só `action` é apresentado como recomendação. Os outros dizem o que são: `waiting`, espera; `reconciliation`, alguém precisa resolver uma contradição ou uma dúvida; `pending_stage`, etapa que falta; `terminal`, acabou; `unknown`, não se sabe, como em uma issue ainda sem PR; `unavailable`, não foi lido. Um valor fora desta lista aparece como veio. O que está em `decisions` é decisão de uma pessoa, também quando `next_kind` é `action`, e o painel diz isso.
 3. **Impedimentos e achados** em aberto, com a contagem.
 4. **Operações:** finalidade, estado gravado, o que o executor diz agora, e `superseded_by`, se houver. Abrir uma chama `workflow.operation@1` e mostra os eventos.
 5. **O que não se sabe:** fontes não lidas ou lidas em parte, e lacunas. Com `why_withheld`, diz que há uma razão que só a CLI mostra.
@@ -68,30 +68,35 @@ Cada linha é um teste, com respostas gravadas. A primeira que servir vale.
 | --- | --- | --- | --- |
 | E-01 | Workspace em outra máquina | Não suportado, e por quê | Não |
 | E-02 | Sem caminho da `sawe`, ou o programa não existe | Como informar o caminho | Não |
-| E-03 | A saída não é JSON do `protocol` 1, ou passou do limite de tamanho | A `sawe` respondeu algo que não é do contrato; conferir a versão | — |
-| E-04 | `whoami` com `recognized: false` | O código (`NO_PROFILE`, `UNKNOWN_CONSUMER`, `PROFILE_UNREADABLE`…) e o que mudar no perfil | Não |
-| E-05 | Sem associação | Escolha do trabalho, com as sugestões de `workflow.status@1` | Não |
-| E-06 | `POLICY_UNAVAILABLE` | Falta o `opa` nas pastas informadas, ou a política do domínio | Feita |
-| E-07 | `REQUEST_FAILED` | O alvo não é deste perfil, ou a consulta falhou; trocar o trabalho ou ver a CLI | Feita |
-| E-08 | Outro erro ou recusa, também um código novo | O código como veio | Feita |
-| E-09 | O tempo acabou | Sem resposta a tempo. O processo foi encerrado | Feita |
-| E-10 | `ok`, com `next_kind: unavailable` | Que fonte não foi lida e, com `host.doctor@1`, que verificação falhou. Nenhuma recomendação | Feita |
-| E-11 | `ok`, com fonte `partial` | O contexto, com o aviso junto do próximo passo | Feita |
-| E-12 | `ok` | O contexto | Feita |
+| E-03 | A saída não é JSON do `protocol` 1, ou passou de 900 KiB | A `sawe` respondeu algo que não é do contrato; conferir a versão | — |
+| E-04 | Workspace sem perfil associado | O pedido do nome do perfil. Nem `whoami` nem `status` são chamados | Não |
+| E-05 | `whoami` com `recognized: false` | O código (`UNKNOWN_CONSUMER`, `PROFILE_UNREADABLE`, `CONSUMERS_INVALID`, `ROLE_ACTIONS`…), o que mudar no perfil, e a opção de trocar de perfil | Não |
+| E-06 | Perfil reconhecido, sem trabalho associado | Escolha do trabalho, com as sugestões de `workflow.status@1` daquele perfil. Se elas falharem, o código, e o campo para digitar continua | Não |
+| E-07 | `POLICY_UNAVAILABLE` | Falta o `opa` nas pastas informadas, ou a política do domínio | Feita |
+| E-08 | `REQUEST_FAILED` | O alvo não é deste perfil, ou a consulta falhou; trocar o trabalho ou ver a CLI | Feita |
+| E-09 | Outro erro ou recusa, também um código novo | O código como veio | Feita |
+| E-10 | O tempo acabou | Sem resposta a tempo. O processo foi encerrado | Feita |
+| E-11 | `ok`, com `next_kind: unavailable` | Que fonte não foi lida e, com `host.doctor@1`, que verificação falhou. Nenhuma recomendação | Feita |
+| E-12 | `ok`, com qualquer outro `next_kind` e alguma fonte `partial` ou `unavailable` | O contexto, com o aviso junto do próximo passo e, com `host.doctor@1`, que verificação falhou | Feita |
+| E-13 | `ok`, sem nenhuma dessas | O contexto | Feita |
 
-De E-06 a E-09, se houver uma leitura anterior **do mesmo trabalho**, ela continua à vista como velha, com a hora. Um erro nunca vira lista vazia nem "nada pendente".
+**`host.doctor@1`** tem respostas próprias. Tudo funciona: `ok`, com `result.checks`. Algo falhou: `blocked`, código de saída 2, com `details.checks`. O perfil não a lista para o `panel`: `UNKNOWN_CAPABILITY`, e o painel diz como acrescentá-la. Nenhuma das três muda a linha do trabalho na tabela.
+
+O E-12 existe porque o Orca não é necessário para calcular o próximo passo: ele pode falhar e a resposta ainda trazer uma ação.
+
+De E-07 a E-10, se houver uma leitura anterior **do mesmo trabalho**, ela continua à vista como velha, com a hora. Um erro nunca vira lista vazia nem "nada pendente".
 
 ## 5. Requisitos
 
 | ID | Requisito |
 | --- | --- |
-| PN-01 | Argumentos em lista, sem shell. Perfil e alvo com forma inválida são recusados antes de iniciar um processo |
+| PN-01 | Argumentos em lista, sem shell. São recusados, antes de iniciar um processo, um perfil fora de `^[A-Za-z0-9_][A-Za-z0-9_.-]*$` e um alvo ou uma operação vazios, longos demais ou com caractere de controle. Os dois últimos vão dentro do JSON, e por isso não viram opção. A forma `DONO/REPO#N` é do domínio, e quem a julga é a `sawe`: no exemplo documental o alvo é `report` |
 | PN-02 | Um pedido do painel com outra capacidade, outro consumidor ou opção a mais é recusado pelo worker |
 | PN-03 | Uma consulta por vez em cada workspace. Pedir de novo durante uma não inicia outra |
 | PN-04 | A resposta que chega depois de trocar de workspace ou de trabalho não aparece no novo |
 | PN-05 | Trocar o caminho, as pastas, o perfil ou o trabalho descarta a leitura anterior |
 | PN-06 | Um processo que passa do tempo é encerrado, com os filhos dele. O limite sai da medida do lote A |
-| PN-07 | As doze linhas do §4 |
+| PN-07 | As treze linhas do §4, e as três respostas de `host.doctor@1` |
 | PN-08 | Teclado para tudo; foco visível, que não se perde ao atualizar; títulos e listas de verdade; o fim da consulta anunciado em uma frase curta, sem ler o painel inteiro |
 | PN-09 | As cores vêm do Orca e acompanham a troca de tema; contraste de pelo menos 4,5:1 no texto e 3:1 no foco; nada dito só pela cor; legível com zoom de 200% e na menor largura do painel |
 | PN-10 | O painel não usa a rede nem lê o journal, o perfil ou o repositório. Uma busca no código não acha `execute`, `next@1`, `register@1`, `track@1`, `associate@1`, `reconcile@1` nem SQLite |
