@@ -608,6 +608,18 @@ def test_ce_05_a_dismissal_is_seen_also_when_the_rest_of_the_review_is_not_known
     desk.holds(a, "evidence_contradicted")
 
 
+def test_ce_05_a_dismissal_is_seen_also_when_nobody_judged_the_report(desk):
+    """R192-01."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    desk.validate = None
+    entry = next(o for o in desk.run("next", TARGET, "--profile", "p")["operations"] if o["operation_id"] == a)
+    assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_not_read"}]
+    desk.pull.reviews[-1]["state"] = "DISMISSED"
+    entry = next(o for o in desk.run("next", TARGET, "--profile", "p")["operations"] if o["operation_id"] == a)
+    assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_contradicted"}]
+
+
 @pytest.mark.parametrize("first", [0, 1])
 def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
     """R191-05: the same report was published twice, both prove it, and only one was dismissed."""
