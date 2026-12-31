@@ -620,11 +620,8 @@ def test_ce_05_a_dismissal_is_seen_also_when_nobody_judged_the_report(desk):
     assert entry["not_superseded_by"] == [{"operation": b, "why": "evidence_contradicted"}]
 
 
-@pytest.mark.parametrize("first", [0, 1])
-def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
-    """R191-05: the same report was published twice, both prove it, and only one was dismissed."""
-    desk.kind = "technical_review"
-    a, b = reviewed(desk, publishes=False), reviewed(desk)
+def twice(desk, b, first):
+    """The report that proved it, published once more, with a proof of each; ``first``: whether the new one comes first."""
     one = desk.pull.reviews[-1]
     desk.pull.post(one["body"], "review")
     twin = desk.pull.reviews[-1]
@@ -632,9 +629,33 @@ def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
     proof, = desk.told(b)["delivery"]["proofs"]
     other = {**proof, "publication": {**proof["publication"], "number": int(twin["id"].partition("_")[2]), "node": twin["id"]}}
     desk.change(b, "observation", "delivery", "proofs", [proof, other][::-1 if first else 1])
+    return twin
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_ce_05_one_dismissed_proof_is_enough_whichever_comes_first(desk, first):
+    """R191-05: the same report was published twice, both prove it, and only one was dismissed."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    twin = twice(desk, b, first)
     desk.lets_go(a, b)
     twin["state"] = "DISMISSED"
     desk.holds(a, "evidence_contradicted")
+
+
+@pytest.mark.parametrize("text", ["No report here.", ""])
+@pytest.mark.parametrize("first", [0, 1])
+def test_ce_05_a_dismissal_is_seen_also_when_the_text_is_no_report_any_more(desk, first, text):
+    """R192-04: what was contested is the publication, whatever is read in it now; the other copy does not stand for it."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    twin = twice(desk, b, first)
+    twin.update(body=text, includesCreatedEdit=True)
+    desk.lets_go(a, b)  # the one that was edited proves nothing now, and nobody contested the other
+    twin["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+    twin["state"] = "COMMENTED"
+    desk.lets_go(a, b)
 
 
 @pytest.mark.parametrize("state, why", [("PENDING", "evidence_contradicted"), (None, "evidence_not_read"), ("NEW", "evidence_not_read")])

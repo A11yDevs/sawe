@@ -22,7 +22,7 @@ Duas lacunas da E1-b, achadas ao compará-la com a SEP, entram junto.
 
 | ID | Decisão |
 | --- | --- |
-| D-CE-1 | **Evidência contestada.** Uma review `DISMISSED` não sustenta mais a superação: o domínio responde "não" a `stands`, com `evidence_contradicted`. A conclusão de B não muda, porque a publicação aconteceu. A dispensa é olhada em **cada** prova, e antes de tudo o que faltar ler nela: uma review dispensada responde `evidence_contradicted` mesmo sem edição ou commit conhecidos, e basta uma dispensada entre as provas do mesmo parecer. Nada disso fica guardado: a resposta é recalculada a cada leitura. O GitHub não desfaz uma dispensa; a volta só se prova com leitura simulada |
+| D-CE-1 | **Evidência contestada.** Uma review `DISMISSED` não sustenta mais a superação: o domínio responde "não" a `stands`, com `evidence_contradicted`. A conclusão de B não muda, porque a publicação aconteceu. A dispensa é olhada em **cada** prova, e antes de tudo o que faltar ler nela: uma review dispensada responde `evidence_contradicted` mesmo sem edição ou commit conhecidos, ou com um texto que já não é um parecer, e basta uma dispensada entre as provas do mesmo parecer. Nada disso fica guardado: a resposta é recalculada a cada leitura. O GitHub não desfaz uma dispensa; a volta só se prova com leitura simulada |
 | D-CE-2 | **Contratos em software.** `workflow.register@1` não cria mais contrato, e um perfil com `operations.contracts` é erro, com o motivo. Um parecer passa a ser provado como os outros trabalhos: pela publicação atribuída ao despacho. Os contratos já gravados continuam avaliados pelo que o journal tem. Eles não são comparados na superação (`contract_not_compared`): quem os tem pendentes os resolve com a 1.3.0, antes do corte ([plano, §6](plano.md#6-o-corte-na-sua-máquina)). Isso encerra a D-SE-7 |
 | D-CE-3 | **Checagens.** As de software passam a ser `profile`, `runtime` e `model`; a do exemplo documental, `executor`. `held` e a superação só olham as checagens que o domínio faz, também em observação antiga. Um perfil que ainda cite `authorization` ou `permissions` na conformidade é erro, com o motivo, **nos dois domínios**: o exemplo documental, que hoje não confere a conformidade do perfil, passa a conferir |
 | D-CE-4 | **O requisito de skill sai junto.** A única verificação de skill está dentro de `permissions`, e diz que o agente *podia* carregá-la, e não que a carregou. `requires` nos papéis do perfil, `operations.permission_sets` e `permissions` numa finalidade são erro, com o motivo. A compatibilidade passa a julgar só se o perfil observado é um dos esperados: sem `permissions_not_observed`, sem hora da leitura e sem perguntar nada a `opencode debug agents`. A SEP chama a skill de requisito metodológico; observá-la de verdade fica para uma decisão futura |
@@ -79,6 +79,7 @@ Duas lacunas da E1-b, achadas ao compará-la com a SEP, entram junto.
 | A mesma, com revisão nova | A segura |
 | Dispensada, com edição ou commit desconhecidos | A segura, `evidence_contradicted`, e não `evidence_not_read` |
 | Duas provas do mesmo parecer, uma dispensada, em qualquer ordem | A segura, `evidence_contradicted` |
+| Duas provas do mesmo parecer, a dispensada com o texto trocado ou apagado | A segura, `evidence_contradicted` |
 | Lida de novo num estado aceito (só em simulação) | A solta |
 | Review de B `PENDING` | A segura, `evidence_contradicted` |
 | Review de B sem estado conhecido | A segura, `evidence_not_read` |
@@ -92,7 +93,7 @@ Duas lacunas da E1-b, achadas ao compará-la com a SEP, entram junto.
 
 ## 6. Mutações focais
 
-Cada uma tem de derrubar um teste: aceitar `DISMISSED` em `stands`; olhar a dispensa só depois de `witness`, ou só na primeira prova; fazer `DISMISSED` desfazer a conclusão de B; olhar todas as checagens gravadas; tratar checagem ausente como satisfeita; criar contrato em `register`; dar operação com contrato por provada só pela publicação; comparar operações com contrato em software; escolher o domínio pelas capacidades; aceitar em silêncio cada configuração antiga, também no exemplo documental; deixar um comando retirado no parser; dar ao Orca ou ao GitHub um argumento que escreve.
+Cada uma tem de derrubar um teste: aceitar `DISMISSED` em `stands`; olhar a dispensa só depois de `witness`, ou só na primeira prova, ou só entre os pareceres aceitos; fazer `DISMISSED` desfazer a conclusão de B; olhar todas as checagens gravadas; tratar checagem ausente como satisfeita; criar contrato em `register`; dar operação com contrato por provada só pela publicação; comparar operações com contrato em software; escolher o domínio pelas capacidades; aceitar em silêncio cada configuração antiga, também no exemplo documental; deixar um comando retirado no parser; dar ao Orca ou ao GitHub um argumento que escreve.
 
 ## 7. Limites
 
