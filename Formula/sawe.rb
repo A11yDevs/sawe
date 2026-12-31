@@ -2,8 +2,8 @@
 class Sawe < Formula
   desc "Observes, records and verifies the work of agents"
   homepage "https://github.com/A11yDevs/sawe"
-  url "https://github.com/A11yDevs/sawe.git", revision: "6e5a00c62cee00e62e4f8770e223058dce858c0f"
-  version "1.4.0-pre1"
+  url "https://github.com/A11yDevs/sawe.git", revision: "7cc6686bde08d39a5e4d215b050a352717964416"
+  version "1.4.0-pre2"
   head "https://github.com/A11yDevs/sawe.git", branch: "main"
 
   depends_on "gh"
@@ -60,6 +60,50 @@ class Sawe < Formula
     sha256 "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
   end
 
+  # What the validator of ACP of a profile asks for: it runs with this Python, if the profile names no other.
+  resource "attrs" do
+    url "https://files.pythonhosted.org/packages/92/bc/6d77147126e7a81d55e070bd81afc89fdfaf515864afa20c1c63c4b9188b/attrs-26.2.0-py3-none-any.whl", using: :nounzip
+    sha256 "8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410"
+  end
+
+  resource "jsonschema" do
+    url "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl", using: :nounzip
+    sha256 "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+  end
+
+  resource "jsonschema-specifications" do
+    url "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl", using: :nounzip
+    sha256 "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+  end
+
+  resource "referencing" do
+    url "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl", using: :nounzip
+    sha256 "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+  end
+
+  resource "rpds-py" do
+    on_macos do
+      on_arm do
+        url "https://files.pythonhosted.org/packages/a7/db/11931315c30431b1371761808358e77620365b7906f3cd804ce7586ee596/rpds_py-2026.12.2-cp313-cp313-macosx_11_0_arm64.whl", using: :nounzip
+        sha256 "e3ed3e61f29b8f22d91e800cf27b775dfe6069462a86bb5a4121c8ff0a6ee751"
+      end
+      on_intel do
+        url "https://files.pythonhosted.org/packages/9b/54/c41e79d686a9eeb51bed3c4715bd131b1254664d5b600ba742af47fb0c59/rpds_py-2026.12.2-cp313-cp313-macosx_10_12_x86_64.whl", using: :nounzip
+        sha256 "11b5a280bea0aca3bd83feeb6242936e89ff03a527ad27cade040e2d59d195e4"
+      end
+    end
+    on_linux do
+      on_arm do
+        url "https://files.pythonhosted.org/packages/4a/04/8d0da5ba0a44c82e92ad3f8c28cfed1b3ac2ac7df5e6f7485040be85c913/rpds_py-2026.12.2-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", using: :nounzip
+        sha256 "6885748ebe0e4e703fa4837496f44833e9b11a6a45be63414f98e8f0c9a98487"
+      end
+      on_intel do
+        url "https://files.pythonhosted.org/packages/8c/44/b8418e71d6bffe76552139f1f5e82315f9bead4bdd42be4a2b77a1977589/rpds_py-2026.12.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", using: :nounzip
+        sha256 "ab65e50ee17fdc6bffc64aaf4b5c904b1f0b022f9f823fdfe01929f8e6c2752c"
+      end
+    end
+  end
+
   resource "setuptools" do
     url "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", using: :nounzip
     sha256 "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
@@ -89,6 +133,7 @@ class Sawe < Formula
   test do
     ENV["XDG_CONFIG_HOME"] = testpath/"config"
     ENV["XDG_STATE_HOME"] = testpath/"state"
+    system libexec/"bin/python", "-c", "import jsonschema"
     assert_match "sawe-setup", shell_output("#{bin}/sawe-setup --help")
     # The rules are the native part. Without a configuration the answer is "blocked", with exit code 1.
     assert_match '"check": "rules", "ok": true', shell_output("#{bin}/sawe host.diagnose@1 '{}'", 1)

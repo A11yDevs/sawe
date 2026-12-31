@@ -18,6 +18,7 @@ Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambient
 | D-IN-6 | **A conversão só acontece a pedido,** depois de mostrar o que muda e de uma cópia da pasta inteira. Uma pendência antiga no journal, ou um journal que não se lê, a impede. A `sawe` continua recusando o formato antigo |
 | D-IN-7 | **Tudo ou nada.** O resultado é lido antes em uma cópia, como a `sawe` o leria. Um arquivo que ainda seria recusado é dito pelo nome, e nada é escrito |
 | D-IN-8 | **Um aceite do painel, com o pacote.** O roteiro do §7 da [especificação do painel](especificacao-painel.md) é feito com o pacote da candidata, e serve à E2-d e à E3. Se a wheel, o plugin ou o Orca mudar depois, a combinação nova é conferida, como já era |
+| D-IN-9 | **O que o validador de ACP pede vem na fórmula.** Ele roda com o Python da `sawe`, se o perfil não disser outro, e precisa do `jsonschema`. No aceite, sem ele, nenhum parecer foi julgado, e `host.doctor@1` dizia que tudo funcionava. Fora do Homebrew, instala-se o `jsonschema` no ambiente da `sawe`, ou o perfil diz outro Python em `acp_validator_python`. A `sawe` mesma não precisa dele. **`host.doctor@1` passa a rodar o validador de cada perfil**, com um envelope vazio, e acusa o que não roda, como `profile:NOME:acp-validator`. Um consumidor só vê o do seu perfil |
 
 ## 3. Requisitos
 
@@ -32,8 +33,9 @@ Quem instala a 1.4.0 precisa escolher um Python de 3.11 a 3.14, criar um ambient
 | IN-07 | Um perfil que ainda seria recusado para tudo, e é dito pelo nome |
 | IN-08 | Política mudada pela pessoa, perfil já em dia e perfil de outro domínio ficam como estão; um arquivo que é link continua link |
 | IN-09 | A fórmula instala, e o teste dela passa, no Linux (workflow `Formula`) e em um Mac (à mão) |
+| IN-10 | `host.doctor@1` acusa o validador que não roda, só ao perfil dele, e não confunde um envelope recusado com um validador que falta |
 
-IN-01 a IN-08 estão em `tests/test_setup.py`.
+IN-01 a IN-08 e IN-10 estão em `tests/test_setup.py`.
 
 ## 4. O que não resolve
 
