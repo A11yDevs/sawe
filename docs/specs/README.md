@@ -2,9 +2,11 @@
 
 Cada incremento do SAWE é especificado antes de ser implementado ([ciclo](../../AGENTS.md#the-cycle-of-an-increment)). Esta pasta guarda o que o Developer recebe. Ela não descreve o estado do código, que está em [current.md](../architecture/current.md), nem o andamento, que está nas [issues](https://github.com/A11yDevs/sawe/issues).
 
-## Em andamento: 1.4.0 (SEP-0006)
+## Publicada: 1.4.0 (SEP-0006)
 
-Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b também ([#190](https://github.com/A11yDevs/sawe/pull/190)), e o merge ratificou as decisões D-SE; a E1-c também ([#193](https://github.com/A11yDevs/sawe/pull/193)), e o merge ratificou as D-CE; a E1-d também ([#195](https://github.com/A11yDevs/sawe/pull/195)), e o merge ratificou as D-UG. Na E2, o merge da [#194](https://github.com/A11yDevs/sawe/pull/194) ratificou as D-PN, e o da [#198](https://github.com/A11yDevs/sawe/pull/198), as D-IN. A E3 está em andamento.
+As [notas](../releases/1.4.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.4.0) saiu em 31/12/2026, com a wheel `92e7dae1…59de1d90`, do commit `0b61578`: CI, formal e Compatibility verdes no merge, e a wheel baixada dela tem esse SHA-256.
+
+Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP-0006](../architecture/sep/sep-0006-delimitacao-de-responsabilidade.md)). Ratificada em 30/12/2026, no merge da [#188](https://github.com/A11yDevs/sawe/pull/188). A E1-a está em `main` ([#189](https://github.com/A11yDevs/sawe/pull/189)); a E1-b também ([#190](https://github.com/A11yDevs/sawe/pull/190)), e o merge ratificou as decisões D-SE; a E1-c também ([#193](https://github.com/A11yDevs/sawe/pull/193)), e o merge ratificou as D-CE; a E1-d também ([#195](https://github.com/A11yDevs/sawe/pull/195)), e o merge ratificou as D-UG. Na E2, o merge da [#194](https://github.com/A11yDevs/sawe/pull/194) ratificou as D-PN, e o da [#198](https://github.com/A11yDevs/sawe/pull/198), as D-IN. A E3 terminou com a publicação.
 
 | Arquivo | O que é |
 | --- | --- |

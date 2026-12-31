@@ -185,7 +185,8 @@ def test_the_consumers_change_nothing_that_a_command_says(room):
 def test_the_class_of_each_capability_is_only_here():
     assert {name: of.kind for name, of in CAPABILITIES.items()} == {
         **dict.fromkeys(("domain.list@1", "domain.show@1", "profile.list@1", "profile.show@1", "workflow.context@1", "workflow.operation@1",
-                         "workflow.status@1", "host.doctor@1", "workflow.reconcile.preview@1", "workflow.plan@1", "planning.verify@1"), QUERY),
+                         "workflow.status@1", "host.doctor@1", "workflow.reconcile.preview@1", "workflow.plan@1", "workflow.plan.check@1",
+                         "planning.verify@1"), QUERY),
         **dict.fromkeys(("workflow.next@1", "workflow.register@1", TRACK, "workflow.associate@1", "workflow.reconcile@1"), LOCAL),
         **dict.fromkeys(("workflow.dispatch@1", "workflow.close@1", "workflow.recover@1"), SENSITIVE)}
     assert {name for name, of in CAPABILITIES.items() if of.operation} == {

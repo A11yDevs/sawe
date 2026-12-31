@@ -1,6 +1,6 @@
 # E3: a candidata da 1.4.0
 
-**Estado:** etapa autorizada pelo mantenedor em 31/12/2026, sem a publicação, que pede outro sim. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 e a D-CA-7, pelo merge da [#203](https://github.com/A11yDevs/sawe/pull/203). O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
+**Estado:** concluída. A etapa e, depois, a publicação foram autorizadas pelo mantenedor em 31/12/2026, e a [1.4.0](https://github.com/A11yDevs/sawe/releases/tag/v1.4.0) saiu nesse dia. As decisões D-CA-1 a D-CA-5 foram ratificadas pelo merge da [#199](https://github.com/A11yDevs/sawe/pull/199). A D-CA-6 e a D-CA-7, pelo merge da [#203](https://github.com/A11yDevs/sawe/pull/203). O que a E3 cumpre está no [plano](plano.md#5-critérios-de-saída) (R6-06 e R6-07).
 
 ## 1. Decisões
 
@@ -40,7 +40,7 @@ Sobre o commit do merge da PR que mudou o pacote por último.
 | 8. Autorizar a publicação, com a tag `v1.4.0` no commit da candidata e a wheel qualificada | Mantenedor |
 | 9. PR que faz o `install.sh` instalar a wheel publicada, pelo SHA-256, e registra a release; no plugin, o README deixa de dizer que a 1.4.0 não saiu | Arquiteto; mantenedor mescla |
 
-Entre os passos 8 e 9, o `install.sh` ainda instala a `main`.
+Os passos 1 a 8 estão feitos. O merge da PR que traz esta frase é o passo 9, e desde ele o `install.sh` instala a release.
 
 ## 4. Instalar a candidata
 
@@ -48,7 +48,7 @@ Entre os passos 8 e 9, o `install.sh` ainda instala a `main`.
 SAWE_WHEEL=/caminho/sawe_engine-1.4.0-py3-none-any.whl SAWE_WHEEL_SHA256=... sh install.sh
 ```
 
-O instalador guarda no ambiente qual wheel instalou. Para voltar à `main`, basta rodá-lo sem as duas variáveis. O journal e a configuração não mudam.
+O instalador guarda no ambiente qual wheel instalou. Sem as duas variáveis, ele instala a release. O journal e a configuração não mudam.
 
 ## 5. A segunda candidata
 
@@ -63,7 +63,7 @@ A primeira saiu de `db607e7`, com o SHA-256 `4057bcddb3c2a3b7cfdd4bc31afc645ab0f
 
 A qualificação do §2 foi repetida inteira.
 
-**A segunda saiu de `0b61578`, com o SHA-256 `92e7dae1dbe0cb4c4e9b96ea36537b121a6dc0706f5bf459eb242db659de1d90`.** É a que se propõe publicar, com a tag nesse commit.
+**A segunda saiu de `0b61578`, com o SHA-256 `92e7dae1dbe0cb4c4e9b96ea36537b121a6dc0706f5bf459eb242db659de1d90`.** É a publicada, com a tag nesse commit.
 
 | ID | Resultado, em 31/12/2026 |
 | --- | --- |

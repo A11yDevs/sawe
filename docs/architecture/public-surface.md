@@ -37,7 +37,9 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 ## Nomes
 
-`?` marca o que pode faltar. As tabelas trazem o que é exigido em toda resposta `ok`; uma resposta pode ter mais campos, e quem consome ignora os que não conhece.
+`?` marca o que pode faltar. As tabelas trazem o que é exigido em toda resposta `ok`, salvo o que tem `?`; uma resposta pode ter mais campos, e quem consome ignora os que não conhece.
+
+**`workflow.plan.check@1`** entra na 1.5.0. Avalia de nenhum a 64 passos, e só `valid` é `ok`: as outras respostas estão em `details.status` ([quais são](current.md#plano-proposto)). O `based_on` dela é o `base.sha256` de `workflow.plan@1`, que também o traz desde a 1.5.0. Lá, `base` é opcional no tipo, porque `planning.verify@1` recebe planos guardados de antes; na resposta ela vem sempre, e é `null` se nada foi avaliado.
 
 <!-- surface-2:start -->
 | Nome | Classe | Entrada | Só no domínio |
@@ -54,6 +56,7 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `host.doctor@1` | `query` | vazia | — |
 | `workflow.reconcile.preview@1` | `query` | `operation` | `software-development` |
 | `workflow.plan@1` | `query` | `target`, `goal?`, `max_depth?`, `max_states?`, `pddl?`, `ir?` | — |
+| `workflow.plan.check@1` | `query` | `target`, `steps[].action`, `steps[].capability?`, `steps[].purpose?`, `goal?`, `catalog?`, `based_on?` | — |
 | `planning.verify@1` | `query`, neutra | `workflow.plan.output@1` | — |
 | `workflow.next@1` | `local` | `target`, `compact?` | — |
 | `workflow.register@1` | `local` | `target`, `dispatch`, `purpose`, `finding?` (software-development), `head?` (software-development), `base?` (software-development) | — |
@@ -117,6 +120,21 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `workflow.plan@1` | `steps[].human_only` | booleano |
 | `workflow.plan@1` | `steps[].expected_only` | booleano |
 | `workflow.plan@1` | `steps[].predicted_only` | booleano |
+| `workflow.plan@1` | `base?.sha256` | texto |
+| `workflow.plan.check@1` | `shadow` | booleano |
+| `workflow.plan.check@1` | `domain` | texto |
+| `workflow.plan.check@1` | `work_unit` | texto ou `null` |
+| `workflow.plan.check@1` | `profile` | texto |
+| `workflow.plan.check@1` | `status` | texto |
+| `workflow.plan.check@1` | `reasons[].code` | texto |
+| `workflow.plan.check@1` | `steps[].action` | texto |
+| `workflow.plan.check@1` | `steps[].capability` | texto ou `null` |
+| `workflow.plan.check@1` | `steps[].stage` | texto |
+| `workflow.plan.check@1` | `steps[].human_only` | booleano |
+| `workflow.plan.check@1` | `steps[].expected_only` | booleano |
+| `workflow.plan.check@1` | `steps[].predicted_only` | booleano |
+| `workflow.plan.check@1` | `steps[].admitted` | booleano |
+| `workflow.plan.check@1` | `base.sha256` | texto |
 | `planning.verify@1` | `status` | texto |
 | `workflow.next@1` | `work_unit` | texto |
 | `workflow.next@1` | `next` | texto |

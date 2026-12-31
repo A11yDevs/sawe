@@ -27,7 +27,7 @@ CAPABILITIES: Mapping[str, Capability] = {
     "workflow.context@1": Capability(QUERY), "workflow.operation@1": Capability(QUERY, True),
     "workflow.status@1": Capability(QUERY), "host.doctor@1": Capability(QUERY),
     "workflow.reconcile.preview@1": Capability(QUERY, True),
-    "workflow.plan@1": Capability(QUERY), "planning.verify@1": Capability(QUERY),
+    "workflow.plan@1": Capability(QUERY), "workflow.plan.check@1": Capability(QUERY), "planning.verify@1": Capability(QUERY),
     "workflow.next@1": Capability(LOCAL),
     "workflow.register@1": Capability(LOCAL), "workflow.track@1": Capability(LOCAL, True),
     "workflow.associate@1": Capability(LOCAL, True), "workflow.reconcile@1": Capability(LOCAL, True),

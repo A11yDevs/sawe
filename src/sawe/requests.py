@@ -97,17 +97,33 @@ def next_of(ctx: Context) -> Mapping[str, Any]:
     return ctx.runtime.compact(result) if ctx.args.compact else result
 
 
-def plan(ctx: Context) -> Mapping[str, Any]:
-    """A plan in shadow mode, over a copy of the journal: nothing is created, written or executed."""
+def _planned(ctx: Context, capability: str, **more: Any) -> dict[str, Any]:
+    """What the domain answers over a copy of the journal: nothing is created, written or executed."""
     limits = planning.Limits(ctx.args.max_depth, ctx.args.max_states)
     with closing(JournalReading(ctx.journal_path)) as journal:
-        result = dict(ctx.ask("plan", ctx.args.target, capability="workflow.plan@1", journal=journal, goal=ctx.args.goal,
-                              limits=limits, declared=ctx._resolved[1].capabilities))
+        return {"base": None, **ctx.ask("plan", ctx.args.target, capability=capability, journal=journal, goal=ctx.args.goal,
+                                        limits=limits, declared=ctx._resolved[1].capabilities, **more)}
+
+
+def plan(ctx: Context) -> Mapping[str, Any]:
+    """A plan in shadow mode."""
+    result = _planned(ctx, "workflow.plan@1")
     if not ctx.args.pddl and isinstance(result.get("pddl"), Mapping):  # the digests always; the texts when asked
         result["pddl"] = {k: v for k, v in result["pddl"].items() if k.endswith("_sha256")}
     if not ctx.args.ir and isinstance(result.get("model"), Mapping):  # the model's digests always; its parts when asked
         result["model"] = {k: v for k, v in result["model"].items() if k not in ("domain", "problem")}
     return result
+
+
+# What an answer of ``check`` has, always. ``base`` is null when nothing was read that a plan could start from.
+CHECKED = ("shadow", "domain", "work_unit", "profile", "catalog", "goal", "base", "status", "steps", "reasons")
+
+
+def check(ctx: Context) -> Mapping[str, Any]:
+    """Whether the model admits, over what is there now, the steps that somebody proposes. It authorizes nothing."""
+    given = {k: v for k in ("steps", "catalog", "based_on") if (v := getattr(ctx.args, k, None)) is not None}
+    result = _planned(ctx, "workflow.plan.check@1", proposed=given)
+    return {k: result[k] for k in CHECKED}
 
 
 def operation(ctx: Context) -> Mapping[str, Any]:

@@ -61,7 +61,8 @@ class Runtime(Protocol):
 
     def plan(self, journal: JournalReading, profile: ProjectProfile, target: str, *, declared: Collection[str], goal: str | None,
              limits: Any, **parameters: Any) -> Mapping[str, Any]:
-        """``declared``: the capabilities that its domain names."""
+        """``declared``: the capabilities that its domain names. One that takes ``proposed`` hands it to ``sawe.planning_basis.observed``,
+        and has ``workflow.plan.check@1`` too: it is given only for that one."""
 
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]:
         """Of what all the profiles use. It runs nothing that a profile names."""
