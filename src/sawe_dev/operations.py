@@ -15,6 +15,7 @@ from sawe.managed import CONDITIONAL, PROVEN, SATISFIED, UNKNOWN, VIOLATED
 from sawe.snapshot import matches
 
 from .findings import Normalized
+from .published import DISMISSED
 
 # Capabilities whose worker may be writing a correction.
 CORRECTING = frozenset({"dispatch_developer"})
@@ -255,6 +256,8 @@ def stands(record: Mapping[str, Any], accepted: Sequence[Mapping[str, Any]], rep
         proofs = [p for p in recorded_proofs(delivery) if p["report"] == report]
         found = [witness(p, published, repository, pr) for p in proofs]
         there = next((artifact for artifact, _ in found if artifact is not None), None)
+        if there is not None and there.get("state") == DISMISSED:  # it was published, and does not stand any more (SEP-0006, §6)
+            return False, None
         if there is not None:
             dates.append(moment(there["snapshot"]))
         elif report in unjudged or any(why in _UNTOLD for _, why in found) or any(

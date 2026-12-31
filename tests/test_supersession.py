@@ -369,3 +369,13 @@ def test_nothing_of_what_it_was_given_is_changed():
     before = deepcopy(of)
     relation(of)
     assert of == before
+
+
+@pytest.mark.parametrize("answer", ["violated", "unknown", "conditional"])
+def test_ce_03_a_check_that_the_domain_does_not_make_any_more_holds_nothing(answer):
+    """What was recorded of it is there, and is no requirement. What the domain still makes holds as before, also if nobody recorded it."""
+    done = {"conflicting_operation_pending": False, "operation_outcome_unproven": False}
+    gone = ["operation_outcome_unproven", "operation_pending"]
+    assert let_go({**FINE, "grant": answer}, FINE) == (gone, dict.fromkeys(NAMES, []), done)
+    assert let_go({**FINE, "grant": answer, "executor": "violated"}, FINE) == (gone[:1], dict.fromkeys(NAMES, ["A"]), done)
+    assert let_go({"executor": "satisfied", "grant": "satisfied"}, FINE) == (gone[:1], dict.fromkeys(NAMES, ["A"]), done)

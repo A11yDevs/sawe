@@ -15,8 +15,9 @@ from sawe.coordination import Problem
 
 COMMENT, REVIEW = "issue_comment", "review"
 SCOPES = {COMMENT: "comments", REVIEW: "reviews"}
+DISMISSED = "DISMISSED"  # it was published, and somebody contested it later
 PENDING = "PENDING"  # a review that only its author sees
-SUBMITTED_REVIEW_STATES = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+SUBMITTED_REVIEW_STATES = ("COMMENTED", "APPROVED", "CHANGES_REQUESTED", DISMISSED)
 
 
 def version_of(body: str) -> str:

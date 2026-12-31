@@ -554,6 +554,56 @@ def test_se_a_a_publication_that_is_edited_or_taken_away_supersedes_nothing_unti
     desk.lets_go(a, b)
 
 
+def reviewed(desk, publishes=True):
+    """An assessment that the worker published as a review, as whoever is dispatched for one does."""
+    operation, execution = desk.starts(None if publishes else "2026-01-02 10:00:00", role="reviewer")
+    if publishes:
+        desk.pull.report("technical-review")
+        desk.host.publish(execution, desk.pull)
+    desk.host.finish(execution)
+    assert desk.track(operation)["state"] == ("committed" if publishes else "worker_completed")
+    return operation
+
+
+def test_ce_05_a_review_that_was_dismissed_supersedes_nothing_until_it_is_back(desk):
+    """D-CE-1: evidence that is contested does not stand, and what was published was published all the same."""
+    desk.kind = "technical_review"
+    a, b = reviewed(desk, publishes=False), reviewed(desk)
+    review = desk.pull.reviews[-1]
+    was, recorded = review["state"], desk.dumped(b)
+    for state in ("APPROVED", "CHANGES_REQUESTED", "COMMENTED"):
+        review["state"] = state
+        desk.lets_go(a, b)
+    review["state"] = "DISMISSED"
+    desk.holds(a, "evidence_contradicted")
+    assert desk.track(b)["state"] == "committed" and desk.dumped(b) == recorded
+    desk.pull.head = H3  # a new revision neither brings the first back nor makes this one stand
+    desk.holds(a, "evidence_contradicted")
+    review["state"] = was
+    desk.lets_go(a, b)
+
+
+def test_ce_05_what_was_dismissed_before_it_was_followed_is_still_what_was_published(desk):
+    """The operation did what it was asked for, and its evidence does not stand for another."""
+    desk.kind = "technical_review"
+    a = reviewed(desk, publishes=False)
+    operation, execution = desk.starts(None, role="reviewer")
+    desk.pull.report("technical-review")
+    desk.host.publish(execution, desk.pull)
+    desk.host.finish(execution)
+    desk.pull.reviews[-1]["state"] = "DISMISSED"
+    assert desk.track(operation)["state"] == "committed"
+    desk.holds(a, "evidence_contradicted")
+
+
+@pytest.mark.parametrize("state, why", [("PENDING", "evidence_contradicted"), (None, "evidence_not_read"), ("NEW", "evidence_not_read")])
+def test_ce_05_a_review_that_nobody_sees_or_in_a_state_that_is_not_known(desk, state, why):
+    desk.kind = "technical_review"
+    a, _ = reviewed(desk, publishes=False), reviewed(desk)
+    desk.pull.reviews[-1]["state"] = state
+    desk.holds(a, why)
+
+
 @pytest.mark.parametrize("channel", ["comments", "reviews"])
 def test_se_a_what_was_not_all_read_says_nothing_of_the_evidence(desk, channel):
     a, b = desk.fails(), desk.proves()
