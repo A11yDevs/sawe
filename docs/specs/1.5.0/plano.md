@@ -16,7 +16,7 @@
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Em `main`:** `sawe-setup --planning`, pela #207 ([especificação](especificacao-instalacao-existente.md)) |
-| **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | Nada: P3-a e P1-b em `main` ([especificação](especificacao-etapas.md), [prompt](prompt-etapas.md)) | ET-01 a ET-13, com os dois domínios respondendo pelo contrato. O desenho é aceite da P4 |
+| **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | Em `main` ([#211](https://github.com/A11yDevs/sawe/pull/211)) ([especificação](especificacao-etapas.md), [prompt](prompt-etapas.md)) | ET-01 a ET-13, com os dois domínios respondendo pelo contrato. O desenho é aceite da P4 |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas. **Feito** em 01/01/2027 ([resultados](roteiro-orca.md#resultados)) |
 | **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: em `main`; P1-b ([#209](https://github.com/A11yDevs/sawe/pull/209)) e P1-c ([#11](https://github.com/A11yDevs/sawe-orca-plugin/pull/11)): em `main` | Aceite em instalação nova e existente |
 | **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-c ([prompt](prompt-painel-atualizacao.md)) | Dois perfis com journals diferentes não se misturam |
@@ -37,7 +37,7 @@ Em 01/01/2027 o mantenedor pediu PRs empilhadas e mais autonomia, sem que ningu�
 
 | Repositório | Ordem da pilha |
 | --- | --- |
-| SAWE | P3-c (#211), depois P4-a. Esta documentação (#212) é independente |
+| SAWE | P4-a, sobre a `main`, que já tem a P3-c (#211). Esta documentação (#212) é independente |
 | Painel | P2-a (PR 12), P2-b, P4-b, P4-c, P6. Da P4-b em diante, as respostas gravadas usam o commit aprovado do SAWE de que precisam |
 
 O merge é na ordem da pilha e é ele que ratifica. Uma correção em uma PR de baixo desce para as de cima por merge, sem reescrever histórico. Uma dúvida de especificação que se pode desfazer é decidida pelo Architect e anotada na PR.
@@ -72,7 +72,7 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 
 **Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
 
-**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0. As D-IE-1 a D-IE-13, no merge da P3-b, a [#207](https://github.com/A11yDevs/sawe/pull/207), em 01/01/2027. As D-P1-1 a D-P1-8, a D-P1-10 e a D-P1-11, no merge da P1-a, a [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10), no mesmo dia.
+**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0. As D-IE-1 a D-IE-13, no merge da P3-b, a [#207](https://github.com/A11yDevs/sawe/pull/207), em 01/01/2027. As D-P1-1 a D-P1-8, a D-P1-10 e a D-P1-11, no merge da P1-a, a [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10), no mesmo dia. As D-ET-1 a D-ET-15, no merge da P3-c, a [#211](https://github.com/A11yDevs/sawe/pull/211), no mesmo dia.
 
 **À parte:** a #103 foi encerrada como não realizada em 01/01/2027, por decisão do mantenedor (D-SEP7-10).
 

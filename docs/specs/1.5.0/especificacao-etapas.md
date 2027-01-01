@@ -1,6 +1,6 @@
 # P3-c: o estado das etapas
 
-**Estado:** proposta. As D-ET se ratificam no merge do código. **Base:** `main@ef0b11f`. **Anexos:** [prompt](prompt-etapas.md) e [protótipo](prototipo-etapas.patch), descartável.
+**Estado:** em `main`. As D-ET-1 a D-ET-15 foram ratificadas em 01/01/2027, no merge da [#211](https://github.com/A11yDevs/sawe/pull/211). **Base:** `main@ef0b11f`. **Anexos:** [prompt](prompt-etapas.md) e [protótipo](prototipo-etapas.patch), descartável.
 
 **Mudou com a revisão da [#210](https://github.com/A11yDevs/sawe/pull/210):** como se descobre o suporte (R210-01), os casos de ausente, nulo e vazio (R210-02), a origem de cada impedimento (R210-03), a ordem entre relatos (R210-04) e `missing` na reconciliação (R210-05). O protótipo foi refeito com os cinco. O Developer já tinha achado parte deles ao começar o código, e também o que por nome não sai (§1 e D-ET-11).
 
