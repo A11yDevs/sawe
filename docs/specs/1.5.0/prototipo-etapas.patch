@@ -1,0 +1,204 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index 5a4579a..1cc304e 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -41,7 +41,7 @@ from sawe.managed import SATISFIED, UNKNOWN, assess, comply, next_state, unaccep
+ from sawe.mediation import Prepared
+ from sawe.rules import Module, Rules
+ from sawe.snapshot import matches
+-from sawe.transitions import evaluate, propose
++from sawe.transitions import evaluate, explained, propose
+ from sawe.work_unit import ResourceRef, WorkUnit
+ 
+ DOMAIN, EXECUTOR, NAMESPACE = "documents-demo", "local-demo", "demo-library"
+@@ -561,7 +561,8 @@ class DocumentsHost:
+                      "quote": contexts.quoted(f["problem"])} for f in artifacts["validation"][1].get("findings", ())]
+         return contexts.assemble(
+             journal, domain=DOMAIN, work_unit=target, profile=profile.name, goal=now["goal"], snapshot=now["snapshot"],
+-            now={k: now[k] for k in ("next", "next_kind")},
++            now={**{k: now[k] for k in ("next", "next_kind")}, "detail": {"stages": {"path": None, "actions": explained(now["facts"], TRANSITIONS, human=HUMAN, held=self._holds(
++                profile, self._records(journal, target), {o["operation_id"]: o["releases"] for o in now["operations"] if "releases" in o}))}}},
+             records=[{"ref": name, "by": content.get("producer"), "about": content.get("of"),
+                       "current": matches(content.get("of") or {}, {k: now["snapshot"][k] for k in content.get("of") or {}})}
+                      for name, (found, content, _) in artifacts.items() if found],
+diff --git a/src/sawe/capabilities.py b/src/sawe/capabilities.py
+index c58a5cb..a774e67 100644
+--- a/src/sawe/capabilities.py
++++ b/src/sawe/capabilities.py
+@@ -93,7 +93,7 @@ CARDS: Mapping[str, Card] = {
+     "domain.show@1": Card("The domain, and what it can do.", NAMED, {"name": S, "version": S, "capabilities": A}, {"name": "demo"}),
+     "profile.list@1": Card("The profile in use.", EMPTY, {"profiles": A}, {}),
+     "profile.show@1": Card("The profile, without its values.", NAMED, {"name": S, "domain": S, "config_keys": A}, {"name": "demo"}),
+-    "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B), {
++    "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B, stages=B), {
+         "domain": S, "work_unit": S, "profile": S, "now.next": S_OR_NULL, "now.next_kind": S, "snapshot": O, "sources": O, "gaps": A},
+         {"target": WORK, "compact": True}, extended=True),
+     OBSERVE: Card("One operation, and for which consumer each event was asked.", OF, {
+@@ -297,7 +297,9 @@ class _Apart(JournalReading):
+ def _context(ctx: requests.Context) -> Mapping[str, Any]:
+     with closing(_Apart(ctx.journal_path, ctx.runtime.domain, ctx.profile.name)) as journal:
+         result = ctx.ask("context", ctx.args.target, capability="workflow.context@1", journal=journal)
+-    return context.compact(result) if ctx.args.compact else result
++    result, stages = context.staged(result)
++    result = context.compact(result) if ctx.args.compact else result
++    return {**result, "now": {**result["now"], "stages": stages}} if ctx.args.stages else result
+ 
+ 
+ def _register(ctx: requests.Context) -> Mapping[str, Any]:
+@@ -436,7 +438,7 @@ class _Judged:
+             if record is not None and (record["domain"], record["profile"]) != mine:
+                 raise _Outside("REQUEST_FAILED")
+         return SimpleNamespace(**{
+-            "operation": None, "compact": False, "goal": None, "max_depth": planning.Limits.max_depth,
++            "operation": None, "compact": False, "stages": False, "goal": None, "max_depth": planning.Limits.max_depth,
+             "max_states": planning.Limits.max_states, "pddl": False, "ir": False, **given, "capability": self._name,
+             "handler": HANDLERS.get(self._name), "profile": host.profile, "config_dir": host.layout.root, "state_dir": host.state_dir})
+ 
+diff --git a/src/sawe/context.py b/src/sawe/context.py
+index 4b606f4..6726de3 100644
+--- a/src/sawe/context.py
++++ b/src/sawe/context.py
+@@ -174,6 +174,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
+     incomplete = [name for name, status in inputs.items() if status == PARTIAL]
+     if missing or set(incomplete) - set(apart):
+         gone = set(concluded)
++        gone.add("stages")
+         now = {**{k: None if k in gone else v for k, v in now.items()}, "next": None, "next_kind": WITHHELD}
+         if isinstance(now.get("detail"), Mapping):
+             now["detail"] = {k: v for k, v in now["detail"].items() if k not in gone}
+@@ -198,6 +199,16 @@ def _size(view: Mapping[str, Any]) -> int:
+     return len(json.dumps(view, ensure_ascii=False))
+ 
+ 
++def staged(context: Mapping[str, Any]) -> tuple[Mapping[str, Any], Any]:
++    """(the context without its stages, the stages): they are told only to who asks. A domain that tells none has None."""
++    now = context.get("now")
++    if not isinstance(now, Mapping) or not isinstance(now.get("detail"), Mapping) or "stages" not in now["detail"]:
++        return context, None
++    detail = dict(now["detail"])
++    stages = detail.pop("stages")
++    return {**context, "now": {**{k: v for k, v in now.items() if k != "detail"}, **({"detail": detail} if detail else {})}}, stages
++
++
+ def _without(value: Any, name: str) -> tuple[Any, int]:
+     """``value`` without any key ``name``, and how many there were."""
+     if isinstance(value, Mapping):
+diff --git a/src/sawe/transitions.py b/src/sawe/transitions.py
+index 1731612..c87156d 100644
+--- a/src/sawe/transitions.py
++++ b/src/sawe/transitions.py
+@@ -81,6 +81,26 @@ def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+     return evaluated
+ 
+ 
++def explained(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], *, guards: Mapping[str, bool] = GUARDS,
++              human: Mapping[str, bool] | None = None, waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
++              prevented: Mapping[str, Sequence[str]] | None = None, uncertain: Iterable[str] = ()) -> list[dict]:
++    """What ``evaluate`` says of each transition, for whoever shows it: ``admitted`` is None when only what is not known stops it.
++
++    ``unmet``: each fact that is not as it has to be, with what it is. ``because``: the reasons that are not facts.
++    ``uncertain``: the ones of these that only say that it is not known whether something prevents it.
++    """
++    declared, waived, told = {t["name"]: t for t in validate_transitions(list(transitions))}, set(waived), []
++    for one in evaluate(facts, declared.values(), guards=guards, human=human, waived=waived, held=held, prevented=prevented):
++        needs = {**guards, **declared[one["name"]]["requires"],
++                 **({k: v for k, v in (human or {}).items() if k not in waived} if one["human_only"] else {})}
++        unmet = [{"fact": f, "expected": needs[f], "found": facts.get(f)} for f in one["unmet"] if f in needs]
++        because = [f for f in one["unmet"] if f not in needs]
++        contrary = bool(set(because) - set(uncertain)) or any(u["found"] is not None for u in unmet)
++        told.append({"action": one["name"], "stage": one["stage"], "capability": one["capability"], "human_only": one["human_only"],
++                     "admitted": one["eligible"] or (False if contrary else None), "unmet": unmet, "because": because})
++    return told
++
++
+ def propose(evaluated: Sequence[Mapping[str, Any]], facts: Mapping[str, Any], *, uncertain: bool = False,
+             held: bool = False, pending_stage: str | None = None, undecided: bool = False) -> tuple[str, str]:
+     """(label, kind): the first eligible transition, else why there is none.
+diff --git a/src/sawe_dev/context.py b/src/sawe_dev/context.py
+index 8fea636..5279a4c 100644
+--- a/src/sawe_dev/context.py
++++ b/src/sawe_dev/context.py
+@@ -11,8 +11,8 @@ from typing import Any, Iterable, Mapping, Sequence
+ 
+ from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
+ 
+-from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
+-from .operations import is_followed, moment
++from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states, explain_transitions
++from .operations import OVERLAP_UNKNOWN, is_followed, moment
+ from .projection import reference
+ from .published import Published
+ 
+@@ -32,7 +32,14 @@ def now(result: Mapping[str, Any], addresses: Mapping[str, str]) -> dict[str, An
+                        for required, states in ((True, checks["states"]), (False, checks["optional"]))
+                        for name, state in states.items() if state != "passed"],
+             "class": {k: work[k] for k in ("name", "status", "reason", "impact") if work.get(k)}}
+-    return {**view, "detail": {"transitions": result["transitions"], "gates": result["gates"],
++    told = result.get("basis")
++    # Over, or of an unknown revision: nothing was evaluated, and only the first says that there is nothing to do.
++    actions = explain_transitions(*(told[k] for k in ("facts", "transitions", "waived", "held", "prevented")), uncertain=(OVERLAP_UNKNOWN,)) if told else (
++        [] if result["next_kind"] == "terminal" else None)
++    # With publications that nobody read, one that was not found may be there.
++    unsure = any(not c["complete"] for c in ((result.get("publications") or {}).get("coverage") or {}).values())
++    stages = {"path": [{**s, "report": "unknown"} if unsure and s["report"] == "none" else s for s in result.get("path", ())], "actions": actions}
++    return {**view, "detail": {"stages": stages, "transitions": result["transitions"], "gates": result["gates"],
+                                "completed_stages": result["completed_stages"],
+                                "historical_stages": result["historical_stages"]}}
+ 
+diff --git a/src/sawe_dev/findings.py b/src/sawe_dev/findings.py
+index 88843a2..c25b06b 100644
+--- a/src/sawe_dev/findings.py
++++ b/src/sawe_dev/findings.py
+@@ -25,7 +25,7 @@ from dataclasses import dataclass
+ from typing import Any, Iterable, Mapping, Sequence
+ 
+ from sawe import snapshot as snapshots
+-from sawe.transitions import evaluate
++from sawe.transitions import evaluate, explained
+ 
+ # Classification of one finding at the current snapshot.
+ RESOLVED = "resolved"
+@@ -361,6 +361,14 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
+     return {name: expected for name, expected in MERGE_READINESS.items() if name not in set(waived)}
+ 
+ 
++def explain_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], waived: Iterable[str] = (),
++                        held: Mapping[str, Any] | None = None, prevented: Mapping[str, Sequence[str]] | None = None,
++                        uncertain: Iterable[str] = ()) -> list[dict]:
++    """The same, told for whoever shows it."""
++    return explained(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
++                     human=MERGE_READINESS, waived=waived, held=held, prevented=prevented, uncertain=uncertain)
++
++
+ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+                          waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+                          prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
+diff --git a/src/sawe_dev/observation.py b/src/sawe_dev/observation.py
+index 8a39548..48287a7 100644
+--- a/src/sawe_dev/observation.py
++++ b/src/sawe_dev/observation.py
+@@ -437,5 +437,10 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
+         "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
+                             "optional": optional, "awaiting_approval": list(awaiting_approval)},
+         # What was declared is told also when none was evaluated: the steps that somebody proposes are of them.
+-        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions]} if basis else {}),
++        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions], "path": [
++            {"stage": stage, "report": "current" if stage in completed else "earlier" if stage in historical else
++             "unknown" if not snapshot_known or any(report_stages.get(r["report_type"]) == stage for r in [*unverifiable, *observed_only]) else "none",
++             # Over: nobody asks for it any more. Undecided: nobody knows whether it is asked for.
++             "missing": None if next_kind in ("terminal", "reconciliation") or stage in undecided else stage not in progress}
++            for stage in lifecycle]} if basis else {}),
+     }
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 91ccdc3..5e226f3 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -966,7 +966,7 @@ class OrcaRuntime:
+         if read is not None:
+             link = self._link(journal, profile, repository, pr, read.pull)
+             identifier = link["unit"]
+-            result, normalized, untold = self._state(journal, profile, pr, read, link)
++            result, normalized, untold = self._state(journal, profile, pr, read, link, evaluated_with=True)
+             # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
+             if "classification" not in untold and (
+                     "publications" not in untold or projected.stands_without_publications(result)) and ("checks" not in untold or projected.stands_without_checks(result)):

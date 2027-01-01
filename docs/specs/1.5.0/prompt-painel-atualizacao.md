@@ -24,4 +24,6 @@ Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin
 
 **Limites:** nada roda no Mac do mantenedor, sem dependência nova, sem tag e sem release. Nenhuma leitura vai para o disco. `agent:read` é a única permissão nova. Se a medida passar de 500 chamadas, ou se a realidade diferir da especificação, pare e relate.
 
+**Aceite no Orca, uma vez só,** depois da P2-b e antes do painel 0.2.0, com autorização própria do mantenedor. Ele junta o que a P1-c deixou para o Orca aberto com o que a P2 acrescenta: um agente em `blocked` e um em `waiting`, e a comparação do caminho do worktree de uma **operação real já em andamento** com o do workspace. Não se despacha nada para isso: se não houver operação, o resultado é "não testado", e o caso real da 1.5 confere. Escreva o roteiro no README da P2-b; não o rode.
+
 **No relatório de cada PR:** cada requisito com o teste que falha sem ele; cada mutação com o teste que derruba; a medida do §4, na P2-a; capturas na menor largura, nos dois temas, com dados fictícios; as D-P2 que o merge ratifica; linhas a mais e a menos; o que não foi provado.
