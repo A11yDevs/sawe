@@ -1,6 +1,6 @@
 # P1: configuração, diagnóstico e associação no painel
 
-**Estado:** a P1-a está em `main` do painel, e o merge dela ratificou as D-P1, menos a D-P1-9, que é da P1-b. O mantenedor retomou o desenvolvimento do painel em 01/01/2027. **Base:** painel 0.1.0 (`A11yDevs/sawe-orca-plugin`) e `main` do SAWE em `fb2237a`. **Anexo:** [prompt da P1-a](prompt-painel-configuracao.md). Vale a [especificação da 1.4.0](../1.4.0/especificacao-painel.md), com o que este texto muda.
+**Estado:** em `main`. A P1-a e a P1-c ([#11](https://github.com/A11yDevs/sawe-orca-plugin/pull/11)) no painel, e a P1-b ([#209](https://github.com/A11yDevs/sawe/pull/209)) no SAWE. Os merges ratificaram as D-P1. Falta o aceite no Orca, que se faz junto com o da P2. O mantenedor retomou o desenvolvimento do painel em 01/01/2027. **Base:** painel 0.1.0 (`A11yDevs/sawe-orca-plugin`) e `main` do SAWE em `fb2237a`. **Anexo:** [prompt da P1-a](prompt-painel-configuracao.md). Vale a [especificação da 1.4.0](../1.4.0/especificacao-painel.md), com o que este texto muda.
 
 ## 1. O problema
 
@@ -29,8 +29,8 @@ Conferido com a `sawe` de `main`, em pasta temporária, e nas respostas gravadas
 | Lote | Onde | O que | Depende de |
 | --- | --- | --- | --- |
 | **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | **Em `main`** desde 01/01/2027, pela [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10) |
-| **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Nada: a [#207](https://github.com/A11yDevs/sawe/pull/207) já está em `main`. Pode começar ([prompt](prompt-diagnostico-sawe.md)) |
-| **P1-c** | Painel | Sugestão pelo lugar da operação | Nada: a P1-a já está em `main`. Pode começar ([prompt](prompt-painel-lugar.md)) |
+| **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Em `main`, pela [#209](https://github.com/A11yDevs/sawe/pull/209) ([prompt](prompt-diagnostico-sawe.md)) |
+| **P1-c** | Painel | Sugestão pelo lugar da operação | Em `main`, pela [#11](https://github.com/A11yDevs/sawe-orca-plugin/pull/11) ([prompt](prompt-painel-lugar.md)) |
 
 O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quando vem; sem ele, o painel diz que não sabe.
 
@@ -96,7 +96,7 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | P1-12 | Teclado, foco, leitor de tela, contraste e 200%, como na PN-08 e na PN-09, também na lista de opções |
 | P1-13 | O README e o texto de ajuda dizem que o agente que coordena deve chamar `host.whoami@1` ao começar. O painel não vê as permissões da plataforma dele, e diz isso |
 | P1-14 | PN-01 a PN-15 continuam valendo, salvo o que a D-P1-1 e a D-P1-4 mudam |
-| P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; sem acesso à pasta de estado ou ao arquivo, só a verificação `journal` falha; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos |
+| P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; sem acesso à pasta de estado ou ao arquivo, só a verificação `journal` falha; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos. Um caminho que não serve não é um journal ausente (R209-01): outra coisa no lugar do arquivo ou da pasta, ou um link quebrado que impede criá-lo, é `ok: false` e `present: false` |
 | P1-17 | O nome do workspace está no cabeçalho, no título das opções e no formulário, e muda junto com o contexto. O README e a ajuda do painel dizem que, com mais de uma janela do Orca, o painel pode mostrar o workspace de outra, e que o nome mostrado é o que vale |
 
 **P1-c, depois da P1-a:**
