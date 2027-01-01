@@ -1,7 +1,8 @@
-"""What the candidate wheel reads of the journals that 0.9.0, 1.1.0 and 1.3.0 wrote (CE-04 and CE-13 of the E1-c of 1.4.0).
+"""What the candidate wheel reads of the journals that 0.9.0, 1.1.0, 1.3.0 and 1.4.0 wrote (CE-04 and CE-13 of the E1-c of 1.4.0).
 
-1.3.0 is the last version that executes something. The journals are written by each old wheel with the scripts of the tree of
-1.3.0, over its simulated Orca and GitHub, and the candidate only reads them: it tells the same that who wrote them tells, and
+1.3.0 is the last version that executes something. The journals of until then are written by each old wheel with the scripts of the
+tree of 1.3.0, over its simulated Orca and GitHub; those of 1.4.0, that records only by name, by its wheel with ``write_named.py``, over
+the tests of its own tree. The candidate only reads them: it tells the same that who wrote them tells, and
 leaves the file as it was, byte for byte. Going back and forth between versions (CP-01 to CP-23) was proven until 1.3.0, by its own
 tree, and ended there: the candidate starts, publishes, closes and recovers nothing (D-CE-13).
 
@@ -23,7 +24,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent / "compat"
-NAMES = {"0.9.0": "BASE", "1.1.0": "PREVIOUS", "1.3.0": "LAST", "candidate": "CANDIDATE"}
+NAMES = {"0.9.0": "BASE", "1.1.0": "PREVIOUS", "1.3.0": "LAST", "1.4.0": "NAMED", "candidate": "CANDIDATE"}
 PLAIN = ("ext-submitted", "dev-submitted", "dev-failed-untracked", "dev-failed", "dev-worker_completed", "dev-abandoned",
          "dev-committed", "dev-uncertain", "arch-to-publish", "arch-published-untracked", "arch-committed")
 GUIDED = ("dev-submitted", "dev-failed-untracked", "dev-ended-undelivered", "dev-worker_completed", "dev-delivered-untracked",
@@ -31,8 +32,12 @@ GUIDED = ("dev-submitted", "dev-failed-untracked", "dev-ended-undelivered", "dev
           "arch-committed")
 # A call that was not sent, and an operation that was reopened: only 1.2.0 and 1.3.0 record them.
 HELD = ("unsent", "reopened-not_committed", "reopened-failed")
+# What 1.4.0 records, in the two domains: one that goes on, one without proof, the same with another that proves it, and the real case.
+BY_NAME = (*(f"{domain}-{state}" for domain in ("documents", "software") for state in ("submitted", "worker_completed", "superseded")),
+           "software-pushed-again")
 WRITTEN = [*((version, "plain", name) for version in ("0.9.0", "1.1.0", "1.3.0") for name in PLAIN),
-           *(("1.3.0", "guided", name) for name in GUIDED), *(("1.3.0", "held", name) for name in HELD)]
+           *(("1.3.0", "guided", name) for name in GUIDED), *(("1.3.0", "held", name) for name in HELD),
+           *(("1.4.0", "named", name) for name in BY_NAME)]
 
 
 @pytest.fixture(scope="session")
@@ -49,10 +54,10 @@ def wheels():
 def run(wheels, version: str, script: Path, *args) -> str:
     # The environment is built from scratch, so that PYTHONPATH=src never leaks in.
     python, tree = wheels[version]
-    last = wheels["1.3.0"][1]
+    tests = wheels["1.4.0" if version == "1.4.0" else "1.3.0"][1]
     got = subprocess.run([python, str(script), *map(str, args)], capture_output=True, text=True, cwd="/", env={
         "PATH": os.environ["PATH"], "HOME": "/nonexistent", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(script.parent),
-        "SAWE_COMPAT_TESTS": f"{last}/tests", "DOCS": f"{tree}/examples/documents"})
+        "SAWE_COMPAT_TESTS": f"{tests}/tests", "DOCS": f"{tree}/examples/documents"})
     assert got.returncode == 0, got.stderr[-3000:]
     return got.stdout
 
@@ -76,7 +81,7 @@ def written(wheels, tmp_path_factory):
             shutil.rmtree(out, ignore_errors=True)
             given = [of(version, "guided")] if kind == "held" else []
             out.mkdir(parents=True)
-            run(wheels, version, scripts / f"write_{kind}.py", *given, out)
+            run(wheels, version, (HERE if kind == "named" else scripts) / f"write_{kind}.py", *given, out)
             for journal in out.glob("*/state/journal.db"):
                 settled(journal)
             made.add(out)
@@ -102,6 +107,12 @@ def test_ce13_the_candidate_reads_what_each_version_wrote_and_changes_no_byte(wh
         assert [one["state"] for _, one in told["show"].values()] == ["intended"]
     if kind == "guided":  # the basis of a guided step has no command any more, and is still told
         assert all("guided_basis" in {e["kind"] for e in one["events"]} for _, one in told["show"].values())
+    if kind == "named":  # for which consumer each thing was recorded is still told
+        asked = [[json.loads(e["detail"])["by"] for e in one["events"] if e["kind"] == "requested"] for _, one in told["show"].values()]
+        assert all(asked) and all(by == {"consumer": "coordinator", "assurance": "declared"} for of in asked for by in of)
+        states = {"superseded": ["worker_completed", "committed"], "again": ["worker_completed", "committed"]}
+        last = name.rpartition("-")[2]
+        assert sorted(one["state"] for _, one in told["show"].values()) == sorted(states.get(last, [last]))
 
 
 @pytest.mark.parametrize("version", ("0.9.0", "1.1.0", "1.3.0"))
@@ -138,6 +149,18 @@ def test_cp17_packages_come_from_site_packages_and_match_expected_versions(wheel
         told, *files = json.loads(run(wheels, version, probe))
         assert told == (declared if version == "candidate" else version)
         assert all("site-packages" in file and str(ROOT / "src") not in file for file in files), files
+
+
+def test_going_back_to_1_4_0_needs_the_profile_of_before(wheels, tmp_path):
+    """It refuses every consumer of a profile that plans, as the candidate writes it (D-IE-9), and the candidate takes the one of before."""
+    probe = tmp_path / "probe.py"
+    probe.write_text("import json, pathlib, sys\nfrom sawe.consumers import Invalid, declared\n"
+                     "try:\n    print(json.dumps(sorted(declared(json.loads(pathlib.Path(sys.argv[1]).read_text())['config']))))\n"
+                     "except Invalid:\n    print('null')\n")
+    now, before = (Path(wheels[version][1]) / "src/sawe_orca/profiles/new.json" for version in ("candidate", "1.4.0"))
+    told = {(version, file): json.loads(run(wheels, version, probe, file)) for version in ("candidate", "1.4.0") for file in (now, before)}
+    assert told == {("candidate", now): ["coordinator", "panel", "planner"], ("candidate", before): ["coordinator", "panel"],
+                    ("1.4.0", now): None, ("1.4.0", before): ["coordinator", "panel"]}
 
 
 def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
