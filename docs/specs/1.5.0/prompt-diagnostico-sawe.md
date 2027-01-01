@@ -15,8 +15,8 @@ Você é o Developer do SAWE. Faça **uma PR**, com o lote **P1-b** da [especifi
 - `version` e `present` são opcionais no contrato: uma resposta da 1.4.0, sem eles, continua válida no tipo. A página diz em que versão começam. Não os ponha entre os campos exigidos.
 - `ok` da verificação `journal` não muda: um journal ausente continua `ok: true`, porque uma instalação nova não está errada.
 - A consulta não cria o journal, nem a pasta dele, nem abre o que só quer saber se existe.
-- Se não der para saber se o arquivo existe, por falta de permissão na pasta, `present` não vem. Não saber não é `false`.
-- `host.doctor@1` usa a mesma função `installation`: ganha `present` na verificação `journal`, e a PR diz isso. Não ganha `version`.
+- Hoje, sem permissão na pasta de estado, a consulta inteira falha. Passa a falhar só a verificação `journal`: `ok: false`, com `path` e `detail`, e as outras continuam. Se não der para saber se o arquivo existe, `present` não vem; se existe e não se lê, é `true`. Não saber não é `false`, em nenhuma versão do Python aceita: em algumas, `is_file` devolve `False` quando falta permissão.
+- `host.doctor@1` não muda: por nome, ele responde só `check` e `ok` de cada verificação.
 - As tabelas da página são geradas do arquivo da superfície. Mude o arquivo e copie a saída.
 - Se um golden mudar, diga qual e por quê na PR.
 

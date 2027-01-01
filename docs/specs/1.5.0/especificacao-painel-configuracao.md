@@ -71,7 +71,7 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | DG-11 | Journal com `present: false` | "Não há journal em CAMINHO. Confira se a pasta de estado é a de quem coordena." |
 | DG-12 | Journal presente, sem operação pendente | "Há journal em CAMINHO, e nenhuma operação pendente deste perfil" |
 | DG-13 | Journal sem `present` na resposta | "Esta versão da sawe não diz se o journal existe" |
-| DG-14 | Journal com `ok: false` | É de outro formato, com a citação |
+| DG-14 | Journal com `ok: false` | Que o journal em CAMINHO não pode ser lido, com a citação, que diz o motivo: outro formato, ou falta de acesso. Até a P1-c, o painel diz só "de outro formato" |
 | DG-15 | Pastas-base relativas | O texto de hoje |
 | DG-16 | Workspace em outra máquina, ou máquina desconhecida | O de hoje. O diagnóstico desta máquina continua disponível, e diz que é dela |
 | DG-17 | `gh-auth`, `orca` ou `orca-workers` com `ok: false` | O de hoje, e só com perfil |
@@ -104,6 +104,7 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | ID | Requisito |
 | --- | --- |
 | P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas |
+| P1-18 | O texto da DG-14 não afirma que o journal é de outro formato: diz que não pode ser lido, e cita o motivo. Vale no diagnóstico e nas opções |
 
 **Mutações.** Cada uma derruba um teste: associar sozinho com uma opção só; sugerir pela branch; esconder que um perfil não foi perguntado; dizer "nenhuma operação pendente" com um perfil recusado; aceitar um perfil vindo da página; passar `--profile` a `host.diagnose@1`, ou chamar outra consulta sem ele; usar outra `sawe` quando o caminho informado está errado; tratar `present` ausente como journal presente; mostrar `detail` como HTML; oferecer o trabalho de um workspace em outra máquina; gravar a escolha de uma geração antiga; juntar o mesmo trabalho de dois perfis; tirar a tradução de um código declarado; tirar o nome do workspace das opções.
 
