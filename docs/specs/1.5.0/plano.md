@@ -15,7 +15,7 @@
 | --- | --- | --- | --- | --- |
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
-| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
+| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Código escrito:** `sawe-setup --planning` ([especificação](especificacao-instalacao-existente.md)) |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
 | **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: nada; P1-b, no SAWE: merge da P3-b; P1-c: P1-a | Aceite em instalação nova e existente |
@@ -27,9 +27,9 @@
 
 **Paralelo:** a trilha P3 e a trilha P1 e P2 não têm arquivo em comum. Elas se encontram na P4. Dentro de cada repositório, uma PR por vez nos mesmos arquivos.
 
-### O que a P3-b precisa resolver
+### O que a P3-b resolve
 
-O `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Proposta: se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O catálogo e as listas do perfil só mudam a pedido, sempre mostrados antes de gravar. O detalhe está na [especificação da P3-b](especificacao-instalacao-existente.md).
+Na 1.4.0, o `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Agora, se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O catálogo e as listas do perfil só mudam a pedido, sempre mostrados antes de gravar. O detalhe está na [especificação da P3-b](especificacao-instalacao-existente.md).
 
 ## 3. A 1.4.0 não é tocada
 

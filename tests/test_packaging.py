@@ -113,7 +113,7 @@ def test_the_rules_and_the_machines_go_in_the_package():
     and the list of what ``install.sh`` installs are."""
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert data == {"*": ["rules/*.clp", "machines/*.jsonc"],
-                    "sawe_orca": ["domains/*/domain.json", "domains/*/policies/*.rego", "profiles/*.json", "requirements.txt"]}
+                    "sawe_orca": ["domains/*/domain.json", "domains/*/policies/*.rego", "profiles/*.json", "policies.json", "requirements.txt"]}
     for file in [*SRC.rglob("*.clp"), *SRC.rglob("*.jsonc")]:
         assert (file.parent.parent / "__init__.py").is_file(), file
 

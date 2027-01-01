@@ -647,6 +647,10 @@ class OrcaRuntime:
     def check_profile(self, profile: ProjectProfile) -> None:
         self._rules(profile)
 
+    def check_planning(self, profile: ProjectProfile, declared: Iterable[str]) -> None:
+        """Whether the catalog that the profile names is of its transitions, as ``plan`` takes them. ``PlanningError`` says why not."""
+        planning.catalog(planning.enabled(profile.config, planned.OFFERED), self._default_transitions(profile), capabilities=declared)
+
     @staticmethod
     def _compatibility(expectation: Mapping[str, Any], seen: Mapping[str, Any] | None) -> dict[str, Any]:
         """Whether who acted is of the profiles the purpose asks for, as its session tells."""
