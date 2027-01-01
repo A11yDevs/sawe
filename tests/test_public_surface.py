@@ -233,9 +233,45 @@ def test_p1_15_no_journal_is_told_and_is_not_wrong_and_none_is_made(home, opa):
 def test_p1_15_a_journal_is_present_also_when_it_is_no_good(home, opa):
     Journal(home.state / "journal.db")
     assert journal(home) == {"ok": True, "present": True}
+    (home.state / "journal.db").rename(home.state / "real.db")
+    (home.state / "journal.db").symlink_to("real.db")
+    assert journal(home) == {"ok": True, "present": True}
     (home.state / "journal.db").write_text("no journal")
     found = journal(home)
     assert (found["ok"], found["present"]) == (False, True) and "format" in found["detail"]
+
+
+def test_p1_15_what_is_in_the_place_of_the_journal_or_of_its_folder_is_wrong(home, opa):
+    """There is no journal, and none can be made there: it is not as in a new installation (R209-01)."""
+    (home.state / "journal.db").mkdir(parents=True)
+    assert journal(home) == {"ok": False, "present": False, "detail": "what is there is not a regular file"}
+    shutil.rmtree(home.state)
+    home.state.write_text("a file")
+    found = journal(home)
+    assert (found["ok"], found["present"]) == (False, False) and "Not a directory" in found["detail"]
+    assert home.state.read_text() == "a file"
+
+
+@pytest.mark.parametrize("broken", [".", "..", "journal.db"], ids=["folder", "folder above", "file"])
+def test_p1_15_a_link_to_nothing_where_no_journal_can_be_made_is_wrong(home, opa, broken):
+    """As of a disk that is not there now. ``Journal`` could not make one (R209-01)."""
+    link, gone = Path(os.path.normpath(home.state / broken)), home.root.parent / "gone"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(gone / "journal.db" if broken == "journal.db" else gone)
+    assert journal(home) == {"ok": False, "present": False, "detail": f"{link} is a link to something that is not there"}
+    assert link.is_symlink() and not gone.exists()
+    with pytest.raises((OSError, sqlite3.Error)):
+        Journal(home.state / "journal.db")
+
+
+def test_p1_15_a_link_to_a_journal_that_can_be_made_is_as_no_journal(home, opa):
+    home.state.mkdir(parents=True)
+    there = home.root.parent / "there"
+    there.mkdir()
+    (home.state / "journal.db").symlink_to(there / "real.db")
+    assert journal(home) == {"ok": True, "present": False} and not list(there.iterdir())
+    Journal(home.state / "journal.db")
+    assert journal(home) == {"ok": True, "present": True}
 
 
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), OSError(5, "Input/output error")], ids=["permission", "io"])
