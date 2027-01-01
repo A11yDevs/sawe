@@ -473,7 +473,13 @@ Débitos e a semântica de `unmet`/`unproven`, remetidos ao F03, estão no [road
 
 - **Cada passo** diz se foi admitido (`admitted`) e se depende de algo só previsto (`relies_on_predicted`). Um fato tocado por um passo anterior é previsto, mesmo com o valor que foi lido. `workflow.plan@1` diz o mesmo, pela mesma regra.
 - **As regras** são as do planejador (`sawe.planning.plan`, com `proposed`). Um domínio a oferece se o `plan` do seu runtime aceita `proposed`.
-- **Quem já instalou** só a tem depois de o nome entrar na política do domínio instalado e na lista do consumidor. O `sawe-setup` ainda não faz isso (P3-b).
+- **Quem já instalou** só a tem depois de o nome entrar na política do domínio instalado e na lista do consumidor. O `sawe-setup` cuida disso (P3-b, [especificação](../specs/1.5.0/especificacao-instalacao-existente.md), D-IE-1 a D-IE-13):
+  - **A política** que a pessoa não mudou, pelo SHA-256 (`src/sawe_orca/policies.json`), é trocada pela desta versão, com cópia e pergunta. Outra fica como está. Quem muda a política distribuída acrescenta ali o SHA-256 dela.
+  - **`sawe-setup --planning`** liga os perfis de software que já existem: `planning`, se faltar, com `dev.review-cycle@2`; o consumidor `planner`; e as consultas que faltam em `planner`, `coordinator` e `panel`. Só acrescenta. Antes, confere o catálogo com as transições de cada perfil e pergunta à política, pelo OPA; se um dos dois não serve, nada é escrito. Um perfil novo já nasce assim, e, se a política recusa ou o catálogo não serve, o `sawe-setup` avisa. Um perfil atual sem consumidores só ganha o `planner`; `coordinator` e `panel` só entram na conversão de um de antes da 1.4.0.
+  - **Links:** nada do domínio é escrito nem apagado através de um link abaixo da raiz da configuração.
+  - **Entre ler e escrever:** se algo da configuração mudou, ou do domínio de fora que um perfil nomeia por caminho, ele para e pede para rodar de novo.
+  - **Uma escrita que falha** é desfeita. Se não der, ele diz que ficou pela metade, e os comandos para devolver tudo. Uma queda de energia não está coberta.
+  - **Voltar para a 1.4.0** pede a cópia da configuração, ou, se há links nela, os comandos que o `sawe-setup` mostra: ela recusa todos os consumidores de um perfil que lista `workflow.plan.check@1`. O journal serve às duas.
 
 <a id="passo-guiado-g1"></a>
 ## Passo guiado (G-1, [#89](https://github.com/A11yDevs/sawe/issues/89))

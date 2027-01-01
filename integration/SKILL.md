@@ -1,6 +1,6 @@
 ---
 name: sawe-pilot
-description: Resume a work with what is known of it (workflow.context@1), read SAWE's view of a PR lifecycle (workflow.next@1), follow the operations you dispatched (workflow.register@1, workflow.track@1) and inspect the journal for the Orca pilot, without launching live workers.
+description: Resume a work with what is known of it (workflow.context@1), read SAWE's view of a PR lifecycle (workflow.next@1), ask for a plan and whether another one holds (workflow.plan@1, workflow.plan.check@1), follow the operations you dispatched (workflow.register@1, workflow.track@1) and inspect the journal for the Orca pilot, without launching live workers.
 ---
 SAWE is in shadow mode: it informs, the workflow decides. It never authorizes anything.
 
@@ -8,20 +8,23 @@ SAWE is in shadow mode: it informs, the workflow decides. It never authorizes an
 
 There is one form: a name with its version, and a JSON as the last argument, with the profile and the consumer that the maintainer gave you first. `sawe --profile PROFILE --consumer CONSUMER host.whoami@1 '{}'` answers whether the profile has that consumer. If you were given none, ask the maintainer for one. The consumer says what may be asked with that name. It does not prove who you are, and it authorizes nothing: use the one you were given, and no other.
 
-The maintainer declares them in the profile, and the names that are not listed answer as if they did not exist. For one that coordinates and a panel that only reads:
+The maintainer declares them in the profile, and the names that are not listed answer as if they did not exist. For one that coordinates, one that plans and a panel that only reads:
 
 ```json
 {"operations": {"consumers": {
-  "coordinator": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "workflow.next@1", "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1"]},
-  "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1"]}}}}
+  "coordinator": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "workflow.next@1", "workflow.register@1", "workflow.associate@1", "workflow.track@1", "workflow.reconcile@1", "workflow.plan@1", "workflow.plan.check@1"]},
+  "planner": {"capabilities": ["workflow.context@1", "workflow.plan@1", "workflow.plan.check@1"]},
+  "panel": {"capabilities": ["workflow.context@1", "workflow.status@1", "workflow.operation@1", "host.doctor@1", "workflow.plan@1"]}}}}
 ```
 
-Below, each one is called by its name alone. This is how it is written, with `P` the profile, `C` the consumer, `T` the work (`OWNER/REPO#N`), `D` the dispatch (`ctx_…`) and `O` the operation, which may also be given by its dispatch:
+Below, each one is called by its name alone. This is how it is written, with `P` the profile, `C` the consumer, `T` the work (`OWNER/REPO#N`), `D` the dispatch (`ctx_…`), `SHA` the `base.sha256` of a plan and `O` the operation, which may also be given by its dispatch:
 
 | To | Write |
 | --- | --- |
 | Know where a work is | `sawe --profile P --consumer C workflow.context@1 '{"target":"T","compact":true}'` |
 | Know what is next | `sawe --profile P --consumer C --mode execute workflow.next@1 '{"target":"T","compact":true}'` |
+| Ask for a plan | `sawe --profile P --consumer C workflow.plan@1 '{"target":"T"}'` |
+| Ask whether your plan holds | `sawe --profile P --consumer C workflow.plan.check@1 '{"target":"T","based_on":"SHA","steps":[{"action":"request_correction"}]}'` |
 | Register a dispatch | `sawe --profile P --consumer C --mode execute workflow.register@1 '{"target":"T","dispatch":"D","purpose":"U","finding":["K"]}'` |
 | Track it | `sawe --profile P --consumer C --mode execute workflow.track@1 '{"operation":"O"}'` |
 | Say which PR it is of | `sawe --profile P --consumer C --mode execute workflow.associate@1 '{"operation":"O","pr":N}'` |
@@ -31,7 +34,7 @@ Below, each one is called by its name alone. This is how it is written, with `P`
 | Check the installation and its programs | `sawe --profile P --consumer C host.doctor@1 '{}'` |
 | Know why a configuration is refused | `sawe host.diagnose@1 '{}'` |
 
-What records needs `--mode execute`, before the name. The commands of before 1.4.0, such as a word with no version, are gone: they answer nothing on stdout and exit with 1.
+Always give the JSON as the argument, and close the input with `</dev/null`: without the JSON, and with an input that is open and empty, the command waits and says nothing. What records needs `--mode execute`, before the name. The commands of before 1.4.0, such as a word with no version, are gone: they answer nothing on stdout and exit with 1.
 
 `sawe --profile P --consumer C reflect.list@1 '{}'` lists what you may ask, and `reflect.describe@1` tells the types of one. The answer is in `result` or, when it is no success, in `details`. `REQUEST_FAILED`, or a `why` that is `PROFILE_UNREADABLE`, `ROLE_ACTIONS` or `CONSUMERS_INVALID`: ask `host.diagnose@1`, which needs no profile, and give the maintainer what it says of the profile and of the domain; do not edit them. `UNKNOWN_CAPABILITY`: ask `host.whoami@1`; if `recognized` is false, tell the maintainer its `why`; if it is true, your consumer has not that capability: pass on what is needed, and do not look for another way. With `NOT_ADMITTED`, `STATE_UNKNOWN` or `CHANGED_MEANWHILE` nothing is wrong with the command: what is known does not allow the record now. With `prepared`, something was recorded before the refusal. With `uncertain`, **do not repeat the command**: something may have been recorded. Observe the operation with `workflow.operation@1`: `events[].by` says for which consumer each record was asked, and `null` that nobody said. `RECORDED_OTHERWISE` means that the dispatch you are registering is already recorded with another purpose, target or findings, and that nothing changed: observe the one in `details.operation`, and do not register it with other values. With `created: false` the same record was already there. `why_withheld` says that there is a reason that is not told by name: tell the maintainer which capability answered it, and do not guess it. This mediates what you ask; it is not a sandbox, and going round it with another program is not allowed to you.
 
@@ -70,6 +73,36 @@ If SAWE and the workflow disagree, follow the workflow and record: PR, HEAD, `ne
 `transition` identifies the recommended transition; use it, not the stage label, when recording a decision. `required_checks: not_required` means the branch requires none; look at `optional_checks` before asking for a merge decision.
 
 `class` is the class of work read from the title and the changed files; it decides which reviews are expected. The Architect is dispensed only if the PR description has the line `Architectural impact: none` and the files do not contradict it. With `impact_unknown`, request the architectural review or ask the maintainer; never add that line yourself. `merge_ready` without an Architect report is normal for classes whose path has none. It still only means that the maintainer can be asked.
+
+## Plans
+
+A plan says which steps lead to a goal from what is known now. Neither a plan nor a judgement of one authorizes, dispatches or records anything: after a dispatch, register it with `workflow.register@1`, as always.
+
+1. Ask for the plan (`workflow.plan@1`) before you propose another. With `goal_satisfied` there are no steps, because there is nothing to propose. `search_limit` and `abstain` have no steps either, and are not a plan: do not give them back as a proposal.
+2. To propose other steps, ask `workflow.plan.check@1`, with the `base.sha256` of that plan in `based_on`. Each step has the `action`, by the name that the plan gives in `actions`.
+3. Do what its `status` asks for:
+
+   | `status` | What to do |
+   | --- | --- |
+   | `valid` | Take it to who coordinates. If that is you, confirm the step against the workflow and the current authorization before you dispatch. It is no authorization |
+   | `stale` | What was read has changed. Ask for the plan again |
+   | `unknown` | Say what is missing, from `reasons`. It is not a refusal |
+   | `inadmissible` | Do not go on with it. Read `reasons` |
+   | `invalid_proposal`, `limit` | Correct the steps: `reasons` says which one is not of the catalog, or that there are too many |
+
+Only the first step is about now. The others rest on effects that have not happened yet (`relies_on_predicted`), so ask again after each one.
+
+If the request is refused with `UNKNOWN_CAPABILITY` or `UNSUPPORTED_CAPABILITY`, or with `REQUEST_FAILED` while `host.diagnose@1` finds nothing wrong, planning may be off: tell the maintainer: `sawe-setup --planning` turns it on, and it is theirs to run.
+
+A role is a consumer with a list. `planner` and `coordinator` come ready; the maintainer may copy the others into the profile. The list chooses a scope, and does not prove who asks:
+
+| Role | What it asks for |
+| --- | --- |
+| `planner` | `workflow.context@1`, `workflow.plan@1`, `workflow.plan.check@1` |
+| `coordinator` | What is above, with `workflow.plan@1` and `workflow.plan.check@1`. Only this one records |
+| `developer` | `workflow.context@1` |
+| `reviewer` | `workflow.context@1`, `workflow.operation@1` |
+| `architect` | `workflow.context@1`, `workflow.operation@1`, `workflow.plan@1` |
 
 ## Operations you dispatched
 
