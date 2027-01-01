@@ -41,6 +41,10 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 **`workflow.plan.check@1`** entra na 1.5.0. Avalia de nenhum a 64 passos, e só `valid` é `ok`: as outras respostas estão em `details.status` ([quais são](current.md#plano-proposto)). O `based_on` dela é o `base.sha256` de `workflow.plan@1`, que também o traz desde a 1.5.0. Lá, `base` é opcional no tipo, porque `planning.verify@1` recebe planos guardados de antes; na resposta ela vem sempre, e é `null` se nada foi avaliado.
 
+**`host.diagnose@1`** ganha dois campos na 1.5.0, que uma resposta da 1.4.0 não tem. `version` é a versão do pacote instalado, e falta se ele não tem metadados. `present`, só na verificação `journal`, diz se o arquivo existe, também quando `ok` é `false`. Falta se não dá para saber, por exemplo sem permissão na pasta: não saber não é `false`. Um journal ausente continua com `ok: true`, e a consulta não o cria. Se há outra coisa no lugar dele ou da pasta, como uma pasta ou um arquivo, `ok` é `false` e `present` também. O mesmo vale para um link quebrado no caminho, se ele impede criar o journal; `detail` diz qual é. Os dois vêm também em `details`, quando algo está errado.
+
+**`workflow.status@1`** garante desde a 1.5.0, em cada operação pendente, `target` e `resource`, que a 1.4.0 já trazia. `resource` é `null` quando a operação não ocupa nenhum recurso.
+
 <!-- surface-2:start -->
 | Nome | Classe | Entrada | Só no domínio |
 | --- | --- | --- | --- |
@@ -71,8 +75,10 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `host.whoami@1` | `consumer` | texto ou `null` |
 | `host.whoami@1` | `profile` | texto ou `null` |
 | `host.whoami@1` | `assurance` | texto |
+| `host.diagnose@1` | `version?` | texto |
 | `host.diagnose@1` | `checks[].check` | texto |
 | `host.diagnose@1` | `checks[].ok` | booleano |
+| `host.diagnose@1` | `checks[].present?` | booleano |
 | `domain.list@1` | `domains` | lista |
 | `domain.show@1` | `name` | texto |
 | `domain.show@1` | `version` | texto |
@@ -103,6 +109,8 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `workflow.status@1` | `journal` | objeto |
 | `workflow.status@1` | `pending[].operation_id` | texto |
 | `workflow.status@1` | `pending[].state` | texto |
+| `workflow.status@1` | `pending[].target` | texto |
+| `workflow.status@1` | `pending[].resource` | texto ou `null` |
 | `workflow.status@1` | `pending_elsewhere` | inteiro |
 | `host.doctor@1` | `checks[].check` | texto |
 | `host.doctor@1` | `checks[].ok` | booleano |

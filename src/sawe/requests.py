@@ -7,7 +7,10 @@ one command line, and it takes names with a version (SEP-0006, D-SEP6-05).
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sqlite3
+import stat
 from contextlib import closing
 from functools import cached_property, partial
 from pathlib import Path
@@ -141,6 +144,36 @@ def status(ctx: Context) -> Mapping[str, Any]:
     return {"journal": ctx.journal.summary(), "pending": [ctx.shown(r) for r in ctx.journal.pending()]}
 
 
+def _astray(path: Path) -> Path | None:
+    """Of a file that is not found, the link that keeps it from being made there: a folder on the way to it that is a link to nothing,
+    or itself, when the folder where it leads is not there either."""
+    if path.is_symlink():
+        return None if os.path.isdir(os.path.dirname(os.path.realpath(path))) else path
+    there = next(folder for folder in path.absolute().parents if os.path.lexists(folder))
+    return None if there.exists() else there
+
+
+def _journal(path: Path) -> dict[str, Any]:
+    """``present``: whether there is a file, without opening it. It is left out when that cannot be known, which is not that there is none."""
+    found: dict[str, Any] = {"check": "journal", "ok": True, "path": str(path)}
+    try:
+        found["present"] = stat.S_ISREG(os.stat(path).st_mode)
+    except FileNotFoundError:
+        if (link := _astray(path)) is not None:
+            return {**found, "ok": False, "present": False, "detail": f"{link} is a link to something that is not there"}
+        return {**found, "present": False}  # a new installation has none, and that is not wrong
+    except NotADirectoryError as exc:  # there is none, and none can be made there
+        return {**found, "ok": False, "present": False, "detail": str(exc)}
+    except OSError as exc:
+        return {**found, "ok": False, "detail": str(exc)}
+    if not found["present"]:
+        return {**found, "ok": False, "detail": "what is there is not a regular file"}
+    try:
+        return found if Journal.compatible(path) is not False else {**found, "ok": False, "detail": f"this SAWE needs format {VERSION}"}
+    except (OSError, sqlite3.Error) as exc:  # it is there, and it cannot be read
+        return {**found, "ok": False, "detail": str(exc)}
+
+
 def installation(composition: Composition, layout: ConfigLayout, journal_path: Path) -> list[dict[str, Any]]:
     """Whether what is configured can be read, and why not. It asks no other program and reads nothing that was recorded."""
     checks: list[dict[str, Any]] = [{"check": "config-dir", "ok": layout.root.is_dir(), "path": str(layout.root)}]
@@ -168,8 +201,7 @@ def installation(composition: Composition, layout: ConfigLayout, journal_path: P
         looked(f"profile:{name}", partial(of_profile, name))
     looked("rules", lambda: {"versions": RULES.conclude((), ()).trace["rules"]})
     checks.append({"check": "opa", "ok": shutil.which("opa") is not None})
-    ok = Journal.compatible(journal_path) is not False
-    checks.append({"check": "journal", "ok": ok, "path": str(journal_path), **({} if ok else {"detail": f"this SAWE needs format {VERSION}"})})
+    checks.append(_journal(journal_path))
     return checks
 
 

@@ -15,6 +15,7 @@ import sys
 from contextlib import closing
 from dataclasses import dataclass
 from functools import cached_property
+from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Collection, Iterable, Mapping, NamedTuple, Sequence
@@ -86,6 +87,8 @@ STEP = _closed("action", action=S, capability=S_OR_NULL, purpose=S_OR_NULL)
 JUDGED = {"status": S, "base": BASE, "reasons[].code": S, "steps[].action": S,
           "steps[].admitted": {"type": ["boolean", "null"]}}
 CHECKS = {"checks[].check": S, "checks[].ok": B}
+# Of 1.5.0, and optional: what 1.4.0 answered is still of this type, and what is not known is left out.
+DIAGNOSED = {"version?": S, **CHECKS, "checks[].present?": B}
 WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
 RECORDING = "sawe.recording@1"
 CARDS: Mapping[str, Card] = {
@@ -100,7 +103,8 @@ CARDS: Mapping[str, Card] = {
         "operation_id": S, "state": S, "capability": S, "target": S, "profile": S_OR_NULL, "domain": S, "unit_id": S,
         "dispatch_id": S_OR_NULL, "events[].at": NUMBER, "events[].kind": S, "events[].by": {"type": ["object", "null"]}}, OPERATION),
     "workflow.status@1": Card("What is pending.", EMPTY, {
-        "journal": O, "pending[].operation_id": S, "pending[].state": S, "pending_elsewhere": {"type": "integer"}}, {}),
+        "journal": O, "pending[].operation_id": S, "pending[].state": S, "pending[].target": S, "pending[].resource": S_OR_NULL,
+        "pending_elsewhere": {"type": "integer"}}, {}),
     "host.doctor@1": Card("Whether the installation works.", EMPTY, CHECKS, {}, CHECKS),
     "workflow.reconcile.preview@1": Card("What a reconcile would record.", OF, {"observations": A}, OPERATION),
     "workflow.plan@1": Card("A plan in shadow mode.", _closed("target", **TARGET, **LIMITED, pddl=B, ir=B), PLAN,
@@ -238,6 +242,15 @@ def _shown(name: str, card: Card, kind: str, prefix: str = "", **more: Any) -> d
             "inputType": f"{prefix}{base}.input@{version}", "outputType": f"{base}.output@{version}", **more}
 
 
+def _version() -> dict[str, str]:
+    """The version of the package that is installed; nothing if it has no metadata, as when it runs from its source."""
+    try:
+        found = metadata.version("sawe-engine")
+    except (metadata.PackageNotFoundError, KeyError):
+        return {}
+    return {"version": found} if found else {}
+
+
 def _neutral(host: Host) -> Provider:
     """What says nothing of the state that is managed."""
     def whoami(value: Any, call: Any) -> dict[str, Any]:
@@ -254,10 +267,11 @@ def _neutral(host: Host) -> Provider:
         return Outcome("unknown" if found["status"] == "incomplete" else "refused", reasons=({"code": code},), details={**found, "code": code})
 
     def diagnose(value: Any, call: Any) -> Any:
-        return _examined({"checks": json.loads(requests.as_json(requests.installation(
+        return _examined({**_version(), "checks": json.loads(requests.as_json(requests.installation(
             host.composition, host.layout, Path(host.state_dir).expanduser() / "journal.db")))})
     card, checked = CARDS[NEUTRAL], Card("What is wrong in what is installed and configured, and why. It needs no profile.", {}, {}, {})
-    types, bindings = {**TYPES, "host.diagnose.input@1": EMPTY, "host.diagnose.output@1": _open(CHECKS), "host.diagnose.details@1": _open(CHECKS)}, [
+    types, bindings = {**TYPES, "host.diagnose.input@1": EMPTY, "host.diagnose.output@1": _open(DIAGNOSED),
+                       "host.diagnose.details@1": _open(DIAGNOSED)}, [
         Binding(_shown(DIAGNOSE, checked, QUERY, examples=[{}], detailsType="host.diagnose.details@1"), QUERY, diagnose, neutral=True),
         Binding(_shown("host.whoami@1", Card("Which consumer was declared.", {}, {}, {}), QUERY, examples=[{}]), QUERY, whoami, neutral=True)]
     if host.only in (None, NEUTRAL, "workflow.plan@1"):  # what one gives is what the other takes
@@ -469,7 +483,9 @@ class _Judged:
 
         def names(some: Iterable[Mapping[str, Any]]) -> set[Any]:
             return {x for row in some for x in (row["dispatch_id"], *hides(row)) if x}
-        hidden = names(others.values()) - names(row for i, row in rows.items() if i not in others)
+        own = [row for i, row in rows.items() if i not in others]
+        # Where its own work is, and what it holds, is always told, also if somebody else gave that name to something of theirs.
+        hidden = names(others.values()) - names(own) - {row[k] for row in own for k in ("target", "resource")}
         return _cleaned(result, others, hidden, elsewhere, context.REASONS | getattr(runtime, "reasons", frozenset()))
 
 

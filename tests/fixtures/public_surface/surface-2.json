@@ -55,8 +55,10 @@
       "neutral": true,
       "takes": {},
       "gives": {
+        "version?": "string",
         "checks[].check": "string",
-        "checks[].ok": "boolean"
+        "checks[].ok": "boolean",
+        "checks[].present?": "boolean"
       }
     },
     "domain.list@1": {
@@ -145,6 +147,8 @@
         "journal": "object",
         "pending[].operation_id": "string",
         "pending[].state": "string",
+        "pending[].target": "string",
+        "pending[].resource": "string or null",
         "pending_elsewhere": "integer"
       }
     },
