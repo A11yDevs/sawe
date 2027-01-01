@@ -252,6 +252,28 @@ def test_p1_15_what_is_in_the_place_of_the_journal_or_of_its_folder_is_wrong(hom
     assert home.state.read_text() == "a file"
 
 
+@pytest.mark.parametrize("broken", [".", "..", "journal.db"], ids=["folder", "folder above", "file"])
+def test_p1_15_a_link_to_nothing_where_no_journal_can_be_made_is_wrong(home, opa, broken):
+    """As of a disk that is not there now. ``Journal`` could not make one (R209-01)."""
+    link, gone = Path(os.path.normpath(home.state / broken)), home.root.parent / "gone"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(gone / "journal.db" if broken == "journal.db" else gone)
+    assert journal(home) == {"ok": False, "present": False, "detail": f"{link} is a link to something that is not there"}
+    assert link.is_symlink() and not gone.exists()
+    with pytest.raises((OSError, sqlite3.Error)):
+        Journal(home.state / "journal.db")
+
+
+def test_p1_15_a_link_to_a_journal_that_can_be_made_is_as_no_journal(home, opa):
+    home.state.mkdir(parents=True)
+    there = home.root.parent / "there"
+    there.mkdir()
+    (home.state / "journal.db").symlink_to(there / "real.db")
+    assert journal(home) == {"ok": True, "present": False} and not list(there.iterdir())
+    Journal(home.state / "journal.db")
+    assert journal(home) == {"ok": True, "present": True}
+
+
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), OSError(5, "Input/output error")], ids=["permission", "io"])
 def test_p1_15_what_cannot_be_known_is_not_told_as_no_journal(home, opa, monkeypatch, error):
     """The folder cannot be entered. It is simulated where the system is asked, because root enters any, and ``Path.is_file`` of Python

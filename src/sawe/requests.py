@@ -144,12 +144,23 @@ def status(ctx: Context) -> Mapping[str, Any]:
     return {"journal": ctx.journal.summary(), "pending": [ctx.shown(r) for r in ctx.journal.pending()]}
 
 
+def _astray(path: Path) -> Path | None:
+    """Of a file that is not found, the link that keeps it from being made there: a folder on the way to it that is a link to nothing,
+    or itself, when the folder where it leads is not there either."""
+    if path.is_symlink():
+        return None if os.path.isdir(os.path.dirname(os.path.realpath(path))) else path
+    there = next(folder for folder in path.absolute().parents if os.path.lexists(folder))
+    return None if there.exists() else there
+
+
 def _journal(path: Path) -> dict[str, Any]:
     """``present``: whether there is a file, without opening it. It is left out when that cannot be known, which is not that there is none."""
     found: dict[str, Any] = {"check": "journal", "ok": True, "path": str(path)}
     try:
         found["present"] = stat.S_ISREG(os.stat(path).st_mode)
     except FileNotFoundError:
+        if (link := _astray(path)) is not None:
+            return {**found, "ok": False, "present": False, "detail": f"{link} is a link to something that is not there"}
         return {**found, "present": False}  # a new installation has none, and that is not wrong
     except NotADirectoryError as exc:  # there is none, and none can be made there
         return {**found, "ok": False, "present": False, "detail": str(exc)}
