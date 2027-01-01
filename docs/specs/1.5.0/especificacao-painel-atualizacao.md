@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** proposta. As D-P2 se ratificam no merge do código. O código começa depois de a P1-c, da [P1](especificacao-painel-configuracao.md), estar em `main`, porque mexe nos mesmos arquivos ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
+**Estado:** proposta. As D-P2 se ratificam no merge do código. A P1-c, da [P1](especificacao-painel-configuracao.md), que mexe nos mesmos arquivos, já está em `main`: o código pode começar ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
 
 ## 1. O problema
 
