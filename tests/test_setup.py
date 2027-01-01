@@ -1073,6 +1073,26 @@ def test_r207_05_with_no_link_the_copy_is_enough(home):
 
 
 @needs_opa
+@pytest.mark.parametrize("link", [False, True])
+def test_r216_01_after_two_runs_the_first_copy_is_what_there_was_and_the_commands_go_from_the_last(home, link):
+    home.of_140()
+    if link:
+        replaced(home, home.root / "profiles/project.json")
+    was, out = home.kept(), outside(home)
+    said = [home.run(*words, "--yes")[1] for words in ((), ("--planning",))]
+    first, last = (Path(re.search("Cópia do que havia: (.+)", one)[1]) for one in said)
+    assert (first / "domains/software-development/policies/consumer.rego").read_bytes() == OLD_POLICY
+    assert (last / "domains/software-development/policies/consumer.rego").read_bytes() == CURRENT
+    if link:
+        for one in reversed(said):
+            subprocess.run(["sh", "-e"], input=commands(one.partition("\nConferência")[0]), text=True, check=True)
+    else:
+        shutil.rmtree(home.root)
+        first.rename(home.root)
+    assert home.kept() == was and outside(home) == out
+
+
+@needs_opa
 def test_o207_01_what_is_refused_says_the_target_that_was_asked(home):
     home.of_140()
     home.policy.write_bytes(POLICIES["mine, refuses"])

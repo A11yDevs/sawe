@@ -152,15 +152,20 @@ def test_cp17_packages_come_from_site_packages_and_match_expected_versions(wheel
 
 
 def test_going_back_to_1_4_0_needs_the_profile_of_before(wheels, tmp_path):
-    """It refuses every consumer of a profile that plans, as the candidate writes it (D-IE-9), and the candidate takes the one of before."""
+    """It refuses every consumer of a profile that lists ``workflow.plan.check@1``, which it does not know (D-IE-9): planning is not why."""
     probe = tmp_path / "probe.py"
     probe.write_text("import json, pathlib, sys\nfrom sawe.consumers import Invalid, declared\n"
                      "try:\n    print(json.dumps(sorted(declared(json.loads(pathlib.Path(sys.argv[1]).read_text())['config']))))\n"
                      "except Invalid:\n    print('null')\n")
     now, before = (Path(wheels[version][1]) / "src/sawe_orca/profiles/new.json" for version in ("candidate", "1.4.0"))
-    told = {(version, file): json.loads(run(wheels, version, probe, file)) for version in ("candidate", "1.4.0") for file in (now, before)}
-    assert told == {("candidate", now): ["coordinator", "panel", "planner"], ("candidate", before): ["coordinator", "panel"],
-                    ("1.4.0", now): None, ("1.4.0", before): ["coordinator", "panel"]}
+    without, profile = tmp_path / "without.json", json.loads(now.read_text(encoding="utf-8"))
+    for one in profile["config"]["operations"]["consumers"].values():
+        one["capabilities"] = [c for c in one["capabilities"] if c != "workflow.plan.check@1"]
+    assert profile["config"]["planning"] == "dev.review-cycle@2"
+    without.write_text(json.dumps(profile), encoding="utf-8")
+    two, three = ["coordinator", "panel"], ["coordinator", "panel", "planner"]
+    for file, old, new in ((before, two, two), (now, None, three), (without, three, three)):
+        assert [json.loads(run(wheels, version, probe, file)) for version in ("1.4.0", "candidate")] == [old, new], file
 
 
 def test_cp18_documentation_describes_1_0_0_migration_and_rollback():
