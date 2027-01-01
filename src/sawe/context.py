@@ -211,6 +211,14 @@ def _size(view: Mapping[str, Any]) -> int:
     return len(json.dumps(view, ensure_ascii=False))
 
 
+def _measured(view: Mapping[str, Any]) -> Mapping[str, Any]:
+    """What counts for the size: all but where each part of ``work`` is, its ``url``, so that telling it takes nothing else out."""
+    if not isinstance(work := view.get("work"), Mapping):
+        return view
+    return {**view, "work": {name: {k: v for k, v in part.items() if k != "url"} if isinstance(part, Mapping) else part
+                             for name, part in work.items()}}
+
+
 def _without(value: Any, name: str) -> tuple[Any, int]:
     """``value`` without any key ``name``, and how many there were."""
     if isinstance(value, Mapping):
@@ -247,7 +255,7 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
     """A deterministic projection, without ``detail``; above ``limit`` it also leaves out, in order,
     quotes, records that no longer apply and were succeeded, finished operations and what
     surrounds settled findings, unless somebody declares otherwise. Each reduction is counted and names what it left out.
-    Nothing else is, so the result may be longer than ``limit``.
+    Nothing else is, so the result may be longer than ``limit``. The addresses of the work are not measured (``_measured``).
     """
     view, _ = _without(context, "detail")
     reduced: dict[str, Any] = {}
@@ -256,7 +264,7 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
         return {**view, "reduced": reduced} if reduced else view
 
     def over() -> bool:
-        return _size(done()) > limit
+        return _size(_measured(done())) > limit
 
     if over():
         view, count = _without(view, "quote")

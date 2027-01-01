@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from sawe import context
 from sawe_orca.github import GitHub
 from sawe_orca.opencode import OpenCode
 from sawe_orca.orca import Orca
@@ -25,6 +26,23 @@ def _no_real_services(monkeypatch):
     for service in (Orca, GitHub, OpenCode):
         _, *rest = service.__init__.__defaults__
         monkeypatch.setattr(service.__init__, '__defaults__', ('/nonexistent', *rest))
+
+
+@pytest.fixture(autouse=True)
+def _addresses_take_nothing_out(monkeypatch):
+    """P4-15: in every test that asks for a compact context, without the addresses it is what it would be if there were none."""
+    compact = context.compact
+
+    def unlocated(view):
+        return {**view, "work": {name: {k: v for k, v in part.items() if k != "url"} if isinstance(part, dict) else part
+                                 for name, part in view["work"].items()}}
+
+    def checked(view, limit=context.TARGET_SIZE):
+        found = compact(view, limit)
+        if isinstance(view.get("work"), dict):
+            assert unlocated(found) == compact(unlocated(view), limit), "an address of the work took something out"
+        return found
+    monkeypatch.setattr(context, "compact", checked)
 
 
 # S3A-03: every rendering of the planning suites is the PDDL main@58d36dc would have written (S-3a).
