@@ -45,6 +45,7 @@ class Room(Desk):
                        'projectId': f'github:{REPO.lower()}', 'linkedIssue': ISSUE, 'linkedPR': PR}]
         self.asked, self.hub, self.broken = [], [], {}
         self.closes, self.mentions, self.validate = [], [], lambda report: True
+        self.said = {}  # what GitHub answers of the issue other than it would
 
     def orca(self, args):
         self.asked.append(tuple(args[1:]))
@@ -71,9 +72,10 @@ class Room(Desk):
         if 'github' in self.broken:
             raise self.broken['github']
         if args[1:3] == ['issue', 'view']:
-            return json.dumps({'number': int(args[3]), 'state': 'OPEN', 'title': 'An issue', 'url': 'u',
+            return json.dumps({'number': int(args[3]), 'state': 'OPEN', 'title': 'An issue',
+                               'url': f'https://github.com/{args[5]}/issues/{args[3]}',
                                'milestone': {'title': '0.3.0'}, 'closedByPullRequestsReferences': [
-                                   {'number': n} for n in self.closes]})
+                                   {'number': n} for n in self.closes], **self.said})
         if args[1] == 'api' and '/timeline' in args[2]:
             return json.dumps([[{'event': 'labeled'}, *({'event': 'cross-referenced', 'source': {'issue': {
                 'number': n, 'state': 'open', 'repository': {'full_name': REPO}, 'pull_request': {'url': 'u'}}}}
@@ -675,6 +677,64 @@ def test_the_recorded_association_comes_first_and_keeps_its_strength(room):
         assert only(found['references']) == {'kind': 'pull_request', 'id': str(PR), 'basis': 'declared', 'verified': False}
         assert only(found['operations']['items'])['execution'] == dispatch
         assert_same_answer(found, room.next())
+
+
+# --- P4-15: where the issue and the PR are ---
+
+ISSUE_TARGET = f'{REPO}#{ISSUE}'
+CALLS = 8  # as many as before there were any addresses in the answer
+
+
+def test_the_addresses_of_the_issue_and_of_the_pr_are_what_github_answered(room):
+    """Compact or not, and in the letter case GitHub answers with, which is not the one that was asked."""
+    room.closes = room.pull.closing = [PR]
+    said = f'https://github.example/{REPO.upper()}'
+    room.said = {'url': f'{said}/issues/{ISSUE}'}
+    answer = room.pull.gh
+    room.pull.gh = lambda args: answer(args).replace(f'https://github.com/{REPO}/pull/{PR}"', f'{said}/pull/{PR}"')
+    for extra in ((), ('--compact',)):
+        work = room.context(*extra, target=ISSUE_TARGET)['work']
+        assert (work['issue']['url'], work['pr']['url']) == (f'{said}/issues/{ISSUE}', f'{said}/pull/{PR}')
+
+
+def test_the_addresses_ask_github_for_nothing_else(room):
+    """Every call of a context from an issue to its PR, counted: none is there for an address."""
+    room.closes = room.pull.closing = [PR]
+    room.context(target=ISSUE_TARGET)
+    views = [call[:3] for call in room.hub if call[1] == 'view']
+    assert sorted(views) == [('issue', 'view', str(ISSUE)), ('pr', 'view', str(ISSUE)), ('pr', 'view', str(PR))]
+    assert len(room.hub) == CALLS
+
+
+@pytest.mark.parametrize('url', [None, '', 7, 'u', f'https://github.com/{REPO}/issues/{ISSUE}\n', f'https://github.com/{REPO}/issues/{ISSUE}#x',
+                                 f'https://github.com/{REPO}/pull/{ISSUE}'])
+def test_an_address_that_is_not_the_one_of_the_issue_is_absent_and_never_made_up(room, url):
+    room.said = {'url': url}
+    issue = room.context(target=ISSUE_TARGET)['work']['issue']
+    assert 'url' not in issue and issue['state'] == 'OPEN'
+
+
+@pytest.mark.parametrize('url', [f'https://github.com/x/other/issues/{ISSUE}', f'https://github.com/{REPO}/issues/{ISSUE + 1}'])
+def test_an_answer_about_another_issue_serves_for_nothing(room, url):
+    room.said = {'url': url, 'title': 'Of another'}
+    found = room.context(target=ISSUE_TARGET)
+    assert found['work']['issue'] == {'number': ISSUE} and found['sources']['github']['status'] == 'unavailable'
+    assert url not in json.dumps(found) and 'Of another' not in json.dumps(found)
+
+
+def test_an_answer_about_another_pr_gives_no_address(room):
+    answer, url = room.pull.gh, f'https://github.com/x/other/pull/{PR}'
+    room.pull.gh = lambda args: answer(args).replace(f'https://github.com/{REPO}/pull/{PR}"', f'{url}"')
+    room.closes = [PR]
+    found = room.context(target=ISSUE_TARGET)
+    assert found['work']['pr'] == {'number': PR} and url not in json.dumps(found)
+    assert found['work']['issue']['url'] == f'https://github.com/{REPO}/issues/{ISSUE}'
+
+
+def test_what_was_not_read_has_no_address(room):
+    room.broken['github'] = GitHubError('down')
+    work = room.context(target=ISSUE_TARGET)['work']
+    assert 'url' not in (work['issue'] or {}) and 'url' not in (work['pr'] or {})
 
 
 # --- C04, C14, C16: each resource by its identity ---

@@ -37,6 +37,7 @@ _QUERIES = {kind: "query($owner:String!,$name:String!,$number:Int!,$after:String
             "totalCount pageInfo{hasNextPage endCursor} nodes{id fullDatabaseId url body includesCreatedEdit author{login} "
             f"{fields}}}}}}}}}}}" for kind, fields in ((COMMENT, "createdAt"), (REVIEW, "state submittedAt commit{oid}"))}
 _PULL = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)$")
+_ITEM = re.compile(r"https?://[^/\s]+/([^/\s]+/[^/\s]+)/(issues|pull)/([0-9]+)")
 _ADDRESS = {COMMENT: re.compile(r"#issuecomment-(\d+)$"), REVIEW: re.compile(r"#pullrequestreview-(\d+)$")}
 _REVIEW_PATH = re.compile(r"/([^/]+/[^/]+)/pull/([0-9]+)/?")
 _REVIEW_FRAGMENT = re.compile(r"pullrequestreview-([0-9]+)")
@@ -155,6 +156,12 @@ def identified(pull: Any, repository: str, number: int) -> dict[str, Any]:
     if wrong := [key for key in ("headRefOid", "baseRefOid") if not _revision(pull.get(key))]:
         raise GitHubMismatch(f"invalid PR from GitHub: {', '.join(wrong)} in no form a revision has", ours=True)
     return pull
+
+
+def located(item: Mapping[str, Any], kind: str, repository: str, number: int) -> dict[str, str]:
+    """``url``, as GitHub gave it, if it is the one of this issue (``issues``) or PR (``pull``); otherwise nothing is told of it."""
+    said = _ITEM.fullmatch(url) if isinstance(url := item.get("url"), str) else None
+    return {"url": url} if said and (said[1].casefold(), said[2], int(said[3])) == (repository.casefold(), kind, number) else {}
 
 
 def head_repository(pull: Mapping[str, Any], repository: str) -> str | None:
@@ -279,6 +286,10 @@ class GitHub:
                            "--json", "number,state,url,title,milestone,closedByPullRequestsReferences"])
         if not isinstance(item, dict) or item.get("number") != number:
             raise GitHubError(f"invalid issue from gh: {repository}#{number}", ours=True)
+        # An address in no form recognized here is no contradiction. One of another object is: nothing of the answer is of this issue.
+        said = _ITEM.fullmatch(str(item.get("url") or ""))
+        if said and (said[1].casefold(), int(said[3])) != (repository.casefold(), number):
+            raise GitHubMismatch(f"invalid issue from gh: the answer is not about {repository}#{number}", ours=True)
         return item
 
     def pulls_mentioning(self, repository: str, number: int) -> list[dict[str, Any]]:
