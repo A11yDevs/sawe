@@ -38,7 +38,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Em `main`, na #211. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
 | [especificacao-painel-fluxo.md](1.5.0/especificacao-painel-fluxo.md) | P4: fluxo, plano, evidências e navegação no painel. Proposta. Prompts da [P4-a](1.5.0/prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](1.5.0/prompt-painel-fluxo.md), no painel |
 | [especificacao-painel-avisos.md](1.5.0/especificacao-painel-avisos.md) | P6: o que mudou em cada trabalho, no painel. Proposta. [Prompt](1.5.0/prompt-painel-avisos.md) |
-| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Proposta |
+| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Em vigor. [Prompt](1.5.0/prompt-candidata.md) da PR da candidata no SAWE |
 
 ## Publicada: 1.3.0 (SEP-0005)
 
