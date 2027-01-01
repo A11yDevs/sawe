@@ -46,7 +46,7 @@ O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quan
 | D-P1-6 | **Nada se associa sozinho,** nem com uma opção só. Uma associação confirmada não muda sem um clique. Branch, título e número nunca geram sugestão |
 | D-P1-7 | **Os trabalhos de outros workspaces saem das associações que já estão guardadas.** O worker percorre `workspace.list` e lê a de cada um, até 50. Não há lista nova em disco. A de um workspace que não existe mais, ou que está em outra máquina, não é oferecida |
 | D-P1-8 | **O painel diz sempre de que workspace fala,** com o nome que o Orca dá, também no título das opções: "Trabalho do workspace NOME". Com duas janelas, o Orca informa às duas o mesmo workspace, que pode ser o da outra, e o painel não tem como saber. O nome é o que evita associar o trabalho ao workspace errado. Sem associação, diz: "Este workspace ainda não tem um trabalho. Os outros continuam guardados." |
-| D-P1-9 | **O SAWE ganha três coisas, sem nome novo:** em `host.diagnose@1`, `version` com a versão do pacote, e `present` na verificação `journal`; e a superfície pública passa a garantir `pending[].target` (texto) e `pending[].resource` (texto ou `null`) em `workflow.status@1`, que já vêm hoje. Campos a mais não quebram quem consome |
+| D-P1-9 | **O SAWE ganha três coisas, sem nome novo:** em `host.diagnose@1`, `version` com a versão do pacote, e `present` na verificação `journal`. Se o journal não pode ser lido, ou não se sabe se existe, falha só essa verificação, com `ok: false`, `path` e `detail`, e as outras continuam; `present` não vem quando não se sabe. E a superfície pública passa a garantir `pending[].target` (texto) e `pending[].resource` (texto ou `null`) em `workflow.status@1`, que já vêm hoje. Campos a mais não quebram quem consome |
 | D-P1-10 | **Todo código que o SAWE declara tem tradução,** e um teste compara as duas listas. Um código novo aparece como veio, e faz o teste falhar na próxima troca do commit fixo do SAWE. Muda a D-PN-10 só em ser conferida |
 | D-P1-11 | **O texto de `detail` é citação:** vem em inglês, pode ter um caminho, e aparece como texto, só na tela de quem usa a máquina |
 
@@ -92,12 +92,12 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | P1-08 | Um clique em uma opção leva a geração em que ela foi mostrada. Se o contexto mudou, nada é gravado |
 | P1-09 | A página não pode pedir perfil, caminho ou consulta ao worker. Um pedido com campo a mais é recusado |
 | P1-10 | Com contexto lido, o título da issue ou da PR, a branch e os worktrees aparecem para a pessoa reconhecer o trabalho. O título é citação |
-| P1-11 | A CI extrai do commit fixo do SAWE os `why` que ele declara (`sawe.context.REASONS` e os do domínio de software) e os tipos de evento do journal, e falha com a lista dos que não têm tradução |
+| P1-11 | A CI extrai do commit fixo do SAWE os `why` que ele declara (`sawe.context.REASONS` e os do domínio de software) e os tipos de evento do journal, e falha com a lista dos que não têm tradução. O SAWE não exporta os tipos de evento: o teste os tira do código de `sawe/journal.py`, pelo terceiro argumento de cada `_event`, com `STATES` no lugar do estado variável. Uma chamada de forma desconhecida faz o teste falhar, para nenhum tipo ficar de fora em silêncio. Nada disso roda no painel |
 | P1-12 | Teclado, foco, leitor de tela, contraste e 200%, como na PN-08 e na PN-09, também na lista de opções |
 | P1-13 | O README e o texto de ajuda dizem que o agente que coordena deve chamar `host.whoami@1` ao começar. O painel não vê as permissões da plataforma dele, e diz isso |
 | P1-14 | PN-01 a PN-15 continuam valendo, salvo o que a D-P1-1 e a D-P1-4 mudam |
+| P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; sem acesso à pasta de estado ou ao arquivo, só a verificação `journal` falha; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos |
 | P1-17 | O nome do workspace está no cabeçalho, no título das opções e no formulário, e muda junto com o contexto. O README e a ajuda do painel dizem que, com mais de uma janela do Orca, o painel pode mostrar o workspace de outra, e que o nome mostrado é o que vale |
-| P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos |
 
 **P1-c, depois da P1-a:**
 
@@ -105,6 +105,7 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | --- | --- |
 | P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas |
 | P1-18 | O texto da DG-14 não afirma que o journal é de outro formato: diz que não pode ser lido, e cita o motivo. Vale no diagnóstico e nas opções |
+| P1-19 | Com um perfil associado, se `host.doctor@1` não foi consultada porque `host.diagnose@1` falhou ou acusou falta do `opa`, o painel diz que o `gh` e o Orca não foram verificados |
 
 **Mutações.** Cada uma derruba um teste: associar sozinho com uma opção só; sugerir pela branch; esconder que um perfil não foi perguntado; dizer "nenhuma operação pendente" com um perfil recusado; aceitar um perfil vindo da página; passar `--profile` a `host.diagnose@1`, ou chamar outra consulta sem ele; usar outra `sawe` quando o caminho informado está errado; tratar `present` ausente como journal presente; mostrar `detail` como HTML; oferecer o trabalho de um workspace em outra máquina; gravar a escolha de uma geração antiga; juntar o mesmo trabalho de dois perfis; tirar a tradução de um código declarado; tirar o nome do workspace das opções.
 
