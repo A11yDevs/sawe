@@ -75,7 +75,7 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 | Commit da wheel | `b6b916d3475e82664d7d993ae239377c0d8cc86f`, o do merge da #216 |
 | SHA-256 da wheel | `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
 | CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
-| Commit do painel | A registrar, no merge da [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18). O que o painel executa foi conferido em `845010a` |
+| Commit do painel | `f9a6cbce7f4c94db98d9d0d571c2287306ed30b6`, a `main` com a [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18), versão 0.2.0. O que o painel executa (`src/`, `orca-plugin.json` e `package.json`) é igual ao de `845010a`, em que foi conferido |
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
