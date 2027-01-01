@@ -15,10 +15,10 @@
 | --- | --- | --- | --- | --- |
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
-| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Código escrito:** `sawe-setup --planning` ([especificação](especificacao-instalacao-existente.md)) |
+| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Em `main`:** `sawe-setup --planning`, pela #207 ([especificação](especificacao-instalacao-existente.md)) |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
-| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: nada; P1-b, no SAWE: merge da P3-b; P1-c: P1-a | Aceite em instalação nova e existente |
+| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: nada; P1-b, no SAWE: nada, com a P3-b já em `main` ([prompt](prompt-diagnostico-sawe.md)); P1-c: P1-a | Aceite em instalação nova e existente |
 | **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-a | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
 | **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
@@ -116,5 +116,7 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge
 **Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
 
 **Defeito achado na 1.4.0 publicada.** Se a pasta `domains` da configuração é um link e há nela um domínio de antes da 1.4.0, o `sawe-setup` apaga a pasta desse domínio no lugar para onde o link aponta, com o que houver nela. A cópia de segurança é feita antes. Foi reproduzido com a wheel publicada, em pasta temporária. Por decisão do mantenedor, em 31/12/2026, a correção sai com a 1.5.0, sem uma 1.4.1. Ela está na P3-b (D-IE-10), [#207](https://github.com/A11yDevs/sawe/pull/207). As notas da 1.5.0 precisam dizê-la; as da 1.4.0 não mudam.
+
+**O que mais as notas da 1.5.0 precisam dizer:** como voltar para a 1.4.0 depois de ligar o planejamento (D-IE-9).
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.

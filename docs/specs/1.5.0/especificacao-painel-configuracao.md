@@ -29,7 +29,7 @@ Conferido com a `sawe` de `main`, em pasta temporária, e nas respostas gravadas
 | Lote | Onde | O que | Depende de |
 | --- | --- | --- | --- |
 | **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | Nada. Pode começar |
-| **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Merge da [#207](https://github.com/A11yDevs/sawe/pull/207), para não disputar arquivos |
+| **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Nada: a [#207](https://github.com/A11yDevs/sawe/pull/207) já está em `main`. Pode começar ([prompt](prompt-diagnostico-sawe.md)) |
 | **P1-c** | Painel | Sugestão pelo lugar da operação | P1-a. A [prova](roteiro-orca.md#resultados) já respondeu o que faltava |
 
 O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quando vem; sem ele, o painel diz que não sabe.
