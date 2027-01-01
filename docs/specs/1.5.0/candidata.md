@@ -85,7 +85,9 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 
 **A segunda rodada, em `42005b1`: incompleto, sem nenhuma falha.** Das 42 conferências, 37 passaram e 5 não foram testadas. O plano respondeu em um trabalho associado pela issue e em outro pela PR. O mantenedor conferiu teclado, zoom, temas, VoiceOver, cópia, endereço e a perda da rede; o script e o agente, o resto. A instalação em uso ficou igual: comandos, configuração e journal. O relato, com quem conferiu cada passo, está no [aceite do painel](https://github.com/A11yDevs/sawe-orca-plugin/blob/main/docs/aceite.md).
 
-**As cinco que faltam** são P3 a P6 e P18: um agente que termina, um que para em um bloqueio, um à espera de resposta, uma operação em andamento e uma mudança desde a última vez. Elas pedem trabalho de verdade, e o ambiente isolado não o tem. Como a D-P7-4 só pede a instalação depois de uma parte isolada inteira, seguir com elas para o caso real é decisão do mantenedor. Até lá, a parte da R7-04 que depende delas não está demonstrada no Orca real.
+**As cinco que faltam** são P3 a P6 e P18: um agente que termina, um que para em um bloqueio, um à espera de resposta, uma operação em andamento e uma mudança desde a última vez. Elas pedem trabalho de verdade, e o ambiente isolado não o tem. Como a D-P7-4 só pede a instalação depois de uma parte isolada inteira, seguir com elas para o caso real é decisão do mantenedor. **Ele decidiu em 01/01/2027: instalar e vê-las no caso real.** Até lá, a parte da R7-04 que depende delas não está demonstrada no Orca real.
+
+**Instalado de verdade (passo 7), em 01/01/2027,** com o mesmo par e a autorização do mantenedor. Antes foram guardados a configuração, um retrato íntegro do journal e a wheel da 1.4.0. Depois da SAWE e do painel, a configuração e o journal estavam iguais; o mantenedor viu a lista do `sawe-setup --planning` e a aprovou, e mudaram só os perfis e a linha da política que aceita `workflow.plan.check@1`. `host.diagnose@1` e `host.doctor@1` passaram. No painel, com os dados em uso, passaram I3, I4, N2, 1 a 4, P7, P13 e P14, conferidas pelo agente. Falta o [caso real](roteiro-caso-real.md).
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
@@ -125,7 +127,7 @@ O roteiro é o `docs/aceite.md` do painel, com as conferências novas de cada lo
 
 ## 4. Caso real
 
-Segue o [roteiro da 1.4.0](../1.4.0/piloto.md) e o [§7 do plano](plano.md#7-o-caso-real): uma issue que já seria feita, escolhida pelo mantenedor, sem achado provocado. O relato acrescenta:
+O [roteiro](roteiro-caso-real.md) segue o [da 1.4.0](../1.4.0/piloto.md) e o [§7 do plano](plano.md#7-o-caso-real): uma issue que já seria feita, escolhida pelo mantenedor, sem achado provocado. O relato acrescenta:
 
 - cada sequência proposta, quem propôs, a resposta e se ela mudou uma decisão;
 - o que o planejador e o coordenador consultaram, cada um pelo seu consumidor (D-P7-6);
