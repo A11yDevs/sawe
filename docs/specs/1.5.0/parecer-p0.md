@@ -144,6 +144,8 @@ Passar da meta não reprova sozinho: pede explicação na PR.
 
 ## 8. A #103
 
+**Decidido em 01/01/2027:** o mantenedor escolheu a primeira opção, e a issue foi encerrada.
+
 A #103 pede um ciclo guiado, com despacho pelo próprio SAWE, e os oito critérios da [SEP-0001, §7.2](../../architecture/sep/sep-0001-escopo-1.0.0.md#72-v1-05b-posterior). A 1.4.0 retirou esse passo. Com o SAWE atual, a issue não pode ser cumprida.
 
 | Destino | Consequência |

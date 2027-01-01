@@ -1,6 +1,6 @@
 # SEP-0007 — Integração simbólica, deliberação agêntica e experiência do usuário
 
-**Estado:** aceita. Ratificada pelo mantenedor em 31/12/2026: valem as D-SEP7-01 a D-SEP7-09, com as emendas do §6. A D-SEP7-10 espera decisão própria. A [#201](https://github.com/A11yDevs/sawe/pull/201), que traz este texto, só é mesclada depois da publicação da 1.4.0.\
+**Estado:** aceita. Ratificada pelo mantenedor em 31/12/2026: valem as D-SEP7-01 a D-SEP7-09, com as emendas do §6. A D-SEP7-10 foi aceita em 01/01/2027. A [#201](https://github.com/A11yDevs/sawe/pull/201), que traz este texto, só é mesclada depois da publicação da 1.4.0.\
 **Data:** 31/12/2026.\
 **Horizonte:** release 1.5.0. A 1.4.0 e os critérios dela não mudam.\
 **Relação:** [SEP-0003](sep-0003-qualificacao-simbolica.md) · [SEP-0004](sep-0004-transicoes-declarativas.md) · [SEP-0005](sep-0005-reflective-composable-capabilities.pt-br.md), cuja C5 esta SEP promove · [SEP-0006](sep-0006-delimitacao-de-responsabilidade.md), que continua valendo · [plano da 1.5.0](../../specs/1.5.0/plano.md) · [parecer P0](../../specs/1.5.0/parecer-p0.md)
@@ -129,7 +129,7 @@ Um critério não demonstrado é dito assim. Só o mantenedor pode dispensá-lo.
 | D-SEP7-07 | A C4 continua adiada, até existir o consumidor do §5. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
 | D-SEP7-08 | A 1.5 é preparada em paralelo e isolada. Nenhum código dela entra em `main` antes da tag e da publicação da 1.4.0. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
 | D-SEP7-09 | Incrementos pequenos, com oráculos, mutações focais e medida de custo. R7-01 a R7-08 são os critérios de saída. | Ratificada pelo mantenedor em 31/12/2026, antes do merge da [#201](https://github.com/A11yDevs/sawe/pull/201) |
-| D-SEP7-10 | A #103 é encerrada como **não realizada**, superada pela SEP-0006, com a história e os critérios preservados. O caso da R7-07 é uma qualificação nova, e não a substitui como prova. | Pendente de decisão do mantenedor |
+| D-SEP7-10 | A #103 é encerrada como **não realizada**, superada pela SEP-0006, com a história e os critérios preservados. O caso da R7-07 é uma qualificação nova, e não a substitui como prova. | Aceita pelo mantenedor em 01/01/2027; issue encerrada |
 
 ## 9. Fora do escopo
 
