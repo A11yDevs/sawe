@@ -15,11 +15,11 @@
 | --- | --- | --- | --- | --- |
 | **P0** | SAWE | SEP, parecer, este plano e a primeira especificação | — | Ratificado em 31/12/2026 |
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
-| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Código escrito:** `sawe-setup --planning` ([especificação](especificacao-instalacao-existente.md)) |
+| **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Em `main`:** `sawe-setup --planning`, pela #207 ([especificação](especificacao-instalacao-existente.md)) |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
-| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
-| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) | P1-0; painel da 1.4.0 aceito | Aceite em instalação nova e existente |
-| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) | P1 | Dois perfis com journals diferentes não se misturam |
+| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas. **Feito** em 01/01/2027 ([resultados](roteiro-orca.md#resultados)) |
+| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: em `main`; P1-b, no SAWE: nada ([prompt](prompt-diagnostico-sawe.md)); P1-c: nada ([prompt](prompt-painel-lugar.md)) | Aceite em instalação nova e existente |
+| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-c ([prompt](prompt-painel-atualizacao.md)) | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
 | **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
 | **P7** | Todos | Candidata, release do painel, caso real, relato e notas | Todos os de cima; 1.4.0 publicada | R7-01 a R7-08 |
@@ -61,7 +61,7 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 
 **Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
 
-**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0.
+**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0. As D-IE-1 a D-IE-13, no merge da P3-b, a [#207](https://github.com/A11yDevs/sawe/pull/207), em 01/01/2027. As D-P1-1 a D-P1-8, a D-P1-10 e a D-P1-11, no merge da P1-a, a [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10), no mesmo dia.
 
 **À parte:** o destino da #103 (D-SEP7-10). A ratificação não a encerra.
 
@@ -104,7 +104,7 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge
 | **Ao passar do workspace do coordenador para o do worker, o painel pareceu ter perdido o acompanhamento.** Ele estava certo: a associação é por workspace | Em um workspace sem associação, dizer isso, e que as outras continuam guardadas, com o nome do trabalho anterior e um caminho até ele. Se uma operação pendente traz o worktree deste workspace, sugerir o trabalho dela, com confirmação | P1, UX-02. É o primeiro caso de aceite: coordenador, worker e volta |
 | Quem acompanha um trabalho passa por mais de um workspace | Os trabalhos escolhidos continuam à vista, qualquer que seja o workspace em foco | P2, UX-03 e UX-04 |
 | Ao voltar ao primeiro workspace, o painel fica vazio até a leitura nova chegar, porque guarda só a última leitura do workspace atual | Guardar em memória a última leitura de cada contexto, com limite de quantidade, e mostrá-la com a hora enquanto a nova não chega. Continua sem gravar em disco (D-PN-9) e sem mostrar a leitura de outro contexto | P2, UX-03 |
-| O painel pergunta ao Orca por um só workspace ativo. Duas janelas em workspaces diferentes podem confundir. **Não testado** | Ver o que o Orca responde com duas janelas e mostrar sempre o nome do workspace lido | Roteiro, OR-9; depois P1 |
+| O painel pergunta ao Orca por um só workspace ativo. A prova confirmou: com duas janelas em workspaces diferentes, as duas recebem o da primeira ([OR-9](roteiro-orca.md#resultados)) | Mostrar sempre o nome do workspace lido e declarar o limite. Quem usa duas janelas acompanha pela visão de vários trabalhos | P1, D-P1-8; P2, D-P2-15 |
 | Um workspace sem associação não oferece os trabalhos já associados em outros | Oferecê-los na escolha, marcados com o workspace de origem. A pessoa confirma | P1, UX-02 |
 | A segunda tentativa provou o efeito, mas não valia pela primeira. O contexto traz `not_superseded_by`; o painel pede só "uma pessoa" | Dizer que a outra tentativa provou o efeito e por que ela não supera esta, com o código ao lado (D-PN-10). O painel não decide a superação: só mostra o que o SAWE concluiu | P4, UX-06 |
 | O painel não mostra a PR que entrega a issue, a etapa pendente, `required_checks` nem o HEAD avaliado | Mostrá-los, com o HEAD ao lado das checagens a que se refere. O que não foi lido aparece como desconhecido | P4, UX-06 |
@@ -114,5 +114,9 @@ Observado em 31/12/2026, em um trabalho com duas tentativas, levado até o merge
 | `sawe CAPACIDADE` sem o JSON espera a entrada padrão em silêncio, e parece travada | Em um terminal, ela já recusa na hora e diz o que falta (CTK 0.3.0). O silêncio vem de uma entrada que não é terminal e fica aberta sem dados, como a do shell de um agente. A skill passa a dizer: o JSON sempre como argumento, com `</dev/null`. Um aviso em `stderr` depois de alguns segundos caberia ao CTK, fora do escopo | P3-b, na skill |
 
 **Defeito achado na candidata da 1.4.0.** Se o worker faz outro commit depois do `implementation-report`, a segunda tentativa não supera a primeira. A correção é da 1.4.0, e não da 1.5. Foi corrigido na [#203](https://github.com/A11yDevs/sawe/pull/203), com uma nova candidata. Os casos de aceite da P4 sobre superação são escritos sobre o comportamento corrigido.
+
+**Defeito achado na 1.4.0 publicada.** Se a pasta `domains` da configuração é um link e há nela um domínio de antes da 1.4.0, o `sawe-setup` apaga a pasta desse domínio no lugar para onde o link aponta, com o que houver nela. A cópia de segurança é feita antes. Foi reproduzido com a wheel publicada, em pasta temporária. Por decisão do mantenedor, em 31/12/2026, a correção sai com a 1.5.0, sem uma 1.4.1. Ela está na P3-b (D-IE-10), [#207](https://github.com/A11yDevs/sawe/pull/207). As notas da 1.5.0 precisam dizê-la; as da 1.4.0 não mudam.
+
+**O que mais as notas da 1.5.0 precisam dizer:** como voltar para a 1.4.0 depois de ligar o planejamento (D-IE-9).
 
 A ordem dos lotes não muda. As linhas da P1 e da P4 entram como casos de aceite nas especificações delas.
