@@ -35,7 +35,9 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. Mesclada na [#202](https://github.com/A11yDevs/sawe/pull/202), que ratificou as D-VP-1 a D-VP-9. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
 | [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que se perguntou a um Orca aberto antes de especificar o painel, os resultados e o que cada um mudou |
 | [especificacao-instalacao-existente.md](1.5.0/especificacao-instalacao-existente.md) | P3-b: o `sawe-setup` leva o planejamento a quem já instalou, com perfis e skill. Mesclada na [#207](https://github.com/A11yDevs/sawe/pull/207), que ratificou as D-IE-1 a D-IE-13. [Prompt](1.5.0/prompt-instalacao-existente.md) e [protótipo](1.5.0/prototipo-instalacao-existente.patch), descartável |
-| [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Proposta. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
+| [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Em `main`, na #211. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
+| [especificacao-painel-fluxo.md](1.5.0/especificacao-painel-fluxo.md) | P4: fluxo, plano, evidências e navegação no painel. Proposta. Prompts da [P4-a](1.5.0/prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](1.5.0/prompt-painel-fluxo.md), no painel |
+| [especificacao-painel-avisos.md](1.5.0/especificacao-painel-avisos.md) | P6: o que mudou em cada trabalho, no painel. Proposta. [Prompt](1.5.0/prompt-painel-avisos.md) |
 
 ## Publicada: 1.3.0 (SEP-0005)
 
@@ -153,7 +155,7 @@ Menos interrupções no fluxo com agentes. As quatro PRs estão em `main`, e os 
 
 **Depois das quatro:** o mantenedor roda os testes M1 a M4 (§8) na máquina dele, com o roteiro do Arquiteto. Feito em 25/12/2026: o resultado e os limites achados estão nas [notas](../releases/1.1.0.md).
 
-A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) é independente da 1.1.0 e continua aberta. O plano dela está na [qualificação operacional da 1.2.0](1.2.0/qualificacao-operacional.md).
+A [#103](https://github.com/A11yDevs/sawe/issues/103) (V1-05b, piloto guiado em trabalho em andamento) era independente da 1.1.0 e foi encerrada como não realizada em 01/01/2027 (D-SEP7-10). O plano dela está na [qualificação operacional da 1.2.0](1.2.0/qualificacao-operacional.md).
 
 ## Lições do piloto da 1.0.0
 
