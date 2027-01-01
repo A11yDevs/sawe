@@ -89,13 +89,14 @@ JUDGED = {"status": S, "base": BASE, "reasons[].code": S, "steps[].action": S,
 CHECKS = {"checks[].check": S, "checks[].ok": B}
 # Of 1.5.0, and optional: what 1.4.0 answered is still of this type, and what is not known is left out.
 DIAGNOSED = {"version?": S, **CHECKS, "checks[].present?": B}
-# Of 1.5.0, and only to who asks. Null when what it rests on was not read; a ``path`` of a domain without a sequence is null too.
-STAGES = {"type": ["object", "null"], "required": ["path", "actions"], "properties": {
-    "path": {"type": ["array", "null"], "items": _open({
-        "stage": S, "report": {"type": "string", "enum": ["current", "earlier", "none", "unknown"]}, "missing": B_OR_NULL})},
-    "actions": {"type": ["array", "null"], "items": _open({
-        "action": S, "stage": S, "capability": S_OR_NULL, "human_only": B, "admitted": B_OR_NULL,
-        "unmet[].fact": S, "unmet[].expected": B, "unmet[].found": B_OR_NULL, "because": {"type": "array", "items": S}})}}}
+# Of 1.5.0, and only for who asks. The kernel owns this form, and a domain adds nothing to it (D-ET-13).
+STAGES = {**_closed("path actions",
+    path={"type": ["array", "null"], "items": _closed(
+        "stage report missing", stage=S, report={"type": "string", "enum": ["current", "other", "none", "unknown"]}, missing=B_OR_NULL)},
+    actions={"type": "array", "items": _closed(
+        "action stage capability human_only admitted unmet because", action=S, stage=S, capability=S_OR_NULL, human_only=B, admitted=B_OR_NULL,
+        unmet={"type": "array", "items": _closed("fact expected found", fact=S, expected=B, found=B_OR_NULL)},
+        because={"type": "array", "items": _closed("reason certain", reason=S, certain=B)})}), "type": ["object", "null"]}
 WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
 RECORDING = "sawe.recording@1"
 CARDS: Mapping[str, Card] = {
@@ -318,7 +319,7 @@ class _Apart(JournalReading):
 def _context(ctx: requests.Context) -> Mapping[str, Any]:
     with closing(_Apart(ctx.journal_path, ctx.runtime.domain, ctx.profile.name)) as journal:
         result = ctx.ask("context", ctx.args.target, capability="workflow.context@1", journal=journal)
-    return context.answer(result, compacted=ctx.args.compact, stages=ctx.args.stages)
+    return context.answer(result, compacted=ctx.args.compact, stages=ctx.args.stages, form=lambda told: problem(told, STAGES) is None)
 
 
 def _register(ctx: requests.Context) -> Mapping[str, Any]:

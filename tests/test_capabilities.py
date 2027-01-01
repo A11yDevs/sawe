@@ -30,7 +30,7 @@ SPEC, CONTRACTS = ((ROOT / "docs/specs/sep-0005" / f"{name}.md").read_text(encod
 MARK = "consumer-of-the-test"
 SINCE = {"workflow.plan.check@1"}  # what never was a command, and is not of that document: its own is in docs/specs/1.5.0
 ADDED = {"workflow.plan@1": {"base"}}  # to what was of 1.4.0, by 1.5.0 (D-VP-9): none of them is required
-ASKED = {"workflow.context@1": ("stages", "now.stages?")}  # an input of 1.5.0, and what it alone brings (D-ET-1, D-ET-2): both optional
+ASKED = {"workflow.context@1": "stages"}  # an input of 1.5.0, and what it alone brings to ``now`` (D-ET-1, D-ET-2): both are optional
 ASSURED = {"workflow.status@1": {"pending[].target", "pending[].resource"}}  # what 1.4.0 told and did not promise (D-P1-9): required
 
 
@@ -193,12 +193,14 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
         if name != "planning.verify@1":
             told = {n.rstrip("?"): not n.endswith("?") for n in re.findall(r"`([^`]+)`", takes)}
             taken = fields(card.takes)
-            assert name not in ASKED or taken.pop(ASKED[name][0]) is False, name
+            assert name not in ASKED or taken.pop(ASKED[name]) is False, name
             assert taken == told and card.extended == ("domínio" in takes) and not problem(dict(card.example), card.takes)
             assert card.takes["additionalProperties"] is False
         given, added = fields(capabilities._open(card.gives)), ADDED.get(name, set())
         if name in ASKED:
-            assert not [given.pop(n) for n in list(given) if n.startswith(ASKED[name][1].rstrip("?"))].count(True) and ASKED[name][1] in card.gives
+            inside = capabilities._open(card.gives)["properties"]["now"]
+            assert ASKED[name] in inside["properties"] and ASKED[name] not in inside["required"]
+            given = {n: needed for n, needed in given.items() if not n.startswith(f"now.{ASKED[name]}.")}
         assert all(given.pop(n) for n in ASSURED.get(name, ())), name
         assert {n for n in given if n.split(".")[0] not in added} == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
         assert added <= {n.split(".")[0] for n in given} and not added & set(capabilities._open(card.gives)["required"])

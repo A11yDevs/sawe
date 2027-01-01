@@ -1004,13 +1004,12 @@ class OrcaRuntime:
         sources["github"] = {**sources["github"], **contexts.source(
             sources["github"]["status"], asked=self.github.asked,
             scope=" and ".join([*(["the issue"] if found["issue"] else []), *(["the PR, its reports and checks"] if pr else [])]))}
-        now = (projected.now(result, projected.check_addresses(read.pull)) if result else
-               {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"})
-        stages = projected.stages(result, bool(profile.config.get("lifecycle"))) if result else None
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=identifier, profile=profile.name, goal=units.GOAL,
             snapshot=result["snapshot"] if result else {"head": None, "base": None, "known": False},
-            now={**now, "detail": {**now.get("detail", {}), contexts.STAGES: stages}},
+            now={**(projected.now(result, projected.check_addresses(read.pull)) if result else
+                    {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"}),
+                 "stages": projected.stages(result, bool(profile.config.get("lifecycle")))},
             work=self._work(read.pull if read else None, pr, found, result),
             references=contexts.references(journal, DOMAIN, identifier),
             records=records, findings=findings, operations=operations, resources=resources,

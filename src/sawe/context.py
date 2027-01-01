@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -26,9 +27,6 @@ FOUND, NOT_FOUND, NOT_SUPPORTED = "found", "not_found", "not_supported"
 RECORDED, NONE_RECORDED, UNKNOWN = "recorded", "none_recorded", "unknown"
 NOT_OBSERVED = "not_observed"  # nobody followed the operation yet
 WITHHELD = "unavailable"  # the next step, when something it depends on could not be read
-
-# Where a domain leaves, in the ``detail`` of ``now``, its stages: ``{"path", "actions"}``, or None if they are not known now.
-STAGES = "stages"
 
 TARGET_SIZE = 5000  # characters a compact context aims at; what is critical is never cut for it
 QUOTED = 160
@@ -68,7 +66,7 @@ def source(status: str, why: str | None = None, *, asked: Span | None = None, sc
 
 # The ``why`` of its own that may be told by name (SEP-0006, D-CG-6). A domain says its own in ``reasons``.
 NO_JOURNAL = "there is no journal yet"
-REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable"}) | supersession.REASONS
+REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable", "invalid"}) | supersession.REASONS
 
 
 def gap(what: str, why: str, needs: str | None = None, **about: Any) -> dict[str, Any]:
@@ -157,6 +155,18 @@ def references(journal: JournalReading, domain: str, unit_id: str) -> list[dict[
             for r in journal.references(domain, unit_id)]
 
 
+@dataclass(frozen=True)
+class Stages:
+    """What a domain tells of its stages, in ``now["stages"]``, for who asks. That name is of the kernel: anything else there is left out.
+
+    ``path``: the reports that this work needs, in their order, or None if nobody declared one. ``actions``: what
+    ``transitions.examine`` found. ``known``: False if there is nothing to tell them from now.
+    """
+    path: Any = None
+    actions: Any = ()
+    known: bool = True
+
+
 def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: str, now: Mapping[str, Any],
              sources: Mapping[str, Mapping[str, Any]], operations: Sequence[Mapping[str, Any]],
              gaps: Iterable[Mapping[str, Any]] = (), needed: Iterable[str] = (), apart: Iterable[str] = (),
@@ -169,7 +179,6 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
     and no decision is ``ready``. What was observed stays, and why the rest is missing.
     ``apart`` are the sources of which the domain can tell that the part nobody read
     does not matter to this conclusion; the answer still says they were partly read.
-    The ``STAGES`` of a domain that tells them rest on the same, and are not known then.
     """
     sources = {"journal": source(READ if journal.available else UNAVAILABLE, journal.detail or (
         None if journal.exists else NO_JOURNAL), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
@@ -180,7 +189,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
         gone = set(concluded)
         now = {**{k: None if k in gone else v for k, v in now.items()}, "next": None, "next_kind": WITHHELD}
         if isinstance(now.get("detail"), Mapping):
-            now["detail"] = {k: None if k == STAGES else v for k, v in now["detail"].items() if k not in gone}
+            now["detail"] = {k: v for k, v in now["detail"].items() if k not in gone}
         decisions = [{**d, "ready": None} if d.get("ready") else d for d in decisions]  # not proven, nor denied
     now = {**now, **({"unread": missing} if missing else {}), **({"partly_read": incomplete} if incomplete else {})}
     return {
@@ -272,14 +281,26 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
     return done()
 
 
-def answer(context: Any, *, compacted: bool = False, stages: bool = False) -> Any:
-    """What who asked gets of a context. The stages are told only to who asks for them, and are not measured with the rest:
-    asking takes nothing else out. Of a domain that tells none, nothing is said."""
+def answer(context: Any, *, compacted: bool = False, stages: bool = False, form: Callable[[Any], bool] = lambda told: True) -> Any:
+    """What who asked gets of a context. The stages are only for who asks, and are not measured with the rest: asking takes
+    nothing else out. They rest on what the next step does, and when that was withheld they are None. So are the ones that
+    are not of the ``form``, and a gap says so. Once the work is over nothing is left to admit."""
     now = context.get("now") if isinstance(context, Mapping) else None
-    detail = now.get("detail") if isinstance(now, Mapping) else None
-    told = isinstance(detail, Mapping) and STAGES in detail
-    if told:
-        rest = {k: v for k, v in detail.items() if k != STAGES}
-        context = {**context, "now": {**{k: v for k, v in now.items() if k != "detail"}, **({"detail": rest} if rest else {})}}
-    found = compact(context) if compacted else context
-    return {**found, "now": {**found["now"], STAGES: detail[STAGES]}} if told and stages else found
+    if not isinstance(now, Mapping) or "stages" not in now:
+        return compact(context) if compacted else context
+    told, context = now["stages"], {**context, "now": {k: v for k, v in now.items() if k != "stages"}}
+    found, wrong = None, False
+    if stages and isinstance(told, Stages) and told.known and now.get("next_kind") != WITHHELD:
+        found = {"path": told.path, "actions": told.actions}
+        try:
+            found = json.loads(json.dumps(found, allow_nan=False))
+            wrong = not form(found)
+        except (TypeError, ValueError, RecursionError):
+            wrong = True
+        found = None if wrong else {**found, "actions": []} if now.get("next_kind") == "terminal" else found
+    view = compact(context) if compacted else context
+    if not stages or not isinstance(told, Stages):
+        return view
+    if wrong and isinstance(view.get("gaps"), (list, tuple)):
+        view = {**view, "gaps": [*view["gaps"], gap("stages", "invalid")]}
+    return {**view, "now": {**view["now"], "stages": found}}

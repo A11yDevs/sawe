@@ -115,6 +115,8 @@
         "profile": "string",
         "now.next": "string or null",
         "now.next_kind": "string",
+        "now.stages?": "object or null",
+        "now.stages?.path": "array or null",
         "now.stages?.path[].stage": "string",
         "now.stages?.path[].report": "string",
         "now.stages?.path[].missing": "boolean or null",
@@ -126,7 +128,8 @@
         "now.stages?.actions[].unmet[].fact": "string",
         "now.stages?.actions[].unmet[].expected": "boolean",
         "now.stages?.actions[].unmet[].found": "boolean or null",
-        "now.stages?.actions[].because": "array",
+        "now.stages?.actions[].because[].reason": "string",
+        "now.stages?.actions[].because[].certain": "boolean",
         "snapshot": "object",
         "sources": "object",
         "gaps": "array"
@@ -212,6 +215,7 @@
         "steps[].human_only": "boolean",
         "steps[].expected_only": "boolean",
         "steps[].predicted_only": "boolean",
+        "base?": "object or null",
         "base?.sha256": "string"
       }
     },
