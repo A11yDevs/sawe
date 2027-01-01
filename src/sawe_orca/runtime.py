@@ -47,7 +47,7 @@ from sawe_dev.variants import work_class
 from .adapter import EXECUTOR, worktree_ref
 from . import acp, managed
 from .evidence import collect_reports
-from .github import GitHub, GitHubError, GitHubMismatch, head_repository
+from .github import GitHub, GitHubError, GitHubMismatch, head_repository, located
 from .github import identified as of_pull
 from .opencode import OpenCode
 from .orca import Orca, OrcaError, OrcaMismatch, OrcaUnreachable, directory
@@ -1010,7 +1010,7 @@ class OrcaRuntime:
             now={**(projected.now(result, projected.check_addresses(read.pull)) if result else
                     {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"}),
                  "stages": projected.stages(result, bool(profile.config.get("lifecycle")))},
-            work=self._work(read.pull if read else None, pr, found, result),
+            work=self._work(read.pull if read else None, repository, pr, found, result),
             references=contexts.references(journal, DOMAIN, identifier),
             records=records, findings=findings, operations=operations, resources=resources,
             **({"unclassified": projected.unclassified(read.published, {
@@ -1060,7 +1060,7 @@ class OrcaRuntime:
         try:
             issue = self.github.issue_state(repository, number)
             found["issue"] = {"number": number, "state": issue.get("state"), "quote": contexts.quoted(issue.get("title")),
-                              "milestone": (issue.get("milestone") or {}).get("title")}
+                              "milestone": (issue.get("milestone") or {}).get("title"), **located(issue, "issues", repository, number)}
             linked = [{"pr": ref["number"], "basis": "closes_issue"} for ref in issue.get("closedByPullRequestsReferences") or ()
                       if _same_repository(ref, repository)]
             if not linked and (kept is None or kept["pr"] is None):
@@ -1082,15 +1082,14 @@ class OrcaRuntime:
         return found
 
     @staticmethod
-    def _work(pull: Mapping[str, Any] | None, pr: int | None, found: Mapping[str, Any],
+    def _work(pull: Mapping[str, Any] | None, repository: str, pr: int | None, found: Mapping[str, Any],
               result: Mapping[str, Any] | None) -> dict[str, Any]:
         """The issue and the PR as GitHub has them. A milestone is planning, never a permission."""
         view: dict[str, Any] = {"issue": found["issue"], "pr": None if pr is None else {"number": pr}}
         if pull is not None:
-            view["pr"] = {"number": pr, "state": pull.get("state"), "draft": bool(pull.get("isDraft")),
+            view["pr"] = {"number": pr, **located(pull, "pull", repository, pr), "state": pull.get("state"), "draft": bool(pull.get("isDraft")),
                           "branch": pull.get("headRefName"), "milestone": (pull.get("milestone") or {}).get("title"),
-                          "issue_association": result["issue_association"], "quote": contexts.quoted(pull.get("title")),
-                          "detail": {"url": pull.get("url")}}
+                          "issue_association": result["issue_association"], "quote": contexts.quoted(pull.get("title"))}
         if found["candidates"]:
             view["candidates"] = found["candidates"]
         return view
