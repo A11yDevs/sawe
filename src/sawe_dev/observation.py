@@ -211,7 +211,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     accepted for them; ``engaged`` maps transitions to the open operations that do, or
     may do, the same work (``operations.engaged``). ``basis`` adds what the transitions
     were evaluated with, None if none was, and the ``declared_transitions``, for a shadow
-    plan over the same facts (``sawe_dev.planning``).
+    plan over the same facts (``sawe_dev.planning``), and the ``path``: each stage of the
+    ``lifecycle``, about which revision it was reported and whether it is still ``missing``.
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -396,6 +397,21 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             evaluated_with = None
             next_kind = next_kind or "reconciliation"
 
+    def reported(stage: str) -> str:
+        def among(some: Iterable[Mapping[str, Any]]) -> bool:
+            return any(report_stages.get(r["report_type"]) == stage for r in some)
+        if among(current):  # also one that does not say that this revision was delivered: that is ``missing``
+            return "current"
+        # One that could not be verified, or tied to a revision, may be of this one.
+        if not snapshot_known or among(unverifiable) or among(observed_only):
+            return "unknown"
+        return "earlier" if among(stale) else "none"
+
+    # Over, nobody waits for a stage any more; of an unknown revision or class, nobody can tell.
+    untold = set(lifecycle) if merged or closed or not snapshot_known or not base_known else set(undecided)
+    path = [{"stage": stage, "report": reported(stage), "missing": None if stage in untold else stage not in progress}
+            for stage in lifecycle]
+
     return {
         "work_unit": work_unit or f"{repository}#pr{pr}",
         "pr_ref": f"{repository}#pr{pr}",
@@ -437,5 +453,5 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
                             "optional": optional, "awaiting_approval": list(awaiting_approval)},
         # What was declared is told also when none was evaluated: the steps that somebody proposes are of them.
-        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions]} if basis else {}),
+        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions], "path": path} if basis else {}),
     }

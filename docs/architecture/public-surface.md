@@ -45,6 +45,13 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 **`workflow.status@1`** garante desde a 1.5.0, em cada operação pendente, `target` e `resource`, que a 1.4.0 já trazia. `resource` é `null` quando a operação não ocupa nenhum recurso.
 
+**`workflow.context@1`** ganha na 1.5.0 a entrada `stages`, que a 1.4.0 recusa. Só quem a pede recebe `now.stages`, também com `compact`; nenhum outro campo muda, e ele não conta para o tamanho que `compact` mira. Um domínio que não informa etapas não traz o campo.
+
+- `now.stages` é `null` quando o próximo passo foi retido ou nenhuma PR foi lida.
+- `path` são as etapas que um relato prova, na ordem do fluxo deste trabalho, ou `null` se não há sequência. `report` diz de que revisão é o relato: `current`, `earlier`, `none` ou `unknown`. `missing` diz se o fluxo ainda espera a etapa, e é `null` se o trabalho acabou ou se não dá para saber. Um não se deduz do outro, e nenhum diz que o trabalho está certo.
+- `actions` são as transições declaradas, na ordem declarada; vazia se o trabalho acabou, e `null` se a revisão não é conhecida. `admitted` é `null` quando nada é contrário e falta saber. `unmet` traz o que se espera de cada fato e o que se achou, com `null` se desconhecido; `because`, os códigos das razões que não são fatos.
+- **Admitida não é recomendada nem autorizada.** O próximo passo continua em `now.next`.
+
 <!-- surface-2:start -->
 | Nome | Classe | Entrada | Só no domínio |
 | --- | --- | --- | --- |
@@ -54,7 +61,7 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `domain.show@1` | `query` | `name` | — |
 | `profile.list@1` | `query` | vazia | — |
 | `profile.show@1` | `query` | `name` | — |
-| `workflow.context@1` | `query` | `target`, `compact?` | — |
+| `workflow.context@1` | `query` | `target`, `compact?`, `stages?` | — |
 | `workflow.operation@1` | `query` | `operation` | — |
 | `workflow.status@1` | `query` | vazia | — |
 | `host.doctor@1` | `query` | vazia | — |
@@ -92,6 +99,18 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `workflow.context@1` | `profile` | texto |
 | `workflow.context@1` | `now.next` | texto ou `null` |
 | `workflow.context@1` | `now.next_kind` | texto |
+| `workflow.context@1` | `now.stages?.path[].stage` | texto |
+| `workflow.context@1` | `now.stages?.path[].report` | texto |
+| `workflow.context@1` | `now.stages?.path[].missing` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].action` | texto |
+| `workflow.context@1` | `now.stages?.actions[].stage` | texto |
+| `workflow.context@1` | `now.stages?.actions[].capability` | texto ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].human_only` | booleano |
+| `workflow.context@1` | `now.stages?.actions[].admitted` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].fact` | texto |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].expected` | booleano |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].found` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].because` | lista |
 | `workflow.context@1` | `snapshot` | objeto |
 | `workflow.context@1` | `sources` | objeto |
 | `workflow.context@1` | `gaps` | lista |

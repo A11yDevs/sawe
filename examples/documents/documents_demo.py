@@ -41,7 +41,7 @@ from sawe.managed import SATISFIED, UNKNOWN, assess, comply, next_state, unaccep
 from sawe.mediation import Prepared
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
-from sawe.transitions import evaluate, propose
+from sawe.transitions import evaluate, explained, propose
 from sawe.work_unit import ResourceRef, WorkUnit
 
 DOMAIN, EXECUTOR, NAMESPACE = "documents-demo", "local-demo", "demo-library"
@@ -561,7 +561,9 @@ class DocumentsHost:
                      "quote": contexts.quoted(f["problem"])} for f in artifacts["validation"][1].get("findings", ())]
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=target, profile=profile.name, goal=now["goal"], snapshot=now["snapshot"],
-            now={k: now[k] for k in ("next", "next_kind")},
+            now={**{k: now[k] for k in ("next", "next_kind")}, "detail": {contexts.STAGES: {
+                "path": None,  # a document has no sequence of stages
+                "actions": [] if now["next_kind"] == "terminal" else explained(now["transitions"], now["facts"], TRANSITIONS, human=HUMAN)}}},
             records=[{"ref": name, "by": content.get("producer"), "about": content.get("of"),
                       "current": matches(content.get("of") or {}, {k: now["snapshot"][k] for k in content.get("of") or {}})}
                      for name, (found, content, _) in artifacts.items() if found],

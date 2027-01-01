@@ -11,8 +11,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
 
-from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
-from .operations import is_followed, moment
+from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states, explain_transitions
+from .operations import OVERLAP_UNKNOWN, is_followed, moment
 from .projection import reference
 from .published import Published
 
@@ -35,6 +35,21 @@ def now(result: Mapping[str, Any], addresses: Mapping[str, str]) -> dict[str, An
     return {**view, "detail": {"transitions": result["transitions"], "gates": result["gates"],
                                "completed_stages": result["completed_stages"],
                                "historical_stages": result["historical_stages"]}}
+
+
+def stages(result: Mapping[str, Any], sequenced: bool) -> dict[str, Any]:
+    """The path and the transitions of a PR (``reconstruct(..., basis=True)``), for whoever draws them.
+
+    ``sequenced``: whether the profile declares a sequence of stages at all.
+    """
+    basis, path = result["basis"], result["path"]
+    if any(not c["complete"] for c in result["publications"]["coverage"].values()):
+        # In what nobody read there may be a report, or a later one.
+        path = [{**step, "report": step["report"] if step["report"] == "current" else "unknown"} for step in path]
+    # Without a basis none was evaluated: nothing is left to do, or the revision is not known.
+    actions = (explain_transitions(result["transitions"], basis["facts"], basis["transitions"], basis["waived"], (OVERLAP_UNKNOWN,))
+               if basis else [] if result["next_kind"] == "terminal" else None)
+    return {"path": path if sequenced else None, "actions": actions}
 
 
 # What ``now`` concludes, and cannot if something it needs was not read. The rest was observed.

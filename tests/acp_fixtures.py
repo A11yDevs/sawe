@@ -250,6 +250,14 @@ def assert_same_answer(context, result):
         return
     assert {k: now[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')} == {
         k: result[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')}
+    told = now['stages'] if 'stages' in now else now.get('detail', {}).get('stages')
+    if told:  # the same evaluation, in every scenario of the suite (ET-03, ET-04)
+        assert [(a['action'], a['stage'], a['admitted'] is True) for a in told['actions'] or ()] == [
+            (t['name'], t['stage'], t['eligible']) for t in result['transitions']]
+        for a, t in zip(told['actions'] or (), result['transitions']):
+            assert sorted([u['fact'] for u in a['unmet']] + a['because']) == sorted(t['unmet'])
+            contrary = [u for u in a['unmet'] if u['found'] is not None] + [b for b in a['because'] if b != 'operation_overlap_unknown']
+            assert (a['admitted'] is False) == bool(contrary) and all(u['found'] is not u['expected'] for u in a['unmet'])
     assert now['transition'] == result['selected_transition'] and context['work_unit'] == result['work_unit']
     assert [(f['key'], f['state']) for f in context['findings']['items']] == [
         (i['key'], i['state']) for i in result['findings']['items']]

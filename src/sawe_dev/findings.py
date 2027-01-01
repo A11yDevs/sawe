@@ -22,10 +22,10 @@ facts are then aggregated from those classifications. Facts are tri-state: True
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from sawe import snapshot as snapshots
-from sawe.transitions import evaluate
+from sawe.transitions import evaluate, explained
 
 # Classification of one finding at the current snapshot.
 RESOLVED = "resolved"
@@ -372,3 +372,10 @@ def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping
     """
     return evaluate(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
                     human=MERGE_READINESS, waived=waived, held=held, prevented=prevented)
+
+
+def explain_transitions(evaluated: Iterable[Mapping[str, Any]], facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+                        waived: Iterable[str] = (), uncertain: Collection[str] = ()) -> list[dict]:
+    """What ``evaluate_transitions`` answered, told by the kernel, with the same guards and gates."""
+    return explained(evaluated, facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
+                     human=MERGE_READINESS, waived=waived, uncertain=uncertain)

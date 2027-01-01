@@ -32,7 +32,7 @@ def fields(schema: Mapping[str, Any], at: str = "") -> dict[str, str]:
     found: dict[str, str] = {}
     for name, inner in schema.get("properties", {}).items():
         path = f"{at}{name}" + ("" if name in schema.get("required", ()) else "?")
-        of = inner.get("items", {}) if inner.get("type") == "array" else inner
+        of = inner.get("items", {}) if "array" in (inner.get("type"), *(inner["type"] if isinstance(inner.get("type"), list) else ())) else inner
         if "properties" in of:
             found |= fields(of, f"{path}{'[]' if of is not inner else ''}.")
         else:

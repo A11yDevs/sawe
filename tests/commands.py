@@ -31,7 +31,7 @@ TAKES = {"next": "target", "context": "target", "plan": "target", "operation reg
 def _context(ctx):
     with closing(JournalReading(ctx.journal_path)) as journal:
         found = ctx.ask("context", ctx.args.target, capability="workflow.context@1", journal=journal)
-    return context.compact(found) if ctx.args.compact else found
+    return context.answer(found, compacted=ctx.args.compact, stages=ctx.args.stages)
 
 
 def _register(ctx):
@@ -73,7 +73,7 @@ def _parser(command, runtime):
     parser.add_argument("--profile")
     if command in TAKES:
         parser.add_argument(TAKES[command])
-    for option in {"next": ["--compact"], "context": ["--compact"], "plan": ["--pddl", "--ir"], "reconcile": ["--dry-run"]}.get(command, ()):
+    for option in {"next": ["--compact"], "context": ["--compact", "--stages"], "plan": ["--pddl", "--ir"], "reconcile": ["--dry-run"]}.get(command, ()):
         parser.add_argument(option, action="store_true")
     if command == "plan":
         parser.add_argument("--goal")

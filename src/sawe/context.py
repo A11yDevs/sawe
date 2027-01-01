@@ -27,6 +27,9 @@ RECORDED, NONE_RECORDED, UNKNOWN = "recorded", "none_recorded", "unknown"
 NOT_OBSERVED = "not_observed"  # nobody followed the operation yet
 WITHHELD = "unavailable"  # the next step, when something it depends on could not be read
 
+# Where a domain leaves, in the ``detail`` of ``now``, its stages: ``{"path", "actions"}``, or None if they are not known now.
+STAGES = "stages"
+
 TARGET_SIZE = 5000  # characters a compact context aims at; what is critical is never cut for it
 QUOTED = 160
 
@@ -166,6 +169,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
     and no decision is ``ready``. What was observed stays, and why the rest is missing.
     ``apart`` are the sources of which the domain can tell that the part nobody read
     does not matter to this conclusion; the answer still says they were partly read.
+    The ``STAGES`` of a domain that tells them rest on the same, and are not known then.
     """
     sources = {"journal": source(READ if journal.available else UNAVAILABLE, journal.detail or (
         None if journal.exists else NO_JOURNAL), asked=Span(journal.at), scope="all of it, at one moment"), **sources}
@@ -176,7 +180,7 @@ def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: s
         gone = set(concluded)
         now = {**{k: None if k in gone else v for k, v in now.items()}, "next": None, "next_kind": WITHHELD}
         if isinstance(now.get("detail"), Mapping):
-            now["detail"] = {k: v for k, v in now["detail"].items() if k not in gone}
+            now["detail"] = {k: None if k == STAGES else v for k, v in now["detail"].items() if k not in gone}
         decisions = [{**d, "ready": None} if d.get("ready") else d for d in decisions]  # not proven, nor denied
     now = {**now, **({"unread": missing} if missing else {}), **({"partly_read": incomplete} if incomplete else {})}
     return {
@@ -266,3 +270,16 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
             {k: f[k] for k in _SETTLED if k in f} if f["key"] in settled else f for f in view["findings"]["items"]]}
         reduced["settled_findings"] = len(settled)
     return done()
+
+
+def answer(context: Any, *, compacted: bool = False, stages: bool = False) -> Any:
+    """What who asked gets of a context. The stages are told only to who asks for them, and are not measured with the rest:
+    asking takes nothing else out. Of a domain that tells none, nothing is said."""
+    now = context.get("now") if isinstance(context, Mapping) else None
+    detail = now.get("detail") if isinstance(now, Mapping) else None
+    told = isinstance(detail, Mapping) and STAGES in detail
+    if told:
+        rest = {k: v for k, v in detail.items() if k != STAGES}
+        context = {**context, "now": {**{k: v for k, v in now.items() if k != "detail"}, **({"detail": rest} if rest else {})}}
+    found = compact(context) if compacted else context
+    return {**found, "now": {**found["now"], STAGES: detail[STAGES]}} if told and stages else found
