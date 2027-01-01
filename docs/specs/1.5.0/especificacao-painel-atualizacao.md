@@ -56,7 +56,7 @@ O número de consultas ao mesmo tempo, o de trabalhos e os 60 segundos são prop
 | Pergunta | Resposta | Aqui |
 | --- | --- | --- |
 | OR-1, troca e criação de workspace | Sim | Sinal (D-P2-3) |
-| OR-2, estado de agente | Sim, só com opencode | D-P2-14 |
+| OR-2, estado de agente | Sim, só com opencode, e só `working` e `done`. `blocked` e `waiting` são conferidos no aceite | D-P2-14 |
 | OR-8, worker reiniciado | Sim | P2-08 |
 | OR-9, duas janelas | **Não:** as duas recebem o mesmo workspace | D-P2-15 |
 

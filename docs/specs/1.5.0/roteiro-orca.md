@@ -1,6 +1,6 @@
 # O que falta ver no Orca
 
-**Estado:** execução parcial em 01/01/2027, autorizada pelo mantenedor, no Orca 1.4.326 em macOS ([resultados](#resultados)). O resto roda só com a autorização dele.
+**Estado:** executado em 01/01/2027, com autorização do mantenedor, no Orca 1.4.326 em macOS ([resultados](#resultados)). A OR-6 é provisória. Rodar de novo pede outra autorização.
 
 A documentação e o código do Orca `v1.4.326` dizem que as APIs abaixo existem. O que muda o projeto do painel é como elas se comportam em um Orca aberto.
 
@@ -29,16 +29,21 @@ A OR-4 abre uma página pública escolhida por quem roda. As outras não saem do
 
 ## Resultados
 
-Rodadas de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/9). **Parcial:** a OR-1 e a OR-3 vêm do relatório; a OR-2, a OR-8 e a OR-9, do que foi observado no Mac, com o relatório inteiro ainda por vir.
+Rodadas de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/9), API 1.10 do Orca. A OR-1 foi feita pelo mantenedor; as outras, por um agente no Mac dele. No fim, nenhum plugin da prova ficou no Orca.
 
 | # | Resultado | O que muda |
 | --- | --- | --- |
 | OR-1 | **Sim.** 3 de 3 trocas com um só evento e o id certo; um evento ao criar e um ao remover | A troca de workspace é sinal (P2, D-P2-3) |
-| OR-2 | **Sim,** com um agente opencode novo. Outros agentes não foram testados | O estado do agente é sinal, com `agent:read` (P2, D-P2-14) |
+| OR-2 | **Sim,** com um agente opencode: 5 eventos, com os estados `working` e `done`. `blocked`, `waiting` e outros agentes não foram vistos | O estado do agente é sinal, com `agent:read` (P2, D-P2-14) |
 | OR-3 | **Sim, no que o painel precisa.** O relatório disse não por um defeito da prova: ela tirava os projetos que são pastas só da lista do plugin. Os 11 worktrees têm o mesmo caminho e a mesma máquina nas duas listas, e o que sobrava é uma pasta, que o plugin também lista no mesmo caminho | A sugestão por caminho pode ser feita (P1-16). Nenhum workspace estava em outra máquina: esse caso não foi testado |
-| OR-8 | **Sim.** O painel recebeu erro | A P2-08 fica como está |
+| OR-8 | **Sim.** O painel recebeu `unavailable` | A P2-08 fica como está |
 | OR-9 | **Não.** Com duas janelas lado a lado, em workspaces diferentes, os dois painéis mostraram sempre o workspace da primeira, também com o foco e cliques na segunda. Com uma janela só, o painel voltou a acompanhar | O painel não sabe de que janela é. Ele diz o nome do workspace em todo lugar onde se escolhe ou se lê, e declara o limite (P1-17) |
-| OR-4 a OR-7 | Em andamento | Como na tabela acima, quando houver resposta |
+| OR-4 | **Sim.** Sem clique, `not_permitted`; com clique, o Orca pediu confirmação e abriu | O painel pode abrir um endereço validado (P4) |
+| OR-5 | **Sim** | O painel pode copiar um texto (P4) |
+| OR-6 | **Sim, provisória.** O worker sem item na barra parou entre 5 e 6 minutos; o com item seguiu até o fim. O painel foi visto fechado só no início e no fim | Aviso com o painel fechado só se confirmar, e só com item na barra |
+| OR-7 | **Em parte.** A API disse que entregou as duas notificações, e o mantenedor viu duas. O relatório diz não testado, porque não se garantiu que o Orca estivesse fora de foco na segunda | O aviso nativo é possível. "Entregue" não prova que alguém viu: o painel não pode dizer isso |
+
+**Do código do Orca `v1.4.326`, lido e não testado:** ele guarda um só workspace em foco para todas as janelas, o que condiz com a OR-9; "entregue" quer dizer que o pedido foi feito ao sistema, e o aviso também pode ir ao celular pareado (OR-7); o worker para após 5 minutos sem uso, e o item na barra impede isso (OR-6).
 
 ## Fora do roteiro
 
