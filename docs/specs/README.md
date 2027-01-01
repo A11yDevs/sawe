@@ -30,11 +30,12 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | --- | --- |
 | [parecer-p0.md](1.5.0/parecer-p0.md) | O que já existe da C5, as lacunas reais, a prova, as medidas, o MCP e a #103 |
 | [plano.md](1.5.0/plano.md) | Lotes, ordem, isolamento da 1.4, critérios e riscos |
-| [especificacao-painel-configuracao.md](1.5.0/especificacao-painel-configuracao.md) | P1: diagnóstico sem perfil e escolha do trabalho no painel. A P1-a está em `main` do painel. Prompts da [P1-a](1.5.0/prompt-painel-configuracao.md), no painel, e da [P1-b](1.5.0/prompt-diagnostico-sawe.md), no SAWE, e da [P1-c](1.5.0/prompt-painel-lugar.md), no painel |
+| [especificacao-painel-configuracao.md](1.5.0/especificacao-painel-configuracao.md) | P1: diagnóstico sem perfil e escolha do trabalho no painel. Em `main`, no painel e no SAWE; falta o aceite no Orca. Prompts da [P1-a](1.5.0/prompt-painel-configuracao.md), no painel, e da [P1-b](1.5.0/prompt-diagnostico-sawe.md), no SAWE, e da [P1-c](1.5.0/prompt-painel-lugar.md), no painel |
 | [especificacao-painel-atualizacao.md](1.5.0/especificacao-painel-atualizacao.md) | P2: atualização por sinal e visão de vários trabalhos. Proposta. [Prompt](1.5.0/prompt-painel-atualizacao.md) |
 | [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. Mesclada na [#202](https://github.com/A11yDevs/sawe/pull/202), que ratificou as D-VP-1 a D-VP-9. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
 | [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que se perguntou a um Orca aberto antes de especificar o painel, os resultados e o que cada um mudou |
 | [especificacao-instalacao-existente.md](1.5.0/especificacao-instalacao-existente.md) | P3-b: o `sawe-setup` leva o planejamento a quem já instalou, com perfis e skill. Mesclada na [#207](https://github.com/A11yDevs/sawe/pull/207), que ratificou as D-IE-1 a D-IE-13. [Prompt](1.5.0/prompt-instalacao-existente.md) e [protótipo](1.5.0/prototipo-instalacao-existente.patch), descartável |
+| [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Proposta. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
 
 ## Publicada: 1.3.0 (SEP-0005)
 
