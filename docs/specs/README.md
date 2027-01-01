@@ -38,7 +38,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Em `main`, na #211. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
 | [especificacao-painel-fluxo.md](1.5.0/especificacao-painel-fluxo.md) | P4: fluxo, plano, evidências e navegação no painel. Em `main`. Prompts da [P4-a](1.5.0/prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](1.5.0/prompt-painel-fluxo.md), no painel |
 | [especificacao-painel-avisos.md](1.5.0/especificacao-painel-avisos.md) | P6: o que mudou em cada trabalho, no painel. Em `main`. [Prompt](1.5.0/prompt-painel-avisos.md) |
-| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Em vigor. Prompts da [candidata](1.5.0/prompt-candidata.md), no SAWE, e da [0.2.0](1.5.0/prompt-painel-020.md), no painel |
+| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Em vigor. Prompts da [candidata](1.5.0/prompt-candidata.md), no SAWE, da [0.2.0](1.5.0/prompt-painel-020.md) e das [correções do aceite](1.5.0/prompt-painel-correcao.md), no painel |
 
 ## Publicada: 1.3.0 (SEP-0005)
 

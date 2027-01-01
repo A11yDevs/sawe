@@ -75,7 +75,11 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 | Commit da wheel | `b6b916d3475e82664d7d993ae239377c0d8cc86f`, o do merge da #216 |
 | SHA-256 da wheel | `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
 | CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
-| Commit do painel | A registrar, no merge da [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18). O que o painel executa foi conferido em `845010a` |
+| Commit do painel | `f9a6cbce7f4c94db98d9d0d571c2287306ed30b6`, a `main` com a [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18), versão 0.2.0. O que o painel executa (`src/`, `orca-plugin.json` e `package.json`) é igual ao de `845010a`, em que foi conferido |
+
+**O painel desse par não segue.** O aceite isolado, em 01/01/2027, no macOS, achou que "Ver o plano" falha sempre em um trabalho associado pela issue (D-P4-20), e que "Acompanhados" conta como em andamento uma operação que terminou (D-P2-16). O mantenedor parou o teste ali. A correção tem [prompt](prompt-painel-correcao.md) e está na [PR 19 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/19). A wheel continua a mesma, e o aceite é refeito no commit novo (D-P7-2).
+
+**Conferido em `e613ad4`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. Falta ver o plano de uma issue em um Orca real. O commit do merge é registrado aqui.
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
@@ -150,6 +154,7 @@ Os passos 2 a 5 não tocam no Mac. A PR do passo 2 pode ser preparada na pilha, 
 - Voltar para a 1.4.0 pede a cópia da configuração feita pela primeira execução da 1.5.0, e, com links, os comandos que cada execução do `sawe-setup` mostrou, da última para a primeira (D-IE-9). O que a 1.4.0 recusa é o nome `workflow.plan.check@1`, e não o planejamento. O journal serve às duas, e a volta não o troca pela cópia (§2.2).
 - **O painel pede uma permissão nova,** `agent:read`, que a pessoa aprova ao atualizar. Serve só para saber em que workspace um agente parou, e assim quando ler de novo. Ela permite mais do que o painel usa: o título e o texto da sessão não são lidos. Sem ela, ou em um Orca que não a ofereça, o painel perde esse sinal e diz isso na Ajuda, se o aceite o confirmar.
 - O SAWE funciona sem o painel.
+- **`workflow.plan@1` e `workflow.plan.check@1` só aceitam a PR,** como na 1.4.0. Com o número de uma issue, a resposta é `REQUEST_FAILED`, que não diz isso.
 - **Defeito da 1.4.0 corrigido aqui:** com a pasta `domains` como link, e um domínio de antes da 1.4.0 nela, o `sawe-setup` apagava a pasta desse domínio no lugar para onde o link aponta, depois de fazer a cópia de segurança. Não houve 1.4.1.
 - O nome `now.stages` é do núcleo. Um domínio de terceiro que já o use deve mudar o dele (D-ET-13).
 - O MCP continua fora, com o motivo (D-SEP7-07), e o painel não escreve (D-SEP7-06).
