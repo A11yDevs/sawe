@@ -18,8 +18,8 @@
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
 | **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
-| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) | P1-0; painel da 1.4.0 aceito | Aceite em instalação nova e existente |
-| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) | P1 | Dois perfis com journals diferentes não se misturam |
+| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: nada; P1-b, no SAWE: merge da P3-b; P1-c: P1-0 | Aceite em instalação nova e existente |
+| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md), incompleta) | P1-a e P1-0 | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
 | **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
 | **P7** | Todos | Candidata, release do painel, caso real, relato e notas | Todos os de cima; 1.4.0 publicada | R7-01 a R7-08 |

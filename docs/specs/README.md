@@ -30,6 +30,8 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | --- | --- |
 | [parecer-p0.md](1.5.0/parecer-p0.md) | O que já existe da C5, as lacunas reais, a prova, as medidas, o MCP e a #103 |
 | [plano.md](1.5.0/plano.md) | Lotes, ordem, isolamento da 1.4, critérios e riscos |
+| [especificacao-painel-configuracao.md](1.5.0/especificacao-painel-configuracao.md) | P1: diagnóstico sem perfil e escolha do trabalho no painel. Proposta. [Prompt da P1-a](1.5.0/prompt-painel-configuracao.md) |
+| [especificacao-painel-atualizacao.md](1.5.0/especificacao-painel-atualizacao.md) | P2: atualização por sinal e visão de vários trabalhos. Proposta, incompleta até a prova do Orca |
 | [especificacao-verificacao-de-plano.md](1.5.0/especificacao-verificacao-de-plano.md) | P3-a, o primeiro incremento: `workflow.plan.check@1` e a base. Mesclada na [#202](https://github.com/A11yDevs/sawe/pull/202), que ratificou as D-VP-1 a D-VP-9. [Prompt](1.5.0/prompt-verificacao-de-plano.md) e [protótipo](1.5.0/prototipo-verificacao-de-plano.patch), descartável |
 | [roteiro-orca.md](1.5.0/roteiro-orca.md) | O que falta ver em um Orca aberto antes de especificar o painel, e o que cada resultado muda |
 | [especificacao-instalacao-existente.md](1.5.0/especificacao-instalacao-existente.md) | P3-b: o `sawe-setup` leva o planejamento a quem já instalou, com perfis e skill. Código autorizado em 31/12/2026. [Prompt](1.5.0/prompt-instalacao-existente.md) e [protótipo](1.5.0/prototipo-instalacao-existente.patch), descartável |
