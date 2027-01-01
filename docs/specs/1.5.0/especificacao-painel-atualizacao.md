@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** proposta. As D-P2 se ratificam no merge do código. O código começa depois de a [P1-a](especificacao-painel-configuracao.md) estar em `main`. A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
+**Estado:** proposta. As D-P2 se ratificam no merge do código. O código começa depois de a P1-c, da [P1](especificacao-painel-configuracao.md), estar em `main`, porque mexe nos mesmos arquivos ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
 
 ## 1. O problema
 
@@ -18,7 +18,7 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 | D-P2-2 | **A idade está sempre à vista** e avança sem consulta: "lido há 3 min". Com mais de 5 minutos, a leitura é marcada como velha |
 | D-P2-3 | **Consulta-se por sinal, nunca por intervalo.** São sinais: abrir; trocar de workspace; o estado de um agente (D-P2-14); e o botão. Um sinal só pede leitura se a guardada tem mais de 60 segundos. O botão não tem esse limite |
 | D-P2-4 | **Sinais seguidos viram um.** O painel espera 2 segundos de silêncio, até 10 no máximo. Um sinal que chega durante uma consulta deixa no máximo mais uma na fila daquele contexto |
-| D-P2-5 | **Uma consulta por contexto e duas ao todo.** O trabalho em foco passa à frente. Muda a PN-03 |
+| D-P2-5 | **Uma consulta por contexto e duas ao todo,** contando operações abertas, opções e diagnóstico. O trabalho em foco passa à frente. Muda a PN-03 |
 | D-P2-6 | **Depois de falhar, os sinais esperam:** 1, 2, 4, 8 e 15 minutos. O botão tenta na hora, e um sucesso zera a espera. O painel diz quando tentará de novo |
 | D-P2-7 | **Nada de tempo real é prometido.** Um merge feito fora do Orca pode não dar sinal. O painel mostra a idade, e não diz "atualizado" |
 | D-P2-8 | **Duas visões:** "Este workspace" e "Acompanhados". A pessoa põe e tira cada trabalho da segunda, até 12. Em disco vão só perfil e trabalho |

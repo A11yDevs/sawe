@@ -17,9 +17,9 @@
 | **P3-a** | SAWE | `workflow.plan.check@1` e a base ([especificação](especificacao-verificacao-de-plano.md)) | P0; merge depois da 1.4.0 | VP-01 a VP-13. **Mesclada** na [#202](https://github.com/A11yDevs/sawe/pull/202) |
 | **P3-b** | SAWE | Chegar a quem usa: `sawe-setup`, perfis, consumidor `planner`, skill e exemplos por papel | P3-a | Uma instalação da 1.4.0 passa a planejar com um comando, sem perder o que a pessoa mudou. **Em `main`:** `sawe-setup --planning`, pela #207 ([especificação](especificacao-instalacao-existente.md)) |
 | **P3-c** | SAWE | O estado das etapas para o painel, no menor acréscimo ao contrato | P3-a; o desenho da P4 | O painel desenha os dois domínios sem conhecer nenhum |
-| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas |
-| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: nada; P1-b, no SAWE: nada, com a P3-b já em `main` ([prompt](prompt-diagnostico-sawe.md)); P1-c: P1-a | Aceite em instalação nova e existente |
-| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-a | Dois perfis com journals diferentes não se misturam |
+| **P1-0** | Painel | Plugin de prova do roteiro | P0 | OR-1 a OR-9 respondidas. **Feito** em 01/01/2027 ([resultados](roteiro-orca.md#resultados)) |
+| **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: em `main`; P1-b, no SAWE: nada ([prompt](prompt-diagnostico-sawe.md)); P1-c: nada ([prompt](prompt-painel-lugar.md)) | Aceite em instalação nova e existente |
+| **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-c ([prompt](prompt-painel-atualizacao.md)) | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2, P3-b e P3-c | Os dois domínios desenhados do contrato, com alternativa em texto |
 | **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
 | **P7** | Todos | Candidata, release do painel, caso real, relato e notas | Todos os de cima; 1.4.0 publicada | R7-01 a R7-08 |
@@ -61,7 +61,7 @@ Os da especificação recebida, com a leitura do [parecer](parecer-p0.md#um-pont
 
 **Já dadas pelo mantenedor:** o foco da 1.5.0; o painel obrigatório para a release e opcional no uso; a 1.4.0 sem interrupção.
 
-**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0. As D-IE-1 a D-IE-13, no merge da P3-b, a [#207](https://github.com/A11yDevs/sawe/pull/207), em 01/01/2027.
+**Ratificadas em 31/12/2026, antes do merge:** D-SEP7-01 a D-SEP7-09, com as emendas do [§6 da SEP](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md#6-relação-com-decisões-vigentes). As D-VP-1 a D-VP-9 foram ratificadas no merge da P3-a, a [#202](https://github.com/A11yDevs/sawe/pull/202), no mesmo dia, depois da publicação da 1.4.0. As D-IE-1 a D-IE-13, no merge da P3-b, a [#207](https://github.com/A11yDevs/sawe/pull/207), em 01/01/2027. As D-P1-1 a D-P1-8, a D-P1-10 e a D-P1-11, no merge da P1-a, a [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10), no mesmo dia.
 
 **À parte:** o destino da #103 (D-SEP7-10). A ratificação não a encerra.
 

@@ -1,6 +1,6 @@
 # P1: configuração, diagnóstico e associação no painel
 
-**Estado:** proposta. As D-P1 se ratificam no merge do código. O mantenedor retomou o desenvolvimento do painel em 01/01/2027. **Base:** painel 0.1.0 (`A11yDevs/sawe-orca-plugin`) e `main` do SAWE em `fb2237a`. **Anexo:** [prompt da P1-a](prompt-painel-configuracao.md). Vale a [especificação da 1.4.0](../1.4.0/especificacao-painel.md), com o que este texto muda.
+**Estado:** a P1-a está em `main` do painel, e o merge dela ratificou as D-P1, menos a D-P1-9, que é da P1-b. O mantenedor retomou o desenvolvimento do painel em 01/01/2027. **Base:** painel 0.1.0 (`A11yDevs/sawe-orca-plugin`) e `main` do SAWE em `fb2237a`. **Anexo:** [prompt da P1-a](prompt-painel-configuracao.md). Vale a [especificação da 1.4.0](../1.4.0/especificacao-painel.md), com o que este texto muda.
 
 ## 1. O problema
 
@@ -28,9 +28,9 @@ Conferido com a `sawe` de `main`, em pasta temporária, e nas respostas gravadas
 
 | Lote | Onde | O que | Depende de |
 | --- | --- | --- | --- |
-| **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | Nada. Pode começar |
+| **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | **Em `main`** desde 01/01/2027, pela [PR 10 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/10) |
 | **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Nada: a [#207](https://github.com/A11yDevs/sawe/pull/207) já está em `main`. Pode começar ([prompt](prompt-diagnostico-sawe.md)) |
-| **P1-c** | Painel | Sugestão pelo lugar da operação | P1-a. A [prova](roteiro-orca.md#resultados) já respondeu o que faltava |
+| **P1-c** | Painel | Sugestão pelo lugar da operação | Nada: a P1-a já está em `main`. Pode começar ([prompt](prompt-painel-lugar.md)) |
 
 O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quando vem; sem ele, o painel diz que não sabe.
 
