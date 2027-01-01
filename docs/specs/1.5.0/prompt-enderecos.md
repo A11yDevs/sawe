@@ -1,6 +1,6 @@
 # Prompt para o agente Developer: 1.5.0, P4-a
 
-Você é o Developer do SAWE. Faça **uma PR**, com a **P4-a** da [especificação da P4](especificacao-painel-fluxo.md), e nada além. **Título:** `feat: workflow.context tells where the issue and the PR are`. Comece depois de a P3-c estar em `main`: as duas mexem nos mesmos arquivos.
+Você é o Developer do SAWE. Faça **uma PR**, com a **P4-a** da [especificação da P4](especificacao-painel-fluxo.md), e nada além. **Título:** `feat: workflow.context tells where the issue and the PR are`. Parta da P3-c aprovada, em `main` ou no ramo dela ([pilha](plano.md#21-a-pilha)): as duas mexem nos mesmos arquivos.
 
 **Entra:** a D-P4-12 e a P4-15. `work.issue.url` e `work.pr.url` em `workflow.context@1`, opcionais, com o que o GitHub respondeu. O da PR já está em `work.pr.detail`, que não sai por nome.
 

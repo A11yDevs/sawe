@@ -1,6 +1,6 @@
 # Prompt para o agente Developer: 1.5.0, P4-b e P4-c
 
-Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin`, uma depois da outra, com a [especificação da P4](especificacao-painel-fluxo.md), e nada além. Comece depois de a P2, no painel, e a P3-c, no SAWE, estarem em `main`.
+Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin`, uma depois da outra, com a [especificação da P4](especificacao-painel-fluxo.md), e nada além. Parta da P2-b aprovada, em `main` ou no ramo dela ([pilha](plano.md#21-a-pilha)). As respostas gravadas usam o commit aprovado do SAWE: a P3-c para a P4-b, e a P4-a para a P4-c.
 
 **Leia antes:** `AGENTS.md` do painel; a especificação, que vale mais que este prompt; os §2.1 e §2.2 da [P3-c](especificacao-etapas.md); `src/told.js`, `src/flow.js`, `src/sawe.mjs`, `src/panel.js` e as respostas gravadas.
 

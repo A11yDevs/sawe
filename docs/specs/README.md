@@ -37,6 +37,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [especificacao-instalacao-existente.md](1.5.0/especificacao-instalacao-existente.md) | P3-b: o `sawe-setup` leva o planejamento a quem já instalou, com perfis e skill. Mesclada na [#207](https://github.com/A11yDevs/sawe/pull/207), que ratificou as D-IE-1 a D-IE-13. [Prompt](1.5.0/prompt-instalacao-existente.md) e [protótipo](1.5.0/prototipo-instalacao-existente.patch), descartável |
 | [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Proposta. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
 | [especificacao-painel-fluxo.md](1.5.0/especificacao-painel-fluxo.md) | P4: fluxo, plano, evidências e navegação no painel. Proposta. Prompts da [P4-a](1.5.0/prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](1.5.0/prompt-painel-fluxo.md), no painel |
+| [especificacao-painel-avisos.md](1.5.0/especificacao-painel-avisos.md) | P6: o que mudou em cada trabalho, no painel. Proposta. [Prompt](1.5.0/prompt-painel-avisos.md) |
 
 ## Publicada: 1.3.0 (SEP-0005)
 

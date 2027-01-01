@@ -1,6 +1,6 @@
 # Prompt para o agente Developer: 1.5.0, P2
 
-Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin`, uma depois da outra, com a [especificação da P2](especificacao-painel-atualizacao.md), e nada além. Comece depois de a P1-c estar em `main`: as duas mexem nos mesmos arquivos.
+Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin`, uma depois da outra, com a [especificação da P2](especificacao-painel-atualizacao.md), e nada além. A P1-c já está em `main`. A P2-b parte da P2-a aprovada, em `main` ou no ramo dela ([pilha](plano.md#21-a-pilha)).
 
 **Leia antes:** `AGENTS.md` do painel; a especificação, que vale mais que este prompt, com atenção ao §2.1, que diz o que muda das regras de antes; `src/worker.mjs`, `src/flow.js`, `src/panel.js` e os testes de geração.
 

@@ -21,7 +21,7 @@
 | **P1** | Painel | Configuração, diagnóstico e associação (UX-01, UX-02) ([especificação](especificacao-painel-configuracao.md)) | P1-a: em `main`; P1-b ([#209](https://github.com/A11yDevs/sawe/pull/209)) e P1-c ([#11](https://github.com/A11yDevs/sawe-orca-plugin/pull/11)): em `main` | Aceite em instalação nova e existente |
 | **P2** | Painel | Atualização por sinal e visão consolidada (UX-03, UX-04) ([especificação](especificacao-painel-atualizacao.md)) | P1-c ([prompt](prompt-painel-atualizacao.md)) | Dois perfis com journals diferentes não se misturam |
 | **P4** | Painel | Fluxo, plano, evidência e navegação (UX-05 a UX-07) | P2 e P3-c ([especificação](especificacao-painel-fluxo.md)); P4-a, no SAWE ([prompt](prompt-enderecos.md)); P4-b e P4-c, no painel ([prompt](prompt-painel-fluxo.md)) | O painel desenha os dois domínios do contrato, sem conhecer nenhum, com alternativa em texto. O suporte a `stages` é descoberto como no [§2.2 da P3-c](especificacao-etapas.md#22-o-que-o-painel-faz) |
-| **P6** | Painel | Avisos e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
+| **P6** | Painel | O que mudou ([especificação](especificacao-painel-avisos.md), [prompt](prompt-painel-avisos.md)) e refinamento (UX-08, UX-09) | P2 e P4 | PN-01 a PN-15 e os oráculos UI |
 | **P7** | Todos | Candidata, release do painel, caso real, relato e notas | Todos os de cima; 1.4.0 publicada | R7-01 a R7-08 |
 | P5 | CTK e SAWE | MCP | Um consumidor concreto e decisão própria | Fora da release, pela D-SEP7-07 |
 
@@ -30,6 +30,17 @@
 ### O que a P3-b resolve
 
 Na 1.4.0, o `sawe-setup` não altera uma política que já existe, para não apagar o que a pessoa escreveu. Por isso, uma capacidade nova fica recusada depois de atualizar. Agora, se o arquivo instalado é, pelo SHA-256, o que a 1.4.0 distribuiu, ele é trocado, com cópia de segurança. Se foi mudado, o `sawe-setup` não o toca e diz a linha a acrescentar. O catálogo e as listas do perfil só mudam a pedido, sempre mostrados antes de gravar. O detalhe está na [especificação da P3-b](especificacao-instalacao-existente.md).
+
+### 2.1 A pilha
+
+Em 01/01/2027 o mantenedor pediu PRs empilhadas e mais autonomia, sem que ninguém as mescle por ele. Cada lote parte do ramo da PR anterior já aprovada pelo Architect, com a base da PR nesse ramo. Onde um prompt diz "em `main`", vale também a PR aprovada.
+
+| Repositório | Ordem da pilha |
+| --- | --- |
+| SAWE | P3-c (#211), depois P4-a. Esta documentação (#212) é independente |
+| Painel | P2-a (PR 12), P2-b, P4-b, P4-c, P6. Da P4-b em diante, as respostas gravadas usam o commit aprovado do SAWE de que precisam |
+
+O merge é na ordem da pilha e é ele que ratifica. Uma correção em uma PR de baixo desce para as de cima por merge, sem reescrever histórico. Uma dúvida de especificação que se pode desfazer é decidida pelo Architect e anotada na PR.
 
 ## 3. A 1.4.0 não é tocada
 
