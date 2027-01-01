@@ -149,10 +149,14 @@ def _journal(path: Path) -> dict[str, Any]:
     found: dict[str, Any] = {"check": "journal", "ok": True, "path": str(path)}
     try:
         found["present"] = stat.S_ISREG(os.stat(path).st_mode)
-    except (FileNotFoundError, NotADirectoryError):
-        found["present"] = False  # a new installation has none, and that is not wrong
+    except FileNotFoundError:
+        return {**found, "present": False}  # a new installation has none, and that is not wrong
+    except NotADirectoryError as exc:  # there is none, and none can be made there
+        return {**found, "ok": False, "present": False, "detail": str(exc)}
     except OSError as exc:
         return {**found, "ok": False, "detail": str(exc)}
+    if not found["present"]:
+        return {**found, "ok": False, "detail": "what is there is not a regular file"}
     try:
         return found if Journal.compatible(path) is not False else {**found, "ok": False, "detail": f"this SAWE needs format {VERSION}"}
     except (OSError, sqlite3.Error) as exc:  # it is there, and it cannot be read
