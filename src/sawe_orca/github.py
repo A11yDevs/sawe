@@ -286,10 +286,6 @@ class GitHub:
                            "--json", "number,state,url,title,milestone,closedByPullRequestsReferences"])
         if not isinstance(item, dict) or item.get("number") != number:
             raise GitHubError(f"invalid issue from gh: {repository}#{number}", ours=True)
-        # An address in no form recognized here is no contradiction. One of another object is: nothing of the answer is of this issue.
-        said = _ITEM.fullmatch(str(item.get("url") or ""))
-        if said and (said[1].casefold(), int(said[3])) != (repository.casefold(), number):
-            raise GitHubMismatch(f"invalid issue from gh: the answer is not about {repository}#{number}", ours=True)
         return item
 
     def pulls_mentioning(self, repository: str, number: int) -> list[dict[str, Any]]:
