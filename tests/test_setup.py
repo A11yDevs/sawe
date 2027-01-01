@@ -935,8 +935,8 @@ def test_r207_04_a_write_that_fails_takes_back_the_ones_before_it(home, tmp_path
     code, said = home.run("--planning", "--yes")
     assert len(calls) == 3 and code == 1 and "Configuração escrita" not in said
     assert (home.kept(), outside(home)) == (was, out) and not left_over(tmp_path)
-    if isinstance(error, OSError):
-        assert "the disk is full" in said and "voltou ao que era" in said and str(home.copies()[0]) in said
+    assert ("the disk is full" if isinstance(error, OSError) else "fui interrompido") in said
+    assert "voltou ao que era" in said and str(home.copies()[0]) in said
 
 
 @pytest.mark.parametrize("link", [False, True])
@@ -977,26 +977,26 @@ def test_r207_04_what_cannot_be_prepared_changes_nothing(home, tmp_path, monkeyp
 
 def commands(said):
     """What it says to run, as a person would paste it: the last ones, that have the path of the copy."""
-    return "\n".join(line for line in said.rpartition(":\n")[2].splitlines() if line.startswith(("  cp ", "  rm ", "  ln ")))
+    return "\n".join(line for line in said.rpartition(":\n")[2].splitlines() if line.startswith(("  cp ", "  rm ", "  ln ", "  test ")))
 
 
+@pytest.mark.parametrize("error", [OSError("the disk is full"), KeyboardInterrupt()])
 @pytest.mark.parametrize("link", [False, True])
-def test_r207_04_one_that_cannot_be_taken_back_is_said_with_what_to_do(home, monkeypatch, link):
+def test_r207_04_one_that_cannot_be_taken_back_is_said_with_what_to_do(home, monkeypatch, link, error):
     home.old()
     if link:
         replaced(home, home.root / "domains/acessilia-orca")
     was = home.kept()
     with monkeypatch.context() as broken:
         # The domain leaves by the first, and could not come back by the second.
-        fails(broken, home, 2, name="rename")
-        fails(broken, home, 2)
+        fails(broken, home, 2, name="rename", error=error)
+        fails(broken, home, 2, error=error)
         code, said = home.run("--yes")
     assert code == 1 and "ficou pela metade" in said and str(home.root / "domains/acessilia-orca") in said and str(home.copies()[0]) in said
     assert "nada foi escrito" not in said and "voltou ao que era" not in said and "Configuração escrita" not in said
-    assert home.kept() != was
+    assert home.kept() != was and not (home.domain / "domain.json").exists()  # the rest went back
     subprocess.run(["sh", "-e"], input=commands(said), text=True, check=True)
-    now = home.kept()
-    assert {k: v for k, v in now.items() if k in was} == was
+    assert {k: v for k, v in home.kept().items() if not any(part.startswith(setup.OURS) for part in k.parts)} == was
     assert home.run("--yes")[0] == 0 and home.wrong() == []
 
 
@@ -1020,9 +1020,44 @@ def test_r207_05_what_it_says_to_undo_brings_back_bytes_and_links(home, tmp_path
     code, said = home.run("--planning", "--yes")
     assert code == 0 and "ponha de volta a cópia" not in said and home.kept() != was
     subprocess.run(["sh", "-e"], input=commands(said.partition("\nConferência")[0]), text=True, check=True)
-    now = home.kept()
-    assert {k: v for k, v in now.items() if v is not None} == {k: v for k, v in was.items() if v is not None}
-    assert outside(home) == out and home.journal.read_bytes() == journal and not left_over(tmp_path)
+    assert home.kept() == was and outside(home) == out and home.journal.read_bytes() == journal and not left_over(tmp_path)
+    assert home.run("--planning", "--yes")[0] == 0 and home.wrong() == []  # and it can be done again
+
+
+def test_r207_05_a_folder_where_the_person_has_something_else_does_not_leave(home):
+    home.old()
+    replaced(home, home.root / "domains/acessilia-orca")
+    code, said = home.run("--yes")
+    (home.domain / "mine.txt").write_text("mine")
+    subprocess.run(["sh"], input=commands(said.partition("\nConferência")[0]), text=True, check=False)
+    assert code == 0 and (home.domain / "mine.txt").read_text() == "mine" and not home.policy.parent.exists()
+
+
+@pytest.mark.parametrize("error", [OSError("the disk is full"), KeyboardInterrupt()])
+def test_r207_04_what_comes_after_one_that_cannot_be_taken_back_still_goes_back(home, monkeypatch, error):
+    home.old()
+    was = home.kept()
+    with monkeypatch.context() as broken:
+        fails(broken, home, 4, 5, error=error)  # the last profile is not written, and the one before it does not go back
+        code, said = home.run("--yes")
+    first, last = (Path(f"profiles/{name}.json") for name in sorted(NOW))
+    now = {k: v for k, v in home.kept().items() if not k.name.startswith(setup.OURS)}
+    assert code == 1 and "ficou pela metade" in said and f"não desfiz: {home.root / first}" in said
+    assert now.pop(first) != was.pop(first) and now == was and last in now
+    subprocess.run(["sh", "-e"], input=commands(said), text=True, check=True)
+    assert home.run("--yes")[0] == 0 and home.wrong() == []
+
+
+def test_r207_04_an_interruption_while_it_puts_things_in_order_is_not_silent(home, monkeypatch):
+    home.old()
+
+    def applied(*given):
+        raise KeyboardInterrupt
+    with monkeypatch.context() as broken:
+        broken.setattr(setup, "_tried", lambda *given: None)
+        broken.setattr(setup, "_apply", applied)
+        code, said = home.run("--yes")
+    assert code == 1 and "ficou pela metade" in said and "não sei se tudo voltou" in said and commands(said)
 
 
 @needs_opa

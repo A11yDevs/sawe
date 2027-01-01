@@ -407,17 +407,18 @@ def _apply(root: Path, changes: Changes, still: Callable[[], None] = lambda: Non
             first(target, lambda t=target, n=new, o=old: None if n.exists() else os.replace(o, t) if o else t.unlink(missing_ok=True))
             os.replace(new, target)
     except BaseException as exc:
-        failed = []
+        half, failed = True, []  # until all of it is back, what there was stays beside it
         for place, back in reversed(undo):
             try:
                 back()
-            except OSError as why:
-                failed.append(f"{place} ({why})")
+            except BaseException as why:  # an interruption too: the rest still has to go back
+                failed.append(f"{place} ({why or 'interrompido'})")
+        what = "fui interrompido" if isinstance(exc, KeyboardInterrupt) else f"não consegui escrever ({exc})"
         if failed:
-            half = True  # what there was is still beside it
-            raise Half(f"não consegui escrever ({exc}), nem desfazer: {', '.join(failed)}") from exc
-        if isinstance(exc, OSError):
-            raise Stop(f"não consegui escrever ({exc}). O que já tinha mudado voltou ao que era") from exc
+            raise Half(f"{what}, e não desfiz: {', '.join(failed)}") from exc
+        half = False
+        if isinstance(exc, (OSError, KeyboardInterrupt)):
+            raise Stop(f"{what}. O que já tinha mudado voltou ao que era") from exc
         raise
     finally:
         for one in spare if not half else ():
@@ -429,7 +430,8 @@ def _back(layout: ConfigLayout, changes: Changes, kept: str) -> list[str]:
     """What a person writes to have each file as it was where it really is, links too: the copy has none of them (D-IE-9)."""
     def line(*words: Any) -> str:
         return "  " + " ".join(shlex.quote(str(w)) for w in words)
-    lines = []
+    lines: list[str] = []
+    made: set[Path] = set()
     for directory in changes.leave:  # -f and the order serve also where it was left by halves
         lines.append(line("rm", "-rf", directory))
         if directory.is_symlink():
@@ -442,7 +444,9 @@ def _back(layout: ConfigLayout, changes: Changes, kept: str) -> list[str]:
         if not any(path.is_relative_to(directory) for directory in changes.leave):
             real = os.path.realpath(path)
             lines.append(line("cp", "-p", f"{kept}/{path.relative_to(layout.root)}", real) if path.exists() else line("rm", "-f", real))
-    return lines
+            made.update(folder for folder in Path(real).parents if not folder.exists())
+    # The folders that were made, from the inside out: one that has something of the person does not leave.
+    return lines + [line("test", "!", "-d", folder) + " ||" + line("rmdir", folder)[1:] for folder in sorted(made, reverse=True)]
 
 
 class _Policy(OPA):
@@ -622,8 +626,9 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
             left = _apply(layout.root, changes, still)
         except Stop as exc:
             raise Stop(f"{exc}{where}") from exc
-        except Half as exc:
-            raise Half(f"{exc}. Antes de usar a sawe, devolva cada arquivo ao seu lugar:\n" + "\n".join(back) if kept else str(exc)) from exc
+        except (Half, KeyboardInterrupt) as exc:  # an interruption that it did not turn into a ``Stop`` came while it put things in order
+            raise Half(f"{str(exc) or 'fui interrompido, e não sei se tudo voltou'}{where}.\nO que começa com {OURS} é deste comando, e pode "
+                       "ser apagado no fim. Antes de usar a sawe, devolva cada arquivo ao seu lugar:\n" + "\n".join(back)) from exc
         say("Configuração escrita.")
         for one in left:
             say(f"Não consegui apagar {one}, que já não serve. Pode apagar.")
