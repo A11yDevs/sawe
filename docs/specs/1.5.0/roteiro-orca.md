@@ -1,6 +1,6 @@
 # O que falta ver no Orca
 
-**Estado:** executado em 01/01/2027, com autorização do mantenedor, no Orca 1.4.326 em macOS ([resultados](#resultados)). A OR-6 é provisória. Rodar de novo pede outra autorização.
+**Estado:** executado em 01/01/2027, com autorização do mantenedor, no Orca 1.4.326 em macOS ([resultados](#resultados)). Rodar de novo pede outra autorização.
 
 A documentação e o código do Orca `v1.4.326` dizem que as APIs abaixo existem. O que muda o projeto do painel é como elas se comportam em um Orca aberto.
 
@@ -40,7 +40,7 @@ Rodadas de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do pai
 | OR-9 | **Não.** Com duas janelas lado a lado, em workspaces diferentes, os dois painéis mostraram sempre o workspace da primeira, também com o foco e cliques na segunda. Com uma janela só, o painel voltou a acompanhar | O painel não sabe de que janela é. Ele diz o nome do workspace em todo lugar onde se escolhe ou se lê, e declara o limite (P1-17) |
 | OR-4 | **Sim.** Sem clique, `not_permitted`; com clique, o Orca pediu confirmação e abriu | O painel pode abrir um endereço validado (P4) |
 | OR-5 | **Sim** | O painel pode copiar um texto (P4) |
-| OR-6 | **Sim, provisória.** O worker sem item na barra parou entre 5 e 6 minutos; o com item seguiu até o fim. O painel foi visto fechado só no início e no fim | Aviso com o painel fechado só se confirmar, e só com item na barra |
+| OR-6 | **Sim.** O worker sem item na barra parou entre 5 e 6 minutos; o com item seguiu até o fim. O painel foi visto fechado no início e no fim, e o mantenedor confirmou que não o abriu no meio | Aviso com o painel fechado é possível, e só com item na barra (P6) |
 | OR-7 | **Em parte.** A API disse que entregou as duas notificações, e o mantenedor viu duas. O relatório diz não testado, porque não se garantiu que o Orca estivesse fora de foco na segunda | O aviso nativo é possível. "Entregue" não prova que alguém viu: o painel não pode dizer isso |
 
 **Do código do Orca `v1.4.326`, lido e não testado:** ele guarda um só workspace em foco para todas as janelas, o que condiz com a OR-9; "entregue" quer dizer que o pedido foi feito ao sistema, e o aviso também pode ir ao celular pareado (OR-7); o worker para após 5 minutos sem uso, e o item na barra impede isso (OR-6).
