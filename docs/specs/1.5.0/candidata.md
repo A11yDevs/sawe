@@ -88,7 +88,10 @@ Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 | Q5 | 64 de 64, com esta wheel e a da 1.4.0 publicada, conferida pelo SHA-256 |
 | Q6 | Em pasta temporária: instala em conta limpa e sobre a 1.4.0; com o hash errado, para e nenhum arquivo muda; ao lado de uma 1.4.0, nenhum arquivo nem link dela muda |
 | Q7 | Verde no commit: testes em 3.11 a 3.14, pacote, `formal` e Compatibility |
-| Q8 a Q13 | A fazer, com o commit do painel |
+| Q8 | Os sete casos do §2.3, com a wheel da 1.4.0 publicada: a. a primeira cópia devolve os bytes, e a 1.4.0 volta a responder; b. só o perfil muda, no arquivo real, e os comandos devolvem bytes e links; c. para, diz o caminho e nada muda, também com um arquivo que falta; d. para, diz a consulta e nada muda; e. nas três formas, nada muda sem a opção, e com ela `coordinator` e `panel` não voltam; f. a 1.4.0 diz os registros de antes como dizia e os da 1.5.0 como ela os diz, nos dois domínios; g. a cópia tem o registro que só estava no `-wal`, e a do arquivo sozinho não tem. Limite: em f, o Orca e o GitHub são simulados |
+| Q9 | Pelos testes da suíte, contra a wheel, nos dois domínios: recusa por um fato, com o passo e o fato; base desatualizada, com a informada e a atual; desconhecido que não vira falso; e `predicted_only`. As seis respostas aparecem, e o journal não muda |
+| Q13 | 252 passaram e nenhum foi pulado, com `SAWE_REQUIRE_OPA=1`, contra a wheel; e a Q3 |
+| Q10 a Q12 | A fazer, com o commit do painel |
 
 ## 3. Aceite do painel
 
