@@ -80,6 +80,8 @@ def test_what_is_recorded_is_what_the_commands_record(desk):
     assert (code, answer["status"], answer["result"]["created"]) == (0, "ok", True), answer
     operation = answer["result"]["operation_id"]
     assert desk.register(dispatch, target=target)["created"] is False  # the command finds the same one
+    one, = desk.named("workflow.status@1", {})[1]["result"]["pending"]
+    assert one["target"] == target and one["resource"].startswith("orca/worktree/")  # P1-15: it writes there
     code, answer = desk.named("workflow.associate@1", {"operation": operation, "pr": PR})
     assert (code, answer["status"], answer["result"]["pr"]) == (0, "ok", PR), answer
     desk.host.finish(dispatch)
@@ -193,6 +195,7 @@ def test_what_is_read_is_what_the_commands_say_without_what_is_of_another(desk):
         assert "secret" not in text and other not in text and execution["task"] not in text, (name, answer)
     status = desk.named("workflow.status@1", {})[1]["result"]
     assert ([o["operation_id"] for o in status["pending"]], status["pending_elsewhere"]) == ([operation], 1)
+    assert [(o["target"], o["resource"]) for o in status["pending"]] == [(TARGET, None)]  # P1-15: a review only reads
     for name in ("workflow.track@1", "workflow.reconcile@1", "workflow.operation@1", "workflow.reconcile.preview@1", "workflow.associate@1"):
         more = {"pr": PR} if name == "workflow.associate@1" else {}
         absent = desk.named(name, {"operation": "nobody", **more}), desk.err

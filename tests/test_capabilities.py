@@ -30,6 +30,7 @@ SPEC, CONTRACTS = ((ROOT / "docs/specs/sep-0005" / f"{name}.md").read_text(encod
 MARK = "consumer-of-the-test"
 SINCE = {"workflow.plan.check@1"}  # what never was a command, and is not of that document: its own is in docs/specs/1.5.0
 ADDED = {"workflow.plan@1": {"base"}}  # to what was of 1.4.0, by 1.5.0 (D-VP-9): none of them is required
+ASSURED = {"workflow.status@1": {"pending[].target", "pending[].resource"}}  # what 1.4.0 told and did not promise (D-P1-9): required
 
 
 def rows(text, name):
@@ -193,6 +194,7 @@ def test_c3a_28_the_cards_are_the_ones_of_the_document(desk):
             assert fields(card.takes) == told and card.extended == ("domínio" in takes) and not problem(dict(card.example), card.takes)
             assert card.takes["additionalProperties"] is False
         given, added = fields(capabilities._open(card.gives)), ADDED.get(name, set())
+        assert all(given.pop(n) for n in ASSURED.get(name, ())), name
         assert {n for n in given if n.split(".")[0] not in added} == set(re.findall(r"`([^`]+)`", gives)) - {"ok"}, name
         assert added <= {n.split(".")[0] for n in given} and not added & set(capabilities._open(card.gives)["required"])
         if name in shown:
@@ -413,6 +415,35 @@ def test_c3a_24_of_another_only_two_things_are_told(two):
         assert set(other) == kept
     assert two.ask("profile.list@1")["result"] == {"profiles": ["documents"]}
     assert all(set(c) == {"check", "ok"} for c in (two.ask("host.doctor@1").get("result") or two.ask("host.doctor@1")["details"])["checks"])
+
+
+def test_p1_15_each_pending_operation_tells_its_target_and_what_it_holds(two):
+    def pending():
+        answer = two.ask("workflow.status@1")
+        assert answer["status"] == "ok", answer
+        one, = answer["result"]["pending"]
+        return one["target"], one["resource"]
+    first = pending()
+    assert first[0] == "report"
+    with sqlite3.connect(two.path / "state/journal.db") as db:
+        db.execute("update operations set resource='here/place/x' where operation_id=?", (two.mine,))
+    assert pending() == ("report", "here/place/x")
+    for same in ("report", "here/place/x"):  # somebody else gave the same name to something of theirs
+        with sqlite3.connect(two.path / "state/journal.db") as db:
+            db.execute("update operations set dispatch_id=? where operation_id='op_other'", (same,))
+        assert pending() == ("report", "here/place/x")
+    with sqlite3.connect(two.path / "state/journal.db") as db:
+        db.execute("update operations set resource=null where operation_id=?", (two.mine,))
+    assert pending() == ("report", None)
+
+
+def test_p1_15_an_answer_without_what_is_assured_is_not_of_the_type():
+    one = {"operation_id": "op_1", "state": "submitted", "target": "report", "resource": None}
+    schema = capabilities._open(CARDS["workflow.status@1"].gives)
+    def told(row):
+        return problem({"journal": {}, "pending": [row], "pending_elsewhere": 0}, schema)
+    assert not told(one) and not told({**one, "resource": "here/place/x"})
+    assert all(told({k: v for k, v in one.items() if k != gone}) for gone in ("target", "resource")) and told({**one, "target": None})
 
 
 # --- 7.3 and 7.4 · what records (C3A-13 and 26) --------------------------------------------------------------------------------------
