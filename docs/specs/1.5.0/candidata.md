@@ -1,6 +1,6 @@
 # P7: a candidata da 1.5.0
 
-**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). O passo 1 está feito. O passo 2 é a [#216](https://github.com/A11yDevs/sawe/pull/216) ([prompt](prompt-candidata.md)), e o passo 4 tem [prompt](prompt-painel-020.md). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
+**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). O passo 1 está feito. O passo 2 também, na [#216](https://github.com/A11yDevs/sawe/pull/216), e o passo 3: a wheel e o que já foi conferido nela estão no [§2.4](#24-o-par-qualificado). O passo 4 tem [prompt](prompt-painel-020.md). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
 
 ## 1. Decisões
 
@@ -40,8 +40,8 @@ Mudar só a configuração e o estado não basta: o `install.sh` escolhe a pasta
 3. **Copia a configuração sem deixar saída.** Um link, absoluto ou relativo, passa a apontar para uma cópia do destino dentro da pasta do teste. Um domínio que um perfil nomeia por caminho também é copiado, e o caminho, trocado na cópia. No fim, nenhum caminho da cópia, resolvido, sai da pasta. Se sobrar um, o roteiro para.
 4. **Copia o journal** como diz o §2.2.
 5. **Instala** com as quatro variáveis, `SAWE_WHEEL`, `SAWE_WHEEL_SHA256` e `SAWE_NO_SETUP=1`. O `sawe-setup --planning` roda depois, à parte, pelo caminho completo da candidata e com as mesmas variáveis.
-6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações desses workspaces e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
-7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito.
+6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações de todos os workspaces, porque não se sabe se o Orca as apaga ao remover o plugin, e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
+7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito: um registro a mais, ou uma operação que avançou. Um registro que some, um evento reescrito ou outra forma do journal é falha.
 
 O `gh` e o Orca são os de verdade, e a SAWE só os lê. O roteiro é um script que mostra o que fará e pergunta antes. Ele é testado antes em pasta temporária, com um perfil que é link absoluto para fora.
 
@@ -67,6 +67,28 @@ Todos os destinos ficam em uma árvore de teste, com um arquivo-sentinela em cad
 | g. Um registro confirmado que ainda está no `-wal` quando a cópia é feita | Está na cópia |
 
 Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wal` e `-shm` são do SQLite e podem mudar sem que nada tenha sido escrito.
+
+### 2.4 O par qualificado
+
+| O que | Valor |
+| --- | --- |
+| Commit da wheel | `b6b916d3475e82664d7d993ae239377c0d8cc86f`, o do merge da #216 |
+| SHA-256 da wheel | `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
+| CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
+| Commit do painel | A registrar, no merge da PR da 0.2.0 |
+
+Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
+
+| ID | Resultado |
+| --- | --- |
+| Q1 | Três builds, um SHA-256, com `setuptools` 84.2.1 |
+| Q2 | 5 de 5 |
+| Q3 | Código 0: 19 nomes pedidos, 34 comandos recusados, nenhum errado |
+| Q4 | 4.325 passaram, nenhuma falha, 162 pulados. Os pulados não provam nada aqui: os 61 da compatibilidade são a Q5, os do TLC rodam no `formal` da Q7, os do planejador externo (`SAWE_FAST_DOWNWARD`) ficam fora da CI exigida, um pede o validador do ACP instalado, e um não vale para quem é root |
+| Q5 | 64 de 64, com esta wheel e a da 1.4.0 publicada, conferida pelo SHA-256 |
+| Q6 | Em pasta temporária: instala em conta limpa e sobre a 1.4.0; com o hash errado, para e nenhum arquivo muda; ao lado de uma 1.4.0, nenhum arquivo nem link dela muda |
+| Q7 | Verde no commit: testes em 3.11 a 3.14, pacote, `formal` e Compatibility |
+| Q8 a Q13 | A fazer, com o commit do painel |
 
 ## 3. Aceite do painel
 
