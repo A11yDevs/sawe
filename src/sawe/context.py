@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -65,7 +66,7 @@ def source(status: str, why: str | None = None, *, asked: Span | None = None, sc
 
 # The ``why`` of its own that may be told by name (SEP-0006, D-CG-6). A domain says its own in ``reasons``.
 NO_JOURNAL = "there is no journal yet"
-REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable"}) | supersession.REASONS
+REASONS = frozenset({PARTIAL, UNAVAILABLE, NOT_CONSULTED, NO_JOURNAL, "not_searched", "not_readable", "invalid"}) | supersession.REASONS
 
 
 def gap(what: str, why: str, needs: str | None = None, **about: Any) -> dict[str, Any]:
@@ -152,6 +153,18 @@ def references(journal: JournalReading, domain: str, unit_id: str) -> list[dict[
     """What the journal associates with a Work Unit, and how that is known."""
     return [{"kind": r["ref"].kind, "id": r["ref"].identifier, "basis": r["basis"], "verified": r["verified"]}
             for r in journal.references(domain, unit_id)]
+
+
+@dataclass(frozen=True)
+class Stages:
+    """What a domain tells of its stages, in ``now["stages"]``, for who asks. That name is of the kernel: anything else there is left out.
+
+    ``path``: the reports that this work needs, in their order, or None if nobody declared one. ``actions``: what
+    ``transitions.examine`` found. ``known``: False if there is nothing to tell them from now.
+    """
+    path: Any = None
+    actions: Any = ()
+    known: bool = True
 
 
 def assemble(journal: JournalReading, *, domain: str, work_unit: str, profile: str, now: Mapping[str, Any],
@@ -266,3 +279,28 @@ def compact(context: Mapping[str, Any], limit: int = TARGET_SIZE) -> dict[str, A
             {k: f[k] for k in _SETTLED if k in f} if f["key"] in settled else f for f in view["findings"]["items"]]}
         reduced["settled_findings"] = len(settled)
     return done()
+
+
+def answer(context: Any, *, compacted: bool = False, stages: bool = False, form: Callable[[Any], bool] = lambda told: True) -> Any:
+    """What who asked gets of a context. The stages are only for who asks, and are not measured with the rest: asking takes
+    nothing else out. They rest on what the next step does, and when that was withheld they are None. So are the ones that
+    are not of the ``form``, and a gap says so. Once the work is over nothing is left to admit."""
+    now = context.get("now") if isinstance(context, Mapping) else None
+    if not isinstance(now, Mapping) or "stages" not in now:
+        return compact(context) if compacted else context
+    told, context = now["stages"], {**context, "now": {k: v for k, v in now.items() if k != "stages"}}
+    found, wrong = None, False
+    if stages and isinstance(told, Stages) and told.known and now.get("next_kind") != WITHHELD:
+        found = {"path": told.path, "actions": told.actions}
+        try:
+            found = json.loads(json.dumps(found, allow_nan=False))
+            wrong = not form(found)
+        except (TypeError, ValueError, RecursionError):
+            wrong = True
+        found = None if wrong else {**found, "actions": []} if now.get("next_kind") == "terminal" else found
+    view = compact(context) if compacted else context
+    if not stages or not isinstance(told, Stages):
+        return view
+    if wrong and isinstance(view.get("gaps"), (list, tuple)):
+        view = {**view, "gaps": [*view["gaps"], gap("stages", "invalid")]}
+    return {**view, "now": {**view["now"], "stages": found}}

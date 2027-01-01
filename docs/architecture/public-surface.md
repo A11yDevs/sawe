@@ -45,6 +45,18 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 **`workflow.status@1`** garante desde a 1.5.0, em cada operação pendente, `target` e `resource`, que a 1.4.0 já trazia. `resource` é `null` quando a operação não ocupa nenhum recurso.
 
+**`workflow.context@1`** ganha na 1.5.0 a entrada `stages`, que a 1.4.0 recusa com `INVALID_INPUT`. `reflect.describe@1` diz se ela existe. Só quem a pede recebe `now.stages`, com ou sem `compact`. Nenhum outro campo muda, e ele não conta para o tamanho que `compact` mira. O nome `now.stages` é reservado ao núcleo.
+
+| `now.stages` | Quando |
+| --- | --- |
+| Ausente | Ninguém pediu, ou o domínio não informa etapas |
+| `null` | O próximo passo foi retido, nenhuma PR foi lida, ou a PR está aberta e o HEAD ou a base são desconhecidos. O motivo está em `sources`, `gaps` ou `snapshot`. Também se o domínio respondeu fora da forma, e aí `gaps` traz `stages` com a razão `invalid` |
+| Objeto | Nos outros casos. Com o trabalho acabado, `actions` é vazia |
+
+- **`path`** são os relatos de que este trabalho precisa, na ordem do fluxo, ou `null` se ninguém declarou ordem. `report` diz de que revisão é o relato: `current`, a atual; `other`, só de outra, sem dizer qual veio antes; `none`, não há; `unknown`, não se sabe. `missing` diz se o fluxo ainda espera a etapa, e é `null` se o trabalho acabou ou se a classe dele não diz se aquela etapa é precisa. Um não se deduz do outro, e nenhum diz que o trabalho está certo.
+- **`actions`** são as transições declaradas, na ordem declarada. `admitted` é `null` quando nada contrário se conhece e falta saber. `unmet` traz os fatos, com `found: null` se desconhecido; `because`, as razões que não são fatos, com `certain: false` se só há dúvida.
+- **Admitida não é recomendada nem autorizada.** O próximo passo continua em `now.next`.
+
 <!-- surface-2:start -->
 | Nome | Classe | Entrada | Só no domínio |
 | --- | --- | --- | --- |
@@ -54,7 +66,7 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `domain.show@1` | `query` | `name` | — |
 | `profile.list@1` | `query` | vazia | — |
 | `profile.show@1` | `query` | `name` | — |
-| `workflow.context@1` | `query` | `target`, `compact?` | — |
+| `workflow.context@1` | `query` | `target`, `compact?`, `stages?` | — |
 | `workflow.operation@1` | `query` | `operation` | — |
 | `workflow.status@1` | `query` | vazia | — |
 | `host.doctor@1` | `query` | vazia | — |
@@ -92,6 +104,21 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `workflow.context@1` | `profile` | texto |
 | `workflow.context@1` | `now.next` | texto ou `null` |
 | `workflow.context@1` | `now.next_kind` | texto |
+| `workflow.context@1` | `now.stages?` | objeto ou `null` |
+| `workflow.context@1` | `now.stages?.path` | lista ou `null` |
+| `workflow.context@1` | `now.stages?.path[].stage` | texto |
+| `workflow.context@1` | `now.stages?.path[].report` | texto |
+| `workflow.context@1` | `now.stages?.path[].missing` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].action` | texto |
+| `workflow.context@1` | `now.stages?.actions[].stage` | texto |
+| `workflow.context@1` | `now.stages?.actions[].capability` | texto ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].human_only` | booleano |
+| `workflow.context@1` | `now.stages?.actions[].admitted` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].fact` | texto |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].expected` | booleano |
+| `workflow.context@1` | `now.stages?.actions[].unmet[].found` | booleano ou `null` |
+| `workflow.context@1` | `now.stages?.actions[].because[].reason` | texto |
+| `workflow.context@1` | `now.stages?.actions[].because[].certain` | booleano |
 | `workflow.context@1` | `snapshot` | objeto |
 | `workflow.context@1` | `sources` | objeto |
 | `workflow.context@1` | `gaps` | lista |
@@ -128,6 +155,7 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 | `workflow.plan@1` | `steps[].human_only` | booleano |
 | `workflow.plan@1` | `steps[].expected_only` | booleano |
 | `workflow.plan@1` | `steps[].predicted_only` | booleano |
+| `workflow.plan@1` | `base?` | objeto ou `null` |
 | `workflow.plan@1` | `base?.sha256` | texto |
 | `workflow.plan.check@1` | `shadow` | booleano |
 | `workflow.plan.check@1` | `domain` | texto |

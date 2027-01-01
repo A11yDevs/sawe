@@ -41,7 +41,7 @@ from sawe.managed import SATISFIED, UNKNOWN, assess, comply, next_state, unaccep
 from sawe.mediation import Prepared
 from sawe.rules import Module, Rules
 from sawe.snapshot import matches
-from sawe.transitions import evaluate, propose
+from sawe.transitions import examine, in_brief, propose
 from sawe.work_unit import ResourceRef, WorkUnit
 
 DOMAIN, EXECUTOR, NAMESPACE = "documents-demo", "local-demo", "demo-library"
@@ -373,7 +373,7 @@ class DocumentsHost:
         gone = released(records, found, holds, resolves)
         facts = {**document_facts(self._folder(profile, target)), **pending_facts(records, gone)}
         told = {r["operation_id"]: supersession.told(r["operation_id"], found, gone) for r in records}
-        return facts, evaluate(facts, TRANSITIONS, human=HUMAN, held=self._holds(profile, records, gone)), records, told, consulted
+        return facts, examine(facts, TRANSITIONS, human=HUMAN, held=self._holds(profile, records, gone)), records, told, consulted
 
     @staticmethod
     def _holds(profile, records, gone: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -408,12 +408,14 @@ class DocumentsHost:
     def next(self, journal: Journal, profile, target: str) -> dict[str, Any]:
         _rules(profile.config)
         journal.register_unit(self._unit(target, profile), locator=str(self._folder(profile, target) / "source.txt"))
-        return {k: v for k, v in self._state(journal, profile, target).items() if k != "consulted"}
+        return {k: v for k, v in self._state(journal, profile, target).items() if k not in ("consulted", "examined")}
 
     def _state(self, journal: Journal, profile, target: str) -> dict[str, Any]:
-        """What ``next`` answers, and ``consulted``, what was read to tell which operations were superseded. It writes nothing."""
+        """What ``next`` answers, and ``consulted``, what was read to tell which operations were superseded,
+        and ``examined``, the transitions with the origin of what is in the way of each. It writes nothing."""
         folder = self._folder(profile, target)
-        facts, evaluated, records, told, consulted = self._evaluated(journal, profile, target)
+        facts, examined, records, told, consulted = self._evaluated(journal, profile, target)
+        evaluated = in_brief(examined)
         settled = journal.settled([target])
         proven = any(r["capability"] == "export_document" and r["state"] == "committed" and matches(
             json.loads(r["expectation"])["snapshot"], _revisions(folder)) for r in settled)
@@ -427,7 +429,7 @@ class DocumentsHost:
         return {"work_unit": target, "goal": goal, "next": label,
                 "next_kind": kind, "snapshot": _revisions(folder), "facts": facts, "transitions": evaluated,
                 "operations": [{**{k: r[k] for k in ("operation_id", "capability", "state")}, **told.get(r["operation_id"], {})}
-                               for r in [*records, *settled]], "consulted": consulted}
+                               for r in [*records, *settled]], "consulted": consulted, "examined": examined}
 
     def compact(self, result: Mapping[str, Any]) -> dict[str, Any]:
         return {k: result[k] for k in ("work_unit", "goal", "next", "next_kind", "operations")}
@@ -561,7 +563,8 @@ class DocumentsHost:
                      "quote": contexts.quoted(f["problem"])} for f in artifacts["validation"][1].get("findings", ())]
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=target, profile=profile.name, goal=now["goal"], snapshot=now["snapshot"],
-            now={k: now[k] for k in ("next", "next_kind")},
+            # Nobody declared an order for the reports of a document.
+            now={**{k: now[k] for k in ("next", "next_kind")}, "stages": contexts.Stages(None, now["examined"])},
             records=[{"ref": name, "by": content.get("producer"), "about": content.get("of"),
                       "current": matches(content.get("of") or {}, {k: now["snapshot"][k] for k in content.get("of") or {}})}
                      for name, (found, content, _) in artifacts.items() if found],

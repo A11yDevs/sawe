@@ -8,7 +8,7 @@ Eligible means that nothing observed prevents it. It is not an authorization.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 NOT_ACCEPTED = "operation_not_accepted"
 
@@ -45,10 +45,10 @@ def validate_transitions(transitions: Any) -> tuple[Mapping[str, Any], ...]:
     return tuple(transitions)
 
 
-def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], *,
-             guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None,
-             waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
-             prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
+def examine(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], *,
+            guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None,
+            waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+            prevented: Mapping[str, Sequence[str]] | None = None, uncertain: Collection[str] = ()) -> list[dict[str, Any]]:
     """Declarative preconditions: each one must be positively proven.
 
     ``guards`` apply to every transition that does not state them itself.
@@ -58,6 +58,11 @@ def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
     an operation does not allow. ``prevented`` gives the reasons the domain has
     against one transition that nothing else prevents, such as the same work being
     already under way: that it is needed stays a fact, that it can be started does not follow.
+    ``uncertain`` are those reasons that only say that nobody knows whether something prevents it.
+
+    What is in the way is told with its origin, since a fact and a reason may have the same name: ``unmet``
+    are facts, with what was found of each, and ``because`` are reasons. ``admitted`` is None when nothing
+    contrary is known, and something is not.
     """
     human, waived = dict(human or {}), set(waived)
     evaluated = []
@@ -71,14 +76,33 @@ def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
         unknown = sorted(set(requires) - set(facts) - set(guards))
         if unknown:
             raise ValueError(f"transition {transition['name']} requires unknown facts: {', '.join(unknown)}")
-        unmet = [name for name, expected in requires.items() if facts.get(name) is not expected]
-        if (held or {}).get(transition["name"]):
-            unmet.append(NOT_ACCEPTED)
-        unmet = unmet or list((prevented or {}).get(transition["name"], ()))
-        evaluated.append({"name": transition["name"], "stage": transition.get("stage") or transition["name"],
+        unmet = [{"fact": name, "expected": expected, "found": found if type(found := facts.get(name)) is bool else None}
+                 for name, expected in requires.items() if facts.get(name) is not expected]
+        because = [{"reason": NOT_ACCEPTED, "certain": True}] if (held or {}).get(transition["name"]) else []
+        if not unmet and not because:
+            because = [{"reason": reason, "certain": reason not in uncertain}
+                       for reason in (prevented or {}).get(transition["name"], ())]
+        contrary = any(one["found"] is not None for one in unmet) or any(one["certain"] for one in because)
+        evaluated.append({"action": transition["name"], "stage": transition.get("stage") or transition["name"],
                           "capability": transition.get("capability"), "human_only": human_only,
-                          "eligible": not unmet, "unmet": unmet})
+                          "admitted": False if contrary else None if unmet or because else True,
+                          "unmet": unmet, "because": because})
     return evaluated
+
+
+def in_brief(examined: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """What ``examine`` found, with only the names of what is in the way: the form that ``propose`` takes."""
+    return [{"name": one["action"], "stage": one["stage"], "capability": one["capability"], "human_only": one["human_only"],
+             "eligible": one["admitted"] is True,
+             "unmet": [*(u["fact"] for u in one["unmet"]), *(b["reason"] for b in one["because"])]} for one in examined]
+
+
+def evaluate(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]], *,
+             guards: Mapping[str, bool] = GUARDS, human: Mapping[str, bool] | None = None,
+             waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+             prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict[str, Any]]:
+    """``examine``, in brief."""
+    return in_brief(examine(facts, transitions, guards=guards, human=human, waived=waived, held=held, prevented=prevented))
 
 
 def propose(evaluated: Sequence[Mapping[str, Any]], facts: Mapping[str, Any], *, uncertain: bool = False,

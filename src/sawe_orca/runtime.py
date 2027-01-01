@@ -966,7 +966,7 @@ class OrcaRuntime:
         if read is not None:
             link = self._link(journal, profile, repository, pr, read.pull)
             identifier = link["unit"]
-            result, normalized, untold = self._state(journal, profile, pr, read, link)
+            result, normalized, untold = self._state(journal, profile, pr, read, link, evaluated_with=True)
             # What the issue says is not part of the calculation; the files of the PR may be, so they always count.
             if "classification" not in untold and (
                     "publications" not in untold or projected.stands_without_publications(result)) and ("checks" not in untold or projected.stands_without_checks(result)):
@@ -1007,8 +1007,9 @@ class OrcaRuntime:
         return contexts.assemble(
             journal, domain=DOMAIN, work_unit=identifier, profile=profile.name, goal=units.GOAL,
             snapshot=result["snapshot"] if result else {"head": None, "base": None, "known": False},
-            now=projected.now(result, projected.check_addresses(read.pull)) if result else
-            {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"},
+            now={**(projected.now(result, projected.check_addresses(read.pull)) if result else
+                    {"next": None, "next_kind": "unknown", "why": "no PR is known to deliver this" if pr is None else "the PR was not read"}),
+                 "stages": projected.stages(result, bool(profile.config.get("lifecycle")))},
             work=self._work(read.pull if read else None, pr, found, result),
             references=contexts.references(journal, DOMAIN, identifier),
             records=records, findings=findings, operations=operations, resources=resources,

@@ -40,7 +40,7 @@ PROFILE = consumers.NAME
 # --- the types ---
 
 S, B, O, A, NUMBER = ({"type": kind} for kind in ("string", "boolean", "object", "array", "number"))
-S_OR_NULL, COUNT = {"type": ["string", "null"]}, {"type": "integer", "minimum": 1}
+S_OR_NULL, B_OR_NULL, COUNT = {"type": ["string", "null"]}, {"type": ["boolean", "null"]}, {"type": "integer", "minimum": 1}
 
 
 def _closed(required: str = "", **properties: Any) -> dict[str, Any]:
@@ -89,6 +89,14 @@ JUDGED = {"status": S, "base": BASE, "reasons[].code": S, "steps[].action": S,
 CHECKS = {"checks[].check": S, "checks[].ok": B}
 # Of 1.5.0, and optional: what 1.4.0 answered is still of this type, and what is not known is left out.
 DIAGNOSED = {"version?": S, **CHECKS, "checks[].present?": B}
+# Of 1.5.0, and only for who asks. The kernel owns this form, and a domain adds nothing to it (D-ET-13).
+STAGES = {**_closed("path actions",
+    path={"type": ["array", "null"], "items": _closed(
+        "stage report missing", stage=S, report={"type": "string", "enum": ["current", "other", "none", "unknown"]}, missing=B_OR_NULL)},
+    actions={"type": "array", "items": _closed(
+        "action stage capability human_only admitted unmet because", action=S, stage=S, capability=S_OR_NULL, human_only=B, admitted=B_OR_NULL,
+        unmet={"type": "array", "items": _closed("fact expected found", fact=S, expected=B, found=B_OR_NULL)},
+        because={"type": "array", "items": _closed("reason certain", reason=S, certain=B)})}), "type": ["object", "null"]}
 WORK, OPERATION = "EXAMPLE/REPO#1", {"operation": "op_1"}
 RECORDING = "sawe.recording@1"
 CARDS: Mapping[str, Card] = {
@@ -96,8 +104,8 @@ CARDS: Mapping[str, Card] = {
     "domain.show@1": Card("The domain, and what it can do.", NAMED, {"name": S, "version": S, "capabilities": A}, {"name": "demo"}),
     "profile.list@1": Card("The profile in use.", EMPTY, {"profiles": A}, {}),
     "profile.show@1": Card("The profile, without its values.", NAMED, {"name": S, "domain": S, "config_keys": A}, {"name": "demo"}),
-    "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B), {
-        "domain": S, "work_unit": S, "profile": S, "now.next": S_OR_NULL, "now.next_kind": S, "snapshot": O, "sources": O, "gaps": A},
+    "workflow.context@1": Card("What is known of one work.", _closed("target", **TARGET, compact=B, stages=B), {
+        "domain": S, "work_unit": S, "profile": S, "now.next": S_OR_NULL, "now.next_kind": S, "now.stages?": STAGES, "snapshot": O, "sources": O, "gaps": A},
         {"target": WORK, "compact": True}, extended=True),
     OBSERVE: Card("One operation, and for which consumer each event was asked.", OF, {
         "operation_id": S, "state": S, "capability": S, "target": S, "profile": S_OR_NULL, "domain": S, "unit_id": S,
@@ -311,7 +319,7 @@ class _Apart(JournalReading):
 def _context(ctx: requests.Context) -> Mapping[str, Any]:
     with closing(_Apart(ctx.journal_path, ctx.runtime.domain, ctx.profile.name)) as journal:
         result = ctx.ask("context", ctx.args.target, capability="workflow.context@1", journal=journal)
-    return context.compact(result) if ctx.args.compact else result
+    return context.answer(result, compacted=ctx.args.compact, stages=ctx.args.stages, form=lambda told: problem(told, STAGES) is None)
 
 
 def _register(ctx: requests.Context) -> Mapping[str, Any]:
@@ -450,7 +458,7 @@ class _Judged:
             if record is not None and (record["domain"], record["profile"]) != mine:
                 raise _Outside("REQUEST_FAILED")
         return SimpleNamespace(**{
-            "operation": None, "compact": False, "goal": None, "max_depth": planning.Limits.max_depth,
+            "operation": None, "compact": False, "stages": False, "goal": None, "max_depth": planning.Limits.max_depth,
             "max_states": planning.Limits.max_states, "pddl": False, "ir": False, **given, "capability": self._name,
             "handler": HANDLERS.get(self._name), "profile": host.profile, "config_dir": host.layout.root, "state_dir": host.state_dir})
 

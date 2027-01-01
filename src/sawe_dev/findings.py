@@ -22,10 +22,10 @@ facts are then aggregated from those classifications. Facts are tri-state: True
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from sawe import snapshot as snapshots
-from sawe.transitions import evaluate
+from sawe.transitions import examine, in_brief
 
 # Classification of one finding at the current snapshot.
 RESOLVED = "resolved"
@@ -361,14 +361,21 @@ def readiness(waived: Iterable[str] = ()) -> dict[str, bool]:
     return {name: expected for name, expected in MERGE_READINESS.items() if name not in set(waived)}
 
 
-def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
-                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
-                         prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
+def examine_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+                        waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+                        prevented: Mapping[str, Sequence[str]] | None = None, uncertain: Collection[str] = ()) -> list[dict]:
     """The kernel's evaluation with the guards of this domain and its merge gates.
 
     Every ``human_only`` transition asks for the merge decision, so it always
     carries the readiness conditions, whatever the configuration says. Only the
     caller may waive some, for work that has no review to prove them.
     """
-    return evaluate(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
-                    human=MERGE_READINESS, waived=waived, held=held, prevented=prevented)
+    return examine(facts, transitions, guards={k: v for k, v in GUARDS.items() if k in facts},
+                   human=MERGE_READINESS, waived=waived, held=held, prevented=prevented, uncertain=uncertain)
+
+
+def evaluate_transitions(facts: Mapping[str, Any], transitions: Iterable[Mapping[str, Any]],
+                         waived: Iterable[str] = (), held: Mapping[str, Any] | None = None,
+                         prevented: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
+    """``examine_transitions``, in brief."""
+    return in_brief(examine_transitions(facts, transitions, waived, held, prevented))

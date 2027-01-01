@@ -22,9 +22,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from sawe.transitions import NOT_ACCEPTED, propose
+from sawe.transitions import NOT_ACCEPTED, in_brief, propose
 
-from .findings import evaluate_transitions, readiness
+from .findings import examine_transitions, readiness
 from .operations import IN_PROGRESS, OVERLAP_UNKNOWN
 
 _PENDING_STATUS = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
@@ -211,7 +211,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
     accepted for them; ``engaged`` maps transitions to the open operations that do, or
     may do, the same work (``operations.engaged``). ``basis`` adds what the transitions
     were evaluated with, None if none was, and the ``declared_transitions``, for a shadow
-    plan over the same facts (``sawe_dev.planning``).
+    plan over the same facts (``sawe_dev.planning``), what ``examined`` them found, and the
+    ``path``: the revision of the report of each stage in ``lifecycle``, and whether it is ``missing``.
 
     ``gates.ci`` is the general state of every check. With finding ``facts``, only
     the required ones decide; the others are listed as ``optional``.
@@ -351,6 +352,7 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         and primary == "MERGE_RECOMMENDED"
     )
 
+    examined: list[dict] = []
     evaluated: list[dict] = []
     evaluated_with: dict[str, Any] | None = None
     stopped: set[str] = set()
@@ -367,7 +369,8 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         base = {**facts, **conditions}
         held = {name: operations for name, operations in (held or {}).items() if operations}
         reasons = {name: sorted({o["status"] for o in operations.values()}) for name, operations in (engaged or {}).items()}
-        evaluated = evaluate_transitions(base, transitions, waived, held, reasons)
+        examined = examine_transitions(base, transitions, waived, held, reasons, (OVERLAP_UNKNOWN,))
+        evaluated = in_brief(examined)
         evaluated_with = {"facts": {k: v for k, v in base.items() if v is None or type(v) is bool},
                           "transitions": [dict(t) for t in transitions], "waived": list(waived),
                           "held": {name: sorted(operations) for name, operations in held.items()},
@@ -395,6 +398,14 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
             evaluated = []  # nothing to advance: no transition applies
             evaluated_with = None
             next_kind = next_kind or "reconciliation"
+
+    def step(stage: str) -> dict[str, Any]:
+        def among(*some: Mapping[str, Any]) -> bool:
+            return any(report_stages.get(r["report_type"]) == stage for r in some)
+        # One of this revision that does not prove the delivery is still of this revision: that is for ``missing`` to say.
+        report = ("current" if among(*current) else "unknown" if among(*unverifiable, *observed_only) else
+                  "other" if among(*stale) else "none")
+        return {"stage": stage, "report": report, "missing": None if merged or closed or stage in undecided else stage not in progress}
 
     return {
         "work_unit": work_unit or f"{repository}#pr{pr}",
@@ -437,5 +448,6 @@ def reconstruct(*, repository: str, pr: int, pull: Mapping[str, Any],
         "required_checks": {"status": requirement, "configured": required, "unproven": missing_required, "states": states,
                             "optional": optional, "awaiting_approval": list(awaiting_approval)},
         # What was declared is told also when none was evaluated: the steps that somebody proposes are of them.
-        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions]} if basis else {}),
+        **({"basis": evaluated_with, "declared_transitions": [dict(t) for t in transitions], "examined": examined,
+            "path": [step(stage) for stage in lifecycle]} if basis else {}),
     }
