@@ -29,13 +29,16 @@ A OR-4 abre uma página pública escolhida por quem roda. As outras não saem do
 
 ## Resultados
 
-Rodada de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/9). Foi interrompida depois da OR-3, e os plugins de prova foram retirados.
+Rodadas de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/9). **Parcial:** a OR-1 e a OR-3 vêm do relatório; a OR-2, a OR-8 e a OR-9, do que foi observado no Mac, com o relatório inteiro ainda por vir.
 
 | # | Resultado | O que muda |
 | --- | --- | --- |
 | OR-1 | **Sim.** 3 de 3 trocas com um só evento e o id certo; um evento ao criar e um ao remover | A troca de workspace é sinal (P2, D-P2-3) |
-| OR-3 | O relatório disse **não**, por um defeito provável da prova: ela tirava os projetos que são pastas só da lista do plugin, e sobrou um na da CLI. **O que o painel precisa foi visto:** os 11 worktrees que o plugin listou têm o mesmo caminho e a mesma máquina na CLI, e nenhum ficou só no plugin. Não se confirmou o que é o que sobrou | A sugestão por caminho pode ser feita (P1-16). Nenhum workspace estava em outra máquina: esse caso não foi testado |
-| OR-2, OR-4 a OR-9 | Não testado | Como na tabela acima, quando houver resposta |
+| OR-2 | **Sim,** com um agente opencode novo. Outros agentes não foram testados | O estado do agente é sinal, com `agent:read` (P2, D-P2-14) |
+| OR-3 | **Sim, no que o painel precisa.** O relatório disse não por um defeito da prova: ela tirava os projetos que são pastas só da lista do plugin. Os 11 worktrees têm o mesmo caminho e a mesma máquina nas duas listas, e o que sobrava é uma pasta, que o plugin também lista no mesmo caminho | A sugestão por caminho pode ser feita (P1-16). Nenhum workspace estava em outra máquina: esse caso não foi testado |
+| OR-8 | **Sim.** O painel recebeu erro | A P2-08 fica como está |
+| OR-9 | **Não.** Com duas janelas lado a lado, em workspaces diferentes, os dois painéis mostraram sempre o workspace da primeira, também com o foco e cliques na segunda. Com uma janela só, o painel voltou a acompanhar | O painel não sabe de que janela é. Ele diz o nome do workspace em todo lugar onde se escolhe ou se lê, e declara o limite (P1-17) |
+| OR-4 a OR-7 | Em andamento | Como na tabela acima, quando houver resposta |
 
 ## Fora do roteiro
 

@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** proposta **incompleta**. O §5 diz o que falta. Nenhum código começa antes de a [P1-a](especificacao-painel-configuracao.md) estar em `main` e de a [prova do Orca](roteiro-orca.md) responder a OR-2, a OR-8 e a OR-9. A OR-1 já foi respondida.
+**Estado:** proposta. As D-P2 se ratificam no merge do código. O código começa depois de a [P1-a](especificacao-painel-configuracao.md) estar em `main`. A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
 
 ## 1. O problema
 
@@ -10,13 +10,13 @@
 
 Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](plano.md#6-riscos). Por isso a atualização tem limite.
 
-## 2. Decisões que não dependem da prova
+## 2. Decisões
 
 | ID | Decisão |
 | --- | --- |
 | D-P2-1 | **Uma leitura por contexto, em memória, até 12.** A usada há mais tempo sai. Ao voltar, a leitura guardada aparece na hora, com a idade, enquanto a nova não chega. Contexto é o conjunto de preferências, perfil e trabalho; muda a D-PN-9 só na quantidade. Nada vai para o disco |
 | D-P2-2 | **A idade está sempre à vista** e avança sem consulta: "lido há 3 min". Com mais de 5 minutos, a leitura é marcada como velha |
-| D-P2-3 | **Consulta-se por sinal, nunca por intervalo.** São sinais: abrir; trocar de workspace; o botão; e os que a prova confirmar. Um sinal só pede leitura se a guardada tem mais de 60 segundos. O botão não tem esse limite |
+| D-P2-3 | **Consulta-se por sinal, nunca por intervalo.** São sinais: abrir; trocar de workspace; o estado de um agente (D-P2-14); e o botão. Um sinal só pede leitura se a guardada tem mais de 60 segundos. O botão não tem esse limite |
 | D-P2-4 | **Sinais seguidos viram um.** O painel espera 2 segundos de silêncio, até 10 no máximo. Um sinal que chega durante uma consulta deixa no máximo mais uma na fila daquele contexto |
 | D-P2-5 | **Uma consulta por contexto e duas ao todo.** O trabalho em foco passa à frente. Muda a PN-03 |
 | D-P2-6 | **Depois de falhar, os sinais esperam:** 1, 2, 4, 8 e 15 minutos. O botão tenta na hora, e um sucesso zera a espera. O painel diz quando tentará de novo |
@@ -27,6 +27,8 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 | D-P2-11 | **A ordem é só apresentação,** pelo `next_kind` recebido e pelo que está em `decisions`: a resolver por uma pessoa; recomendação; etapa que falta; espera; não se sabe ou não lido; acabou. Um tipo novo fica junto dos que não se sabe. O filtro é pelas mesmas palavras |
 | D-P2-12 | **Abrir "Acompanhados" lê só os velhos,** dois por vez, e a pessoa pode parar. Sinais não atualizam a lista inteira |
 | D-P2-13 | **Um ambiente por vez.** Trocar a pasta de configuração ou de estado esvazia a memória. Trabalhos de journals diferentes nunca aparecem juntos |
+| D-P2-14 | **Um agente que para é sinal:** a passagem dele para `done`, `blocked` ou `waiting` pede a leitura do trabalho associado ao workspace dele, se esse trabalho estiver à vista ou em "Acompanhados". `working` não pede nada. O estado só diz quando perguntar: nunca aparece como prova de que algo terminou, e o título da sessão não é lido. Pede a permissão `agent:read`, que a pessoa aprova ao atualizar o plugin; as notas da versão dizem por quê |
+| D-P2-15 | **"Este workspace" é o que o Orca informa,** e com duas janelas pode ser o da outra. O nome está sempre à vista (D-P1-8). "Acompanhados" não depende do workspace nem da janela, e é o caminho para quem usa mais de uma |
 
 ## 3. Requisitos
 
@@ -42,20 +44,21 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 | P2-08 | O worker que reinicia perde a memória, e o painel volta a "não lido", sem resposta do anterior |
 | P2-09 | Da lista se chega ao trabalho inteiro e se volta, com o foco no mesmo item. Atualizar não move o foco nem reordena sob o cursor: a ordem nova vale na próxima abertura ou a pedido |
 | P2-10 | Teste com relógio falso para idade, silêncio, espera e prazos |
+| P2-12 | Mudança de estado de um agente em um workspace sem associação, desconhecido ou de outra máquina não gera consulta. Um estado desconhecido também não. Dez agentes que param juntos no mesmo workspace geram uma leitura |
 | P2-11 | PN-01 a PN-15 e P1-01 a P1-14 continuam valendo, salvo o que a D-P2-1 e a D-P2-5 mudam |
 
 ## 4. Medida antes de fixar
 
 O número de consultas ao mesmo tempo, o de trabalhos e os 60 segundos são propostas. A PR mede, com os simuladores, quantas chamadas ao GitHub faz uma sessão de uma hora com 12 trabalhos e 40 sinais, e relata. Se passar de 500, os limites voltam para decisão.
 
-## 5. O que a prova decide
+## 5. O que a prova mudou
 
-| Pergunta | Se sim | Se não |
+| Pergunta | Resposta | Aqui |
 | --- | --- | --- |
-| OR-1, troca e criação de workspace | **Respondida, sim:** trocar de workspace é sinal | — |
-| OR-2, estado de agente | Um agente que termina é sinal do trabalho associado àquele workspace. Pede `agent:read`, que a pessoa aprova | Sem esse sinal, e sem a permissão |
-| OR-8, worker reiniciado | P2-08 como está | Cada resposta mostrada é conferida pelo identificador do worker também na página |
-| OR-9, duas janelas | Cada janela tem o seu trabalho em foco | "Este workspace" diz que segue a janela em foco. "Acompanhados" não depende da janela |
+| OR-1, troca e criação de workspace | Sim | Sinal (D-P2-3) |
+| OR-2, estado de agente | Sim, só com opencode | D-P2-14 |
+| OR-8, worker reiniciado | Sim | P2-08 |
+| OR-9, duas janelas | **Não:** as duas recebem o mesmo workspace | D-P2-15 |
 
 ## 6. Fora
 

@@ -4,7 +4,7 @@ Você é o Developer do painel. Faça **uma PR** em `A11yDevs/sawe-orca-plugin`,
 
 **Leia antes, nesta ordem:** `AGENTS.md` do painel; a especificação, que vale mais que este prompt; os §§2 a 5 da [especificação da 1.4.0](../1.4.0/especificacao-painel.md); `src/worker.mjs`, `src/sawe.mjs`, `src/flow.js` e `src/told.js`.
 
-**Entram:** D-P1-1 a D-P1-8, D-P1-10 e D-P1-11; P1-01 a P1-14; as mutações do §5, menos as do lugar da operação. **Não entram:** P1-b, que é no SAWE, e P1-c, que espera a prova.
+**Entram:** D-P1-1 a D-P1-8, D-P1-10 e D-P1-11; P1-01 a P1-14 e P1-17; as mutações do §5, menos as do lugar da operação. **Não entram:** P1-b, que é no SAWE, e P1-c, que vem em outra PR.
 
 **Ordem sugerida, com os testes verdes em cada commit:**
 
@@ -19,6 +19,7 @@ Você é o Developer do painel. Faça **uma PR** em `A11yDevs/sawe-orca-plugin`,
 - `ask` exige perfil hoje. Só `host.diagnose@1` pode ir sem ele, e sempre vai sem ele.
 - A `sawe` da CI é um commit fixo, que não tem `version` nem `present`. Teste os dois casos, com e sem os campos. Não troque o commit fixo para isso.
 - Percorrer `workspace.list` para ler associações não pode mudar a geração nem a associação do workspace em foco.
+- Com duas janelas do Orca, as duas recebem o mesmo workspace, que pode ser o da outra (OR-9). Não tente adivinhar a janela: mostre o nome do workspace onde se escolhe.
 - Uma opção mostrada é um pedido futuro: confira a geração no clique, no worker.
 - "Nenhuma operação pendente" só quando todos os perfis válidos responderam.
 - `prova/`, se já estiver em `main`, não é tocada nem importada.

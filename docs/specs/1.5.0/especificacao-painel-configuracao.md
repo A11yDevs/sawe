@@ -30,7 +30,7 @@ Conferido com a `sawe` de `main`, em pasta temporária, e nas respostas gravadas
 | --- | --- | --- | --- |
 | **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | Nada. Pode começar |
 | **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Merge da [#207](https://github.com/A11yDevs/sawe/pull/207), para não disputar arquivos |
-| **P1-c** | Painel | Sugestão pelo lugar da operação, e duas janelas | P1-a, e a resposta da OR-9 na [prova](roteiro-orca.md#resultados). O que se precisa da OR-3 já foi visto |
+| **P1-c** | Painel | Sugestão pelo lugar da operação | P1-a. A [prova](roteiro-orca.md#resultados) já respondeu o que faltava |
 
 O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quando vem; sem ele, o painel diz que não sabe.
 
@@ -45,7 +45,7 @@ O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quan
 | D-P1-5 | **As opções, nesta ordem:** operação pendente neste mesmo lugar (P1-c); trabalhos associados em outros workspaces, com o nome do workspace; outros trabalhos pendentes, com o perfil; escolher só o perfil; digitar. Um clique associa perfil e trabalho. Um trabalho aparece uma vez, na primeira posição em que couber |
 | D-P1-6 | **Nada se associa sozinho,** nem com uma opção só. Uma associação confirmada não muda sem um clique. Branch, título e número nunca geram sugestão |
 | D-P1-7 | **Os trabalhos de outros workspaces saem das associações que já estão guardadas.** O worker percorre `workspace.list` e lê a de cada um, até 50. Não há lista nova em disco. A de um workspace que não existe mais, ou que está em outra máquina, não é oferecida |
-| D-P1-8 | **O painel diz sempre de que workspace fala,** com o nome que o Orca dá. Sem associação, diz: "Este workspace ainda não tem um trabalho. Os outros continuam guardados." |
+| D-P1-8 | **O painel diz sempre de que workspace fala,** com o nome que o Orca dá, também no título das opções: "Trabalho do workspace NOME". Com duas janelas, o Orca informa às duas o mesmo workspace, que pode ser o da outra, e o painel não tem como saber. O nome é o que evita associar o trabalho ao workspace errado. Sem associação, diz: "Este workspace ainda não tem um trabalho. Os outros continuam guardados." |
 | D-P1-9 | **O SAWE ganha três coisas, sem nome novo:** em `host.diagnose@1`, `version` com a versão do pacote, e `present` na verificação `journal`; e a superfície pública passa a garantir `pending[].target` (texto) e `pending[].resource` (texto ou `null`) em `workflow.status@1`, que já vêm hoje. Campos a mais não quebram quem consome |
 | D-P1-10 | **Todo código que o SAWE declara tem tradução,** e um teste compara as duas listas. Um código novo aparece como veio, e faz o teste falhar na próxima troca do commit fixo do SAWE. Muda a D-PN-10 só em ser conferida |
 | D-P1-11 | **O texto de `detail` é citação:** vem em inglês, pode ter um caminho, e aparece como texto, só na tela de quem usa a máquina |
@@ -96,16 +96,16 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | P1-12 | Teclado, foco, leitor de tela, contraste e 200%, como na PN-08 e na PN-09, também na lista de opções |
 | P1-13 | O README e o texto de ajuda dizem que o agente que coordena deve chamar `host.whoami@1` ao começar. O painel não vê as permissões da plataforma dele, e diz isso |
 | P1-14 | PN-01 a PN-15 continuam valendo, salvo o que a D-P1-1 e a D-P1-4 mudam |
+| P1-17 | O nome do workspace está no cabeçalho, no título das opções e no formulário, e muda junto com o contexto. O README e a ajuda do painel dizem que, com mais de uma janela do Orca, o painel pode mostrar o workspace de outra, e que o nome mostrado é o que vale |
 | P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos |
 
-**P1-c, com o que a prova decide:**
+**P1-c, depois da P1-a:**
 
-| ID | Requisito | Se a prova disser não |
-| --- | --- | --- |
-| P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas | Respondida: os worktrees do plugin têm o caminho da CLI. Se faltar um, só não há esta opção |
-| P1-17 | Com duas janelas em workspaces diferentes, cada painel mostra o da sua | OR-9: o painel mostra o nome do workspace lido e diz que, com duas janelas, ele é o da janela em foco |
+| ID | Requisito |
+| --- | --- |
+| P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas |
 
-**Mutações.** Cada uma derruba um teste: associar sozinho com uma opção só; sugerir pela branch; esconder que um perfil não foi perguntado; dizer "nenhuma operação pendente" com um perfil recusado; aceitar um perfil vindo da página; passar `--profile` a `host.diagnose@1`, ou chamar outra consulta sem ele; usar outra `sawe` quando o caminho informado está errado; tratar `present` ausente como journal presente; mostrar `detail` como HTML; oferecer o trabalho de um workspace em outra máquina; gravar a escolha de uma geração antiga; juntar o mesmo trabalho de dois perfis; tirar a tradução de um código declarado.
+**Mutações.** Cada uma derruba um teste: associar sozinho com uma opção só; sugerir pela branch; esconder que um perfil não foi perguntado; dizer "nenhuma operação pendente" com um perfil recusado; aceitar um perfil vindo da página; passar `--profile` a `host.diagnose@1`, ou chamar outra consulta sem ele; usar outra `sawe` quando o caminho informado está errado; tratar `present` ausente como journal presente; mostrar `detail` como HTML; oferecer o trabalho de um workspace em outra máquina; gravar a escolha de uma geração antiga; juntar o mesmo trabalho de dois perfis; tirar a tradução de um código declarado; tirar o nome do workspace das opções.
 
 ## 6. Aceite no Orca
 
@@ -119,7 +119,7 @@ Com autorização do mantenedor, e em pastas de teste, separadas das reais, com 
 
 ## 7. Fora
 
-Corrigir a configuração pelo painel; criar perfil; associar pela branch; workspace remoto; vários trabalhos à vista ([P2](especificacao-painel-atualizacao.md)); plano e evidências (P4); copiar texto e abrir endereço (P4).
+Acompanhar duas janelas em separado, que o Orca 1.4.326 não permite; corrigir a configuração pelo painel; criar perfil; associar pela branch; workspace remoto; vários trabalhos à vista ([P2](especificacao-painel-atualizacao.md)); plano e evidências (P4); copiar texto e abrir endereço (P4).
 
 ## 8. O que não está provado
 
