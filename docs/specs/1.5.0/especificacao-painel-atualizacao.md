@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** proposta **incompleta**. O §5 diz o que falta. Nenhum código começa antes de a [P1-a](especificacao-painel-configuracao.md) estar em `main` e de a [prova do Orca](roteiro-orca.md) responder a OR-1, OR-2, OR-8 e OR-9.
+**Estado:** proposta **incompleta**. O §5 diz o que falta. Nenhum código começa antes de a [P1-a](especificacao-painel-configuracao.md) estar em `main` e de a [prova do Orca](roteiro-orca.md) responder a OR-2, a OR-8 e a OR-9. A OR-1 já foi respondida.
 
 ## 1. O problema
 
@@ -52,7 +52,7 @@ O número de consultas ao mesmo tempo, o de trabalhos e os 60 segundos são prop
 
 | Pergunta | Se sim | Se não |
 | --- | --- | --- |
-| OR-1, troca e criação de workspace | Trocar de workspace é sinal | Só ao abrir e pelo botão |
+| OR-1, troca e criação de workspace | **Respondida, sim:** trocar de workspace é sinal | — |
 | OR-2, estado de agente | Um agente que termina é sinal do trabalho associado àquele workspace. Pede `agent:read`, que a pessoa aprova | Sem esse sinal, e sem a permissão |
 | OR-8, worker reiniciado | P2-08 como está | Cada resposta mostrada é conferida pelo identificador do worker também na página |
 | OR-9, duas janelas | Cada janela tem o seu trabalho em foco | "Este workspace" diz que segue a janela em foco. "Acompanhados" não depende da janela |

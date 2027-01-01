@@ -30,7 +30,7 @@ Conferido com a `sawe` de `main`, em pasta temporária, e nas respostas gravadas
 | --- | --- | --- | --- |
 | **P1-a** | Painel | Diagnóstico sem perfil, procura da `sawe`, escolha do trabalho, tradução dos códigos | Nada. Pode começar |
 | **P1-b** | SAWE | Três acréscimos ao contrato (D-P1-9) | Merge da [#207](https://github.com/A11yDevs/sawe/pull/207), para não disputar arquivos |
-| **P1-c** | Painel | Sugestão pelo lugar da operação, e duas janelas | P1-a, e as respostas OR-3 e OR-9 da [prova](roteiro-orca.md) |
+| **P1-c** | Painel | Sugestão pelo lugar da operação, e duas janelas | P1-a, e a resposta da OR-9 na [prova](roteiro-orca.md#resultados). O que se precisa da OR-3 já foi visto |
 
 O painel da P1 funciona com a `sawe` 1.4.0. O que a P1-b acrescenta aparece quando vem; sem ele, o painel diz que não sabe.
 
@@ -98,11 +98,11 @@ Cada linha é um teste. As que são de configuração aparecem todas juntas, e n
 | P1-14 | PN-01 a PN-15 continuam valendo, salvo o que a D-P1-1 e a D-P1-4 mudam |
 | P1-15 | **P1-b:** os três acréscimos, com o `host.diagnose@1` sem criar journal nem pasta; a resposta da 1.4.0 continua válida no tipo; as tabelas da superfície pública dizem os campos |
 
-**P1-c, que espera a prova:**
+**P1-c, com o que a prova decide:**
 
 | ID | Requisito | Se a prova disser não |
 | --- | --- | --- |
-| P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas | OR-3: sai. Ficam as outras opções |
+| P1-16 | Uma operação pendente cujo `resource` é `orca/worktree/` com a mesma máquina e o mesmo caminho deste workspace vira a primeira opção: "Há uma operação pendente neste lugar". A máquina vem codificada como em URL; `local` e ausente são a mesma. A comparação é exata, sem normalizar o caminho. Duas operações do mesmo trabalho são uma opção; de trabalhos diferentes, são duas | Respondida: os worktrees do plugin têm o caminho da CLI. Se faltar um, só não há esta opção |
 | P1-17 | Com duas janelas em workspaces diferentes, cada painel mostra o da sua | OR-9: o painel mostra o nome do workspace lido e diz que, com duas janelas, ele é o da janela em foco |
 
 **Mutações.** Cada uma derruba um teste: associar sozinho com uma opção só; sugerir pela branch; esconder que um perfil não foi perguntado; dizer "nenhuma operação pendente" com um perfil recusado; aceitar um perfil vindo da página; passar `--profile` a `host.diagnose@1`, ou chamar outra consulta sem ele; usar outra `sawe` quando o caminho informado está errado; tratar `present` ausente como journal presente; mostrar `detail` como HTML; oferecer o trabalho de um workspace em outra máquina; gravar a escolha de uma geração antiga; juntar o mesmo trabalho de dois perfis; tirar a tradução de um código declarado.
@@ -123,6 +123,7 @@ Corrigir a configuração pelo painel; criar perfil; associar pela branch; works
 
 ## 8. O que não está provado
 
-- Que o caminho de `workspace.list` é igual ao que o SAWE registra: é a OR-3.
+- Que o caminho que o SAWE registra, tirado do worker do Orca, é o de `workspace.list`. A prova comparou a lista do plugin com a da CLI, e não com um registro. O aceite confere com uma operação de verdade.
+- Um workspace em outra máquina: nenhum existia na rodada.
 - Que 60 segundos bastam para 8 perfis no Mac do mantenedor. O painel diz quantos perguntou.
 - Uma revisão pendente, que só lê, não diz o lugar dela: aparece entre os outros trabalhos pendentes, e não como "neste lugar".

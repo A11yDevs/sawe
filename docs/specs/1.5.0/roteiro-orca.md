@@ -1,6 +1,6 @@
 # O que falta ver no Orca
 
-**Estado:** roteiro proposto. **Nada aqui foi executado.** Roda só com a autorização do mantenedor, depois do aceite do painel da 1.4.0, para não mexer no que ela qualifica.
+**Estado:** execução parcial em 01/01/2027, autorizada pelo mantenedor, no Orca 1.4.326 em macOS ([resultados](#resultados)). O resto roda só com a autorização dele.
 
 A documentação e o código do Orca `v1.4.326` dizem que as APIs abaixo existem. O que muda o projeto do painel é como elas se comportam em um Orca aberto.
 
@@ -26,6 +26,16 @@ A documentação e o código do Orca `v1.4.326` dizem que as APIs abaixo existem
 | OR-9 | Abrir duas janelas do Orca em workspaces diferentes, com o painel nas duas, e alternar o foco | Cada painel recebe o workspace da sua janela | Mostrar o workspace lido e não atualizar um painel com o foco da outra janela; se não der para distinguir, declarar o limite |
 
 A OR-4 abre uma página pública escolhida por quem roda. As outras não saem do Orca.
+
+## Resultados
+
+Rodada de 01/01/2027, com o plugin de prova no commit `2d81265` da [PR 9 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/9). Foi interrompida depois da OR-3, e os plugins de prova foram retirados.
+
+| # | Resultado | O que muda |
+| --- | --- | --- |
+| OR-1 | **Sim.** 3 de 3 trocas com um só evento e o id certo; um evento ao criar e um ao remover | A troca de workspace é sinal (P2, D-P2-3) |
+| OR-3 | O relatório disse **não**, por um defeito provável da prova: ela tirava os projetos que são pastas só da lista do plugin, e sobrou um na da CLI. **O que o painel precisa foi visto:** os 11 worktrees que o plugin listou têm o mesmo caminho e a mesma máquina na CLI, e nenhum ficou só no plugin. Não se confirmou o que é o que sobrou | A sugestão por caminho pode ser feita (P1-16). Nenhum workspace estava em outra máquina: esse caso não foi testado |
+| OR-2, OR-4 a OR-9 | Não testado | Como na tabela acima, quando houver resposta |
 
 ## Fora do roteiro
 
