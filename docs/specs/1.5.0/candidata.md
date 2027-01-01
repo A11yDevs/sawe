@@ -42,7 +42,7 @@ O roteiro é o `docs/aceite.md` do painel, com as conferências novas de cada lo
 - teclado, zoom de 200%, menor largura e VoiceOver;
 - desligar, religar e remover o plugin, com perfis e journals iguais aos de antes.
 
-O relato diz os limites, sem contá-los como falha: com duas janelas, o Orca informa às duas o mesmo workspace (OR-9); workspaces em outra máquina e os estados `blocked` e `waiting` não foram testados, se continuarem assim. O que não se fizer é "não testado".
+O relato diz os limites, sem contá-los como falha: com duas janelas, o Orca informa às duas o mesmo workspace (OR-9); workspaces em outra máquina e os estados `blocked` e `waiting` não foram testados, se continuarem assim; e, se o perfil não planeja, o painel não sabe dizer que é por isso (D-P4-9). O que não se fizer é "não testado".
 
 ## 4. Caso real
 
