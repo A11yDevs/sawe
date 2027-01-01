@@ -39,13 +39,13 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 `?` marca o que pode faltar. As tabelas trazem o que é exigido em toda resposta `ok`, salvo o que tem `?`; uma resposta pode ter mais campos, e quem consome ignora os que não conhece.
 
-**`workflow.plan.check@1`** entra na 1.5.0. Avalia de nenhum a 64 passos, e só `valid` é `ok`: as outras respostas estão em `details.status` ([quais são](current.md#plano-proposto)). O `based_on` dela é o `base.sha256` de `workflow.plan@1`, que também o traz desde a 1.5.0. Lá, `base` é opcional no tipo, porque `planning.verify@1` recebe planos guardados de antes; na resposta ela vem sempre, e é `null` se nada foi avaliado.
+**`workflow.plan.check@1`** existe desde a 1.5.0. Avalia de nenhum a 64 passos, e só `valid` é `ok`: as outras respostas estão em `details.status` ([quais são](current.md#plano-proposto)). O `based_on` dela é o `base.sha256` de `workflow.plan@1`, que também o traz desde a 1.5.0. Lá, `base` é opcional no tipo, porque `planning.verify@1` recebe planos guardados de antes; na resposta ela vem sempre, e é `null` se nada foi avaliado.
 
-**`host.diagnose@1`** ganha dois campos na 1.5.0, que uma resposta da 1.4.0 não tem. `version` é a versão do pacote instalado, e falta se ele não tem metadados. `present`, só na verificação `journal`, diz se o arquivo existe, também quando `ok` é `false`. Falta se não dá para saber, por exemplo sem permissão na pasta: não saber não é `false`. Um journal ausente continua com `ok: true`, e a consulta não o cria. Se há outra coisa no lugar dele ou da pasta, como uma pasta ou um arquivo, `ok` é `false` e `present` também. O mesmo vale para um link quebrado no caminho, se ele impede criar o journal; `detail` diz qual é. Os dois vêm também em `details`, quando algo está errado.
+**`host.diagnose@1`** tem dois campos desde a 1.5.0, que uma resposta da 1.4.0 não tem. `version` é a versão do pacote instalado, e falta se ele não tem metadados. `present`, só na verificação `journal`, diz se o arquivo existe, também quando `ok` é `false`. Falta se não dá para saber, por exemplo sem permissão na pasta: não saber não é `false`. Um journal ausente continua com `ok: true`, e a consulta não o cria. Se há outra coisa no lugar dele ou da pasta, como uma pasta ou um arquivo, `ok` é `false` e `present` também. O mesmo vale para um link quebrado no caminho, se ele impede criar o journal; `detail` diz qual é. Os dois vêm também em `details`, quando algo está errado.
 
 **`workflow.status@1`** garante desde a 1.5.0, em cada operação pendente, `target` e `resource`, que a 1.4.0 já trazia. `resource` é `null` quando a operação não ocupa nenhum recurso.
 
-**`workflow.context@1`** ganha na 1.5.0 a entrada `stages`, que a 1.4.0 recusa com `INVALID_INPUT`. `reflect.describe@1` diz se ela existe. Só quem a pede recebe `now.stages`, com ou sem `compact`. Nenhum outro campo muda, e ele não conta para o tamanho que `compact` mira. O nome `now.stages` é reservado ao núcleo.
+**`workflow.context@1`** tem desde a 1.5.0 a entrada `stages`, que a 1.4.0 recusa com `INVALID_INPUT`. `reflect.describe@1` diz se ela existe. Só quem a pede recebe `now.stages`, com ou sem `compact`. Nenhum outro campo muda, e ele não conta para o tamanho que `compact` mira. O nome `now.stages` é reservado ao núcleo.
 
 | `now.stages` | Quando |
 | --- | --- |
