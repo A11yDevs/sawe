@@ -58,8 +58,8 @@ Todos os destinos ficam em uma árvore de teste, com um arquivo-sentinela em cad
 
 | Caso | Resultado esperado |
 | --- | --- |
-| a. 1.4.0 sem links, com `--planning` | Muda só o que a pergunta mostrou. A volta devolve a configuração byte a byte |
-| b. Domínio atual atrás de um link, com uma política que já aceita o plano, e um perfil que é link | O perfil muda no arquivo real, como foi mostrado (D-IE-11). Nada muda no domínio. A volta devolve os bytes e os links |
+| a. 1.4.0 sem links, `sawe-setup` e depois `sawe-setup --planning` | Cada execução muda só o que a pergunta mostrou, e faz a sua cópia. A da **primeira** devolve a configuração original byte a byte; a da última, não |
+| b. Domínio atual atrás de um link, com uma política que já aceita o plano, e um perfil que é link, com as duas execuções do caso a, se a primeira mudar algo | O perfil muda no arquivo real, como foi mostrado (D-IE-11). Nada muda no domínio. A volta, com os comandos da última execução e depois os da primeira, devolve os bytes e os links |
 | c. Domínio de antes da 1.4.0 atrás da pasta `domains` que é link; e, à parte, um arquivo do domínio que falta ali | Para e diz o caminho. Nada é escrito nem apagado, e a configuração de antes continua a ser lida (D-IE-10) |
 | d. Uma política que recusa uma consulta acrescentada | Para e diz qual. Nada é escrito (D-IE-7) |
 | e. Perfil sem `coordinator` ou `panel`; sem `consumers`; com `planning: null` | Sem a opção, nada muda. Com ela, quem foi retirado não volta. Entram só o `planner`, se não houver, e o catálogo, se nenhum foi escolhido: `null` é não ter escolhido (D-IE-4) |
@@ -120,7 +120,7 @@ Os passos 2 a 5 não tocam no Mac. A PR do passo 2 pode ser preparada na pilha, 
 
 - O que é novo: avaliar um plano de fora, as etapas, os endereços, o diagnóstico sem perfil e o painel 0.2.0. Uma sequência válida não é autorização, e um efeito previsto não é fato.
 - O planejamento não liga sozinho em quem já instalou: `sawe-setup --planning`. Uma política que a pessoa mudou não é trocada.
-- Voltar para a 1.4.0 pede a cópia da configuração, e, com links, os comandos que o `sawe-setup` mostra (D-IE-9). O journal serve às duas, e a volta não o troca pela cópia (§2.2).
+- Voltar para a 1.4.0 pede a cópia da configuração feita pela primeira execução da 1.5.0, e, com links, os comandos que cada execução do `sawe-setup` mostrou, da última para a primeira (D-IE-9). O que a 1.4.0 recusa é o nome `workflow.plan.check@1`, e não o planejamento. O journal serve às duas, e a volta não o troca pela cópia (§2.2).
 - **O painel pede uma permissão nova,** `agent:read`, que a pessoa aprova ao atualizar. Serve só para saber em que workspace um agente parou, e assim quando ler de novo. Ela permite mais do que o painel usa: o título e o texto da sessão não são lidos. Sem ela, ou em um Orca que não a ofereça, o painel perde esse sinal e diz isso na Ajuda, se o aceite o confirmar.
 - O SAWE funciona sem o painel.
 - **Defeito da 1.4.0 corrigido aqui:** com a pasta `domains` como link, e um domínio de antes da 1.4.0 nela, o `sawe-setup` apagava a pasta desse domínio no lugar para onde o link aponta, depois de fazer a cópia de segurança. Não houve 1.4.1.
