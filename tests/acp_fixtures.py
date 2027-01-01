@@ -250,6 +250,15 @@ def assert_same_answer(context, result):
         return
     assert {k: now[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')} == {
         k: result[k] for k in ('next', 'next_kind', 'merge_ready', 'impediments', 'pending_stage')}
+    told = now.get('stages')
+    if told is not None and getattr(told, 'known', True):  # one evaluation, in every scenario of the suite (ET-03, ET-04)
+        actions = told['actions'] if isinstance(told, dict) else told.actions
+        assert [(a['action'], a['stage'], a['admitted'] is True, [*(u['fact'] for u in a['unmet']), *(b['reason'] for b in a['because'])])
+                for a in actions or ()] == [(t['name'], t['stage'], t['eligible'], t['unmet']) for t in result['transitions']] or now['next_kind'] == 'terminal'
+        for a in actions:
+            certain = any(u['found'] is not None for u in a['unmet']) or any(b['certain'] for b in a['because'])
+            assert (a['admitted'] is False) == certain and all(u['found'] is not u['expected'] for u in a['unmet'])
+            assert all(b['certain'] == (b['reason'] != 'operation_overlap_unknown') for b in a['because'])
     assert now['transition'] == result['selected_transition'] and context['work_unit'] == result['work_unit']
     assert [(f['key'], f['state']) for f in context['findings']['items']] == [
         (i['key'], i['state']) for i in result['findings']['items']]

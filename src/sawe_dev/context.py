@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable, Mapping, Sequence
 
-from sawe.context import FOUND, NOT_OBSERVED, gap, quoted
+from sawe.context import FOUND, NOT_OBSERVED, Stages, gap, quoted
 
 from .findings import RESOLVED, SETTLED, Assessment, Normalized, Snapshot, count_states
 from .operations import is_followed, moment
@@ -35,6 +35,21 @@ def now(result: Mapping[str, Any], addresses: Mapping[str, str]) -> dict[str, An
     return {**view, "detail": {"transitions": result["transitions"], "gates": result["gates"],
                                "completed_stages": result["completed_stages"],
                                "historical_stages": result["historical_stages"]}}
+
+
+def stages(result: Mapping[str, Any] | None, ordered: bool) -> Stages:
+    """The reports and the transitions of a PR (``reconstruct(..., basis=True)``), for whoever draws them.
+
+    ``ordered``: whether the profile declares an order of stages at all. Without a PR, or while one that is open has
+    an unknown revision, there is nothing to tell.
+    """
+    if result is None or result["basis"] is None and result["next_kind"] != "terminal":
+        return Stages(known=False)
+    path = result["path"]
+    if any(not c["complete"] for c in result["publications"]["coverage"].values()):
+        # Among what nobody read there may be one of this revision.
+        path = [{**step, "report": step["report"] if step["report"] == "current" else "unknown"} for step in path]
+    return Stages(path if ordered else None, result["examined"])
 
 
 # What ``now`` concludes, and cannot if something it needs was not read. The rest was observed.

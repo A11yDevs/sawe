@@ -32,13 +32,14 @@ def fields(schema: Mapping[str, Any], at: str = "") -> dict[str, str]:
     found: dict[str, str] = {}
     for name, inner in schema.get("properties", {}).items():
         path = f"{at}{name}" + ("" if name in schema.get("required", ()) else "?")
-        of = inner.get("items", {}) if inner.get("type") == "array" else inner
+        kinds = inner["type"] if isinstance(inner.get("type"), list) else [inner.get("type", "string")]
+        of = inner.get("items", {}) if "array" in kinds else inner
         if "properties" in of:
+            if "null" in kinds:  # what is inside does not say that all of it may be null
+                found[path] = " or ".join(kinds)
             found |= fields(of, f"{path}{'[]' if of is not inner else ''}.")
         else:
-            kind = "string" if "enum" in inner else inner["type"]
-            kind = kind if isinstance(kind, list) else [kind]
-            found[path] = " or ".join(kind)
+            found[path] = "string" if "enum" in inner else " or ".join(kinds)
     return found
 
 
