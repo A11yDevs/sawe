@@ -40,7 +40,11 @@ Em 01/01/2027 o mantenedor pediu PRs empilhadas e mais autonomia, sem que ningu�
 | SAWE | P4-a, sobre a `main`, que já tem a P3-c (#211). Esta documentação (#212) é independente |
 | Painel | P2-a (PR 12), P2-b, P4-b, P4-c, P6. Da P4-b em diante, as respostas gravadas usam o commit aprovado do SAWE de que precisam |
 
-O merge é na ordem da pilha e é ele que ratifica. Uma correção em uma PR de baixo desce para as de cima por merge, sem reescrever histórico. Uma dúvida de especificação que se pode desfazer é decidida pelo Architect e anotada na PR.
+O merge é na ordem da pilha e é ele que ratifica. Uma correção em uma PR de baixo desce para as de cima por merge, sem reescrever histórico.
+
+**Entre os repositórios:** as respostas gravadas do painel dizem o commit do SAWE de que vieram. Se a PR de onde vieram mudar depois de aprovada, a do painel troca o commit, grava de novo e repete os testes que dependem delas. Cada parte também é testada com uma resposta sem o campo novo, como a da 1.4.0. A P7 qualifica o par que é de fato distribuído.
+
+ Uma dúvida de especificação que se pode desfazer é decidida pelo Architect e anotada na PR.
 
 ## 3. A 1.4.0 não é tocada
 

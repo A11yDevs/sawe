@@ -7,7 +7,7 @@ Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin
 | PR | Título | Entra |
 | --- | --- | --- |
 | **P4-b** | `feat: the panel shows the stages, and a plan when asked` | D-P4-1 a D-P4-9, D-P4-19; P4-01 a P4-06; o que P4-08, P4-13 e P4-14 pedem do fluxo e do plano |
-| **P4-c** | `feat: the panel opens what it shows, and copies how to ask` | D-P4-10, D-P4-11 e D-P4-13 a D-P4-18; P4-07 a P4-14 |
+| **P4-c** | `feat: the panel opens what it shows, and copies how to ask` | D-P4-10, D-P4-11 e D-P4-13 a D-P4-18; P4-07 a P4-14 e P4-16 |
 
 **Pontos em que é fácil errar:**
 
@@ -20,7 +20,7 @@ Você é o Developer do painel. Faça **duas PRs** em `A11yDevs/sawe-orca-plugin
 - O endereço é validado no worker e no painel. O Orca confirma, mas não é ele quem valida.
 - O shell lê o comando copiado: proteja cada valor, também o JSON inteiro.
 
-**Mutações, cada uma derruba um teste:** desconhecido mostrado como barrado; "concluída" em uma etapa com relato; ordem por nome de etapa; plano pedido por um sinal; passo previsto como admitido; plano velho sem marca; erro de permissão tratado como `sawe` antiga; alegação como prova; motivo inventado para uma falha; `published_since` como autoria; endereço `http` aceito; link tirado de uma citação; valor sem proteção no comando; título copiado; `reflect.describe@1` de outro nome.
+**Mutações, cada uma derruba um teste:** desconhecido mostrado como barrado; "concluída" em uma etapa com relato; ordem por nome de etapa; plano pedido por um sinal; passo previsto como admitido; plano velho sem marca; erro de permissão tratado como `sawe` antiga; alegação como prova; motivo inventado para uma falha; `published_since` como autoria; endereço `http` aceito; link tirado de uma citação; valor sem proteção no comando; título copiado; checagem aprovada mostrada como ausente; superação inventada em uma operação omitida; `reflect.describe@1` de outro nome.
 
 **Limites:** nada roda no Mac do mantenedor, sem dependência nova, sem permissão nova do Orca, sem tag e sem release. Nenhuma leitura vai para o disco. Se a realidade diferir da especificação, pare e relate.
 
