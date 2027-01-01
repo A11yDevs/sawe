@@ -465,8 +465,8 @@ def test_et_10_stages_of_another_form_are_null_with_a_gap_and_the_rest_is_good(h
     (code, plain), (asked_code, asked) = ask(), ask(stages=True)
     assert code == asked_code == 0 and '"stages"' not in json.dumps(plain)
     assert asked["result"]["now"].pop("stages") is None
-    assert [g for g in asked["result"]["gaps"] if g not in plain["result"]["gaps"]] == [{"what": "stages", "why": "invalid"}]
-    asked["result"]["gaps"] = plain["result"]["gaps"]
+    before, after = plain["result"].pop("gaps"), asked["result"].pop("gaps")
+    assert before and after == [*before, {"what": "stages", "why": "invalid"}]  # the others stay, in their order
     assert asked == plain
 
 
