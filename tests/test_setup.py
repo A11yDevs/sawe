@@ -1100,3 +1100,90 @@ def test_o207_03_a_planning_of_null_is_no_catalog(home):
     assert home.run("--yes")[0] == 0 and home.read("project") == was
     code, said = home.run("--planning", "--yes")
     assert code == 0 and "entra planning (dev.review-cycle@2)" in said and home.plans() == "valid"
+
+
+def another_folder(home):
+    home.policy.unlink()
+    home.policy.mkdir()
+
+
+@needs_opa
+@pytest.mark.parametrize("words", [(), ("--yes",)])
+@pytest.mark.parametrize("change, named", [
+    (lambda h: replaced(h, h.policy), "consumer.rego"), (lambda h: replaced(h, h.policy.parent), "policies"),
+    (another_folder, "consumer.rego"), (lambda h: shutil.rmtree(h.root), "sawe"),
+    (lambda h: (h.policy.unlink(), h.policy.symlink_to(h.out / "nothing")), "consumer.rego")])
+def test_r207_06_nothing_is_made_out_of_the_configuration_before_it_is_compared(home, monkeypatch, change, named, words):
+    """What is new beside a file goes where the file really is: behind a link that is made while it asks, that is another folder."""
+    home.of_140()
+    home.out = home.root.parent.parent / "apart/out"
+    home.out.parent.mkdir()
+    left, made, tried, real = [], [], setup._tried, setup.tempfile.mkstemp
+
+    def mkstemp(*given, dir=None, **more):
+        if dir is not None and home.out.parent in (Path(dir), *Path(dir).parents):
+            made.append(dir)
+            raise PermissionError(13, "Permission denied", str(dir))
+        return real(*given, dir=dir, **more)
+
+    def then(*given):
+        change(home)
+        left.append((home.kept(), outside(home)))
+        return "s"
+    monkeypatch.setattr(setup.tempfile, "mkstemp", mkstemp)
+    answers(monkeypatch, then)
+    if words:
+        monkeypatch.setattr(setup, "_tried", lambda *given: (tried(*given), then()))
+    code, said = home.run("--planning", *words)
+    assert code == 1 and "Rode de novo" in said and named in said and "não consegui escrever" not in said and not made
+    assert [(home.kept(), outside(home))] == left and not left_over(home.root.parent.parent)
+
+
+
+@needs_opa
+def test_r207_06_what_changes_while_it_prepares_stops_it_too(home, tmp_path, monkeypatch):
+    home.of_140()
+    was, real = home.read("project"), setup.tempfile.mkstemp
+
+    def mkstemp(*given, dir=None, **more):
+        if dir is not None and Path(dir) == home.policy.parent:
+            home.policy.write_bytes(b"# mine\n" + CURRENT)
+        return real(*given, dir=dir, **more)
+    monkeypatch.setattr(setup.tempfile, "mkstemp", mkstemp)
+    code, said = home.run("--planning", "--yes")
+    assert code == 1 and "Rode de novo" in said and home.read("project") == was and home.policy.read_bytes() == b"# mine\n" + CURRENT
+    assert not left_over(tmp_path)
+
+
+@needs_opa
+def test_r207_07_a_policy_that_does_not_run_hides_nothing_of_the_others(home, tmp_path):
+    home.of_140()
+    home.policy.write_bytes(POLICIES["mine, refuses"])
+    for name in ("external", "another"):
+        shutil.copytree(setup.DEFINITION, tmp_path / name)
+        (tmp_path / name / "policies/consumer.rego").write_bytes(POLICIES["broken"])
+    for name, there in (("a1", "external"), ("a2", "external"), ("z", "another")):  # before and after the one that is refused
+        home.write(name, {**home.read("project"), "name": name, "domain": str(tmp_path / there)})
+    code, said = home.run("--planning", "--yes")
+    assert code == 1 and f"política {home.policy}: recusa workflow.plan.check@1 de planner, coordinator" in said
+    for name in ("external", "another"):
+        assert said.count(f"política {tmp_path / name / 'policies/consumer.rego'}: o OPA não tirou") == 1
+
+
+@needs_opa
+def test_r207_07_each_refusal_is_told_with_its_own_targets(home):
+    """Of a policy that is of several profiles, and answers by the target."""
+    home.of_140()
+    home.policy.write_bytes(CURRENT + b"""
+elsewhere := {"org/a#1": "planner", "org/b#1": "coordinator", "org/c#1": "planner"}
+reasons contains "ELSEWHERE" if { input.action.name == "workflow.plan.check@1"; elsewhere[input.action.target] == input.facts.consumer }
+""")
+    for name in "abc":
+        profile = home.read("project")
+        profile["name"], profile["config"]["repository"] = name, f"org/{name}"
+        home.write(name, profile)
+    was = home.kept()
+    code, said = home.run("--planning", "--yes")
+    assert code == 1 and home.kept() == was and said.count(": recusa ") == 2
+    assert "recusa workflow.plan.check@1 de planner (ELSEWHERE), perguntada com o alvo org/a#1, org/c#1\n" in said
+    assert "recusa workflow.plan.check@1 de coordinator (ELSEWHERE), perguntada com o alvo org/b#1\n" in said

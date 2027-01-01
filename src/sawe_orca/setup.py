@@ -360,8 +360,9 @@ def _left_open(pending: Sequence[Mapping[str, Any]], arguments: argparse.Namespa
 
 
 def _apply(root: Path, changes: Changes, still: Callable[[], None] = lambda: None) -> list[Path]:
-    """All of it, or nothing: what is new, and a copy of what it replaces, are made beside each place first; then ``still`` says by
-    ``Stop`` if it is no longer to be done; and if a change fails, the ones before it are taken back. If that fails too, it is ``Half``.
+    """All of it, or nothing. ``still`` says by ``Stop`` if it is no longer to be done: before anything is made, because a link that is new
+    would take it out of the configuration, and before the first change. What is new, and a copy of what it replaces, are made beside each
+    place between the two; and if a change fails, the ones before it are taken back. If that fails too, it is ``Half``.
     Gives what it could not delete of its own. A loss of power in the middle is not covered."""
     spare: list[Path] = []
     ready: list[tuple[Path, Path, Path | None]] = []
@@ -377,6 +378,7 @@ def _apply(root: Path, changes: Changes, still: Callable[[], None] = lambda: Non
     def first(place: Path, back: Callable[[], Any]) -> None:
         undo.append((place, back))  # before the change: each one does nothing if there was none
     try:
+        still()
         for path, text in changes.files.items():
             over = next((d for d in changes.leave if path.is_relative_to(d)), None)
             # A file that is a link stays one. In the place of a domain that leaves, there is no link any more.
@@ -465,27 +467,31 @@ def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]]) -> list[str]:
     """The policy has to accept each query of planning. It is asked with the facts that a request has, and its text is not read
     (D-IE-7). ``asked``: each profile, the policy to ask, and where it is, or will be, in the configuration.
     Gives what is said of each refusal, or of why there was no answer; nothing is an acceptance."""
-    refused: dict[tuple[Path, str, tuple[str, ...]], list[str]] = {}
-    targets: dict[tuple[Path, str, tuple[str, ...]], str] = {}
+    refused: dict[tuple[Path, str, tuple[str, ...]], dict[str, list[str]]] = {}  # of each target, the consumers
+    broken: dict[Path, str] = {}
     for profile, file, real in asked:
         policy = _Policy(file, DECISION)
-        for consumer, needed in PLANNING.items():
-            listed = _listed(_consumers(dict(profile.config)).get(consumer))
-            for capability in (c for c in needed if c in listed):
-                target = f"{profile.config.get('repository')}#1"  # a policy may answer otherwise for another: it is asked again then
-                told = Gate(consumer, listed, policy).ask(capability, target, lambda seen: None)
-                if isinstance(policy.failed, OSError):
-                    return ["não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
-                            "Instale o OPA 1.x: https://www.openpolicyagent.org"]
-                if policy.failed is not None:
-                    return [f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}"]
-                if told["status"] != "done":
-                    targets.setdefault(key := (real, capability, tuple(told["reasons"])), target)
-                    who = refused.setdefault(key, [])
-                    who += [consumer] if consumer not in who else []
-    return [f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)}), perguntada com o alvo {targets[real, capability, codes]}" + (
-        f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else "")
-        for (real, capability, codes), who in refused.items()]
+        target = f"{profile.config.get('repository')}#1"  # a policy may answer otherwise for another: it is asked again then
+        declared = _consumers(dict(profile.config))
+        for consumer, capability in ((name, c) for name, needed in PLANNING.items() for c in needed if c in _listed(declared.get(name))):
+            if real in broken:
+                break
+            told = Gate(consumer, _listed(declared[consumer]), policy).ask(capability, target, lambda seen: None)
+            if isinstance(policy.failed, OSError):  # there is no opa: nothing is known of any
+                return ["não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
+                        "Instale o OPA 1.x: https://www.openpolicyagent.org"]
+            if policy.failed is not None:
+                broken[real] = f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}"
+            elif told["status"] != "done":
+                who = refused.setdefault((real, capability, tuple(told["reasons"])), {}).setdefault(target, [])
+                who += [consumer] if consumer not in who else []
+    said = list(broken.values())
+    for (real, capability, codes), of in refused.items():
+        for who in dict.fromkeys(tuple(names) for names in of.values()):  # each one only with the targets that it was refused for
+            targets = [target for target, names in of.items() if tuple(names) == who]
+            said.append(f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)}), perguntada com o alvo {', '.join(targets)}" + (
+                f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else ""))
+    return said
 
 
 def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, planning: bool) -> None:
@@ -612,16 +618,20 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
                 raise Stop("sem um terminal para perguntar. Rode de novo com --yes para aceitar")
             if ask("\nPosso escrever? [s/N] ").strip().lower() not in ("s", "sim"):
                 raise Stop("você não confirmou")
-        kept = _kept(layout.root) if layout.root.is_dir() else None
-        if kept:
-            say(f"\nCópia do que havia: {kept}")
-        where = f". A cópia já feita ficou em {kept}" if kept else ""
-        back = _back(layout, changes, str(kept))
 
         def still() -> None:
             now = _seen(layout)
             if changed := sorted(str(p) for p in {*was, *now} if was.get(p) != now.get(p)):
                 raise Stop("o que li mudou, e o que mostrei já não vale: " + ", ".join(changed) + ". Rode de novo")
+        try:
+            kept = _kept(layout.root) if layout.root.is_dir() else None
+        except OSError:
+            still()  # if that is why, it is what is said
+            raise
+        if kept:
+            say(f"\nCópia do que havia: {kept}")
+        where = f". A cópia já feita ficou em {kept}" if kept else ""
+        back = _back(layout, changes, str(kept))
         try:
             left = _apply(layout.root, changes, still)
         except Stop as exc:
