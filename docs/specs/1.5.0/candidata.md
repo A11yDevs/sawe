@@ -1,6 +1,6 @@
 # P7: a candidata da 1.5.0
 
-**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). Falta o passo 1, e o passo 2 é preparado enquanto isso ([prompt](prompt-candidata.md)). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
+**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). O passo 1 está feito. O passo 2 também, na [#216](https://github.com/A11yDevs/sawe/pull/216), e o passo 3: a wheel e o que já foi conferido nela estão no [§2.4](#24-o-par-qualificado). O passo 4 tem [prompt](prompt-painel-020.md). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
 
 ## 1. Decisões
 
@@ -40,8 +40,8 @@ Mudar só a configuração e o estado não basta: o `install.sh` escolhe a pasta
 3. **Copia a configuração sem deixar saída.** Um link, absoluto ou relativo, passa a apontar para uma cópia do destino dentro da pasta do teste. Um domínio que um perfil nomeia por caminho também é copiado, e o caminho, trocado na cópia. No fim, nenhum caminho da cópia, resolvido, sai da pasta. Se sobrar um, o roteiro para.
 4. **Copia o journal** como diz o §2.2.
 5. **Instala** com as quatro variáveis, `SAWE_WHEEL`, `SAWE_WHEEL_SHA256` e `SAWE_NO_SETUP=1`. O `sawe-setup --planning` roda depois, à parte, pelo caminho completo da candidata e com as mesmas variáveis.
-6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações desses workspaces e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
-7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito.
+6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações de todos os workspaces, porque não se sabe se o Orca as apaga ao remover o plugin, e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
+7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito: um registro a mais, ou uma operação que avançou. Um registro que some, um evento reescrito ou outra forma do journal é falha.
 
 O `gh` e o Orca são os de verdade, e a SAWE só os lê. O roteiro é um script que mostra o que fará e pergunta antes. Ele é testado antes em pasta temporária, com um perfil que é link absoluto para fora.
 
@@ -58,8 +58,8 @@ Todos os destinos ficam em uma árvore de teste, com um arquivo-sentinela em cad
 
 | Caso | Resultado esperado |
 | --- | --- |
-| a. 1.4.0 sem links, com `--planning` | Muda só o que a pergunta mostrou. A volta devolve a configuração byte a byte |
-| b. Domínio atual atrás de um link, com uma política que já aceita o plano, e um perfil que é link | O perfil muda no arquivo real, como foi mostrado (D-IE-11). Nada muda no domínio. A volta devolve os bytes e os links |
+| a. 1.4.0 sem links, `sawe-setup` e depois `sawe-setup --planning` | Cada execução muda só o que a pergunta mostrou, e faz a sua cópia. A da **primeira** devolve a configuração original byte a byte; a da última, não |
+| b. Domínio atual atrás de um link, com uma política que já aceita o plano, e um perfil que é link, com as duas execuções do caso a, se a primeira mudar algo | O perfil muda no arquivo real, como foi mostrado (D-IE-11). Nada muda no domínio. A volta, com os comandos da última execução e depois os da primeira, devolve os bytes e os links |
 | c. Domínio de antes da 1.4.0 atrás da pasta `domains` que é link; e, à parte, um arquivo do domínio que falta ali | Para e diz o caminho. Nada é escrito nem apagado, e a configuração de antes continua a ser lida (D-IE-10) |
 | d. Uma política que recusa uma consulta acrescentada | Para e diz qual. Nada é escrito (D-IE-7) |
 | e. Perfil sem `coordinator` ou `panel`; sem `consumers`; com `planning: null` | Sem a opção, nada muda. Com ela, quem foi retirado não volta. Entram só o `planner`, se não houver, e o catálogo, se nenhum foi escolhido: `null` é não ter escolhido (D-IE-4) |
@@ -67,6 +67,33 @@ Todos os destinos ficam em uma árvore de teste, com um arquivo-sentinela em cad
 | g. Um registro confirmado que ainda está no `-wal` quando a cópia é feita | Está na cópia |
 
 Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wal` e `-shm` são do SQLite e podem mudar sem que nada tenha sido escrito.
+
+### 2.4 O par qualificado
+
+| O que | Valor |
+| --- | --- |
+| Commit da wheel | `b6b916d3475e82664d7d993ae239377c0d8cc86f`, o do merge da #216 |
+| SHA-256 da wheel | `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
+| CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
+| Commit do painel | A registrar, no merge da [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18). O que o painel executa foi conferido em `845010a` |
+
+Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
+
+| ID | Resultado |
+| --- | --- |
+| Q1 | Três builds, um SHA-256, com `setuptools` 84.2.1 |
+| Q2 | 5 de 5 |
+| Q3 | Código 0: 19 nomes pedidos, 34 comandos recusados, nenhum errado |
+| Q4 | 4.325 passaram, nenhuma falha, 162 pulados. Os pulados não provam nada aqui: os 61 da compatibilidade são a Q5, os do TLC rodam no `formal` da Q7, os do planejador externo (`SAWE_FAST_DOWNWARD`) ficam fora da CI exigida, um pede o validador do ACP instalado, e um não vale para quem é root |
+| Q5 | 64 de 64, com esta wheel e a da 1.4.0 publicada, conferida pelo SHA-256 |
+| Q6 | Em pasta temporária: instala em conta limpa e sobre a 1.4.0; com o hash errado, para e nenhum arquivo muda; ao lado de uma 1.4.0, nenhum arquivo nem link dela muda |
+| Q7 | Verde no commit: testes em 3.11 a 3.14, pacote, `formal` e Compatibility |
+| Q8 | Os sete casos do §2.3, com a wheel da 1.4.0 publicada: a. a primeira cópia devolve os bytes, e a 1.4.0 volta a responder; b. só o perfil muda, no arquivo real, e os comandos devolvem bytes e links; c. para, diz o caminho e nada muda, também com um arquivo que falta; d. para, diz a consulta e nada muda; e. nas três formas, nada muda sem a opção, e com ela `coordinator` e `panel` não voltam; f. a 1.4.0 diz os registros de antes como dizia e os da 1.5.0 como ela os diz, nos dois domínios; g. a cópia tem o registro que só estava no `-wal`, e a do arquivo sozinho não tem. Limite: em f, o Orca e o GitHub são simulados |
+| Q9 | Pelos testes da suíte, contra a wheel, nos dois domínios: recusa por um fato, com o passo e o fato; base desatualizada, com a informada e a atual; desconhecido que não vira falso; e `predicted_only`. As seis respostas aparecem, e o journal não muda |
+| Q13 | 252 passaram e nenhum foi pulado, com `SAWE_REQUIRE_OPA=1`, contra a wheel; e a Q3 |
+| Q10 | No painel em `845010a`: com a wheel candidata, 202 passaram e nenhum foi pulado; com a 1.4.0 publicada, os 7 testes de contrato, e o que falta é dito como "não sei"; a página passa; as respostas gravadas, refeitas com a wheel, são as do repositório |
+| Q11 | A lista fixa tem oito consultas, e um nome fora dela é recusado antes de qualquer processo: `workflow.register@1`, `workflow.track@1` e `workflow.plan.check@1` foram tentados. Os testes conferem a lista, o texto de terceiros e os endereços |
+| Q12 | No caso de uma PR à espera de reavaliação, com o GitHub simulado, uma amostra por linha, na wheel e na 1.4.0. Chamadas ao `gh`: contexto, 5 e 5; contexto com etapas, as mesmas 5; plano, 10 e 10; avaliação de plano, 10, sem comparação. Nenhuma ao Orca. Uma em cada 5 chamadas usa paginação, e o número de requisições HTTP depende do tamanho da PR: não foi medido. A sessão de uma hora da P2, com 12 trabalhos, no pior caso simulado faz 64 leituras e 320 chamadas, estimadas em 5 por leitura, para um limite de 500 |
 
 ## 3. Aceite do painel
 
@@ -120,7 +147,7 @@ Os passos 2 a 5 não tocam no Mac. A PR do passo 2 pode ser preparada na pilha, 
 
 - O que é novo: avaliar um plano de fora, as etapas, os endereços, o diagnóstico sem perfil e o painel 0.2.0. Uma sequência válida não é autorização, e um efeito previsto não é fato.
 - O planejamento não liga sozinho em quem já instalou: `sawe-setup --planning`. Uma política que a pessoa mudou não é trocada.
-- Voltar para a 1.4.0 pede a cópia da configuração, e, com links, os comandos que o `sawe-setup` mostra (D-IE-9). O journal serve às duas, e a volta não o troca pela cópia (§2.2).
+- Voltar para a 1.4.0 pede a cópia da configuração feita pela primeira execução da 1.5.0, e, com links, os comandos que cada execução do `sawe-setup` mostrou, da última para a primeira (D-IE-9). O que a 1.4.0 recusa é o nome `workflow.plan.check@1`, e não o planejamento. O journal serve às duas, e a volta não o troca pela cópia (§2.2).
 - **O painel pede uma permissão nova,** `agent:read`, que a pessoa aprova ao atualizar. Serve só para saber em que workspace um agente parou, e assim quando ler de novo. Ela permite mais do que o painel usa: o título e o texto da sessão não são lidos. Sem ela, ou em um Orca que não a ofereça, o painel perde esse sinal e diz isso na Ajuda, se o aceite o confirmar.
 - O SAWE funciona sem o painel.
 - **Defeito da 1.4.0 corrigido aqui:** com a pasta `domains` como link, e um domínio de antes da 1.4.0 nela, o `sawe-setup` apagava a pasta desse domínio no lugar para onde o link aponta, depois de fazer a cópia de segurança. Não houve 1.4.1.

@@ -1,6 +1,6 @@
 # P6: o que mudou, no painel
 
-**Estado:** proposta. As D-P6 se ratificam no merge do código. **Base:** os contratos da [P2](especificacao-painel-atualizacao.md) e da [P4](especificacao-painel-fluxo.md). **Anexo:** o [prompt](prompt-painel-avisos.md).
+**Estado:** em `main` do painel. As D-P6-1 a D-P6-13 foram ratificadas em 01/01/2027, no merge da [PR 16 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/16), com a regra da D-P6-3 sobre as lacunas. **Base:** os contratos da [P2](especificacao-painel-atualizacao.md) e da [P4](especificacao-painel-fluxo.md). **Anexo:** o [prompt](prompt-painel-avisos.md).
 
 ## 1. O problema
 
@@ -12,7 +12,7 @@ O painel passa a se atualizar sozinho (P2). Quem volta a ele vê o estado novo, 
 | --- | --- |
 | D-P6-1 | **O aviso é uma comparação,** entre a referência, que é a última leitura que a pessoa marcou como vista, e a mais nova do mesmo contexto. Não há fila nem histórico. O que mudou e voltou ao que era deixa de ser aviso, e a mesma mudança nunca aparece duas vezes |
 | D-P6-2 | **Só se usa leitura apta:** respondeu `ok`, e o próximo passo não foi retido (`next_kind` diferente de `unavailable`). Quem decide se a falta de uma fonte muda a conclusão é o SAWE, ao reter ou não, e não o painel. `not_consulted` e as lacunas que todo contexto traz não desqualificam. Além disso, cada mudança pede a sua própria evidência, nas duas leituras ([§2.1](#21-o-que-se-compara)) |
-| D-P6-3 | **A primeira leitura apta é a referência** e não avisa nada. Só outra leitura apta, já mostrada, a substitui, por "Marcar como visto". Abrir, trocar de workspace e atualizar não marcam |
+| D-P6-3 | **A primeira leitura apta é a referência** e não avisa nada. Só outra leitura apta, já mostrada, a substitui, por "Marcar como visto". Abrir, trocar de workspace e atualizar não marcam. **Só com lacunas,** sem nada que tenha mudado, "Marcar como visto" aparece se a leitura nova, como referência, resolve ao menos uma delas: uma lacuna que ela também tem ficaria, e o que a referência sabia se perderia. Se ela resolve uma e traz outra, o botão aparece, e marcar ganha uma e perde a outra: é raro, e o painel diz o que não pôde comparar |
 | D-P6-4 | **O que é avisado** está no §2.1, na ordem de lá. Cada aviso traz o antes e o depois, com a tradução e o código |
 | D-P6-5 | **A comparação é pelos campos do contrato,** achados pela chave e operações pelo ID, e nunca pelo texto. Sem evidência em uma das duas, não há aviso nem "não mudou": o painel diz o que não pôde comparar. Vale também para uma chave repetida na mesma leitura |
 | D-P6-6 | **O painel não conclui nada do que mudou.** Não diz que um achado "impede": o contrato traz `blocking`, que é o que um parecer declarou, e não um impedimento calculado. Não diz que uma operação "terminou" nem que deu certo: diz de que estado gravado ela foi a qual |
