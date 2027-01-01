@@ -75,7 +75,7 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 | Commit da wheel | `b6b916d3475e82664d7d993ae239377c0d8cc86f`, o do merge da #216 |
 | SHA-256 da wheel | `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
 | CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
-| Commit do painel | A registrar, no merge da PR da 0.2.0 |
+| Commit do painel | A registrar, no merge da [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18). O que o painel executa foi conferido em `845010a` |
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
@@ -91,7 +91,9 @@ Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 | Q8 | Os sete casos do §2.3, com a wheel da 1.4.0 publicada: a. a primeira cópia devolve os bytes, e a 1.4.0 volta a responder; b. só o perfil muda, no arquivo real, e os comandos devolvem bytes e links; c. para, diz o caminho e nada muda, também com um arquivo que falta; d. para, diz a consulta e nada muda; e. nas três formas, nada muda sem a opção, e com ela `coordinator` e `panel` não voltam; f. a 1.4.0 diz os registros de antes como dizia e os da 1.5.0 como ela os diz, nos dois domínios; g. a cópia tem o registro que só estava no `-wal`, e a do arquivo sozinho não tem. Limite: em f, o Orca e o GitHub são simulados |
 | Q9 | Pelos testes da suíte, contra a wheel, nos dois domínios: recusa por um fato, com o passo e o fato; base desatualizada, com a informada e a atual; desconhecido que não vira falso; e `predicted_only`. As seis respostas aparecem, e o journal não muda |
 | Q13 | 252 passaram e nenhum foi pulado, com `SAWE_REQUIRE_OPA=1`, contra a wheel; e a Q3 |
-| Q10 a Q12 | A fazer, com o commit do painel |
+| Q10 | No painel em `845010a`: com a wheel candidata, 202 passaram e nenhum foi pulado; com a 1.4.0 publicada, os 7 testes de contrato, e o que falta é dito como "não sei"; a página passa; as respostas gravadas, refeitas com a wheel, são as do repositório |
+| Q11 | A lista fixa tem oito consultas, e um nome fora dela é recusado antes de qualquer processo: `workflow.register@1`, `workflow.track@1` e `workflow.plan.check@1` foram tentados. Os testes conferem a lista, o texto de terceiros e os endereços |
+| Q12 | No caso de uma PR à espera de reavaliação, com o GitHub simulado, uma amostra por linha, na wheel e na 1.4.0. Chamadas ao `gh`: contexto, 5 e 5; contexto com etapas, as mesmas 5; plano, 10 e 10; avaliação de plano, 10, sem comparação. Nenhuma ao Orca. Uma em cada 5 chamadas usa paginação, e o número de requisições HTTP depende do tamanho da PR: não foi medido. A sessão de uma hora da P2, com 12 trabalhos, no pior caso simulado faz 64 leituras e 320 chamadas, estimadas em 5 por leitura, para um limite de 500 |
 
 ## 3. Aceite do painel
 
