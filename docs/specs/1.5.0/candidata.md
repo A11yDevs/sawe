@@ -79,7 +79,9 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 
 **O painel desse par não segue.** O aceite isolado, em 01/01/2027, no macOS, achou que "Ver o plano" falha sempre em um trabalho associado pela issue (D-P4-20), e que "Acompanhados" conta como em andamento uma operação que terminou (D-P2-16). O mantenedor parou o teste ali. A correção tem [prompt](prompt-painel-correcao.md) e está na [PR 19 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/19). A wheel continua a mesma, e o aceite é refeito no commit novo (D-P7-2).
 
-**Conferido em `e613ad4`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. Falta ver o plano de uma issue em um Orca real. O commit do merge é registrado aqui.
+**A rodada, em `f9a6cbc`: não aceito.** Das 42 conferências, 25 passaram, uma falhou, a P14, pelo plano da issue, e 16 não foram testadas: as que pedem o mantenedor, deixadas para o painel corrigido; as que dependem de um fato que não aconteceu (P3 a P6 e P18); a P16, sem ver a página aberta; e religar o plugin, que pede outra aprovação no Orca. A instalação em uso ficou igual: comandos, configuração e journal. Ninguém além do agente respondeu às conferências. Visto também: **retirar o plugin apaga no Orca as associações dele,** que foram refeitas pelo que estava anotado.
+
+**Conferido em `69613dd`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. Falta ver o plano de uma issue em um Orca real. O commit do merge é registrado aqui.
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
