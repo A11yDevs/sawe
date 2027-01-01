@@ -1,0 +1,146 @@
+# P7: a candidata da 1.5.0
+
+**Estado:** proposta. Nada daqui começou. A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
+
+## 1. Decisões
+
+| ID | Decisão |
+| --- | --- |
+| D-P7-1 | **Valem a D-CA-1 a D-CA-5:** o número é o final desde a candidata; mudou algo que vai na wheel, é outra candidata; ela não vai para o GitHub como release; a lista das dependências vai na wheel; e a tag fica no commit de que a wheel saiu. A exceção da D-CA-7 era só daquela mudança, e não vale aqui |
+| D-P7-2 | **O que se qualifica é um par:** uma wheel, pelo SHA-256, e um commit do painel. O painel sai como `0.2.0`, com a tag `v0.2.0`. Mudou a wheel, o aceite é refeito. Mudou o que o painel executa, também: `orca-plugin.json`, com as permissões, `package.json` e `src/`. Mudança só de documento ou de teste não refaz, e o commit novo é registrado |
+| D-P7-3 | **As respostas gravadas do painel são refeitas com a wheel candidata,** já qualificada em Q1 e Q2, e não com um commit do meio da pilha. A PR do painel diz o SHA-256 dela. Os testes do painel passam com elas e com as da 1.4.0. Outra wheel, e elas são refeitas |
+| D-P7-4 | **O aceite no Orca tem duas partes.** A primeira é isolada, como diz o [§2.1](#21-o-ambiente-isolado), e não muda nada da instalação em uso. Só se ela passar inteira é pedida a instalação de verdade. As duas versões nunca usam o journal em uso ao mesmo tempo |
+| D-P7-5 | **A instalação de verdade começa pela volta.** Antes dela ficam guardadas, no Mac, a cópia da configuração, a do journal e a wheel publicada da 1.4.0. A troca e a volta seguem o [§2.2](#22-a-troca-e-a-volta). O planejamento é ligado pelo `sawe-setup --planning`, com a pergunta dele respondida pelo mantenedor |
+| D-P7-6 | **O caso real usa o plano, e os dois papéis usam o contrato** (R7-03). Qualquer um dos dois propõe a sequência, e `workflow.plan.check@1` a avalia antes do passo seguinte. Basta uma proposta. Cada papel faz ao menos uma consulta pelo seu consumidor, e o coordenador usa a resposta antes de decidir o próximo despacho, pela plataforma. Se um planejador não fizer sentido na issue, ninguém inventa um: a R7-03 fica demonstrada em parte, e o mantenedor decide. O nome do consumidor não prova quem pediu. Se nenhuma recusa ocorrer, o relato diz isso. Nenhuma sequência ruim é proposta só para ver a recusa: a recusa significativa da R7-02 é provada nos testes dos dois domínios |
+| D-P7-7 | **Um defeito achado no aceite ou no caso real para o passo.** Ele é relatado como apareceu, a correção vai em PR própria, e a candidata seguinte repete a qualificação do §2 e o aceite. **O caso real não recomeça do zero:** nenhum efeito externo nem registro é refeito só para cumprir o roteiro. Ele continua se as pendências permitem e o mantenedor autoriza. O relato separa o que veio do par antigo, o que foi conferido de novo com o novo e o que ficou sem demonstração, e não apresenta um caso repartido como um ciclo inteiro do par final. Se faltar algo à R7-07, o mantenedor decide |
+
+## 2. Qualificação
+
+Sobre o commit do merge da PR que mudou o pacote por último, e o commit do painel que vai na tag.
+
+| ID | Checagem | Exigido |
+| --- | --- | --- |
+| Q1 a Q5, Q7 | As da [1.4.0](../1.4.0/candidata.md#2-qualificação), com `1.5.0` | O mesmo. O pin do CTK é lido da lista que vai na wheel, com a versão e o SHA-256, e registrado |
+| Q6 | `install.sh` com `SAWE_WHEEL`, e com um hash errado, em máquina limpa, sobre uma 1.4.0, e no ambiente do §2.1 ao lado de uma 1.4.0 | Instala; recusa sem mudar nada; ao lado, a 1.4.0 fica igual, com os links e as versões dela |
+| Q8 | Da 1.4.0 para a 1.5.0 e de volta, em pasta temporária, com a wheel publicada da 1.4.0: os casos do [§2.3](#23-os-casos-da-q8) | Cada caso, com o resultado dele |
+| Q9 | Plano gerado, avaliado, explicado e recusado, no domínio de desenvolvimento e no documental, pela wheel | As seis respostas possíveis, cada uma vista em pelo menos um domínio. **Em cada domínio:** uma recusa por um fato, com o passo e o fato certos, e não por sintaxe; uma proposta desatualizada, com as duas bases; um desconhecido que não vira falso; e um efeito `predicted_only` que não aparece como observado. O journal não muda |
+| Q10 | O painel no commit da tag, com a wheel candidata e com a 1.4.0 publicada | Testes verdes sem nenhum pulado com a candidata; com a 1.4.0, o que falta é dito como "não sei", sem erro |
+| Q11 | O que o painel pode chamar | A lista fixa, e só ela; nenhum caminho de escrita, nem por texto vindo de terceiros |
+| Q12 | Custo, com o caso, a amostra e o commit ao lado de cada número | Contexto sem etapas, contra a 1.4.0: nenhuma chamada a mais. Contexto com etapas: as mesmas chamadas ao GitHub e ao Orca que sem elas. Plano, contra a 1.4.0. Avaliação de plano e visão consolidada não existiam: só o custo da 1.5, sem comparação. A sessão da P2, de uma hora com 12 trabalhos e 40 sinais, fica em até 500 chamadas. Invocações do `gh` e requisições HTTP são contadas à parte, porque a paginação as separa. O que for estimado é dito assim |
+| Q13 | O que a SAWE não faz (R7-08), pelos testes que já existem, contra a wheel: `test_cut.py`, `test_mediation.py`, `test_consumers.py`, os VP-06 de `test_plan_check.py` e `wheel_surface.py` | 0 falhas, com `SAWE_REQUIRE_OPA=1`. Nenhum caminho de despacho, publicação, merge ou limpeza; nenhuma consulta escreve; nenhum pedido evita a política; cada papel é recusado fora da sua lista |
+
+Um teste pulado é dito, com o motivo, e não serve de prova de nenhum critério.
+
+### 2.1 O ambiente isolado
+
+Mudar só a configuração e o estado não basta: o `install.sh` escolhe a pasta da instalação e a dos comandos por outras variáveis, troca os links e apaga as versões anteriores dessa instalação. O roteiro do aceite faz, nesta ordem:
+
+1. **Cria uma pasta só do teste** e dá a cada uma destas um caminho completo dentro dela, todos diferentes: `XDG_DATA_HOME`, `SAWE_BIN`, `XDG_CONFIG_HOME` e `XDG_STATE_HOME`. Para se um deles, resolvido, sair da pasta.
+2. **Anota o que não pode mudar:** para onde levam `sawe` e `sawe-setup` em uso, o SHA-256 de cada arquivo da configuração e de cada domínio que ela alcança, os links, e os registros do journal.
+3. **Copia a configuração sem deixar saída.** Um link, absoluto ou relativo, passa a apontar para uma cópia do destino dentro da pasta do teste. Um domínio que um perfil nomeia por caminho também é copiado, e o caminho, trocado na cópia. No fim, nenhum caminho da cópia, resolvido, sai da pasta. Se sobrar um, o roteiro para.
+4. **Copia o journal** como diz o §2.2.
+5. **Instala** com as quatro variáveis, `SAWE_WHEEL`, `SAWE_WHEEL_SHA256` e `SAWE_NO_SETUP=1`. O `sawe-setup --planning` roda depois, à parte, pelo caminho completo da candidata e com as mesmas variáveis.
+6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações desses workspaces e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
+7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito.
+
+O `gh` e o Orca são os de verdade, e a SAWE só os lê. O roteiro é um script que mostra o que fará e pergunta antes. Ele é testado antes em pasta temporária, com um perfil que é link absoluto para fora.
+
+### 2.2 A troca e a volta
+
+- **A cópia do journal é um retrato inteiro:** feita pela função de cópia do SQLite (`backup`), em uma leitura só. Copiar o arquivo com `cp` pode perder o que já foi confirmado e ainda está no `-wal`. A cópia passa por `pragma integrity_check`, e o número de operações, tentativas e eventos é o mesmo visto na mesma leitura da origem.
+- **Antes da troca de verdade,** os agentes que usam a SAWE param e o painel é desligado. As pendências são anotadas, e nenhuma é encerrada para facilitar. O caminho do estado é conferido antes de religar.
+- **A volta de rotina** reinstala a wheel publicada da 1.4.0, pelo SHA-256, e devolve a configuração e os links (D-IE-9), depois de conferir o que mudou neles desde a cópia. **O journal em uso fica,** com tudo o que foi registrado depois.
+- **A cópia do journal é para um arquivo perdido ou corrompido.** Repô-la apaga a memória do que foi registrado depois, e o GitHub e o Orca continuam com os efeitos. Ela pede outra decisão do mantenedor, com a lista do que se perde e a reconciliação.
+
+### 2.3 Os casos da Q8
+
+Todos os destinos ficam em uma árvore de teste, com um arquivo-sentinela em cada pasta de fora. Cada caso compara o que mudou com a lista do que podia mudar.
+
+| Caso | Resultado esperado |
+| --- | --- |
+| a. 1.4.0 sem links, com `--planning` | Muda só o que a pergunta mostrou. A volta devolve a configuração byte a byte |
+| b. Domínio atual atrás de um link, com uma política que já aceita o plano, e um perfil que é link | O perfil muda no arquivo real, como foi mostrado (D-IE-11). Nada muda no domínio. A volta devolve os bytes e os links |
+| c. Domínio de antes da 1.4.0 atrás da pasta `domains` que é link; e, à parte, um arquivo do domínio que falta ali | Para e diz o caminho. Nada é escrito nem apagado, e a configuração de antes continua a ser lida (D-IE-10) |
+| d. Uma política que recusa uma consulta acrescentada | Para e diz qual. Nada é escrito (D-IE-7) |
+| e. Perfil sem `coordinator` ou `panel`; sem `consumers`; com `planning: null` | Sem a opção, nada muda. Com ela, quem foi retirado não volta. Entram só o `planner`, se não houver, e o catálogo, se nenhum foi escolhido: `null` é não ter escolhido (D-IE-4) |
+| f. Uma operação e um evento registrados pela 1.5.0, e depois a volta do §2.2 | A 1.4.0 lê os registros de antes e os novos |
+| g. Um registro confirmado que ainda está no `-wal` quando a cópia é feita | Está na cópia |
+
+Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wal` e `-shm` são do SQLite e podem mudar sem que nada tenha sido escrito.
+
+## 3. Aceite do painel
+
+O roteiro é o `docs/aceite.md` do painel, com as conferências novas de cada lote. Ele cobre, com a candidata:
+
+- as conferências da 0.1.0, que continuam valendo;
+- coordenador, worker e volta, com o nome do workspace sempre à vista;
+- dois perfis e três trabalhos na visão consolidada, com um deles sem resposta;
+- um agente que para logo depois de uma leitura, e a atualização sem ninguém clicar;
+- o fluxo e o plano iguais aos da CLI, e o plano só lido a pedido;
+- um endereço aberto com clique e um texto copiado;
+- o que mudou desde a última vez que a pessoa olhou, sem aviso repetido;
+- teclado, zoom de 200%, menor largura e VoiceOver;
+- desligar, religar e remover o plugin, com perfis e journals iguais aos de antes.
+
+**Limites conhecidos,** ditos no relato e nas notas: com duas janelas, o Orca informa às duas o mesmo workspace (OR-9); workspaces em outra máquina estão fora da 1.5; e, se o perfil não planeja, o painel não sabe dizer que é por isso (D-P4-9).
+
+**O que não se fizer é "não testado",** e não é limite nem aprovação. Os estados `blocked` e `waiting` de um agente são conferidos aqui, como a P2 diz. Se não aparecerem, a parte da R7-04 que depende deles fica "não demonstrada" no Orca real, ao lado da prova com o Orca simulado, e publicar assim é decisão do mantenedor.
+
+## 4. Caso real
+
+Segue o [roteiro da 1.4.0](../1.4.0/piloto.md) e o [§7 do plano](plano.md#7-o-caso-real): uma issue que já seria feita, escolhida pelo mantenedor, sem achado provocado. O relato acrescenta:
+
+- cada sequência proposta, quem propôs, a resposta e se ela mudou uma decisão;
+- o que o planejador e o coordenador consultaram, cada um pelo seu consumidor (D-P7-6);
+- o que foi visto primeiro no painel e o que pediu a CLI;
+- comandos, intervenções e tempo até achar um impedimento, só quando medidos;
+- o que o SAWE deixou como desconhecido.
+
+Números, identificadores e conteúdo do journal ficam fora: o repositório é público.
+
+## 5. Ordem até a release
+
+| Passo | Quem |
+| --- | --- |
+| 1. Mesclar as pilhas do SAWE e do painel | Mantenedor |
+| 2. No SAWE, a PR da candidata: a versão `1.5.0`, o rascunho das notas e o que mais for no pacote | Developer; Architect revisa; mantenedor mescla |
+| 3. Construir a wheel do commit desse merge, com Q1 e Q2, e registrar o SHA-256 | Architect |
+| 4. No painel, a PR da `0.2.0`, com as respostas refeitas por essa wheel (D-P7-3) | Developer; Architect revisa; mantenedor mescla |
+| 5. Qualificar o par, com o resto do §2, e registrar aqui os dois commits e o resultado de cada Q | Architect |
+| 6. Aceite isolado (§2.1) | Mantenedor autoriza; agente no que puder, mantenedor no resto |
+| 7. Instalar no Mac (§2.2), conferir com `host.diagnose@1` e `host.doctor@1`, e repetir o aceite que depende da configuração em uso | Mantenedor autoriza |
+| 8. Caso real | Coordenador e mantenedor |
+| 9. PR com o relato, as notas finais e o quadro das R7 | Architect; mantenedor mescla |
+| 10. Publicar a `v1.5.0` e a `v0.2.0`, nos commits qualificados, com a wheel aceita, conferida pelo SHA-256 e não construída de novo | Mantenedor autoriza |
+| 11. PR que faz o `install.sh` instalar a wheel publicada, e a do README do painel | Architect; mantenedor mescla |
+
+Os passos 2 a 5 não tocam no Mac. A PR do passo 2 pode ser preparada na pilha, mas a wheel que vale é construída depois do merge dela.
+
+## 6. O que as notas têm de dizer
+
+- O que é novo: avaliar um plano de fora, as etapas, os endereços, o diagnóstico sem perfil e o painel 0.2.0. Uma sequência válida não é autorização, e um efeito previsto não é fato.
+- O planejamento não liga sozinho em quem já instalou: `sawe-setup --planning`. Uma política que a pessoa mudou não é trocada.
+- Voltar para a 1.4.0 pede a cópia da configuração, e, com links, os comandos que o `sawe-setup` mostra (D-IE-9). O journal serve às duas, e a volta não o troca pela cópia (§2.2).
+- **O painel pede uma permissão nova,** `agent:read`, que a pessoa aprova ao atualizar. Serve só para saber em que workspace um agente parou, e assim quando ler de novo. Ela permite mais do que o painel usa: o título e o texto da sessão não são lidos. Sem ela, ou em um Orca que não a ofereça, o painel perde esse sinal e diz isso na Ajuda, se o aceite o confirmar.
+- O SAWE funciona sem o painel.
+- **Defeito da 1.4.0 corrigido aqui:** com a pasta `domains` como link, e um domínio de antes da 1.4.0 nela, o `sawe-setup` apagava a pasta desse domínio no lugar para onde o link aponta, depois de fazer a cópia de segurança. Não houve 1.4.1.
+- O nome `now.stages` é do núcleo. Um domínio de terceiro que já o use deve mudar o dele (D-ET-13).
+- O MCP continua fora, com o motivo (D-SEP7-07), e o painel não escreve (D-SEP7-06).
+- O que foi demonstrado, o que não foi e os limites do §3.
+
+## 7. Critérios de saída
+
+A tabela diz a prova exigida. O passo 9 a repete com o resultado de cada uma, o repositório, o commit, o artefato e o caso ou teste, e um destes estados: **demonstrado**, **não demonstrado**, **não aplicável** ou **dispensado pelo mantenedor**, este só com a decisão registrada. "Não testado" e "pulado" são "não demonstrado".
+
+| Critério | Prova exigida |
+| --- | --- |
+| R7-01 | [Plano, §5](plano.md#5-decisões), e a tag `v1.4.0` sem código da 1.5 |
+| R7-02 | Q9 |
+| R7-03 | Caso real, com o uso do contrato pelos dois papéis (D-P7-6); os [exemplos por papel](parecer-p0.md#4-quem-consulta-o-quê) com a lista mínima; e a recusa fora da lista, em Q13 |
+| R7-04 | Q10, Q11 e cada item do §3 no Orca real |
+| R7-05 | D-SEP7-07 |
+| R7-06 | Q1 a Q8; **as mutações focais** de cada lote, pelo relatório da PR dele, e de novo as do que mudar depois na candidata; os dois commits, os SHA-256 da wheel e do CTK; e o §6 |
+| R7-07 | §4, com a ressalva da D-P7-7 se o par mudou no meio |
+| R7-08 | Q13; Q9, para a avaliação de plano sem efeito; Q11, para o painel; e Q8, para o journal |
+
+Um critério sem prova fica aberto, e só o mantenedor decide publicar com ressalva.

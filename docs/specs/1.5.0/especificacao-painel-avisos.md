@@ -14,11 +14,11 @@ O painel passa a se atualizar sozinho (P2). Quem volta a ele vê o estado novo, 
 | D-P6-2 | **Só se usa leitura apta:** respondeu `ok`, e o próximo passo não foi retido (`next_kind` diferente de `unavailable`). Quem decide se a falta de uma fonte muda a conclusão é o SAWE, ao reter ou não, e não o painel. `not_consulted` e as lacunas que todo contexto traz não desqualificam. Além disso, cada mudança pede a sua própria evidência, nas duas leituras ([§2.1](#21-o-que-se-compara)) |
 | D-P6-3 | **A primeira leitura apta é a referência** e não avisa nada. Só outra leitura apta, já mostrada, a substitui, por "Marcar como visto". Abrir, trocar de workspace e atualizar não marcam |
 | D-P6-4 | **O que é avisado** está no §2.1, na ordem de lá. Cada aviso traz o antes e o depois, com a tradução e o código |
-| D-P6-5 | **A comparação é pelos campos do contrato,** achados pela chave e operações pelo ID, e nunca pelo texto. Sem evidência em uma das duas, não há aviso nem "não mudou": o painel diz o que não pôde comparar |
+| D-P6-5 | **A comparação é pelos campos do contrato,** achados pela chave e operações pelo ID, e nunca pelo texto. Sem evidência em uma das duas, não há aviso nem "não mudou": o painel diz o que não pôde comparar. Vale também para uma chave repetida na mesma leitura |
 | D-P6-6 | **O painel não conclui nada do que mudou.** Não diz que um achado "impede": o contrato traz `blocking`, que é o que um parecer declarou, e não um impedimento calculado. Não diz que uma operação "terminou" nem que deu certo: diz de que estado gravado ela foi a qual |
 | D-P6-7 | **Onde aparece:** no alto do trabalho em foco, e como um número ao lado de cada um em "Acompanhados", com "ver" e "marcar como visto". Um filtro mostra só os que mudaram. A ordem da D-P2-11 não muda |
 | D-P6-8 | **Uma preferência desliga os avisos.** Ligados por omissão. Desligados, nada é comparado |
-| D-P6-9 | **Tudo na memória.** Por contexto ficam a referência e a última leitura apta. Saem com o contexto, no limite de 12 da D-P2-1, e quando o worker reinicia ou uma preferência muda. Depois disso, vale de novo a D-P6-3, e o painel diz desde quando compara |
+| D-P6-9 | **Tudo na memória.** Por contexto ficam a referência e a última leitura apta. Vivem e saem com o contexto, pela regra da D-P2-1, sem limite próprio, e também quando o worker reinicia ou uma preferência muda. Depois disso, vale de novo a D-P6-3, e o painel diz desde quando compara |
 | D-P6-10 | **Nenhuma consulta a mais,** nenhum sinal novo e nenhuma permissão nova. O leitor de tela ouve um resumo só quando o conjunto de avisos muda, e o foco não se move |
 | D-P6-11 | **Sem aviso do sistema operacional na 1.5.** Ele exigiria outra permissão, pode ir ao celular pareado, e com o painel fechado nada é consultado, então não avisaria quando mais faria falta. A [prova](roteiro-orca.md#resultados) mostrou que é possível (OR-6, OR-7); adotá-lo é decisão do mantenedor |
 | D-P6-12 | **Uma leitura que falha ou não é apta não muda os avisos.** Ficam os da última comparação, com a hora dela, e a frase "a leitura das 14:40 não serviu para comparar" com o motivo. "Marcar como visto" marca a leitura apta a que os avisos se referem, e nunca a que não serviu |
@@ -57,6 +57,7 @@ Nas duas leituras, que são aptas:
 | P6-09 | O texto de terceiro continua como citação, e não entra no resumo lido em voz alta |
 | P6-10 | O número de consultas é o mesmo com e sem avisos. Um conjunto igual não é anunciado de novo. Teclado, 200%, menor largura e os dois temas |
 | P6-11 | PN-01 a PN-15 e o que a P1, a P2 e a P4 pedem do painel continuam valendo |
+| P6-12 | **A referência dura o que o contexto dura** (D-P6-9): com 12 acompanhados, cada um com a sua referência, e outro trabalho em foco, trocar de foco várias vezes não perde nenhuma delas. Um que deixa de ser acompanhado e sai da memória começa de novo ao voltar, e o painel diz desde quando compara |
 
 ## 4. Fora
 
