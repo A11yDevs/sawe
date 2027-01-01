@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** a P2-a está em `main` do painel. As D-P2-1 a D-P2-7 e D-P2-13 a D-P2-15 foram ratificadas em 01/01/2027, no merge da [PR 12 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/12). **As emendas à D-P2-1 (o 13º contexto) e à D-P2-14 (o pedido guardado de um acompanhado) são da P2-b,** e não do merge da PR 12. Elas e as outras se ratificam no merge da P2-b ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
+**Estado:** em `main` do painel. As D-P2-1 a D-P2-7 e D-P2-13 a D-P2-15 foram ratificadas em 01/01/2027, no merge da [PR 12 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/12). As D-P2-8 a D-P2-12 e as emendas à D-P2-1 (o 13º contexto) e à D-P2-14 (o pedido guardado de um acompanhado), no mesmo dia, no merge da P2-b, a [PR 13](https://github.com/A11yDevs/sawe-orca-plugin/pull/13). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
 
 ## 1. O problema
 

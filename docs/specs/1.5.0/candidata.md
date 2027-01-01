@@ -1,6 +1,6 @@
 # P7: a candidata da 1.5.0
 
-**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). Falta o passo 1, e o passo 2 é preparado enquanto isso ([prompt](prompt-candidata.md)). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
+**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). O passo 1 está feito. O passo 2 é a [#216](https://github.com/A11yDevs/sawe/pull/216) ([prompt](prompt-candidata.md)), e o passo 4 tem [prompt](prompt-painel-020.md). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
 
 ## 1. Decisões
 
