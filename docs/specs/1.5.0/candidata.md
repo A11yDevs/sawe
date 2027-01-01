@@ -77,7 +77,9 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 | CTK, pela lista que vai na wheel | `a11ydevs-ctk` 0.3.0, SHA-256 `52ed0565cb0c119a14bdd0125c664a881507809c3d5c5831e71bfdbce66723d1` |
 | Commit do painel | `f9a6cbce7f4c94db98d9d0d571c2287306ed30b6`, a `main` com a [PR 18](https://github.com/A11yDevs/sawe-orca-plugin/pull/18), versão 0.2.0. O que o painel executa (`src/`, `orca-plugin.json` e `package.json`) é igual ao de `845010a`, em que foi conferido |
 
-**O painel desse par não segue.** O aceite isolado, em 01/01/2027, no macOS, achou que "Ver o plano" falha sempre em um trabalho associado pela issue (D-P4-20), e que "Acompanhados" conta como em andamento uma operação que terminou (D-P2-16). O mantenedor parou o teste ali. A correção tem [prompt](prompt-painel-correcao.md). A wheel continua a mesma, e Q10, Q11, a parte do painel na Q12 e o aceite são refeitos no commit novo (D-P7-2).
+**O painel desse par não segue.** O aceite isolado, em 01/01/2027, no macOS, achou que "Ver o plano" falha sempre em um trabalho associado pela issue (D-P4-20), e que "Acompanhados" conta como em andamento uma operação que terminou (D-P2-16). O mantenedor parou o teste ali. A correção tem [prompt](prompt-painel-correcao.md) e está na [PR 19 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/19). A wheel continua a mesma, e o aceite é refeito no commit novo (D-P7-2).
+
+**Conferido em `e613ad4`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. Falta ver o plano de uma issue em um Orca real. O commit do merge é registrado aqui.
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
