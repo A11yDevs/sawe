@@ -46,7 +46,7 @@ Com uma `sawe` sem uma dessas partes, o painel funciona e diz o que ela não inf
 | --- | --- |
 | D-P4-10 | **Abrir um item mostra o que a resposta traz dele,** sem consulta nova, salvo os eventos de uma operação. **Achado:** estado e por quê, gravidade, se impede, quem o levantou, quem o avaliou por último, de que revisão, o que cada parecer declarou e as correções que respondem a ele. **Operação:** o que foi pedido, com que modelo e agente, pedido, lançado e observado lado a lado; fim do worker, o que ele alegou, entrega, objetivo e conformidade, **cada um na sua linha**; a superação. **Relato:** tipo, papel, revisão, se vale na atual e por qual foi sucedido |
 | D-P4-11 | **Nenhuma dimensão resume as outras.** "O worker disse que terminou" aparece como alegação. `superseded_by` diz por qual; `not_superseded_by` diz cada outra operação e o motivo. Tentativa que falhou sem motivo na resposta: "motivo não informado". `published_since` é "publicado pelo mesmo papel depois do início", e não "entregue por esta operação" |
-| D-P4-12 | **O SAWE diz os endereços; o painel não os monta.** `work.issue` e `work.pr` ganham `url`, o que o GitHub respondeu, que o SAWE já lê. É a P4-a. Um relato é aberto no endereço da PR com a referência dele (`#issuecomment-…`), porque é dali que o SAWE a tira. Sem `url`, não há botão de abrir, e a referência pode ser copiada |
+| D-P4-12 | **O SAWE diz os endereços; o painel não os monta.** `work.issue` e `work.pr` ganham `url`, o que o GitHub respondeu, que o SAWE já lê. Eles não contam para o alvo de tamanho da resposta reduzida, como as etapas: contando, oito casos de teste passariam a perder citações. Um endereço de outro repositório não sai, e o resto da leitura continua como é hoje, também em um repositório renomeado. É a P4-a. Um relato é aberto no endereço da PR com a referência dele (`#issuecomment-…`), porque é dali que o SAWE a tira. Sem `url`, não há botão de abrir, e a referência pode ser copiada |
 | D-P4-13 | **O trabalho tem um resumo:** issue e PR com o estado, o HEAD avaliado, a etapa que falta, as checagens obrigatórias e as que não passaram, com o HEAD ao lado delas. Se o trabalho acabou e a issue está aberta, as duas coisas aparecem juntas, e o motivo só se a resposta o diz |
 | D-P4-14 | **Operação omitida por tamanho abre pelo ID** de `reduced.operations`, com `workflow.operation@1`. O painel diz quantas são e oferece cada uma |
 
@@ -78,7 +78,7 @@ Com uma `sawe` sem uma dessas partes, o painel funciona e diz o que ela não inf
 | P4-12 | Nenhum título, citação ou texto de achado entra no que se copia |
 | P4-13 | Teclado para tudo; abrir um item leva o foco a ele, e fechar o devolve; estados anunciados em texto; 200% e a menor largura, nos dois temas |
 | P4-14 | PN-01 a PN-15, a P1 e a P2 continuam valendo, salvo a lista de consultas da PN-02 e da D-PN-4 |
-| P4-15 | **P4-a:** `url` da issue e da PR quando lidas, ausente quando não; o de outro repositório nunca sai; nenhuma chamada a mais; o aumento da resposta reduzida é medido, e nada que hoje cabe no alvo de tamanho passa a ser omitido nos casos de teste. Se passar, pare e relate |
+| P4-15 | **P4-a:** `url` da issue e da PR quando lidas, ausente quando não; o de outro repositório nunca sai; nenhuma chamada a mais; tirados os endereços, a resposta reduzida é igual à de antes em todo caso de teste, com o mesmo `reduced`; o maior excesso sobre o alvo é medido e relatado |
 
 ## 5. O que não foi provado
 

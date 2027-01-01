@@ -19,7 +19,7 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 | D-P2-3 | **Consulta-se por sinal, nunca por intervalo.** São sinais: abrir; trocar de workspace; o estado de um agente (D-P2-14); e o botão. Um sinal só pede leitura se a guardada tem mais de 60 segundos. O botão não tem esse limite. Um agente que para dentro desses 60 segundos não é esquecido (D-P2-14) |
 | D-P2-4 | **Sinais seguidos viram um.** O painel espera 2 segundos de silêncio, até 10 no máximo. Um sinal que chega durante uma consulta deixa no máximo mais uma na fila daquele contexto |
 | D-P2-5 | **Uma consulta por contexto e duas ao todo,** contando operações abertas, opções e diagnóstico. O trabalho em foco passa à frente. Muda a PN-03 |
-| D-P2-6 | **Depois de falhar, os sinais esperam:** 1, 2, 4, 8 e 15 minutos. O botão tenta na hora, e um sucesso zera a espera. O painel diz quando tentará de novo |
+| D-P2-6 | **Depois de falhar, os sinais esperam:** 1, 2, 4, 8 e 15 minutos. O botão tenta na hora, e um sucesso zera a espera. Uma leitura que falha atende o sinal que a pediu: sem outro sinal, o fim da espera não consulta nada. O painel diz quando tentará de novo, ou que espera um sinal |
 | D-P2-7 | **Nada de tempo real é prometido.** Um merge feito fora do Orca pode não dar sinal. O painel mostra a idade, e não diz "atualizado" |
 | D-P2-8 | **Duas visões:** "Este workspace" e "Acompanhados". A pessoa põe e tira cada trabalho da segunda, até 12. Em disco vão só perfil e trabalho |
 | D-P2-9 | **"Acompanhados" é um resumo do que o SAWE respondeu:** próximo passo com o tipo, número de impedimentos, operações em andamento, decisões de uma pessoa, fontes não lidas, e a idade. Nenhum total soma trabalhos como se todos tivessem sido lidos |
