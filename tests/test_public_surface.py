@@ -9,17 +9,22 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import os
 import re
 import shutil
+import sqlite3
+from importlib import metadata
 from pathlib import Path
 
 import pytest
 
 import public_surface as S
 from ctk.cli import CODES
+from ctk.schema import problem
 from sawe import capabilities, requests
 from sawe.composition import Composition, CompositionError, Runtime
 from sawe.consumers import CAPABILITIES, SENSITIVE
+from sawe.journal import Journal
 from sawe.rules import RuleError
 from sawe_orca import cli as installed
 from sawe_orca.runtime import OrcaRuntime
@@ -187,6 +192,89 @@ def test_ug_04_rules_that_do_not_answer_are_one_check(home, monkeypatch):
     monkeypatch.setattr("sawe.requests.RULES", type("Rules", (), {"conclude": fail})())
     found, status = checks(home)
     assert status == "blocked" and found["rules"] == {"check": "rules", "ok": False, "detail": "no answer"} and found["profile:p"]["ok"]
+
+
+# --- P1-15 · the version, and whether there is a journal (1.5.0, D-P1-9) ----------------------------------------------------------------------
+
+def journal(home):
+    """The check of the journal; what else there is has to be told too."""
+    found, status = checks(home)
+    assert found["profile:p"]["ok"] and found["rules"]["ok"] and found["journal"]["path"] == str(home.state / "journal.db")
+    assert status == "ok" or not all(one["ok"] for one in found.values())
+    return {k: v for k, v in found["journal"].items() if k not in ("check", "path")}
+
+
+@pytest.fixture
+def opa(monkeypatch):
+    monkeypatch.setattr("sawe.requests.shutil.which", lambda name: name)
+
+
+def test_p1_15_the_version_is_the_one_of_the_package_when_it_is_known(home, opa, monkeypatch):
+    for ok in (True, False):  # in ``result``, and in ``details``
+        if not ok:
+            (home.root / "profiles/half.json").write_text("{")
+        code, told, _ = home.run("host.diagnose@1", "{}")
+        assert (code, told["status"]) == ((0, "ok") if ok else (1, "blocked"))
+        assert told["result" if ok else "details"]["version"] == metadata.version("sawe-engine")
+
+    def none(name):
+        raise metadata.PackageNotFoundError(name)
+    monkeypatch.setattr("sawe.capabilities.metadata.version", none)
+    told = home.run("host.diagnose@1", "{}")[1]
+    assert told["status"] == "blocked" and set(told["details"]) == {"checks"}
+
+
+def test_p1_15_no_journal_is_told_and_is_not_wrong_and_none_is_made(home, opa):
+    assert journal(home) == {"ok": True, "present": False} and not home.state.exists() and not home.state.parent.exists()
+    home.state.mkdir(parents=True)
+    assert journal(home) == {"ok": True, "present": False} and not list(home.state.iterdir())
+
+
+def test_p1_15_a_journal_is_present_also_when_it_is_no_good(home, opa):
+    Journal(home.state / "journal.db")
+    assert journal(home) == {"ok": True, "present": True}
+    (home.state / "journal.db").write_text("no journal")
+    found = journal(home)
+    assert (found["ok"], found["present"]) == (False, True) and "format" in found["detail"]
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), OSError(5, "Input/output error")], ids=["permission", "io"])
+def test_p1_15_what_cannot_be_known_is_not_told_as_no_journal(home, opa, monkeypatch, error):
+    """The folder cannot be entered. It is simulated where the system is asked, because root enters any, and ``Path.is_file`` of Python
+    3.14 would say that there is none."""
+    real = os.stat
+
+    def stat(path, *args, **kwargs):
+        if str(path) == str(home.state / "journal.db"):
+            raise error
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr("os.stat", stat)
+    found = journal(home)
+    assert set(found) == {"ok", "detail"} and not found["ok"] and error.strerror in found["detail"]
+
+
+def test_p1_15_a_journal_that_is_there_and_cannot_be_read_is_one_check(home, opa, monkeypatch):
+    Journal(home.state / "journal.db")
+
+    def closed(path):
+        raise sqlite3.OperationalError("unable to open database file")
+    monkeypatch.setattr("sawe.journal._found", closed)
+    assert journal(home) == {"ok": False, "present": True, "detail": "unable to open database file"}
+
+
+def test_p1_15_what_140_answered_is_still_of_the_type(home):
+    ask = home.ask(OrcaRuntime, None)
+    shown = ask("reflect.describe@1", {"capability": "host.diagnose@1"})
+    old = {"checks": [{"check": "journal", "ok": True, "path": "/x/journal.db"}]}
+    for schema in (shown["output"]["schema"], shown["details"]["schema"]):
+        assert not problem(old, schema) and not problem({"version": "1.5.0", "checks": [{**old["checks"][0], "present": False}]}, schema)
+        assert problem({**old, "version": None}, schema) and problem({"checks": [{**old["checks"][0], "present": None}]}, schema)
+
+
+def test_p1_15_the_doctor_by_name_tells_only_what_it_told(home, opa):
+    told = home.run("--profile", "documents", "--consumer", "c", "host.doctor@1", "{}", runtime=demo.DocumentsHost)[1]
+    answer = told.get("result") or told["details"]
+    assert set(answer) == {"checks"} and all(set(one) == {"check", "ok"} for one in answer["checks"])
 
 
 def test_d_ug_7_the_status_is_of_the_journal_and_asks_no_executor(home, monkeypatch):
