@@ -37,7 +37,7 @@ Em 01/01/2027 o mantenedor pediu PRs empilhadas e mais autonomia, sem que ningu�
 
 | Repositório | Ordem da pilha |
 | --- | --- |
-| SAWE | P4-a (#213), sobre a `main`. A documentação é independente |
+| SAWE | A P4-a (#213) já está em `main`. Resta a documentação, que é independente |
 | Painel | P2-b, sobre a `main`, que já tem a P2-a (PR 12); depois P4-b, P4-c e P6. Da P4-b em diante, as respostas gravadas usam o commit aprovado do SAWE de que precisam |
 
 O merge é na ordem da pilha e é ele que ratifica. Uma correção em uma PR de baixo desce para as de cima por merge, sem reescrever histórico.

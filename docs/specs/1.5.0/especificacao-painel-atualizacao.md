@@ -1,6 +1,6 @@
 # P2: atualização e visão de vários trabalhos
 
-**Estado:** a P2-a está em `main` do painel. As D-P2-1 a D-P2-7 e D-P2-13 a D-P2-15 foram ratificadas em 01/01/2027, no merge da [PR 12 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/12). As outras se ratificam no merge da P2-b ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
+**Estado:** a P2-a está em `main` do painel. As D-P2-1 a D-P2-7 e D-P2-13 a D-P2-15 foram ratificadas em 01/01/2027, no merge da [PR 12 do painel](https://github.com/A11yDevs/sawe-orca-plugin/pull/12). **As emendas à D-P2-1 (o 13º contexto) e à D-P2-14 (o pedido guardado de um acompanhado) são da P2-b,** e não do merge da PR 12. Elas e as outras se ratificam no merge da P2-b ([prompt](prompt-painel-atualizacao.md)). A [prova do Orca](roteiro-orca.md#resultados) já respondeu o que esta parte perguntava.
 
 ## 1. O problema
 
@@ -14,7 +14,7 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 
 | ID | Decisão |
 | --- | --- |
-| D-P2-1 | **Uma leitura por contexto, em memória, até 12.** A usada há mais tempo sai. Um trabalho de "Acompanhados" não sai por causa do que está à vista: com 12 acompanhados e outro em foco, são 13. Ao voltar, a leitura guardada aparece na hora, com a idade, enquanto a nova não chega. Contexto é o conjunto de preferências, perfil e trabalho, sem o workspace: dois workspaces com o mesmo trabalho usam a mesma leitura. Nada vai para o disco ([§2.1](#21-o-que-muda-do-que-já-valia)) |
+| D-P2-1 | **Uma leitura por contexto, em memória, até 12; ou 13, com 12 acompanhados e outro em foco.** O que está à vista e os acompanhados não saem por causa do limite. Dos outros, sai o usado há mais tempo. Quem deixa de ser acompanhado passa a ser um dos outros. Ao voltar, a leitura guardada aparece na hora, com a idade, enquanto a nova não chega. Contexto é o conjunto de preferências, perfil e trabalho, sem o workspace: dois workspaces com o mesmo trabalho usam a mesma leitura. Nada vai para o disco ([§2.1](#21-o-que-muda-do-que-já-valia)) |
 | D-P2-2 | **A idade está sempre à vista** e avança sem consulta: "lido há 3 min". Com mais de 5 minutos, a leitura é marcada como velha |
 | D-P2-3 | **Consulta-se por sinal, nunca por intervalo.** São sinais: abrir; trocar de workspace; o estado de um agente (D-P2-14); e o botão. Um sinal só pede leitura se a guardada tem mais de 60 segundos. O botão não tem esse limite. Um agente que para dentro desses 60 segundos não é esquecido (D-P2-14) |
 | D-P2-4 | **Sinais seguidos viram um.** O painel espera 2 segundos de silêncio, até 10 no máximo. Um sinal que chega durante uma consulta deixa no máximo mais uma na fila daquele contexto |
@@ -36,7 +36,7 @@ Cada leitura de contexto em software faz 5 chamadas ao GitHub no [caso medido](p
 | --- | --- |
 | Contexto ([1.4.0, §4](../1.4.0/especificacao-painel.md)) | O workspace sai do conjunto. Ele decide que trabalho está à vista, e não de quem é a leitura |
 | D-PN-8 | Abrir pede leitura se não há nenhuma ou se a guardada tem mais de 60 segundos, e não 5 minutos. Depois de uma falha, abrir respeita a espera da D-P2-6. Os 5 minutos passam a ser só a marca de velha. "Nada roda em intervalo" continua |
-| D-PN-9 | Até 12 leituras, e não uma. Continuam só na memória |
+| D-PN-9 | As leituras da D-P2-1, e não uma. Continuam só na memória |
 | PN-03 | Uma consulta por contexto e duas ao todo (D-P2-5) |
 | PN-04 | Trocar de workspace, de perfil ou de trabalho não cancela a leitura em andamento: a resposta entra só na memória do contexto dela, e só aparece se ele estiver à vista. Mudar uma preferência ou fechar o painel cancela tudo, e nada do que foi cancelado é guardado. As opções (P1-07) e o clique que associa (P1-08) continuam presos à geração |
 | PN-05 | Uma mudança de contexto mostra a leitura guardada do contexto novo, com a idade, se houver. Sem ela, começa vazia. A de outro contexto nunca aparece. Uma mudança de preferência começa sem leitura nenhuma |

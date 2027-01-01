@@ -1,6 +1,6 @@
 # P4: fluxo, plano, evidências e navegação no painel
 
-**Estado:** proposta. As D-P4 se ratificam no merge do código. **Base:** painel em `40afe49` e `main` do SAWE em `5ef3eaf`, com os contratos da [P2](especificacao-painel-atualizacao.md) e da [P3-c](especificacao-etapas.md), cujo código ainda não está em `main`. **Anexos:** os prompts da [P4-a](prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](prompt-painel-fluxo.md), no painel.
+**Estado:** a P4-a está em `main` do SAWE, e a D-P4-12 foi ratificada em 01/01/2027, no merge da [#213](https://github.com/A11yDevs/sawe/pull/213). As outras se ratificam no merge do código. **Base:** painel em `40afe49` e `main` do SAWE em `5ef3eaf`, com os contratos da [P2](especificacao-painel-atualizacao.md) e da [P3-c](especificacao-etapas.md). **Anexos:** os prompts da [P4-a](prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](prompt-painel-fluxo.md), no painel.
 
 ## 1. O problema
 
