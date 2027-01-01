@@ -15,12 +15,13 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
 import time
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -41,6 +42,7 @@ HERE = Path(__file__).parent
 DOMAIN = OrcaRuntime.domain
 DEFINITION, NEW = HERE / "domains" / DOMAIN, HERE / "profiles" / "new.json"
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
+OURS = ".sawe-setup-"  # what this program has beside a file while it writes
 PLUGIN = "A11yDevs/sawe-orca-plugin"
 # Every policy that was distributed, the one of now too, by its SHA-256, with the first version that had it: whoever has one did not change it.
 DISTRIBUTED: Mapping[str, str] = json.loads((HERE / "policies.json").read_text(encoding="utf-8"))
@@ -51,6 +53,10 @@ PLANNING: Mapping[str, tuple[str, ...]] = {"planner": ("workflow.context@1", *PL
 
 class Stop(Exception):
     """Nothing was written, and this is why."""
+
+
+class Half(Exception):
+    """Something was written, the rest was not, and not all of it could be taken back."""
 
 
 @dataclass
@@ -95,8 +101,27 @@ def _found(path: Path, above: tuple[str, ...] = ()) -> dict[Path, tuple[str, str
     real = os.path.realpath(path)
     found = {path: (real, _sha256(path) if path.is_file() else None)}
     if path.is_dir() and real not in above:
-        for one in path.iterdir():
+        for one in (o for o in path.iterdir() if not o.name.startswith(OURS)):
             found.update(_found(one, (*above, real)))
+    return found
+
+
+def _referenced(layout: ConfigLayout, name: str, reference: str) -> Path:
+    """Where the domain that a profile names is, as ``resolve_domain`` finds it: a path is from where the profile really is asked for."""
+    return (layout.profile(name).parent / reference).resolve() if "/" in reference else layout.domain(reference)
+
+
+def _seen(layout: ConfigLayout) -> dict[Path, tuple[str, str | None]]:
+    """All that a decision here rests on: the configuration, and what is read of a domain that a profile names by its path (D-IE-12)."""
+    found = _found(layout.root)
+    for name in layout.list_profiles():
+        data = _read(layout.profile(name))
+        reference = data.get("domain") if isinstance(data, dict) else None
+        if isinstance(reference, str) and "/" in reference:
+            there = layout.profile(name).parent / reference
+            for path in (there, there / DESCRIPTOR, (there / POLICY).parent, there / POLICY):
+                if os.path.lexists(path):
+                    found[path] = (os.path.realpath(path), _sha256(path) if path.is_file() else None)
     return found
 
 
@@ -111,9 +136,11 @@ def _apart(directory: Path) -> Path | None:
     return None if real.is_relative_to(os.path.realpath(directory)) else real
 
 
-def converted(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """A profile without what only had a meaning while SAWE executed, and with consumers, if it had none; and what was taken out or put in.
-    Everything else is as it was."""
+def converted(data: Mapping[str, Any], before: bool) -> tuple[dict[str, Any], list[str]]:
+    """A profile without what only had a meaning while SAWE executed; and what was taken out or put in. Everything else is as it was.
+
+    One of before 1.4.0, by its domain (``before``) or by what was taken out, also gets consumers, if it had none. In any other, none
+    declared is what the person has: nobody may ask for anything."""
     new, told = copy.deepcopy(dict(data)), []
     config = new.get("config")
     operations = config.setdefault("operations", {}) if isinstance(config, dict) else None
@@ -130,7 +157,7 @@ def converted(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
         some = operations.get(part)
         for name, one in some.items() if isinstance(some, dict) else ():
             out(one, f"operations.{part}.{name}", *names)
-    if "consumers" not in operations:
+    if (before or told) and "consumers" not in operations:
         # What asks for a plan is only turned on when it is asked for (D-IE-3).
         operations["consumers"] = {
             name: {"capabilities": [c for c in one["capabilities"] if c not in PLANS]}
@@ -159,11 +186,11 @@ def _plans(config: Any) -> bool:
 def planned(new: dict[str, Any]) -> list[str]:
     """Turn planning on in a profile, and say what was put in: nothing that is there changes or leaves (D-IE-4)."""
     config, told = new.get("config"), []
-    operations = config.get("operations") if isinstance(config, dict) else None
-    consumers = operations.get("consumers") if isinstance(operations, dict) else None
+    operations = config.setdefault("operations", {}) if isinstance(config, dict) else None
+    consumers = operations.setdefault("consumers", {}) if isinstance(operations, dict) else None
     if not isinstance(consumers, dict):
         return told  # it is refused for what it is
-    if "planning" not in config:
+    if config.get("planning") is None:  # null is none too, for who plans
         config["planning"] = CATALOG
         told.append(f"entra planning ({CATALOG})")
     if "planner" not in consumers:
@@ -250,7 +277,7 @@ def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool) 
         changes.unsolved.append(f"{where}: não consegui ler")
         return
     reference = data["domain"]
-    directory = (path.parent / reference).resolve() if "/" in reference else layout.domain(reference)
+    directory = _referenced(layout, name, reference)
     before = _of_before(directory)
     if not before and reference != DOMAIN:
         try:
@@ -261,7 +288,7 @@ def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool) 
         if other:
             return  # of another domain, that is of somebody else
     changes.software.append(name)
-    new, told = converted({"config": {}, **data})
+    new, told = converted({"config": {}, **data}, before)
     if before and reference != DOMAIN:
         new["domain"] = DOMAIN
         told.insert(0, f"domínio {reference} passa a {DOMAIN}")
@@ -332,22 +359,90 @@ def _left_open(pending: Sequence[Mapping[str, Any]], arguments: argparse.Namespa
         raise Stop("nada foi convertido: há operações sem desfecho")
 
 
-def _apply(root: Path, changes: Changes) -> None:
-    for directory in changes.leave:
-        # Of a link, only the link leaves: what it points to is of the person.
-        directory.unlink() if directory.is_symlink() else shutil.rmtree(directory)
-    for path, text in changes.files.items():
-        path = path.resolve()  # a file that is a link stays one
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".sawe-setup-")
-        try:
-            with os.fdopen(handle, "wb") as out:
-                out.write(text)
-            os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else 0o644)
-            os.replace(temporary, path)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+def _apply(root: Path, changes: Changes, still: Callable[[], None] = lambda: None) -> list[Path]:
+    """All of it, or nothing: what is new, and a copy of what it replaces, are made beside each place first; then ``still`` says by
+    ``Stop`` if it is no longer to be done; and if a change fails, the ones before it are taken back. If that fails too, it is ``Half``.
+    Gives what it could not delete of its own. A loss of power in the middle is not covered."""
+    spare: list[Path] = []
+    ready: list[tuple[Path, Path, Path | None]] = []
+    undo: list[tuple[Path, Callable[[], Any]]] = []
+    half = False
+
+    def beside(folder: Path) -> Path:
+        handle, name = tempfile.mkstemp(dir=folder, prefix=OURS)
+        os.close(handle)
+        spare.append(Path(name))
+        return spare[-1]
+
+    def first(place: Path, back: Callable[[], Any]) -> None:
+        undo.append((place, back))  # before the change: each one does nothing if there was none
+    try:
+        for path, text in changes.files.items():
+            over = next((d for d in changes.leave if path.is_relative_to(d)), None)
+            # A file that is a link stays one. In the place of a domain that leaves, there is no link any more.
+            target = Path(os.path.realpath(over.parent if over else path)) / (path.relative_to(over.parent) if over else "")
+            near = Path(os.path.realpath(over.parent)) if over else target.parent
+            while not near.is_dir():
+                near = near.parent
+            new, old = beside(near), None
+            new.write_bytes(text)
+            if over is None and target.exists():
+                old = beside(near)
+                shutil.copy2(target, old)
+            os.chmod(new, old.stat().st_mode & 0o777 if old else 0o644)
+            ready.append((target, new, old))
+        asides = []
+        for directory in changes.leave:
+            spare.append(Path(tempfile.mkdtemp(dir=root, prefix=OURS)))
+            asides.append((directory, spare[-1] / directory.name))
+        still()
+        for directory, aside in asides:  # of a link, only the link leaves: what it points to is of the person
+            first(directory, lambda d=directory, a=aside: os.rename(a, d) if os.path.lexists(a) else None)
+            os.rename(directory, aside)
+        for target, new, old in ready:
+            for folder in reversed([f for f in target.parents if not f.exists()]):
+                first(folder, lambda f=folder: f.rmdir() if f.is_dir() else None)
+                folder.mkdir()
+            # If what is new is still beside it, it was not changed: what stopped it would also stop this.
+            first(target, lambda t=target, n=new, o=old: None if n.exists() else os.replace(o, t) if o else t.unlink(missing_ok=True))
+            os.replace(new, target)
+    except BaseException as exc:
+        failed = []
+        for place, back in reversed(undo):
+            try:
+                back()
+            except OSError as why:
+                failed.append(f"{place} ({why})")
+        if failed:
+            half = True  # what there was is still beside it
+            raise Half(f"não consegui escrever ({exc}), nem desfazer: {', '.join(failed)}") from exc
+        if isinstance(exc, OSError):
+            raise Stop(f"não consegui escrever ({exc}). O que já tinha mudado voltou ao que era") from exc
+        raise
+    finally:
+        for one in spare if not half else ():
+            shutil.rmtree(one, ignore_errors=True) if one.is_dir() else one.unlink(missing_ok=True)
+    return [one for one in spare if one.exists()]
+
+
+def _back(layout: ConfigLayout, changes: Changes, kept: str) -> list[str]:
+    """What a person writes to have each file as it was where it really is, links too: the copy has none of them (D-IE-9)."""
+    def line(*words: Any) -> str:
+        return "  " + " ".join(shlex.quote(str(w)) for w in words)
+    lines = []
+    for directory in changes.leave:  # -f and the order serve also where it was left by halves
+        lines.append(line("rm", "-rf", directory))
+        if directory.is_symlink():
+            lines.append(line("ln", "-s", os.readlink(directory), directory))
+            continue
+        lines.append(line("cp", "-R", f"{kept}/{directory.relative_to(layout.root)}", directory))
+        for path in sorted(p for p in directory.rglob("*") if p.is_symlink()):
+            lines += [line("rm", "-rf", path), line("ln", "-s", os.readlink(path), path)]
+    for path in changes.files:
+        if not any(path.is_relative_to(directory) for directory in changes.leave):
+            real = os.path.realpath(path)
+            lines.append(line("cp", "-p", f"{kept}/{path.relative_to(layout.root)}", real) if path.exists() else line("rm", "-f", real))
+    return lines
 
 
 class _Policy(OPA):
@@ -367,21 +462,24 @@ def _judged(asked: Sequence[tuple[ProjectProfile, Path, Path]]) -> list[str]:
     (D-IE-7). ``asked``: each profile, the policy to ask, and where it is, or will be, in the configuration.
     Gives what is said of each refusal, or of why there was no answer; nothing is an acceptance."""
     refused: dict[tuple[Path, str, tuple[str, ...]], list[str]] = {}
+    targets: dict[tuple[Path, str, tuple[str, ...]], str] = {}
     for profile, file, real in asked:
         policy = _Policy(file, DECISION)
         for consumer, needed in PLANNING.items():
             listed = _listed(_consumers(dict(profile.config)).get(consumer))
             for capability in (c for c in needed if c in listed):
-                told = Gate(consumer, listed, policy).ask(capability, f"{profile.config.get('repository')}#1", lambda seen: None)
+                target = f"{profile.config.get('repository')}#1"  # a policy may answer otherwise for another: it is asked again then
+                told = Gate(consumer, listed, policy).ask(capability, target, lambda seen: None)
                 if isinstance(policy.failed, OSError):
                     return ["não consegui rodar o opa, e só ele diz se a política aceita o planejamento. "
                             "Instale o OPA 1.x: https://www.openpolicyagent.org"]
                 if policy.failed is not None:
                     return [f"política {real}: o OPA não tirou dela uma decisão. Para ver o erro: opa check {real}"]
                 if told["status"] != "done":
-                    who = refused.setdefault((real, capability, tuple(told["reasons"])), [])
+                    targets.setdefault(key := (real, capability, tuple(told["reasons"])), target)
+                    who = refused.setdefault(key, [])
                     who += [consumer] if consumer not in who else []
-    return [f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)})" + (
+    return [f"política {real}: recusa {capability} de {', '.join(who)} ({', '.join(codes)}), perguntada com o alvo {targets[real, capability, codes]}" + (
         f'. Acrescente esta linha em queries: "{capability}",' if "UNSUPPORTED_CAPABILITY" in codes else "")
         for (real, capability, codes), who in refused.items()]
 
@@ -403,12 +501,18 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, pla
                 load_domain(there.domain(name))
             except Exception as exc:
                 changes.unsolved.append(f"domínio {name}: seria recusado ({exc})")
-        written = {os.path.realpath(path) for path in changes.files}
+        mine = layout.domain(DOMAIN)
+        remade = any(path.is_relative_to(mine) for path in changes.files)
         asked: list[tuple[ProjectProfile, Path, Path]] = []
         for name in sorted({*changes.software, *(p.stem for p in changes.files if p.parent == layout.profiles_dir)}):
             try:
                 profile = load_profile(there.profile(name))
-                domain = resolve_domain(profile, there.domains_dir)
+                # Only the domain that is written is read in the copy. Any other is where ``sawe`` finds it: from the copy, a path
+                # would be of another place, and a link would be hidden.
+                directory = _referenced(layout, name, profile.domain)
+                copied = remade and os.path.realpath(directory) == os.path.realpath(mine)
+                domain = (resolve_domain(replace(profile, domain=DOMAIN), there.domains_dir) if copied else
+                          resolve_domain(replace(profile, file=layout.profile(name)), layout.domains_dir))
                 runtime = composition.select(domain)
                 runtime.check_profile(profile)
             except Exception as exc:  # whatever is wrong in a file, nothing is converted by halves
@@ -417,27 +521,26 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, pla
             if not planning and name not in changes.new:
                 continue
             try:
-                if planning:
-                    runtime.check_planning(profile, domain.capabilities)
+                runtime.check_planning(profile, domain.capabilities)
             except PlanningError as exc:
-                changes.unsolved.append(f"perfil {name}: o catálogo {profile.config['planning']} não serve a ele ({exc}). "
-                                        "Acerte o perfil, ou rode sem --planning")
-            # One that will be written is asked in the copy. Any other, where it is: the copy has no links, and would hide one.
-            copied, of = Path(os.path.realpath(domain.directory)), Path(os.path.realpath(root))
-            directory = layout.root / copied.relative_to(of) if copied.is_relative_to(of) else copied
+                said = f"perfil {name}: o catálogo {profile.config.get('planning')} não serve a ele ({exc})"
+                if planning:
+                    changes.unsolved.append(f"{said}. Acerte o perfil, ou rode sem --planning")
+                else:
+                    changes.notes.append(f"O perfil novo ainda não vai poder planejar: {said}")
             real = Path(os.path.realpath(directory / POLICY))
-            if str(real) in written:
+            if copied and mine / POLICY in changes.files:
                 asked.append((profile, domain.directory / POLICY, real))
             elif _apart(directory) is None:
                 asked.append((profile, real, real))
             elif planning and (said := f"política {real}: está fora da pasta do domínio, por um link, e a sawe não a lê ali. Ponha o arquivo em "
                           f"{directory / POLICY}") not in changes.unsolved:
                 changes.unsolved.append(said)
-        said = _judged(asked)
+        refusals = _judged(asked)
         if planning:
-            changes.unsolved += said
+            changes.unsolved += refusals
         else:
-            changes.notes += [f"O perfil novo ainda não vai poder planejar: {one}" for one in said]
+            changes.notes += [f"O perfil novo ainda não vai poder planejar: {one}" for one in refusals]
 
 
 def _kept(root: Path) -> Path:
@@ -468,7 +571,7 @@ def _checked(composition: Composition, layout: ConfigLayout, journal: Path, say:
 def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callable[[str], str] | None, say: Callable[[str], None]) -> int:
     layout, journal = ConfigLayout(), default_state_root() / "journal.db"
     say(f"Configuração: {layout.root}\nJournal: {journal}")
-    was, changes = _found(layout.root), Changes()  # before anything is read to decide (D-IE-12)
+    was, changes = _seen(layout), Changes()  # before anything is read to decide (D-IE-12)
     _domain(layout, changes)
     _old_domains(layout, changes)
     for name in layout.list_profiles():
@@ -492,6 +595,11 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
         say(f"\n{note}")
     if changes.files or changes.leave:
         say("\nO que vai mudar:\n  " + "\n  ".join(changes.told))
+        linked = any(path.is_symlink() for path in was)
+        if linked:
+            say("\nHá links nesta configuração, e a cópia de segurança guarda o conteúdo, e não os links. Para desfazer, não troque a pasta\n"
+                "pela cópia: devolva cada arquivo ao seu lugar, se não o mudou depois. CÓPIA é o caminho que direi ao fazê-la:\n"
+                + "\n".join(_back(layout, changes, "CÓPIA")))
         if arguments.dry_run:
             say("\nNada foi escrito (--dry-run).")
             return 0
@@ -503,14 +611,25 @@ def run(arguments: argparse.Namespace, *, composition: Composition, ask: Callabl
         kept = _kept(layout.root) if layout.root.is_dir() else None
         if kept:
             say(f"\nCópia do que havia: {kept}")
-        now = _found(layout.root)
-        if changed := sorted(str(p) for p in {*was, *now} if was.get(p) != now.get(p)):
-            raise Stop("a configuração mudou depois que a li, e o que mostrei já não vale: " + ", ".join(changed) + ". Rode de novo"
-                       + (f". A cópia já feita ficou em {kept}" if kept else ""))
-        _apply(layout.root, changes)
+        where = f". A cópia já feita ficou em {kept}" if kept else ""
+        back = _back(layout, changes, str(kept))
+
+        def still() -> None:
+            now = _seen(layout)
+            if changed := sorted(str(p) for p in {*was, *now} if was.get(p) != now.get(p)):
+                raise Stop("o que li mudou, e o que mostrei já não vale: " + ", ".join(changed) + ". Rode de novo")
+        try:
+            left = _apply(layout.root, changes, still)
+        except Stop as exc:
+            raise Stop(f"{exc}{where}") from exc
+        except Half as exc:
+            raise Half(f"{exc}. Antes de usar a sawe, devolva cada arquivo ao seu lugar:\n" + "\n".join(back) if kept else str(exc)) from exc
         say("Configuração escrita.")
-        if changes.plans and kept:
-            say(f"A 1.4.0 não lê um perfil com o planejamento. Para voltar a ela, ponha de volta a cópia: {kept}")
+        for one in left:
+            say(f"Não consegui apagar {one}, que já não serve. Pode apagar.")
+        if kept and (changes.plans or linked):
+            say(("A 1.4.0 não lê um perfil com o planejamento. Para voltar a ela, " if changes.plans else "Para desfazer, ") + (
+                "rode isto, se não mudou estes arquivos depois:\n" + "\n".join(back) if linked else f"ponha de volta a cópia: {kept}"))
     else:
         say("\nA configuração já está pronta: nada a mudar.")
         if arguments.dry_run:
@@ -535,6 +654,9 @@ def main(argv: Sequence[str] | None = None, *, composition: Composition | None =
     arguments = parser.parse_args(argv)
     try:
         return run(arguments, composition=composition or Composition([OrcaRuntime()]), ask=input if sys.stdin.isatty() else None, say=print)
+    except Half as exc:
+        print(f"\nA configuração ficou pela metade: {exc}", file=sys.stderr)
+        return 1
     except (Stop, OSError) as exc:
         print(f"\nParei, e nada foi escrito: {exc}" if isinstance(exc, Stop) else f"\nErro ao ler ou escrever: {exc}", file=sys.stderr)
         return 1

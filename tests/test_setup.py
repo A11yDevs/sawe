@@ -1,5 +1,5 @@
 """``sawe-setup``: the configuration of a new installation, and the one of before 1.4.0 written for this version (E2-e, IN-01 to IN-08);
-and planning for who already has SAWE (P3-b of 1.5.0, IE-01 to IE-14).
+and planning for who already has SAWE (P3-b of 1.5.0, IE-01 to IE-18).
 
 The profiles of before are the two that 1.3.0 had in ``integration/profiles``, with what its schema allowed put back in the ones of now.
 Orca and GitHub are simulated, and the folders of XDG are temporary.
@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 
@@ -812,3 +813,255 @@ def test_d_ie_11_a_profile_that_is_a_link_is_written_where_it_is_and_that_is_sai
     replaced(home, path)
     assert str(home.out) in home.run("--planning", "--dry-run")[1]
     assert home.run("--planning", "--yes")[0] == 0 and path.is_symlink() and home.plans() == "valid"
+
+
+# --- What the review of #207 found ---------------------------------------------------------------------------------------------------
+
+def of_its_own(home, tmp_path, how="absolute"):
+    """A domain of software that the profile names by its path, out of the configuration or in it."""
+    there = home.root / "domains/mine" if how == "inside" else tmp_path / "external"
+    shutil.copytree(setup.DEFINITION, there)
+    home.write("project", {**home.read("project"), "domain": {
+        "absolute": str(there), "relative": "../../../external", "inside": "../domains/mine", "the one": "../domains/software-development"}[how]})
+    return there
+
+
+def left_over(tmp_path):
+    return [p for p in tmp_path.rglob(f"{setup.OURS}*")]
+
+
+@needs_opa
+@pytest.mark.parametrize("given", [None, {}])
+def test_r207_01_a_profile_of_now_with_no_consumers_is_given_only_the_planner_and_only_when_asked(home, given):
+    home.of_140()
+    was = home.read("project")
+    operations = was["config"]["operations"]
+    operations.pop("consumers") if given is None else operations.update(consumers=given)
+    home.write("project", was)
+    assert home.run("--yes")[0] == 0 and home.read("project") == was
+    code, said = home.run("--planning", "--yes")
+    now = home.read("project")
+    assert code == 0 and now["config"]["operations"].pop("consumers") == {"planner": {"capabilities": PLANNER}}
+    assert {CAPABILITIES[c].kind for c in PLANNER} == {QUERY} and now["config"].pop("planning") == "dev.review-cycle@2"
+    operations.pop("consumers", None)
+    assert now == was and home.plans() == "valid"
+
+
+@needs_opa
+def test_r207_01_a_profile_with_no_operations_is_given_only_the_planner(home):
+    home.of_140()
+    was = home.read("project")
+    del was["config"]["operations"]
+    home.write("project", was)
+    assert home.run("--yes")[0] == 0 and home.read("project") == was
+    assert home.run("--planning", "--yes")[0] == 0
+    assert home.read("project")["config"]["operations"] == {"consumers": {"planner": {"capabilities": PLANNER}}}
+
+
+@needs_opa
+@pytest.mark.parametrize("words", [(), ("--yes",)])
+@pytest.mark.parametrize("how", ["absolute", "relative"])
+@pytest.mark.parametrize("change, named", [
+    (lambda d: (d / "policies/consumer.rego").write_bytes(OLD_POLICY), "consumer.rego"),
+    (lambda d: (d / "policies/consumer.rego").unlink(), "consumer.rego"),
+    (lambda d: (d / "domain.json").write_text((d / "domain.json").read_text() + "\n"), "domain.json"),
+    (lambda d: (shutil.move(d, d.with_name("moved")), d.symlink_to(d.with_name("moved"))), "external")])
+def test_r207_02_a_domain_out_of_the_configuration_that_changes_stops_it_too(home, tmp_path, monkeypatch, change, named, how, words):
+    """While it asks, and, with ``--yes``, between what was tried and what is written."""
+    home.of_140()
+    home.policy.write_bytes(CURRENT)
+    there, tried, was = of_its_own(home, tmp_path, how), setup._tried, home.kept()
+
+    def after(*given):
+        tried(*given)
+        change(there)
+
+    def ask(text):
+        change(there)
+        return "s"
+    answers(monkeypatch, ask)
+    if words:
+        monkeypatch.setattr(setup, "_tried", after)
+    code, said = home.run("--planning", *words)
+    assert code == 1 and "Rode de novo" in said and named in said and home.kept() == was and not left_over(tmp_path)
+
+
+@needs_opa
+@pytest.mark.parametrize("how", ["absolute", "relative", "inside", "the one"])
+def test_r207_03_a_domain_by_its_path_is_tried_where_sawe_finds_it(home, tmp_path, monkeypatch, how):
+    home.of_140()
+    there = of_its_own(home, tmp_path, how)
+    asked, judged = [], setup._judged
+    monkeypatch.setattr(setup, "_judged", lambda given: asked.extend(given) or judged(given))
+    domain = home.read("project")["domain"]
+    there = home.domain if how == "the one" else there
+    policy = (there / "policies/consumer.rego").read_bytes()
+    code, said = home.run("--planning", "--yes")
+    assert code == 0, said
+    assert home.read("project")["domain"] == domain and home.plans() == "valid"
+    assert [str(real) for _, _, real in asked] == [str(there / "policies/consumer.rego")]
+    assert (there / "policies/consumer.rego").read_bytes() == (CURRENT if how == "the one" else policy)
+    # And what that one refuses is what stops it.
+    if how != "the one":
+        home.write("project", {**unplanned(home.read("project")), "domain": domain})
+        (there / "policies/consumer.rego").write_bytes(POLICIES["mine, refuses"])
+        code, said = home.run("--planning", "--yes")
+        assert code == 1 and f"política {there / 'policies/consumer.rego'}: recusa" in said
+
+
+def fails(monkeypatch, home, *which, name="replace", error=OSError("the disk is full")):
+    """Those calls fail, counted from 1, of the ones that change what is there: not of the copy where it is tried."""
+    real, calls = getattr(os, name), []
+
+    def one(a, b, **more):
+        if str(home.root.parent) in str(b) or str(home.out) in str(b):
+            calls.append(b)
+            if len(calls) in which:
+                raise error
+        return real(a, b, **more)
+    monkeypatch.setattr(os, name, one)
+    return calls
+
+
+@needs_opa
+@pytest.mark.parametrize("error", [OSError("the disk is full"), KeyboardInterrupt()])
+@pytest.mark.parametrize("link", [False, True])
+def test_r207_04_a_write_that_fails_takes_back_the_ones_before_it(home, tmp_path, monkeypatch, link, error):
+    home.of_140()
+    if link:
+        replaced(home, home.root / "profiles/project.json")
+    was, out = home.kept(), outside(home)
+    calls = fails(monkeypatch, home, 2, error=error)
+    code, said = home.run("--planning", "--yes")
+    assert len(calls) == 3 and code == 1 and "Configuração escrita" not in said
+    assert (home.kept(), outside(home)) == (was, out) and not left_over(tmp_path)
+    if isinstance(error, OSError):
+        assert "the disk is full" in said and "voltou ao que era" in said and str(home.copies()[0]) in said
+
+
+@pytest.mark.parametrize("link", [False, True])
+@pytest.mark.parametrize("nth", [1, 2, 3, 4])
+def test_r207_04_a_conversion_that_fails_brings_back_the_domain_that_left(home, tmp_path, monkeypatch, nth, link):
+    home.old()
+    if link:
+        replaced(home, home.root / "domains/acessilia-orca")
+    was, out = home.kept(), outside(home)
+    fails(monkeypatch, home, nth)
+    code, said = home.run("--yes")
+    assert code == 1 and "voltou ao que era" in said
+    assert (home.kept(), outside(home)) == (was, out) and not left_over(tmp_path)
+
+
+def test_r207_04_a_first_configuration_that_fails_leaves_nothing(home, monkeypatch):
+    fails(monkeypatch, home, 2)
+    assert home.run("--repository", "own/b", "--yes")[0] == 1 and not home.root.exists()
+
+
+@needs_opa
+def test_r207_04_what_cannot_be_prepared_changes_nothing(home, tmp_path, monkeypatch):
+    """The profile is a link to a folder where nobody may write: that is known before the first change."""
+    home.of_140()
+    replaced(home, home.root / "profiles/project.json")
+    was, out, real = home.kept(), outside(home), setup.tempfile.mkstemp
+
+    def mkstemp(*given, dir=None, **more):
+        if dir is not None and Path(dir) == home.out.parent:
+            raise PermissionError(13, "Permission denied", str(dir))
+        return real(*given, dir=dir, **more)
+    monkeypatch.setattr(setup.tempfile, "mkstemp", mkstemp)
+    calls = fails(monkeypatch, home)
+    code, said = home.run("--planning", "--yes")
+    assert code == 1 and "Permission denied" in said and not calls
+    assert (home.kept(), outside(home)) == (was, out) and not left_over(tmp_path)
+
+
+def commands(said):
+    """What it says to run, as a person would paste it: the last ones, that have the path of the copy."""
+    return "\n".join(line for line in said.rpartition(":\n")[2].splitlines() if line.startswith(("  cp ", "  rm ", "  ln ")))
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_r207_04_one_that_cannot_be_taken_back_is_said_with_what_to_do(home, monkeypatch, link):
+    home.old()
+    if link:
+        replaced(home, home.root / "domains/acessilia-orca")
+    was = home.kept()
+    with monkeypatch.context() as broken:
+        # The domain leaves by the first, and could not come back by the second.
+        fails(broken, home, 2, name="rename")
+        fails(broken, home, 2)
+        code, said = home.run("--yes")
+    assert code == 1 and "ficou pela metade" in said and str(home.root / "domains/acessilia-orca") in said and str(home.copies()[0]) in said
+    assert "nada foi escrito" not in said and "voltou ao que era" not in said and "Configuração escrita" not in said
+    assert home.kept() != was
+    subprocess.run(["sh", "-e"], input=commands(said), text=True, check=True)
+    now = home.kept()
+    assert {k: v for k, v in now.items() if k in was} == was
+    assert home.run("--yes")[0] == 0 and home.wrong() == []
+
+
+@needs_opa
+@pytest.mark.parametrize("part", ["profile", "root", "old domain", "in the old domain"])
+def test_r207_05_what_it_says_to_undo_brings_back_bytes_and_links(home, tmp_path, monkeypatch, part):
+    home.out = tmp_path / "o meu 'perfil'"
+    if "domain" in part:
+        home.old()
+        old = home.root / "domains/acessilia-orca"
+        replaced(home, old if part == "old domain" else old / "policies")
+    else:
+        home.of_140()
+        replaced(home, home.root if part == "root" else home.root / "profiles/project.json")
+    was, out, shown = home.kept(), outside(home), []
+    home.pends("done")
+    journal = home.journal.read_bytes()
+    monkeypatch.setattr(setup, "_pending", lambda journal: [])
+    code, said = home.run("--planning", "--dry-run")
+    assert "não troque a pasta" in said and "CÓPIA" in said and commands(said.partition("\nNada foi escrito")[0])  # before the question
+    code, said = home.run("--planning", "--yes")
+    assert code == 0 and "ponha de volta a cópia" not in said and home.kept() != was
+    subprocess.run(["sh", "-e"], input=commands(said.partition("\nConferência")[0]), text=True, check=True)
+    now = home.kept()
+    assert {k: v for k, v in now.items() if v is not None} == {k: v for k, v in was.items() if v is not None}
+    assert outside(home) == out and home.journal.read_bytes() == journal and not left_over(tmp_path)
+
+
+@needs_opa
+def test_r207_05_with_no_link_the_copy_is_enough(home):
+    home.of_140()
+    was = home.kept()
+    code, said = home.run("--planning", "--yes")
+    copy_, = home.copies()
+    assert code == 0 and f"ponha de volta a cópia: {copy_}" in said and "Há links" not in said
+    shutil.rmtree(home.root)
+    copy_.rename(home.root)
+    assert home.kept() == was
+
+
+@needs_opa
+def test_o207_01_what_is_refused_says_the_target_that_was_asked(home):
+    home.of_140()
+    home.policy.write_bytes(POLICIES["mine, refuses"])
+    assert f"perguntada com o alvo {REPO}#1" in home.run("--planning", "--yes")[1]
+
+
+@needs_opa
+def test_o207_02_a_new_profile_that_the_catalog_does_not_serve_is_made_and_that_is_said(home):
+    home.of_140()
+    descriptor = json.loads((home.domain / "domain.json").read_text())
+    descriptor["capabilities"].remove("dispatch_architect")
+    (home.domain / "domain.json").write_text(json.dumps(descriptor))
+    code, said = home.run("--repository", "own/b", "--yes")
+    before, _, _ = said.partition("O que vai mudar")
+    assert code == 0 and (home.root / "profiles/b.json").exists()
+    assert "ainda não vai poder planejar: perfil b: o catálogo dev.review-cycle@2" in before and "dispatch_architect" in before
+
+
+@needs_opa
+def test_o207_03_a_planning_of_null_is_no_catalog(home):
+    home.of_140()
+    was = home.read("project")
+    was["config"]["planning"] = None
+    home.write("project", was)
+    assert home.run("--yes")[0] == 0 and home.read("project") == was
+    code, said = home.run("--planning", "--yes")
+    assert code == 0 and "entra planning (dev.review-cycle@2)" in said and home.plans() == "valid"
