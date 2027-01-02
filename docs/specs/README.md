@@ -22,6 +22,17 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [caso-real.md](1.4.0/caso-real.md) | O relato do caso real |
 | [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
+## Proposta: 1.6.0 (SEP-0008)
+
+Extensibilidade declarativa e experiência de configuração ([SEP-0008](../architecture/sep/sep-0008-extensibilidade-declarativa.md)), com a emenda da [SEP-0002](../architecture/sep/sep-0002-extensibilidade.md#10-emenda-de-02012027). Nada foi ratificado nem implementado.
+
+| Arquivo | O que é |
+| --- | --- |
+| [parecer-p0.md](1.6.0/parecer-p0.md) | A base, o que já existe, o que o protótipo mostrou, o que não ficou provado e a recomendação |
+| [plano.md](1.6.0/plano.md) | Lotes, caminho crítico, qualificação, orçamento, rastreio e riscos |
+| [especificacao-p1.md](1.6.0/especificacao-p1.md) | P1, o primeiro incremento: presets registrados e perfil derivado. [Prompt](1.6.0/prompt-p1.md) e [protótipo](1.6.0/prototipo-presets.patch), descartável |
+| [epico.md](1.6.0/epico.md) | O texto proposto para o épico e para a issue da P1 |
+
 ## Publicada: 1.5.0 (SEP-0007)
 
 As [notas](../releases/1.5.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.5.0) saiu em 01/01/2027, com a wheel `2805be1f…e93e9e`, do commit `b6b916d`, e a wheel baixada dela tem esse SHA-256. Com ela saiu o [painel 0.2.0](https://github.com/A11yDevs/sawe-orca-plugin/releases/tag/v0.2.0).
