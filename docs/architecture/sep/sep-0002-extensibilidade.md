@@ -1,6 +1,6 @@
 # SEP-0002 — Extensibilidade, pacotes, presets e perfis do SAWE
 
-**Estado:** aceita como direção arquitetural; a D-SEP2-1 foi ratificada pelo mantenedor em 21/12/2026. As etapas E1 a E3 são posteriores à 1.0.0 e não têm release comprometida.
+**Estado:** aceita como direção arquitetural; a D-SEP2-1 foi ratificada pelo mantenedor em 21/12/2026. As etapas E1 a E3 são posteriores à 1.0.0 e não têm release comprometida. A [emenda do §10](#10-emenda-de-02012027) está **proposta**, e só vale depois de ratificada.
 **Horizonte:** uma 2.0.0 só existe se houver mudança incompatível justificada. Ela não é data nem número reservado.
 **Relação:** [SEP-0001](sep-0001-escopo-1.0.0.md) (obrigações da 1.0.0) · [current.md](../current.md) (estado implementado)
 
@@ -124,3 +124,52 @@ Nenhuma etapa é promessa de release.
 | D-SEP2-3 | Uma SEP de metodologia só com caso concreto que exija decisões transversais e reuso comprovado. Sem 2.0.0 sem mudança incompatível justificada. | Ratificada pelo mantenedor, 21/12/2026 |
 
 **Regra editorial:** esta SEP muda por evidência e decisão, sem copiar inventários de PRs. O estado do código fica no `current.md`, as obrigações da 1.0.0 na SEP-0001 e as entregas nas issues.
+
+## 10. Emenda de 02/01/2027
+
+**Estado:** proposta, junto com a [SEP-0008](sep-0008-extensibilidade-declarativa.md). Até a ratificação, vale o texto acima. Ratificada, onde ele divergir desta seção, vale esta. Os §§1 a 9 ficam como foram escritos, porque são a história das decisões.
+
+### 10.1 O que deixou de valer
+
+A [SEP-0006](sep-0006-delimitacao-de-responsabilidade.md) retirou do SAWE o despacho, a publicação, os grants e o passo guiado. Por isso:
+
+| Onde | O que dizia | Como se lê agora |
+| --- | --- | --- |
+| §2, núcleo | O núcleo tem a "fronteira de escrita" | A única escrita é o registro no journal. Nada externo é escrito |
+| §3, invariante 3 | "A escrita confere a revisão julgada" | O **registro** confere a revisão julgada. Uma resposta incerta continua sem autorizar repetição |
+| §3, invariante 4 | Ação ligada a "par instalado, implementação" | Ação ligada a transição, capacidade declarada, propósito e contrato de efeito, quando houver. O executor é de fora |
+| §3, invariante 6 | Guardas "da autorização" | Guardas do núcleo, do domínio e da mediação. Não há autorização no SAWE |
+| §3.1, item 2 | O fundamento da operação guiada | O passo guiado saiu. A regra fica: digests separáveis, sem mecanismo paralelo |
+| §3.1, item 3 | A autorização é do despacho | É da plataforma de quem despacha. Nenhum preset trata dela |
+| §4, linha do Rego | "Autorização e admissibilidade" | Só se o consumidor pode perguntar ou registrar |
+| §5, último parágrafo, e §8, questão 2 | A projeção coberta pelo grant | Sem grant, não se aplica. O requisito volta se uma operação sensível for ratificada, como diz a [SEP-0005, §13.5](sep-0005-reflective-composable-capabilities.pt-br.md#135-o-corte-da-140) |
+| §7, E1 e E2 | "Vínculo material com a autorização", "migração de autorização" | Vínculo material com o **plano e a operação registrada**; migração só de perfil |
+
+Os registros antigos, inclusive os da C3g, guardam o sentido que tinham. Nada aqui restaura `sawe-role`, despacho, grant ou autorização.
+
+### 10.2 O que fica mais preciso
+
+- **Host, CTK e preset.** O host compõe implementações confiáveis já registradas. O CTK descreve, valida e invoca capacidades; não resolve domínio, não isola e não orquestra. O preset escolhe entre o que o host registrou.
+- **Formato.** JSONC estrito, com o leitor da SEP-0004, e JSON Schema na qualificação, como na SEP-0003. Responde à parte de formato da questão 5 do §8.
+- **Configuração efetiva.** O §5 já a separa da decisão. Ela também se distingue da base de um plano (SEP-0007, §3.3) e da revisão lida. Uma mudança de configuração não altera o passado nem dissolve uma pendência.
+- **Os passos da resolução** do §5 continuam, sem "fixar a identidade para a operação" como autorização: a identidade é gravada no registro e comparada depois.
+- **Metodologia.** A D-SEP2-3 não muda. Escolher configurações de componentes que existem não cria um objeto de metodologia, e dois presets do mesmo domínio não são o segundo caso concreto que ela pede.
+
+### 10.3 Etapas
+
+| Etapa | Evidência de promoção | Destino |
+| --- | --- | --- |
+| E1 — Contratos | Componentes registrados e pontos tipados; composição inválida recusada; identidade material ligada ao plano e à operação; os dois domínios sem dependência reversa | SEP-0008, 1.6.0 |
+| E2 — Presets locais | Dois presets independentes e úteis; configuração efetiva inspecionável; digests separados; migração de perfil qualificada; operações e evidências preservadas | SEP-0008, 1.6.0 |
+| E3 — Distribuições externas | Como no §7 | Posterior, com caso concreto e sem release |
+
+"Local" na E2 quer dizer de um pacote instalado. A parte entregue pela C3g não conta como E1, porque saiu com os grants. Esta SEP continua sendo direção aceita depois da 1.6.0: publicar a E1 e a E2 não a conclui. A E3 não é a C6 da SEP-0005.
+
+### 10.4 Decisões da emenda
+
+| ID | Decisão | Estado |
+| --- | --- | --- |
+| D-SEP2-4 | As referências a despacho, passo guiado, grant e autorização se leem como no §10.1. O requisito do vínculo do grant só volta com uma operação sensível ratificada. | Proposta |
+| D-SEP2-5 | O formato é JSONC estrito, com JSON Schema na qualificação. | Proposta |
+| D-SEP2-6 | A E1 e a E2, com a evidência do §10.3, vão para a SEP-0008 e a 1.6.0. A E3 continua posterior, sem release. | Proposta |
+| D-SEP2-7 | Mudar a configuração não reescreve evidência nem libera operação. A D-SEP2-3 fica como está. | Proposta |

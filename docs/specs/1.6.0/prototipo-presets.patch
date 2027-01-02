@@ -1,0 +1,885 @@
+diff --git a/examples/documents/documents_demo.py b/examples/documents/documents_demo.py
+index f8ee2fc..5b54c02 100644
+--- a/examples/documents/documents_demo.py
++++ b/examples/documents/documents_demo.py
+@@ -344,6 +344,11 @@ class DocumentsHost:
+ 
+     domain = DOMAIN
+ 
++    @property
++    def presets(self):
++        from sawe import presets
++        return presets.offered((Path(__file__).parent / "presets").glob("*.jsonc"))
++
+     def __init__(self, execution_observer: Any = None):
+         # What reads, and only reads, the state of a recorded execution for ``plan``: installed in code, or none.
+         self.execution_observer = execution_observer
+diff --git a/examples/documents/presets/checked-export.jsonc b/examples/documents/presets/checked-export.jsonc
+new file mode 100644
+index 0000000..0c6cd09
+--- /dev/null
++++ b/examples/documents/presets/checked-export.jsonc
+@@ -0,0 +1,47 @@
++{
++ "schema": "sawe.preset@1",
++ "id": "documents.checked-export",
++ "version": 1,
++ "domain": "documents-demo",
++ "description": "A document is validated before its export.",
++ "config": {
++  "planning": "documents.planning@1",
++  "operations": {
++   "consumers": {
++    "coordinator": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "workflow.plan@1",
++      "workflow.plan.check@1",
++      "planning.verify@1",
++      "host.doctor@1",
++      "domain.list@1",
++      "domain.show@1",
++      "profile.list@1",
++      "profile.show@1",
++      "workflow.next@1",
++      "workflow.register@1",
++      "workflow.track@1"
++     ]
++    },
++    "panel": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "host.doctor@1"
++     ]
++    }
++   }
++  }
++ },
++ "open": [
++  "library",
++  "operations.consumers"
++ ],
++ "required": [
++  "library"
++ ]
++}
+\ No newline at end of file
+diff --git a/src/sawe/composition.py b/src/sawe/composition.py
+index c009bb5..912956b 100644
+--- a/src/sawe/composition.py
++++ b/src/sawe/composition.py
+@@ -92,4 +92,7 @@ class Composition:
+         profile = load_profile(path)
+         definition = resolve_domain(profile, domains_dir)
+         runtime = self.select(definition)
++        from . import consumers, presets
++        profile = presets.resolved(profile, getattr(runtime, "presets", {}), definition.name)
++        consumers.declared(profile.config)
+         return profile, definition, runtime
+diff --git a/src/sawe/presets.py b/src/sawe/presets.py
+new file mode 100644
+index 0000000..5488e32
+--- /dev/null
++++ b/src/sawe/presets.py
+@@ -0,0 +1,110 @@
++"""PROTOTYPE (P0 of 1.6.0, disposable): a preset is a recipe that a host registers; a profile derives from one at most.
++
++Nothing here loads code: a preset is data of a package, and a profile only names one that its host offers.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++from dataclasses import dataclass, replace
++from pathlib import Path
++from typing import Any, Iterable, Mapping
++
++from .machine import MachineError, parse
++from .planning_ir import digest
++from .profile import ProfileError, ProjectProfile
++
++SCHEMA = "sawe.preset@1"
++
++
++class PresetError(ProfileError):
++    def __init__(self, code: str, at: str, message: str):
++        super().__init__(f"{at}: {message}")
++        self.code, self.at = code, at
++
++
++@dataclass(frozen=True)
++class Preset:
++    id: str
++    version: int
++    domain: str
++    description: str
++    config: Mapping[str, Any]
++    open: tuple[str, ...]  # the points that a profile may give, each whole
++    required: tuple[str, ...]
++
++    @property
++    def ref(self) -> str:
++        return f"{self.id}@{self.version}"
++
++    @property
++    def digest(self) -> str:
++        return digest({"id": self.id, "version": self.version, "domain": self.domain, "config": self.config,
++                       "open": sorted(self.open), "required": sorted(self.required)})
++
++
++def load(path: Path) -> Preset:
++    try:
++        told = parse(path.read_bytes())
++    except MachineError as exc:
++        raise PresetError("PRESET_INVALID", path.name, str(exc)) from None
++    keys = {"schema", "id", "version", "domain", "description", "config", "open", "required"}
++    if not isinstance(told, dict) or set(told) != keys or told["schema"] != SCHEMA:
++        raise PresetError("PRESET_INVALID", path.name, "not the form of a preset")
++    if not set(told["required"]) <= set(told["open"]):
++        raise PresetError("PRESET_INVALID", path.name, "what is required has to be open")
++    return Preset(told["id"], told["version"], told["domain"], told["description"], told["config"], tuple(told["open"]), tuple(told["required"]))
++
++
++def offered(paths: Iterable[Path]) -> dict[str, Preset]:
++    found: dict[str, Preset] = {}
++    for one in map(load, sorted(paths)):
++        if one.ref in found:
++            raise PresetError("PRESET_DUPLICATE", one.ref, "registered twice")
++        found[one.ref] = one
++    return found
++
++
++def _points(config: Mapping[str, Any], open_: Iterable[str], at: str = "") -> Iterable[tuple[str, Any]]:
++    """What a profile gives, by the point that it is of. One that leads to an open point is only a way to it."""
++    for key, value in config.items():
++        here = f"{at}{key}"
++        if here in open_:
++            yield here, value
++        elif isinstance(value, Mapping) and any(o.startswith(f"{here}.") for o in open_):
++            yield from _points(value, open_, f"{here}.")
++        else:
++            raise PresetError("OVERRIDE_NOT_OPEN", f"config.{here}", "the preset does not leave this to a profile")
++
++
++def resolved(profile: ProjectProfile, presets: Mapping[str, Preset], domain: str) -> ProjectProfile:
++    if profile.preset is None:
++        return profile
++    if (found := presets.get(profile.preset)) is None:
++        raise PresetError("PRESET_UNKNOWN", "preset", f"{profile.preset!r} is not offered here: {', '.join(sorted(presets)) or 'none'}")
++    if found.domain != domain:
++        raise PresetError("PRESET_DOMAIN", "preset", f"{found.ref} is of {found.domain}")
++    config = json.loads(json.dumps(found.config))
++    given = dict(_points(profile.config, found.open))
++    if missing := sorted(set(found.required) - set(given)):
++        raise PresetError("PARAMETER_MISSING", f"config.{missing[0]}", "the preset needs it")
++    for point, value in given.items():
++        *way, last = point.split(".")
++        into = config
++        for name in way:
++            into = into.setdefault(name, {})
++        into[last] = value
++    return replace(profile, config=config, given=tuple(sorted(given)))
++
++
++def identity(profile: ProjectProfile, domain: Any, policy: Path, record_machine: Any = None) -> dict[str, str]:
++    """Each part apart, so that what changed is told. The workflow is what a judgement of the work rests on."""
++    config = {**profile.config, **({"operations": {k: v for k, v in profile.config["operations"].items() if k != "consumers"}}
++                                   if isinstance(profile.config.get("operations"), Mapping) else {})}
++    consumers = ((profile.config.get("operations") or {}).get("consumers") or {})
++    parts = {"workflow": digest({"domain": domain.name, "config": config}),
++             "consumers": digest({n: sorted(c["capabilities"]) for n, c in consumers.items()}),
++             "components": digest({"domain": [domain.name, domain.version, sorted(domain.capabilities)],
++                                   "machine": getattr(record_machine, "digest", None)}),
++             "policy": hashlib.sha256(policy.read_bytes()).hexdigest() if policy.is_file() else "absent"}
++    return {"sha256": digest(parts), **parts}
+diff --git a/src/sawe/profile.py b/src/sawe/profile.py
+index d65ae59..be8e5bb 100644
+--- a/src/sawe/profile.py
++++ b/src/sawe/profile.py
+@@ -27,6 +27,8 @@ class ProjectProfile:
+     file: Path
+     domain: str
+     config: Mapping[str, Any]
++    preset: str | None = None
++    given: tuple[str, ...] = ()  # the points of the preset that the profile gave
+ 
+ 
+ def load_profile(path: Path) -> ProjectProfile:
+@@ -39,10 +41,10 @@ def load_profile(path: Path) -> ProjectProfile:
+         raise ProfileError(f"invalid JSON in {path}: {exc}") from None
+     if not isinstance(data, dict):
+         raise ProfileError("profile must be an object")
+-    extra = sorted(set(data) - {"schema_version", "name", "domain", "config"})
++    extra = sorted(set(data) - {"schema_version", "name", "domain", "config", *(("preset",) if data.get("schema_version") == 2 else ())})
+     if extra:
+         raise ProfileError(f"profile: unknown keys: {', '.join(extra)}")
+-    if type(data.get("schema_version")) is not int or data["schema_version"] != SCHEMA_VERSION:
++    if type(data.get("schema_version")) is not int or data["schema_version"] not in (1, 2):
+         raise ProfileError(f"unsupported schema_version (expected {SCHEMA_VERSION})")
+     name, domain = data.get("name"), data.get("domain")
+     if not isinstance(name, str) or not name.strip():
+@@ -63,7 +65,7 @@ def load_profile(path: Path) -> ProjectProfile:
+         wrong = ProfileError(f"profile {name}: {exc}")
+         wrong.code = exc.code
+         raise wrong from None
+-    return ProjectProfile(name=name, file=path, domain=domain, config=config)
++    return ProjectProfile(name=name, file=path, domain=domain, config=config, preset=data.get("preset"))
+ 
+ 
+ def resolve_domain(profile: ProjectProfile, domains_dir: Path) -> Domain:
+diff --git a/src/sawe_orca/presets/by-impact.jsonc b/src/sawe_orca/presets/by-impact.jsonc
+new file mode 100644
+index 0000000..79b105b
+--- /dev/null
++++ b/src/sawe_orca/presets/by-impact.jsonc
+@@ -0,0 +1,283 @@
++{
++ "schema": "sawe.preset@1",
++ "id": "dev.review-by-impact",
++ "version": 1,
++ "domain": "software-development",
++ "description": "The reviews that each class of change needs, by what it touches.",
++ "config": {
++  "lifecycle": [
++   "implementation",
++   "technical_review",
++   "architectural_review",
++   "reassessment",
++   "merge"
++  ],
++  "variants": {
++   "impact": {
++    "declaration": "Architectural impact",
++    "stages": [
++     "architectural_review"
++    ]
++   },
++   "classes": {
++    "feat": {},
++    "security": {},
++    "fix": {
++     "omits": [
++      "architectural_review"
++     ]
++    },
++    "refactor": {
++     "omits": [
++      "architectural_review"
++     ]
++    },
++    "perf": {
++     "omits": [
++      "architectural_review"
++     ]
++    },
++    "chore": {
++     "omits": [
++      "architectural_review"
++     ]
++    },
++    "revert": {
++     "omits": [
++      "architectural_review"
++     ]
++    },
++    "test": {
++     "omits": [
++      "architectural_review"
++     ],
++     "paths": [
++      "tests/*",
++      "*/tests/*",
++      "docs/*",
++      "*.md"
++     ]
++    },
++    "docs": {
++     "omits": [
++      "technical_review",
++      "architectural_review"
++     ],
++     "paths": [
++      "docs/*",
++      "*.md"
++     ]
++    },
++    "ci": {
++     "omits": [
++      "technical_review"
++     ],
++     "paths": [
++      ".github/*",
++      "docs/*",
++      "*.md"
++     ]
++    },
++    "plan": {
++     "omits": [
++      "technical_review"
++     ],
++     "paths": [
++      "docs/*",
++      "*.md"
++     ]
++    }
++   },
++   "conditions": [
++    {
++     "name": "architecture_or_contract",
++     "paths": [
++      "docs/adr/*",
++      "docs/aep/*",
++      "docs/architecture/*",
++      "docs/constitution*",
++      "design-proposals/*",
++      "schemas/*",
++      "*/schemas/*",
++      ".github/rulesets/*"
++     ],
++     "requires": [
++      "architectural_review"
++     ]
++    },
++    {
++     "name": "security",
++     "paths": [
++      "SECURITY*",
++      ".github/workflows/security.yml",
++      ".github/workflows/codeql.yml"
++     ],
++     "requires": [
++      "technical_review",
++      "architectural_review"
++     ]
++    },
++    {
++     "name": "breaking_change",
++     "flags": [
++      "breaking_change"
++     ],
++     "requires": [
++      "technical_review",
++      "architectural_review"
++     ]
++    }
++   ]
++  },
++  "report_stages": {
++   "implementation-report": "implementation",
++   "technical-review": "technical_review",
++   "architectural-review": "architectural_review",
++   "architectural-reassessment": "reassessment"
++  },
++  "decision_map": {
++   "MERGE_NOT_RECOMMENDED": "corrections",
++   "AWAITING_VALIDATION": "validation",
++   "MERGE_RECOMMENDED": "maintainer_review"
++  },
++  "acp_versions": [
++   "1.0"
++  ],
++  "planning": "dev.review-cycle@2",
++  "operations": {
++   "consumers": {
++    "coordinator": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "workflow.next@1",
++      "workflow.register@1",
++      "workflow.associate@1",
++      "workflow.track@1",
++      "workflow.reconcile@1",
++      "workflow.plan@1",
++      "workflow.plan.check@1"
++     ]
++    },
++    "panel": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "host.doctor@1",
++      "workflow.plan@1"
++     ]
++    },
++    "planner": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.plan@1",
++      "workflow.plan.check@1"
++     ]
++    }
++   },
++   "roles": {
++    "developer": {
++     "capability": "dispatch_developer",
++     "profiles": [
++      "developer"
++     ],
++     "writes": true
++    },
++    "reviewer": {
++     "capability": "dispatch_reviewer",
++     "profiles": [
++      "reviewer"
++     ]
++    },
++    "architect": {
++     "capability": "dispatch_architect",
++     "profiles": [
++      "architect"
++     ]
++    }
++   },
++   "purposes": {
++    "implementation": {
++     "role": "developer",
++     "reports": [
++      "implementation-report"
++     ],
++     "effects": [
++      "head_advanced",
++      "report_published"
++     ]
++    },
++    "correction": {
++     "role": "developer",
++     "reports": [
++      "correction-report"
++     ],
++     "effects": [
++      "report_published",
++      "findings_answered"
++     ]
++    },
++    "technical_review": {
++     "role": "reviewer",
++     "reports": [
++      "technical-review"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    },
++    "architectural_review": {
++     "role": "architect",
++     "reports": [
++      "architectural-review"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    },
++    "reassessment": {
++     "role": "architect",
++     "reports": [
++      "architectural-reassessment"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    }
++   },
++   "compliance": {
++    "*": {
++     "profile": [
++      "satisfied",
++      "unknown"
++     ],
++     "runtime": [
++      "satisfied",
++      "unknown"
++     ],
++     "model": [
++      "satisfied",
++      "unknown"
++     ]
++    }
++   }
++  }
++ },
++ "open": [
++  "repository",
++  "integration_branches",
++  "required_checks",
++  "acp_validator",
++  "acp_validator_python",
++  "acp_role_types",
++  "report_links",
++  "finding_links",
++  "operations.consumers",
++  "variants.conditions"
++ ],
++ "required": [
++  "repository"
++ ]
++}
+\ No newline at end of file
+diff --git a/src/sawe_orca/presets/full-review.jsonc b/src/sawe_orca/presets/full-review.jsonc
+new file mode 100644
+index 0000000..51884b4
+--- /dev/null
++++ b/src/sawe_orca/presets/full-review.jsonc
+@@ -0,0 +1,165 @@
++{
++ "schema": "sawe.preset@1",
++ "id": "dev.full-review",
++ "version": 1,
++ "domain": "software-development",
++ "description": "Every change has the two reviews.",
++ "config": {
++  "lifecycle": [
++   "implementation",
++   "technical_review",
++   "architectural_review",
++   "reassessment",
++   "merge"
++  ],
++  "report_stages": {
++   "implementation-report": "implementation",
++   "technical-review": "technical_review",
++   "architectural-review": "architectural_review",
++   "architectural-reassessment": "reassessment"
++  },
++  "decision_map": {
++   "MERGE_NOT_RECOMMENDED": "corrections",
++   "AWAITING_VALIDATION": "validation",
++   "MERGE_RECOMMENDED": "maintainer_review"
++  },
++  "acp_versions": [
++   "1.0"
++  ],
++  "planning": "dev.review-cycle@2",
++  "operations": {
++   "consumers": {
++    "coordinator": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "workflow.next@1",
++      "workflow.register@1",
++      "workflow.associate@1",
++      "workflow.track@1",
++      "workflow.reconcile@1",
++      "workflow.plan@1",
++      "workflow.plan.check@1"
++     ]
++    },
++    "panel": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.status@1",
++      "workflow.operation@1",
++      "host.doctor@1",
++      "workflow.plan@1"
++     ]
++    },
++    "planner": {
++     "capabilities": [
++      "workflow.context@1",
++      "workflow.plan@1",
++      "workflow.plan.check@1"
++     ]
++    }
++   },
++   "roles": {
++    "developer": {
++     "capability": "dispatch_developer",
++     "profiles": [
++      "developer"
++     ],
++     "writes": true
++    },
++    "reviewer": {
++     "capability": "dispatch_reviewer",
++     "profiles": [
++      "reviewer"
++     ]
++    },
++    "architect": {
++     "capability": "dispatch_architect",
++     "profiles": [
++      "architect"
++     ]
++    }
++   },
++   "purposes": {
++    "implementation": {
++     "role": "developer",
++     "reports": [
++      "implementation-report"
++     ],
++     "effects": [
++      "head_advanced",
++      "report_published"
++     ]
++    },
++    "correction": {
++     "role": "developer",
++     "reports": [
++      "correction-report"
++     ],
++     "effects": [
++      "report_published",
++      "findings_answered"
++     ]
++    },
++    "technical_review": {
++     "role": "reviewer",
++     "reports": [
++      "technical-review"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    },
++    "architectural_review": {
++     "role": "architect",
++     "reports": [
++      "architectural-review"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    },
++    "reassessment": {
++     "role": "architect",
++     "reports": [
++      "architectural-reassessment"
++     ],
++     "effects": [
++      "report_published"
++     ]
++    }
++   },
++   "compliance": {
++    "*": {
++     "profile": [
++      "satisfied",
++      "unknown"
++     ],
++     "runtime": [
++      "satisfied",
++      "unknown"
++     ],
++     "model": [
++      "satisfied",
++      "unknown"
++     ]
++    }
++   }
++  }
++ },
++ "open": [
++  "repository",
++  "integration_branches",
++  "required_checks",
++  "acp_validator",
++  "acp_validator_python",
++  "acp_role_types",
++  "report_links",
++  "finding_links",
++  "operations.consumers"
++ ],
++ "required": [
++  "repository"
++ ]
++}
+\ No newline at end of file
+diff --git a/src/sawe_orca/runtime.py b/src/sawe_orca/runtime.py
+index 9b5a513..fbb1916 100644
+--- a/src/sawe_orca/runtime.py
++++ b/src/sawe_orca/runtime.py
+@@ -195,6 +195,11 @@ class OrcaRuntime:
+ 
+     domain = DOMAIN
+ 
++    @property
++    def presets(self):
++        from sawe import presets
++        return presets.offered((Path(__file__).parent / "presets").glob("*.jsonc"))
++
+     @staticmethod
+     def parameters(capability: str, given: Mapping[str, Any]) -> dict[str, Any]:
+         if capability == "workflow.register@1":
+diff --git a/tests/test_p0_presets.py b/tests/test_p0_presets.py
+new file mode 100644
+index 0000000..e152328
+--- /dev/null
++++ b/tests/test_p0_presets.py
+@@ -0,0 +1,168 @@
++"""P0 of 1.6.0, disposable."""
++import json, shutil, functools
++from dataclasses import replace
++import pytest
++from acp_fixtures import *  # noqa
++from sawe import presets, planning
++from sawe.domain import load_domain
++from sawe.profile import ProjectProfile, load_profile
++from sawe_orca.runtime import OrcaRuntime
++from test_plan_check import Asked, CHECK, PLAN, ended, steps
++from test_planning_basis import reassessment
++
++import sys
++print = functools.partial(print, file=open("p0-presets.txt", "a"), flush=True)
++ROOT = Path(__file__).resolve().parents[1]
++FULL, IMPACT = "dev.full-review@1", "dev.review-by-impact@1"
++CFG = {"repository": REPO, "required_checks": ["tests"], "operations": {"consumers": {"planner": {"capabilities": ["workflow.context@1", "workflow.next@1", PLAN, CHECK]}}}}
++
++
++def put(path, preset, name="p", config=CFG, text=None):
++    (path / "profiles").mkdir(exist_ok=True)
++    (path / f"profiles/{name}.json").write_text(text or json.dumps({"schema_version": 2, "name": name, "domain": "software-development", "preset": preset, "config": config}))
++
++
++def fix(blocking):
++    pull = PullRequest()
++    pull.title, pull.files, pull.body = "fix: x", ["src/a.py"], "## Why\n\nArchitectural impact: none\n"
++    pull.report("implementation-report")
++    pull.report("technical-review", [finding()] if blocking is True else [])
++    if blocking == "moved": pull.head = H2
++    return pull
++
++
++@pytest.mark.parametrize("blocking", [False, True, "moved"])
++@pytest.mark.parametrize("preset", [FULL, IMPACT])
++def test_a(tmp_path, capsys, preset, blocking):
++    s = Asked(tmp_path, capsys, fix(blocking), planning_ref="dev.review-cycle@2", capabilities=("dispatch_developer", "dispatch_reviewer", "dispatch_architect", "publish_review"))
++    put(tmp_path, preset)
++    now = s.ask("workflow.context@1", stages=True)["result"]["now"]
++    plan = s.ask(PLAN)
++    cor = s.check("request_correction", goal="correction_awaiting_reassessment")
++    print("\nA", preset, blocking, "| next", now["next"], now["next_kind"],
++          "| missing", [x["stage"] for x in now["stages"]["path"] if x["missing"]],
++          "| plan", plan["status"], (plan.get("result") or plan.get("details"))["status"], [x["action"] for x in (plan.get("result") or {}).get("steps", [])],
++          "| check", ended(cor))
++
++
++def test_b_base(tmp_path, capsys):
++    s = Asked(tmp_path, capsys, reassessment(), planning_ref="dev.review-cycle@2", capabilities=("dispatch_developer", "dispatch_reviewer", "dispatch_architect", "publish_review"))
++    put(tmp_path, FULL); a = s.ask(PLAN)["result"]
++    put(tmp_path, IMPACT); b = s.ask(PLAN)["result"]
++    put(tmp_path, FULL, config={**CFG, "required_checks": ["tests", "lint"]}); c = s.ask(PLAN)["result"]
++    print("\nB base full", a["base"]["sha256"][:12], "impact", b["base"]["sha256"][:12], "checks", c["base"]["sha256"][:12])
++    put(tmp_path, IMPACT)
++    print("B check of the plan of full under by-impact:", ended(s.check(*[x["action"] for x in a["steps"]], based_on=a["base"]["sha256"])))
++
++
++def ident(path, name="p"):
++    from sawe.composition import Composition
++    define = path / "domains"
++    p, d, r = Composition([OrcaRuntime()]).resolve(path / f"profiles/{name}.json", define)
++    return p, presets.identity(p, d, d.directory / "policies/consumer.rego", r.record_machine)
++
++
++def test_c_identity(tmp_path, capsys):
++    Asked(tmp_path, capsys, fix(False))
++    put(tmp_path, FULL); p, one = ident(tmp_path)
++    put(tmp_path, FULL, text=json.dumps({"config": dict(reversed(list(CFG.items()))), "preset": FULL, "domain": "software-development", "name": "p", "schema_version": 2}, indent=7))
++    assert ident(tmp_path)[1] == one
++    # by hand, without a preset: the same effective configuration has the same identity
++    (tmp_path / "profiles/h.json").write_text(json.dumps({"schema_version": 1, "name": "h", "domain": "software-development", "config": p.config}))
++    assert ident(tmp_path, "h")[1] == one
++    told = {}
++    for what, cfg, pre in (("preset", CFG, IMPACT), ("checks", {**CFG, "required_checks": ["lint"]}, FULL),
++                      ("consumers", {**CFG, "operations": {"consumers": {"x": {"capabilities": [PLAN]}}}}, FULL)):
++        put(tmp_path, pre, config=cfg); n = ident(tmp_path)[1]
++        told[what] = sorted(k for k in n if n[k] != one[k])
++    put(tmp_path, FULL); f = tmp_path / "domains/software-development/policies/consumer.rego"; f.write_text(f.read_text() + "\n# x\n")
++    n = ident(tmp_path)[1]; told["policy"] = sorted(k for k in n if n[k] != one[k])
++    print("\nC", told)
++
++
++@pytest.mark.parametrize("change, code", [
++    ({"preset": "dev.none@1"}, "PRESET_UNKNOWN"), ({"preset": "documents.checked-export@1"}, "PRESET_UNKNOWN"),
++    ({"config": {**CFG, "lifecycle": ["merge"]}}, "OVERRIDE_NOT_OPEN"), ({"config": {**CFG, "module": "os"}}, "OVERRIDE_NOT_OPEN"),
++    ({"config": {**CFG, "operations": {"roles": {}}}}, "OVERRIDE_NOT_OPEN"), ({"config": {}}, "PARAMETER_MISSING")])
++def test_d_refusals(tmp_path, capsys, change, code):
++    s = Asked(tmp_path, capsys, fix(False))
++    put(tmp_path, FULL, text=json.dumps({"schema_version": 2, "name": "p", "domain": "software-development", "preset": FULL, "config": CFG, **change}))
++    with pytest.raises(presets.PresetError) as e:
++        ident(tmp_path)
++    assert e.value.code == code
++    got = s.ask(PLAN); assert got["status"] != "ok" and s.made == []
++
++
++def test_e_lossless(capsys):
++    """The two profiles that are distributed, as presets with overrides."""
++    from sawe.composition import Composition
++    offered = OrcaRuntime().presets
++    size = lambda c: len(json.dumps(c, indent=2).splitlines())
++    for name in ("acessilia-observe", "acessilia-toolbox-observe"):
++        old = load_profile(ROOT / f"integration/profiles/{name}.json")
++        mine = {"repository": old.config["repository"], "variants": {"conditions": old.config["variants"]["conditions"]}}
++        new = presets.resolved(replace(old, preset=IMPACT, config=mine), offered, old.domain)
++        assert new.config == old.config
++        print("\nE", name, size(old.config), "->", size(mine), "lines")
++
++
++def test_f_documents(tmp_path, capsys):
++    from sawe import capabilities
++    from test_documents import demo; DocumentsHost = demo.DocumentsHost
++    src = ROOT / "examples/documents"
++    for d in ("domains", "library"):
++        shutil.copytree(src / d, tmp_path / d)
++    (tmp_path / "profiles").mkdir()
++    (tmp_path / "profiles/d.json").write_text(json.dumps({"schema_version": 2, "name": "d", "domain": "documents-demo", "preset": "documents.checked-export@1", "config": {"library": "../library"}}))
++    def ask(n, **v):
++        capabilities.main(["--profile", "d", "--consumer", "coordinator", n, json.dumps(v)], runtimes=[DocumentsHost()], config_dir=tmp_path, state_dir=tmp_path / "s")
++        return json.loads(capsys.readouterr().out)
++    p = ask(PLAN, target="report"); c = ask(CHECK, target="report", steps=steps("decide_export")); v = ask(CHECK, target="report", goal="validated", steps=steps("extract", "validate"))
++    print("\nF", p["status"], (p.get("result") or p.get("details"))["status"], ended(c), ended(v), (tmp_path / "s").exists())
++
++
++@pytest.mark.parametrize("kind", ["unproven", "noncompliant"])
++def test_g_open_operation(tmp_path, capsys, kind):
++    """What holds a work, after the configuration is another."""
++    from test_managed import Desk, TARGET
++    desk = Desk(tmp_path, capsys)
++    dispatch = desk.host.dispatch(1, None, runtime="pi") if kind == "noncompliant" else desk.host.dispatch(1, "reviewer")
++    if kind == "unproven":
++        desk.pull.report("implementation-report")
++        op = desk.register(dispatch, "technical_review")["operation_id"]
++        desk.host.finish(dispatch); desk.track(op)
++    else:
++        op = desk.register(dispatch)["operation_id"]
++        desk.deliver(dispatch); desk.host.finish(dispatch)
++    def see(label):
++        t = desk.next(); o = (t["operations"] or t["settled_operations"] or [{}])[0]
++        print("G", kind, label, "| next", t["next"], t["next_kind"], "| eligible", [x["name"] for x in t["transitions"] if x["eligible"]], "| op", {k: o.get(k) for k in ("state", "objective", "compliance", "unresolved")})
++    old = (tmp_path / "profiles/p.json").read_text()
++    strict = json.loads(old); strict["config"]["operations"] = {**strict["config"]["operations"], "compliance": {}}
++    (tmp_path / "profiles/p.json").write_text(json.dumps(strict))
++    if kind != "unproven": desk.track(op)
++    see("strict rules")
++    row = Journal(tmp_path / "state/journal.db").get(op)
++    for preset in (FULL, IMPACT):
++        put(tmp_path, preset, config={**CFG})
++        see(preset)
++    assert Journal(tmp_path / "state/journal.db").get(op)["observation"] == row["observation"]
++
++
++def test_h_bad_files(tmp_path):
++    good = (ROOT / "src/sawe_orca/presets/full-review.jsonc").read_text()
++    for what, text in (("comment", "// x\n" + good), ("twice", good.replace('"version": 1,', '"version": 1, "version": 1,')), ("unknown key", good.replace('"version": 1,', '"version": 1, "import": "os",')), ("big", good + " " * 70000)):
++        f = tmp_path / "x.jsonc"; f.write_text(text)
++        try: print("H", what, "accepted; same digest:", presets.load(f).digest == presets.load(ROOT / "src/sawe_orca/presets/full-review.jsonc").digest)
++        except presets.PresetError as e: print("H", what, e.code, str(e)[:80])
++
++
++def test_i_alias(tmp_path, capsys):
++    from test_managed import Desk, TARGET
++    desk = Desk(tmp_path, capsys)
++    d = desk.host.dispatch(1, "reviewer"); desk.pull.report("implementation-report")
++    op = desk.register(d, "technical_review")["operation_id"]; desk.host.finish(d); desk.track(op)
++    for preset in (FULL, IMPACT):
++        put(tmp_path, preset, name="q")
++        t = desk.run("next", TARGET, "--profile", "q")
++        print("I another profile", preset, t["next"], t["next_kind"], [x["name"] for x in t["transitions"] if x["eligible"]], [o["operation_id"] == op for o in t["operations"]])
