@@ -40,7 +40,7 @@ Mudar só a configuração e o estado não basta: o `install.sh` escolhe a pasta
 3. **Copia a configuração sem deixar saída.** Um link, absoluto ou relativo, passa a apontar para uma cópia do destino dentro da pasta do teste. Um domínio que um perfil nomeia por caminho também é copiado, e o caminho, trocado na cópia. No fim, nenhum caminho da cópia, resolvido, sai da pasta. Se sobrar um, o roteiro para.
 4. **Copia o journal** como diz o §2.2.
 5. **Instala** com as quatro variáveis, `SAWE_WHEEL`, `SAWE_WHEEL_SHA256` e `SAWE_NO_SETUP=1`. O `sawe-setup --planning` roda depois, à parte, pelo caminho completo da candidata e com as mesmas variáveis.
-6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações de todos os workspaces, porque não se sabe se o Orca as apaga ao remover o plugin, e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
+6. **Aponta o painel** para a `sawe`, a configuração e o estado do teste, em workspaces de teste. Antes, anota as preferências do plugin, as associações de todos os workspaces, porque o Orca as apaga ao remover o plugin, e a lista "Acompanhados", que são do Orca e não da pasta. No fim, devolve-as. Desligar e remover o plugin são conferidos por último, avisados, e a versão em uso é reposta.
 7. **Compara com o passo 2.** Nada mudou, salvo o que outro agente fez no journal nesse meio-tempo, que é dito: um registro a mais, ou uma operação que avançou. Um registro que some, um evento reescrito ou outra forma do journal é falha.
 
 O `gh` e o Orca são os de verdade, e a SAWE só os lê. O roteiro é um script que mostra o que fará e pergunta antes. Ele é testado antes em pasta temporária, com um perfil que é link absoluto para fora.
@@ -81,7 +81,13 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 
 **A rodada, em `f9a6cbc`: não aceito.** Das 42 conferências, 25 passaram, uma falhou, a P14, pelo plano da issue, e 16 não foram testadas: as que pedem o mantenedor, deixadas para o painel corrigido; as que dependem de um fato que não aconteceu (P3 a P6 e P18); a P16, sem ver a página aberta; e religar o plugin, que pede outra aprovação no Orca. A instalação em uso ficou igual: comandos, configuração e journal. Ninguém além do agente respondeu às conferências. Visto também: **retirar o plugin apaga no Orca as associações dele,** que foram refeitas pelo que estava anotado.
 
-**Conferido em `69613dd`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. Falta ver o plano de uma issue em um Orca real. O commit do merge é registrado aqui.
+**Conferido em `69613dd`, o topo da PR 19, com a mesma wheel.** Q10: 207 testes do painel, nenhum pulado; os 7 de contrato com a 1.4.0 publicada; a página; e as respostas gravadas, refeitas, são as do repositório. Q11 e Q12: o arquivo com a lista de consultas, o dos endereços e comandos e o dos sinais não mudaram desde `845010a`, e os resultados da tabela valem. **O commit da nova rodada é `42005b112f818277bbaeb1b17b6954f2bc208355`,** a `main` do painel com as PRs [19](https://github.com/A11yDevs/sawe-orca-plugin/pull/19) e [20](https://github.com/A11yDevs/sawe-orca-plugin/pull/20). De `69613dd` até ele só mudaram o roteiro do aceite e uma frase do `isolated.py`, e a conferência continua valendo.
+
+**A segunda rodada, em `42005b1`: incompleto, sem nenhuma falha.** Das 42 conferências, 37 passaram e 5 não foram testadas. O plano respondeu em um trabalho associado pela issue e em outro pela PR. O mantenedor conferiu teclado, zoom, temas, VoiceOver, cópia, endereço e a perda da rede; o script e o agente, o resto. A instalação em uso ficou igual: comandos, configuração e journal. O relato, com quem conferiu cada passo, está no [aceite do painel](https://github.com/A11yDevs/sawe-orca-plugin/blob/main/docs/aceite.md).
+
+**As cinco que faltam** são P3 a P6 e P18: um agente que termina, um que para em um bloqueio, um à espera de resposta, uma operação em andamento e uma mudança desde a última vez. Elas pedem trabalho de verdade, e o ambiente isolado não o tem. Como a D-P7-4 só pede a instalação depois de uma parte isolada inteira, seguir com elas para o caso real é decisão do mantenedor. **Ele decidiu em 01/01/2027: instalar e vê-las no caso real.** Até lá, a parte da R7-04 que depende delas não está demonstrada no Orca real.
+
+**Instalado de verdade (passo 7), em 01/01/2027,** com o mesmo par e a autorização do mantenedor. Antes foram guardados a configuração, um retrato íntegro do journal e a wheel da 1.4.0. Depois da SAWE e do painel, a configuração e o journal estavam iguais; o mantenedor viu a lista do `sawe-setup --planning` e a aprovou, e mudaram só os perfis e a linha da política que aceita `workflow.plan.check@1`. `host.diagnose@1` e `host.doctor@1` passaram. No painel, com os dados em uso, passaram I3, I4, N2, 1 a 4, P7, P13 e P14, conferidas pelo agente. Falta o [caso real](roteiro-caso-real.md).
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
@@ -115,13 +121,13 @@ O roteiro é o `docs/aceite.md` do painel, com as conferências novas de cada lo
 - teclado, zoom de 200%, menor largura e VoiceOver;
 - desligar, religar e remover o plugin, com perfis e journals iguais aos de antes.
 
-**Limites conhecidos,** ditos no relato e nas notas: com duas janelas, o Orca informa às duas o mesmo workspace (OR-9); workspaces em outra máquina estão fora da 1.5; e, se o perfil não planeja, o painel não sabe dizer que é por isso (D-P4-9).
+**Limites conhecidos,** ditos no relato e nas notas: com duas janelas, o Orca informa às duas o mesmo workspace (OR-9); workspaces em outra máquina estão fora da 1.5; e, se o perfil não planeja, o painel não sabe dizer que é por isso (D-P4-9). Em um workspace sem associação, o painel pode dizer "Há uma operação pendente neste lugar" de uma operação que terminou sem prova e que outra já substituiu: `workflow.status@1` a lista assim, e só `workflow.context@1` diz da substituição. É igual na 1.4.0.
 
 **O que não se fizer é "não testado",** e não é limite nem aprovação. Os estados `blocked` e `waiting` de um agente são conferidos aqui, como a P2 diz. Se não aparecerem, a parte da R7-04 que depende deles fica "não demonstrada" no Orca real, ao lado da prova com o Orca simulado, e publicar assim é decisão do mantenedor.
 
 ## 4. Caso real
 
-Segue o [roteiro da 1.4.0](../1.4.0/piloto.md) e o [§7 do plano](plano.md#7-o-caso-real): uma issue que já seria feita, escolhida pelo mantenedor, sem achado provocado. O relato acrescenta:
+O [roteiro](roteiro-caso-real.md) segue o [da 1.4.0](../1.4.0/piloto.md) e o [§7 do plano](plano.md#7-o-caso-real): uma issue que já seria feita, escolhida pelo mantenedor, sem achado provocado. O relato acrescenta:
 
 - cada sequência proposta, quem propôs, a resposta e se ela mudou uma decisão;
 - o que o planejador e o coordenador consultaram, cada um pelo seu consumidor (D-P7-6);
