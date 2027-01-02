@@ -1,6 +1,6 @@
 # Caso real da 1.5.0: roteiro
 
-**Estado:** pronto. Começa quando o mantenedor escolher a issue e autorizar. As regras são as da [candidata](candidata.md#4-caso-real) e do [piloto da 1.4.0](../1.4.0/piloto.md). É um relato exploratório de **um** caso.
+**Estado:** seguido em 01/01/2027, com a autorização do mantenedor. O [relato](caso-real.md) diz o que aconteceu. As regras são as da [candidata](candidata.md#4-caso-real) e do [piloto da 1.4.0](../1.4.0/piloto.md). É um relato exploratório de **um** caso.
 
 ## A issue
 

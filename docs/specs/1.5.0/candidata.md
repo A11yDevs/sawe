@@ -87,7 +87,9 @@ Enquanto só se consulta, os registros do journal ficam iguais. Os arquivos `-wa
 
 **As cinco que faltam** são P3 a P6 e P18: um agente que termina, um que para em um bloqueio, um à espera de resposta, uma operação em andamento e uma mudança desde a última vez. Elas pedem trabalho de verdade, e o ambiente isolado não o tem. Como a D-P7-4 só pede a instalação depois de uma parte isolada inteira, seguir com elas para o caso real é decisão do mantenedor. **Ele decidiu em 01/01/2027: instalar e vê-las no caso real.** Até lá, a parte da R7-04 que depende delas não está demonstrada no Orca real.
 
-**Instalado de verdade (passo 7), em 01/01/2027,** com o mesmo par e a autorização do mantenedor. Antes foram guardados a configuração, um retrato íntegro do journal e a wheel da 1.4.0. Depois da SAWE e do painel, a configuração e o journal estavam iguais; o mantenedor viu a lista do `sawe-setup --planning` e a aprovou, e mudaram só os perfis e a linha da política que aceita `workflow.plan.check@1`. `host.diagnose@1` e `host.doctor@1` passaram. No painel, com os dados em uso, passaram I3, I4, N2, 1 a 4, P7, P13 e P14, conferidas pelo agente. Falta o [caso real](roteiro-caso-real.md).
+**Instalado de verdade (passo 7), em 01/01/2027,** com o mesmo par e a autorização do mantenedor. Antes foram guardados a configuração, um retrato íntegro do journal e a wheel da 1.4.0. Depois da SAWE e do painel, a configuração e o journal estavam iguais; o mantenedor viu a lista do `sawe-setup --planning` e a aprovou, e mudaram só os perfis e a linha da política que aceita `workflow.plan.check@1`. `host.diagnose@1` e `host.doctor@1` passaram. No painel, com os dados em uso, passaram I3, I4, N2, 1 a 4, P7, P13 e P14, conferidas pelo agente.
+
+**O caso real (passo 8)** terminou no mesmo dia, com este par e sem defeito que o parasse ([relato](caso-real.md)). Nele passaram P3, P6 e P18. P4 e P5 continuam não demonstradas no Orca real.
 
 Conferido em 01/01/2027, em Linux x86_64 com Python 3.13:
 
@@ -184,3 +186,20 @@ A tabela diz a prova exigida. O passo 9 a repete com o resultado de cada uma, o 
 | R7-08 | Q13; Q9, para a avaliação de plano sem efeito; Q11, para o painel; e Q8, para o journal |
 
 Um critério sem prova fica aberto, e só o mantenedor decide publicar com ressalva.
+
+### 7.1 O resultado
+
+O par é o do [§2.4](#24-o-par-qualificado): a SAWE em `b6b916d` e o painel em `42005b1`.
+
+| Critério | Estado | Onde está a prova, e o que falta |
+| --- | --- | --- |
+| R7-01 | Demonstrado | SEP-0007 ratificada, decisões de cada lote ratificadas nos merges, e a `v1.4.0` publicada de `0b61578`, sem código da 1.5 |
+| R7-02 | Demonstrado | Q9, nos dois domínios |
+| R7-03 | **Demonstrado em parte** | Os dois consumidores usaram o contrato no [caso real](caso-real.md), e uma resposta mudou um despacho. Mas o coordenador fez as consultas dos dois: não houve agente planejador. Os exemplos por papel e a recusa fora da lista estão no parecer e em Q13 |
+| R7-04 | **Demonstrado em parte** | Q10, Q11 e 40 das 42 conferências no Orca real. Não demonstrado ali: um agente `blocked` (P4) e um `waiting` (P5), provados só com o Orca simulado |
+| R7-05 | Demonstrado | D-SEP7-07 |
+| R7-06 | Demonstrado | Q1 a Q8, as mutações focais na PR de cada lote, os dois commits, os SHA-256 e as [notas](../../releases/1.5.0.md) |
+| R7-07 | Demonstrado | O [relato](caso-real.md), com o mesmo par do começo ao fim |
+| R7-08 | Demonstrado | Q13, Q9, Q11 e Q8; e, no aceite, o journal em uso ficou igual |
+
+**O que o mantenedor decide antes de publicar:** aceitar as duas partes não demonstradas, da R7-03 e da R7-04, ditas nas notas, ou pedir que sejam vistas antes.
