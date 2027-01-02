@@ -176,7 +176,7 @@ As setas apontam no sentido dos imports. Não há import inverso, e `examples/do
 **Árvore `rules/` (#35).**
 - Cada `.clp` está na pasta `rules/` ao lado do módulo que o nomeia, com os mesmos bytes, `defmodule`, nomes de manifesto, versões e ordem de carga. Os digests das regras e os resultados não mudaram.
 - O módulo nomeia cada arquivo por um caminho fixo, `Path(__file__).parent / "rules" / "<nome>.clp"`.
-- `pyproject.toml` empacota `rules/*.clp` de cada pacote (e, desde a SEP-0004, `machines/*.jsonc`). `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
+- `pyproject.toml` empacota `rules/*.clp` de cada pacote, `machines/*.jsonc` e, desde a P1 da 1.6.0, os `presets/*.jsonc` do pacote que os oferece. `tests/test_packaging.py` confere que toda regra está numa pasta `rules/` de um pacote e é nomeada pelo módulo ao lado, e que todo preset está numa pasta `presets/` oferecida pelo host ao lado e só é lido por `sawe.presets`. A lista de regras e as guardas de vocabulário do núcleo percorrem as subpastas.
 - `examples/documents/rules/documents.clp` é a regra do exemplo documental, carregada pelo `documents_demo.py` ao lado.
 
 **Decisões deste recorte.**
@@ -298,6 +298,43 @@ sawe --profile P --consumer C workflow.operation@1 '{"operation":"ctx_…"}'
 - **Operação que o próprio SAWE despachou, até a 1.3.0.** É mostrada, acompanhada, conciliada e contada como a registrada (`tests/test_native_operations.py`). Se tem contrato, é julgada pelo que está gravado: sem a chamada da publicação, fica sem prova, e a publicação sozinha não a prova.
 
 Chaves opcionais de `config` do perfil: `acp_validator`/`acp_validator_python`, `report_links`, `finding_links`, `variants`, `required_checks`, `human_stages` (padrão `["merge"]`) e `transitions` (substitui as transições padrão; precondições explícitas são obrigatórias). Os perfis de referência estão em `integration/profiles/`.
+
+<a id="presets"></a>
+## Presets e perfil derivado (1.6.0, P1)
+
+Um **preset** é uma receita versionada, em dados de um pacote, que um host oferece no campo opcional `presets` de `sawe.composition.Runtime`, por `id@versão`. O arquivo fica em `presets/` ao lado do módulo do host e é JSONC estrito (`sawe.machine.parse`): comentários são aceitos, chave repetida, número fora do inteiro de até nove dígitos, mais de 64 KiB e mais de 16 níveis são recusados. A forma é:
+
+```jsonc
+{
+  "schema": "sawe.preset@1",
+  "id": "dev.full-review", "version": 1,
+  "domain": "software-development",
+  "description": "Toda mudança passa pelas duas revisões.",
+  "config": { /* o que um perfil do domínio aceita em config */ },
+  "open": ["repository", "operations.consumers"],
+  "required": ["repository"]
+}
+```
+
+- `open` são os **pontos** abertos: caminhos de chaves separados por pontos a partir de `config`, sem repetição e sem um ponto dentro de outro. `required` é um subconjunto dos abertos.
+- O JSON Schema de teste em `tests/fixtures/presets/preset.schema.json` garante a forma estrutural do arquivo (as oito chaves, `schema`, padrões de `id` e de ponto, `version` no intervalo, `config` objeto e `minLength: 1` de `domain` e `description`). As recusas semânticas ficam só com o leitor `sawe.presets`: `required` fora de `open`, ponto aberto dentro de outro, caminho aberto através de valor que não é objeto, `domain` ou `description` só com espaços e a gramática de números estritos em `config` (inteiros não negativos de até nove dígitos, sem fracionários). Chave repetida, tamanho máximo e profundidade também só o leitor vê.
+- Um preset fora da forma, ou dois arquivos com o mesmo `id@versão`, são `PRESET_INVALID` e só atingem quem nomeia um preset. Um preset é lido e conferido quando pedido; um arquivo errado não derruba perfis sem preset.
+- Os presets distribuídos são `dev.full-review@1` (de `new.json`), `dev.review-by-impact@1` (dos perfis da Acessília, sem as condições daqueles repositórios: as genéricas são `security`, com `SECURITY*`, e `breaking_change`) e `documents.checked-export@1` (do exemplo documental). Nos de software são abertos `repository`, `issue`, `integration_branches`, `required_checks`, `acp_validator`, `acp_validator_python`, `acp_role_types`, `report_links`, `finding_links` e `operations.consumers`; no segundo, também `variants.conditions`; no documental, `library` e `operations.consumers`. Exigidos: `repository` nos de software e `library` no documental. Trocar `variants.conditions` troca a lista inteira. Os digests dos presets publicados ficam em `tests/fixtures/presets/digests.json` e são conferidos em teste.
+- Um **perfil da versão 2** (`"schema_version": 2`) tem `name`, `domain`, `preset` obrigatório com `id@versão` e `config`; aceita comentários e é lido pelo leitor estrito, com as mesmas recusas de forma de um valor do preset. `approved` e `expires_at` continuam recusados, como na versão 1. Um perfil da versão 1 continua lido pelo leitor JSON comum, exatamente como antes, e aceita o que o estrito recusa.
+- A resolução fica em um só lugar (`sawe.presets.resolved`), por onde passam `composition.resolve`, `_described`, `doctor_profile` e a conferência do `sawe-setup`. O valor do perfil em um ponto aberto **substitui o ponto inteiro**, inclusive se for lista, objeto ou `null`; não há mistura. Um valor do perfil que só leva a um ponto aberto tem de ser objeto. O que está fora dos abertos é recusado, também com o valor igual ao do preset. O resultado é a configuração inteira em `config`, como antes, e o perfil sabe de qual preset veio (`preset` e os pontos dados).
+- Depois da resolução, os consumidores declarados são julgados como na versão 1 (`CONSUMERS_INVALID`, `ROLE_ACTIONS`). Um preset não altera plano, operação nem journal; identidade, base do plano e `sawe-setup` com presets são de lotes seguintes.
+
+| Código | Quando | Onde o texto aparece |
+| --- | --- | --- |
+| `PRESET_UNKNOWN` | O perfil nomeia um preset que o host não oferece, ou outra versão dele; o texto lista os oferecidos do domínio | `host.whoami@1` diz o código; `host.diagnose@1`, `preset: ...` |
+| `PRESET_DOMAIN` | O preset oferecido é de outro domínio que não o nome resolvido do perfil | `preset: ...` |
+| `PRESET_INVALID` | O arquivo do preset está fora da forma, ou dois têm o mesmo `id@versão` | `host.diagnose@1`, com o nome do arquivo ou o `id@versão` |
+| `OVERRIDE_NOT_OPEN` | O perfil traz um valor fora dos pontos abertos, ou um não objeto no caminho de um ponto | `config.CAMINHO: ...` |
+| `PARAMETER_MISSING` | Falta um ponto exigido | `config.PONTO: ...` |
+
+Um perfil fora da forma continua `PROFILE_UNREADABLE`. Um perfil que só é olhado, de um domínio que a composição não serve, sem host não tem preset e é recusado (`PRESET_UNKNOWN`), não um erro interno. O `sawe-setup` confere um perfil da versão 2 já resolvido e nunca o muda; criar e migrar um perfil com preset é da P4.
+
+**A 1.5.0 não lê um perfil da versão 2:** `schema_version: 2` é recusado por ela como `PROFILE_UNREADABLE`, sem efeito. Para voltar a ela, ponha de volta a cópia do perfil da versão 1; o journal serve às duas.
 
 <a id="observacao-e-contexto-f10"></a>
 ## Observação e contexto (F10)
@@ -616,7 +653,7 @@ São 17 nomes, um para cada consulta e cada registro local ([o que recebem e res
 - **`register`:** não há revisão a comparar. A execução, a finalidade, os achados e o que já está registrado são conferidos antes de gravar. A unidade de trabalho, se ainda não está guardada, é a preparação; depois tudo é conferido e julgado de novo, e a execução é adotada em uma transação. O mesmo pedido outra vez responde `created: false`, sem evento. Outra finalidade, outro alvo ou outros achados para a mesma execução são `RECORDED_OTHERWISE`, e nada muda. Um pedido recusado antes da preparação não cria nem a pasta de estado. Cada gravação confere, na própria transação, o que foi lido antes: a preparação não toca na unidade se a execução já foi registrada, e a adoção só vale se a unidade ainda é do perfil de quem pede. Se algo mudou, nada é gravado e tudo é lido de novo. No exemplo documental, o recibo é validado como recibo, com o ID da execução, qualquer que seja o nome dela.
 - **Atribuição:** cada transação de um pedido por nome grava também, para cada operação que tocou, um evento `requested`, com o consumidor declarado, a capacidade e os tipos dos eventos que ela causou. `workflow.operation@1` mostra em `events[].by`; `null` é o que veio de dentro do SAWE ou de um comando de antes da 1.4.0. `workflow.next@1` guarda só a unidade de trabalho, que não tem histórico, e por isso não tem atribuição. O consumidor é o declarado (`assurance: "declared"`): não prova quem pediu.
 - **Política:** `policies/consumer.rego`, no domínio, com a decisão em `data.sawe.consumer.decision`. Recebe `consumer`, `kind`, `operation` e, de uma operação, o que a máquina disse. Não é a que decide os efeitos. Pode negar, e não abre o que o perfil não listou. Sem o arquivo, tudo que chega a ela é recusado. Cada domínio tem a sua, no mesmo pacote Rego, e por isso `opa check` e `opa test` rodam um domínio por vez.
-- **Runtime:** diz a máquina em `record_machine`, os fatos em `record_facts`, o alvo do perfil em `own_target` e as entradas do domínio em `inputs`. Só com um `register` que aceita `mediated` a execução de outro é registrada por nome. Sem isso continua válido, e as capacidades que precisam disso não existem nele.
+- **Runtime:** diz a máquina em `record_machine`, os fatos em `record_facts`, o alvo do perfil em `own_target`, as entradas do domínio em `inputs` e, desde a P1 da 1.6.0, os presets que oferece em `presets` (opcional; sem ele, nenhum). Só com um `register` que aceita `mediated` a execução de outro é registrada por nome. Sem isso continua válido, e as capacidades que precisam disso não existem nele.
 - **Perfil:** alvo, operação, despacho, perfil e domínio são conferidos antes da política. O que é de outro perfil responde como o que não existe. De outro perfil só se diz quantas operações pendentes há e, de uma que disputa o mesmo alvo, o ID, o estado e a capacidade. `context`, `plan` e `plan.check` continuam a considerar toda operação.
 - **Registro:** pede `--mode execute`, e não entra em uma composição. Se falha, o journal é lido de novo: só há `error` se nada mudou; senão é `uncertain`, com o que se sabe. Nada é repetido.
 - **Saída de erro:** uma frase fixa por código. O texto de uma exceção não sai. Um `why` só sai se é um código que o domínio declara (`reasons`, no runtime); se não é, `why_withheld: true` diz que há uma razão que não é mostrada. Nada na `sawe` a mostra.

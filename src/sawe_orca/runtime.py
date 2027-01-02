@@ -16,17 +16,18 @@ import tempfile
 import time
 from contextlib import closing
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from sawe import context as contexts
-from sawe import planning, planning_basis, stateful_observation, supersession
+from sawe import planning, planning_basis, presets, stateful_observation, supersession
 from sawe.coordination import OUTCOME, Problem, held, holding, released
 from sawe.journal import ACTIVE, SLOT_STATES, Journal, JournalError, JournalReading, RecordedOtherwise, StaleError
 from sawe.layout import ConfigLayout
 from sawe.machine import Machine
-from sawe.profile import ProfileError, ProjectProfile, load_profile, resolve_domain
+from sawe.profile import ProfileError, ProjectProfile, resolve_domain
 from sawe.managed import OPEN_STATES, UNPROVEN, admitted, assess, compatibility, comply, next_state, unaccepted
 from sawe.mediation import Prepared
 from sawe.transitions import validate_transitions
@@ -194,6 +195,10 @@ class OrcaRuntime:
     """Composition of the software domain with Orca, GitHub, ACP and the agent runtimes."""
 
     domain = DOMAIN
+
+    @cached_property
+    def presets(self):
+        return presets.offered(Path(__file__).parent / "presets")
 
     @staticmethod
     def parameters(capability: str, given: Mapping[str, Any]) -> dict[str, Any]:
@@ -1230,16 +1235,35 @@ class OrcaRuntime:
         return checks
 
     @staticmethod
-    def doctor_profile(layout: ConfigLayout, name: str) -> list[Mapping[str, Any]]:
+    def doctor_profile(layout: ConfigLayout, profile: ProjectProfile | str) -> list[Mapping[str, Any]]:
         """Whether the validator of ACP that this profile names runs: without it no report is judged. It is asked of an empty envelope, and
-        what it answers of that does not matter. A profile that cannot be read is told by who looks at the installation."""
+        what it answers of that does not matter. A profile that cannot be read is told by who looks at the installation.
+        It receives the profile already resolved; a name is still taken and resolved here for a direct call."""
         try:
-            profile = load_profile(layout.profile(name))
+            if not isinstance(profile, ProjectProfile):
+                raw = presets.read(layout.profile(profile))
+                definition = resolve_domain(raw, layout.domains_dir)
+                profile = presets.resolved(raw, presets.offered(Path(__file__).parent / "presets"), definition.name)
+        except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
+            return []
+        # Another domain is not judged by the rules of software: its own runtime is the one that doctors it. For a profile of
+        # this domain the rules are read first, as CE-08 requires; the domain check after them still refuses a wrong descriptor.
+        reference = profile.domain
+        if reference.endswith("/") or "/" in reference:
+            try:
+                if resolve_domain(profile, layout.domains_dir).name != DOMAIN:
+                    return []
+            except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
+                return []
+        elif reference != DOMAIN:
+            return []
+        OrcaRuntime._rules(profile)
+        try:
             if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):
                 return []
         except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
             return []
-        check, python = {"check": f"profile:{name}:acp-validator", "ok": True}, profile.config.get("acp_validator_python")
+        check, python = {"check": f"profile:{profile.name}:acp-validator", "ok": True}, profile.config.get("acp_validator_python")
         if not isinstance(path, str) or not isinstance(python, (str, type(None))):
             return [{**check, "ok": False, "detail": "acp_validator and acp_validator_python have to be text"}]
         try:

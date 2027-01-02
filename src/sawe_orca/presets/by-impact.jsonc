@@ -1,0 +1,266 @@
+{
+  "schema": "sawe.preset@1",
+  "id": "dev.review-by-impact",
+  "version": 1,
+  "domain": "software-development",
+  "description": "A revisão que a classe, os arquivos e o impacto pedem. Trocar variants.conditions substitui a lista inteira: copie as condições que quiser manter.",
+  "config": {
+    "lifecycle": [
+      "implementation",
+      "technical_review",
+      "architectural_review",
+      "reassessment",
+      "merge"
+    ],
+    "variants": {
+      "impact": {
+        "declaration": "Architectural impact",
+        "stages": [
+          "architectural_review"
+        ]
+      },
+      "classes": {
+        "feat": {},
+        "security": {},
+        "fix": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "refactor": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "perf": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "chore": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "revert": {
+          "omits": [
+            "architectural_review"
+          ]
+        },
+        "test": {
+          "omits": [
+            "architectural_review"
+          ],
+          "paths": [
+            "tests/*",
+            "*/tests/*",
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "docs": {
+          "omits": [
+            "technical_review",
+            "architectural_review"
+          ],
+          "paths": [
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "ci": {
+          "omits": [
+            "technical_review"
+          ],
+          "paths": [
+            ".github/*",
+            "docs/*",
+            "*.md"
+          ]
+        },
+        "plan": {
+          "omits": [
+            "technical_review"
+          ],
+          "paths": [
+            "docs/*",
+            "*.md"
+          ]
+        }
+      },
+      "conditions": [
+        {
+          "name": "security",
+          "paths": [
+            "SECURITY*"
+          ],
+          "requires": [
+            "technical_review",
+            "architectural_review"
+          ]
+        },
+        {
+          "name": "breaking_change",
+          "flags": [
+            "breaking_change"
+          ],
+          "requires": [
+            "technical_review",
+            "architectural_review"
+          ]
+        }
+      ]
+    },
+    "report_stages": {
+      "implementation-report": "implementation",
+      "technical-review": "technical_review",
+      "architectural-review": "architectural_review",
+      "architectural-reassessment": "reassessment"
+    },
+    "decision_map": {
+      "MERGE_NOT_RECOMMENDED": "corrections",
+      "AWAITING_VALIDATION": "validation",
+      "MERGE_RECOMMENDED": "maintainer_review"
+    },
+    "acp_versions": [
+      "1.0"
+    ],
+    "planning": "dev.review-cycle@2",
+    "operations": {
+      "consumers": {
+        "coordinator": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "workflow.next@1",
+            "workflow.register@1",
+            "workflow.associate@1",
+            "workflow.track@1",
+            "workflow.reconcile@1",
+            "workflow.plan@1",
+            "workflow.plan.check@1"
+          ]
+        },
+        "panel": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "host.doctor@1",
+            "workflow.plan@1"
+          ]
+        },
+        "planner": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.plan@1",
+            "workflow.plan.check@1"
+          ]
+        }
+      },
+      "roles": {
+        "developer": {
+          "capability": "dispatch_developer",
+          "profiles": [
+            "developer"
+          ],
+          "writes": true
+        },
+        "reviewer": {
+          "capability": "dispatch_reviewer",
+          "profiles": [
+            "reviewer"
+          ]
+        },
+        "architect": {
+          "capability": "dispatch_architect",
+          "profiles": [
+            "architect"
+          ]
+        }
+      },
+      "purposes": {
+        "implementation": {
+          "role": "developer",
+          "reports": [
+            "implementation-report"
+          ],
+          "effects": [
+            "head_advanced",
+            "report_published"
+          ]
+        },
+        "correction": {
+          "role": "developer",
+          "reports": [
+            "correction-report"
+          ],
+          "effects": [
+            "report_published",
+            "findings_answered"
+          ]
+        },
+        "technical_review": {
+          "role": "reviewer",
+          "reports": [
+            "technical-review"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        },
+        "architectural_review": {
+          "role": "architect",
+          "reports": [
+            "architectural-review"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        },
+        "reassessment": {
+          "role": "architect",
+          "reports": [
+            "architectural-reassessment"
+          ],
+          "effects": [
+            "report_published"
+          ]
+        }
+      },
+      "compliance": {
+        "*": {
+          "profile": [
+            "satisfied",
+            "unknown"
+          ],
+          "runtime": [
+            "satisfied",
+            "unknown"
+          ],
+          "model": [
+            "satisfied",
+            "unknown"
+          ]
+        }
+      }
+    }
+  },
+  "open": [
+    "repository",
+    "issue",
+    "integration_branches",
+    "required_checks",
+    "acp_validator",
+    "acp_validator_python",
+    "acp_role_types",
+    "report_links",
+    "finding_links",
+    "operations.consumers",
+    "variants.conditions"
+  ],
+  "required": [
+    "repository"
+  ]
+}

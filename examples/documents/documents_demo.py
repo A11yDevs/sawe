@@ -25,6 +25,7 @@ import json
 import sys
 import time
 from contextlib import closing
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Collection, Mapping
 
@@ -343,6 +344,11 @@ class DocumentsHost:
     """Composition of this domain with local files. It reads them, and runs nothing."""
 
     domain = DOMAIN
+
+    @cached_property
+    def presets(self):
+        from sawe import presets
+        return presets.offered(Path(__file__).parent / "presets")
 
     def __init__(self, execution_observer: Any = None):
         # What reads, and only reads, the state of a recorded execution for ``plan``: installed in code, or none.

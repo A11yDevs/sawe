@@ -1207,3 +1207,47 @@ reasons contains "ELSEWHERE" if { input.action.name == "workflow.plan.check@1"; 
     assert code == 1 and home.kept() == was and said.count(": recusa ") == 2
     assert "recusa workflow.plan.check@1 de planner (ELSEWHERE), perguntada com o alvo org/a#1, org/c#1\n" in said
     assert "recusa workflow.plan.check@1 de coordinator (ELSEWHERE), perguntada com o alvo org/b#1\n" in said
+
+
+# --- P1 of 1.6.0: a profile of version 2 is checked already resolved, and never changed here ---------------------------------------------
+
+def v2_profile(domain="software-development", preset="dev.full-review@1", **config):
+    return {"schema_version": 2, "name": "preset", "domain": domain, "preset": preset, "config": config}
+
+
+def test_pr11_a_v2_profile_stays_byte_for_byte_and_the_v1_beside_it_is_as_before(home):
+    home.of_140()
+    path = home.root / "profiles/preset.json"
+    text = "// a profile of version 2 may have comments\n" + json.dumps(v2_profile(repository=REPO))
+    path.write_text(text, encoding="utf-8")
+    before = path.read_bytes()
+    code, said = home.run("--yes")
+    assert code == 0 and path.read_bytes() == before
+    old, was = home.read("project"), home.kept()
+    code, said = home.run("--planning", "--yes")
+    assert code == 0 and path.read_bytes() == before
+    if home.read("project") == old:  # the first run may already have touched it, as before
+        assert home.kept() != was
+    assert home.read("project")["config"]["planning"] == "dev.review-cycle@2"
+    assert "planner" in home.read("project")["config"]["operations"]["consumers"]
+    files = home.files()
+    for words in ((), ("--planning",)):
+        code, said = home.run("--yes", *words)
+        assert code == 0 and "nada a mudar" in said and home.files() == files and path.read_bytes() == before
+
+
+def test_pr11_a_v2_profile_that_is_refused_stops_everything_and_is_named(home):
+    home.of_140()
+    for name, profile in (
+            ("unknown", v2_profile(repository=REPO, preset="dev.none@1")),
+            ("closed", v2_profile(repository=REPO, lifecycle=["merge"])),
+            ("missing", {"schema_version": 2, "name": "missing", "domain": "software-development",
+                         "preset": "dev.full-review@1", "config": {}})):
+        profile["name"] = name
+        path = home.root / f"profiles/{name}.json"
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        was = home.files()
+        for words in (("--yes",), ("--planning", "--yes")):
+            code, said = home.run(*words)
+            assert code == 1 and f"perfil {name}" in said and home.files() == was
+        path.unlink()

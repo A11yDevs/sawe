@@ -387,7 +387,8 @@ def test_ce_08_every_method_that_takes_a_profile_reads_its_rules_before_anything
         with pytest.raises(ValueError, match="take authorization out"):
             own(**given)
         asked.append(name)
-    assert {"next", "context", "plan", "register", "track"} <= set(asked) and ("associate" in asked) is (host == "software")
+    expected = {"next", "context", "plan", "register", "track"} | ({"doctor_profile"} if host == "software" else set())
+    assert expected <= set(asked) and ("associate" in asked) is (host == "software")
 
 
 @pytest.mark.parametrize("field", ["approved", "expires_at"])

@@ -1,0 +1,47 @@
+{
+  "schema": "sawe.preset@1",
+  "id": "documents.checked-export",
+  "version": 1,
+  "domain": "documents-demo",
+  "description": "Um documento é validado antes de ser exportado.",
+  "config": {
+    "operations": {
+      "consumers": {
+        "coordinator": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "workflow.plan@1",
+            "workflow.plan.check@1",
+            "planning.verify@1",
+            "host.doctor@1",
+            "domain.list@1",
+            "domain.show@1",
+            "profile.list@1",
+            "profile.show@1",
+            "workflow.next@1",
+            "workflow.register@1",
+            "workflow.track@1"
+          ]
+        },
+        "panel": {
+          "capabilities": [
+            "workflow.context@1",
+            "workflow.status@1",
+            "workflow.operation@1",
+            "host.doctor@1"
+          ]
+        }
+      }
+    },
+    "planning": "documents.planning@1"
+  },
+  "open": [
+    "library",
+    "operations.consumers"
+  ],
+  "required": [
+    "library"
+  ]
+}
