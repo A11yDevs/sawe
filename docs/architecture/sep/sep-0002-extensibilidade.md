@@ -172,4 +172,4 @@ Os registros antigos, inclusive os da C3g, guardam o sentido que tinham. Nada aq
 | D-SEP2-4 | As referências a despacho, passo guiado, grant e autorização se leem como no §10.1. O requisito do vínculo do grant só volta com uma operação sensível ratificada. | Proposta |
 | D-SEP2-5 | O formato é JSONC estrito, com JSON Schema na qualificação. | Proposta |
 | D-SEP2-6 | A E1 e a E2, com a evidência do §10.3, vão para a SEP-0008 e a 1.6.0. A E3 continua posterior, sem release. | Proposta |
-| D-SEP2-7 | Mudar a configuração não reescreve evidência nem libera operação. A D-SEP2-3 fica como está. | Proposta |
+| D-SEP2-7 | Mudar a configuração, ou um componente dela, não reescreve evidência nem libera operação, também a registrada sem identidade (SEP-0008, §4.2). A D-SEP2-3 fica como está. | Proposta |

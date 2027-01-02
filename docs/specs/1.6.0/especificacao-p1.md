@@ -1,6 +1,6 @@
 # P1: presets registrados e perfil derivado
 
-**Estado:** proposta, à espera da ratificação da [SEP-0008](../../architecture/sep/sep-0008-extensibilidade-declarativa.md) e de autorização própria. **Base:** `main@c48f511`. **Anexos:** [prompt](prompt-p1.md) e [protótipo](prototipo-presets.patch), descartável.
+**Estado:** proposta, à espera da ratificação da [SEP-0008](../../architecture/sep/sep-0008-extensibilidade-declarativa.md) e de autorização própria. **Base:** o código de `main@c48f511`. Quem começar confere se `main` mudou nos arquivos tocados e, se mudou, relata antes. **Anexos:** [prompt](prompt-p1.md) e [protótipo](prototipo-presets.patch), descartável.
 
 ## 1. O problema
 

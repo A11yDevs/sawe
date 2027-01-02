@@ -87,7 +87,7 @@ O **documental**, com um preset próprio e o mesmo núcleo, respondeu os três c
 
 ### Dois defeitos de hoje, que a 1.6.0 precisa fechar
 
-1. **O plano não vê a troca.** Em uma reavaliação devida, os dois presets deram a **mesma base**, e o plano feito sob um foi aceito como `valid` sob o outro. Com a configuração na base, veio `stale` (essa linha a mais não está no patch).
+1. **O plano não vê a troca.** Em uma reavaliação devida, os dois presets deram a **mesma base**, e o plano feito sob um foi aceito como `valid` sob o outro. Com a configuração na base, veio `stale` (essa linha a mais não está no patch). Trocar um componente sem mudar o perfil não foi testado.
 2. **A troca libera.** Uma entrega provada por um worker de perfil desconhecido, sob regras estritas, prende o trabalho: o próximo passo é reconciliar. Trocado o perfil pelo `full-review`, que aceita o desconhecido, o próximo passo passou a ser a revisão técnica. Nada foi reescrito no journal, mas a pendência sumiu. Editar o perfil à mão faz o mesmo hoje.
 
 Já uma operação com o efeito **não provado** continuou prendendo tudo, com os dois presets e também a partir de outro perfil do mesmo repositório.
@@ -117,9 +117,15 @@ Python 3.13, OPA 1.23.2, contêiner Linux. A diferença entre as colunas é ruí
 
 ## 6. O que não ficou provado
 
-- **A regra da D-SEP8-07.** O defeito foi mostrado, e a correção, não. A P2 começa por um protótipo dela, inclusive da saída para quem fica preso.
+Os dois defeitos do §4 foram **reproduzidos.** As soluções abaixo são **propostas.**
+
+- **A regra da D-SEP8-07.** A P2 começa por um protótipo dela, com troca de pacote e de perfil e com o journal reaberto.
+- **A saída de quem fica preso.** A superação da SEP-0006 solta só a falta de prova do objetivo. No segundo defeito, o que prendia era uma checagem de método, e a superação sozinha **não** a solta. Nenhuma saída foi demonstrada para esse caso.
+- **As operações de antes da 1.6.0.** Elas não guardam as regras do registro. Não se sabe quantas passariam a prender, nem se há uma referência confiável do que valia antes da mudança.
+- **A cobertura da base.** Lido no código: ela já cobre o catálogo e os requisitos das transições, e não a configuração nem a versão do domínio. Falta a matriz da P2.
 - **Troca no meio de um registro.** Lido no código: cada processo resolve a configuração uma vez, e nada a confere de novo antes de gravar.
-- **Que a 1.5.0 lê um journal com a identidade gravada.** O formato não muda, mas falta o teste.
+- **Que a 1.5.0 lê um journal com a identidade gravada.** O formato não muda, mas falta o teste. Mesmo que leia, ela ignora a proteção nova: ler não autoriza voltar a operar com ela.
+- **Duas instalações do SAWE ou do painel ao mesmo tempo no Orca.** O aceite isolado da 0.2.0 foi serial.
 - **`sawe-setup` com presets.** Lido, e não prototipado.
 - **Painel.** A viabilidade é de leitura: as duas consultas cabem no cliente atual e não pedem API nova do Orca. Nenhuma tela foi feita.
 - A suíte inteira sobre o protótipo.
@@ -151,7 +157,7 @@ Nenhum requisito obrigatório foi rebaixado. A [matriz](plano.md#4-rastreio) diz
 ## 9. Decisões do mantenedor
 
 1. **Ratificar a SEP-0008 e a emenda da SEP-0002,** pelo merge desta documentação. Três itens merecem leitura com atenção:
-   - **D-SEP8-07:** trocar a configuração nunca libera uma operação. O preço é que aceitar um desconhecido depois do fato passa a exigir outra tentativa que prove o efeito, e não uma edição no perfil.
+   - **D-SEP8-07:** trocar a configuração nunca libera uma operação. O preço é que editar o perfil deixa de resolver uma pendência. A falta de prova se resolve com outra tentativa que prove o efeito; uma violação de método, só pela regra e evidência próprias dela. Uma operação antiga, sem regras guardadas, pode passar a prender onde a 1.5.0 a deixava passar; a P2 mede isso e, se não houver saída, traz a escolha a você antes do merge.
    - **D-SEP8-13:** a primeira revisão e a correção pedida por você continuam fora do catálogo na 1.6.0. Recomendo tratá-las à parte, porque são regra nova do processo.
    - **D-SEP8-08:** sem grafo.
 2. **Autorizar a P1,** em separado.
