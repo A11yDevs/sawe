@@ -109,11 +109,12 @@ def test_every_file_of_rules_is_named_in_the_source_next_to_it():
 
 
 def test_the_rules_and_the_machines_go_in_the_package():
-    """``rules/*.clp`` and ``machines/*.jsonc`` are package data of every package that has them, and besides them only what ``sawe-setup`` copies
-    and the list of what ``install.sh`` installs are."""
+    """``rules/*.clp`` and ``machines/*.jsonc`` are package data of every package that has them; presets are package data of the host
+    that offers them. Besides them only what ``sawe-setup`` copies and the list of what ``install.sh`` installs are."""
     data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert data == {"*": ["rules/*.clp", "machines/*.jsonc"],
-                    "sawe_orca": ["domains/*/domain.json", "domains/*/policies/*.rego", "profiles/*.json", "policies.json", "requirements.txt"]}
+                    "sawe_orca": ["domains/*/domain.json", "domains/*/policies/*.rego", "presets/*.jsonc", "profiles/*.json",
+                                  "policies.json", "requirements.txt"]}
     for file in [*SRC.rglob("*.clp"), *SRC.rglob("*.jsonc")]:
         assert (file.parent.parent / "__init__.py").is_file(), file
 
@@ -182,30 +183,49 @@ def test_q1_11_nothing_that_runs_imports_the_qualification():
 
 # How the owner of a machine names its file: a fixed one, in the folder ``machines`` next to the module (SEP-0004, E2-10).
 MACHINE = re.compile(r'Machine\.load\(Path\(__file__\)\.parent / "machines" / "(\w+\.jsonc)"\)')
+# How a host offers the presets next to it: the folder ``presets``, read only by ``sawe.presets``.
+PRESET = re.compile(r'presets\.offered\(Path\(__file__\)\.parent / "presets"\)')
 
 
 def test_q2d_10_nothing_that_runs_reads_a_table_in_jsonc_nor_needs_what_checks_one():
-    """Only a machine is read from JSONC, and only by ``sawe.machine``, which needs nothing that is installed for it."""
+    """Only a machine is read from JSONC, by ``sawe.machine``; only a preset is read from JSONC, by ``sawe.presets``, which needs nothing
+    that is installed for it. No other module reads JSONC."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     asked = {name: [d for d in needed if "jsonschema" in d] for name, needed in
              {"": project["dependencies"], **project["optional-dependencies"]}.items()}
     assert asked.pop("dev") == ["jsonschema>=4.18,<5"] and not any(asked.values())
     files = [f for d in (SRC, ROOT / "examples") for f in d.rglob("*") if f.is_file() and f.suffix != ".pyc"
              and not any(part.endswith(".egg-info") for part in f.parts)]  # what a build says of the files is none of them
-    assert files and not [f for f in files if f.suffix == ".jsonc" and f.parent.name != "machines"]
-    assert not [f for f in files if b".jsonc" in (MACHINE.sub("", f.read_text(encoding="utf-8")).encode()
-                                                  if f.suffix == ".py" else f.read_bytes())]
+    assert files and not [f for f in files if f.suffix == ".jsonc" and f.parent.name not in ("machines", "presets")]
+    # Only the preset reader names ``.jsonc``; a host only calls ``presets.offered`` on the folder next to it.
+    def named_in(file):
+        text = PRESET.sub("", MACHINE.sub("", file.read_text(encoding="utf-8")))
+        return b".jsonc" in text.encode()
+    readers = [f for f in files if f.suffix == ".py" and named_in(f) and f != SRC / "sawe" / "presets.py"]
+    assert readers == [] and named_in(SRC / "sawe" / "presets.py")
+    assert not [f for f in files if f.suffix != ".py" and b".jsonc" in f.read_bytes()]
     assert not [f for f in files if f.suffix == ".py" and {n.split(".")[0] for n in _named(f)} & {"jsonschema", "declared_tables"}]
 
 
 def test_e2_10_every_machine_is_named_in_the_source_next_to_it():
-    machines = {f for d in (SRC, ROOT / "examples") for f in d.rglob("*.jsonc")}
+    machines = {f for d in (SRC, ROOT / "examples") for f in d.rglob("*.jsonc") if f.parent.name == "machines"}
     named = {file.parent / "machines" / name for d in (SRC, ROOT / "examples") for file in d.rglob("*.py")
              for name in MACHINE.findall(file.read_text(encoding="utf-8"))}
     assert machines and named == machines
     for file in [*SRC.rglob("*.py"), *(ROOT / "examples").rglob("*.py")]:  # none is read from anywhere else
         text = file.read_text(encoding="utf-8")
         assert len(MACHINE.findall(text)) == len(re.findall(r"\bMachine(?:\.load)?\(", text)), file
+
+
+def test_e2_10_every_preset_is_offered_by_the_host_next_to_it():
+    """Every preset file is in a ``presets`` folder of a package or example, and a host module next to it offers that folder."""
+    presets = {f for d in (SRC, ROOT / "examples") for f in d.rglob("*.jsonc") if f.parent.name == "presets"}
+    offered = {file.parent / "presets" for d in (SRC, ROOT / "examples") for file in d.rglob("*.py")
+               if PRESET.search(file.read_text(encoding="utf-8"))}
+    assert presets and offered == {f.parent for f in presets}
+    for file in presets:
+        assert (file.parent.parent / "__init__.py").is_file() or file.parent.parent == ROOT / "examples" / "documents", file
+        assert any(PRESET.search(one.read_text(encoding="utf-8")) for one in file.parent.parent.glob("*.py")), file
 
 
 def test_e2_11_a_machine_is_no_part_of_the_public_surface():

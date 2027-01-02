@@ -144,7 +144,8 @@ TYPES = {RECORDING: _closed("", prepared={"const": True}, recorded={"enum": ["se
 # --- who asks ---
 
 # Why no consumer was recognized, in the order in which it is decided.
-WHY = ("NO_PROFILE", "NO_CONSUMER", "PROFILE_UNREADABLE", consumers.ROLE_ACTIONS, consumers.CONSUMERS, "UNKNOWN_CONSUMER")
+WHY = ("NO_PROFILE", "NO_CONSUMER", "PROFILE_UNREADABLE", consumers.ROLE_ACTIONS, consumers.CONSUMERS,
+       "PRESET_UNKNOWN", "PRESET_DOMAIN", "PRESET_INVALID", "OVERRIDE_NOT_OPEN", "PARAMETER_MISSING", "UNKNOWN_CONSUMER")
 
 
 @dataclass(frozen=True)
@@ -691,6 +692,11 @@ ADVICE = {
     "PROFILE_UNREADABLE": "The profile or its domain could not be read. See host.diagnose@1",
     "ROLE_ACTIONS": "In the profile, move roles.NAME.actions to operations.consumers.NAME.capabilities, by names as workflow.context@1",
     "CONSUMERS_INVALID": "See operations.consumers in the profile, and what host.diagnose@1 says of it: none of them is taken",
+    "PRESET_UNKNOWN": "The profile names a preset that this host does not offer. See host.diagnose@1, and the presets of the domain",
+    "PRESET_DOMAIN": "The preset named by the profile is of another domain. Use one offered for this domain",
+    "PRESET_INVALID": "A preset offered by the host is not of the form, or is offered twice. See host.diagnose@1",
+    "OVERRIDE_NOT_OPEN": "A profile with a preset gives only the points that the preset opens. See host.diagnose@1",
+    "PARAMETER_MISSING": "The profile does not give a point that the preset requires. See host.diagnose@1",
     "UNKNOWN_CONSUMER": "The profile declares no consumer of that name"}
 USAGE = "usage: sawe [--profile NAME] [--consumer NAME] [--mode observe|execute] NAME@VERSION [--value] [--format json|human] [JSON]"
 

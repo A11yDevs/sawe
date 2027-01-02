@@ -8,10 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Iterable, Mapping, Protocol
 
+from . import presets as preset_rules
 from .domain import Domain
 from .journal import Journal, JournalReading
 from .layout import ConfigLayout
-from .profile import ProfileError, ProjectProfile, load_profile, resolve_domain
+from .presets import Preset
+from .profile import ProfileError, ProjectProfile, resolve_domain
 
 
 class CompositionError(ValueError):
@@ -26,6 +28,9 @@ class Runtime(Protocol):
     """
 
     domain: str  # what it writes as the domain of its Work Units
+
+    presets: Mapping[str, Preset]
+    """What presets of this domain it offers, by ``id@version``. One that leaves it out offers none."""
 
     inputs: Mapping[str, Mapping[str, Any]]
     """What the domain adds to what a capability takes: by its name, ``properties``, ``required`` and ``example``."""
@@ -67,7 +72,7 @@ class Runtime(Protocol):
     def doctor(self, layout: ConfigLayout) -> list[Mapping[str, Any]]:
         """Of what all the profiles use. It runs nothing that a profile names."""
 
-    def doctor_profile(self, layout: ConfigLayout, name: str) -> list[Mapping[str, Any]]:
+    def doctor_profile(self, layout: ConfigLayout, profile: ProjectProfile) -> list[Mapping[str, Any]]:
         """Of what only this profile names, and is asked only for it."""
 
 
@@ -77,6 +82,7 @@ class Composition:
         domains = [r.domain for r in self.runtimes]
         if repeated := sorted({n for n in domains if domains.count(n) > 1}):
             raise CompositionError(f"domain registered twice: {', '.join(repeated)}")
+        self._offered: dict[int, Mapping[str, Preset]] = {}
 
     def of(self, domain: str | None) -> Runtime | None:
         return next((r for r in self.runtimes if r.domain == domain), None)
@@ -88,8 +94,24 @@ class Composition:
             raise ProfileError(f"domain {definition.name} is not served here; available: {', '.join(r.domain for r in self.runtimes) or 'none'}")
         return found
 
+    def _offered_by(self, runtime: Runtime | None) -> Mapping[str, Preset]:
+        if runtime is None:
+            return {}
+        key = id(runtime)
+        if key not in self._offered:
+            self._offered[key] = dict(getattr(runtime, "presets", None) or {})
+        return self._offered[key]
+
+    def describe(self, path: Path, domains_dir: Path) -> tuple[ProjectProfile, Domain, Runtime | None]:
+        """Read one profile and resolve its preset with the presets of the host of its domain, if any."""
+        raw = preset_rules.read(path)
+        definition = resolve_domain(raw, domains_dir)
+        runtime = self.of(definition.name)
+        profile = preset_rules.resolved(raw, lambda: self._offered_by(runtime), definition.name)
+        return profile, definition, runtime
+
     def resolve(self, path: Path, domains_dir: Path) -> tuple[ProjectProfile, Domain, Runtime]:
-        profile = load_profile(path)
-        definition = resolve_domain(profile, domains_dir)
-        runtime = self.select(definition)
+        profile, definition, runtime = self.describe(path, domains_dir)
+        if runtime is None:
+            runtime = self.select(definition)  # the refusal says which domains there are
         return profile, definition, runtime

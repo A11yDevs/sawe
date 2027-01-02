@@ -28,6 +28,7 @@ import sawe_dev  # noqa: E402
 import sawe_orca  # noqa: E402
 from sawe.consumers import CAPABILITIES, SENSITIVE  # noqa: E402
 from sawe.machine import Machine  # noqa: E402
+from sawe_orca.runtime import OrcaRuntime  # noqa: E402
 
 for _pkg in (sawe, sawe.qualification, sawe_dev, sawe_orca):
     assert "site-packages" in _pkg.__file__, _pkg.__file__
@@ -36,6 +37,8 @@ TABLE = json.loads(S.FILE.read_text(encoding="utf-8"))
 # The machine is in the wheel, and is read from it (SEP-0004, E2-10).
 follow = Machine.load(pathlib.Path(sawe_orca.__file__).parent / "machines" / "follow.jsonc")
 assert follow.decide("submitted", "track", {}).kind == "admitted" and set(follow.events) == {"track", "reconcile", "associate"}
+# The presets go in the wheel and are read from it (P1, PR-13).
+assert set(OrcaRuntime().presets) == {"dev.full-review@1", "dev.review-by-impact@1"}
 
 bad: list[tuple] = []
 bin_dir = pathlib.Path(sys.executable).parent

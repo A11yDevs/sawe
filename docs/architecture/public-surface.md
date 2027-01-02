@@ -35,6 +35,24 @@ A resposta é um JSON no stdout: `result` em `ok`; nos outros, `error` ou `reaso
 
 **Quando a configuração é recusada,** `sawe host.diagnose@1 '{}'` diz qual arquivo e por quê. Ela não precisa de perfil, que pode ser o que está errado, e não chama programa algum. `host.doctor@1`, que precisa, confere também o Orca, o `gh` e o OPA.
 
+## Presets e perfil derivado (1.6.0, P1)
+
+O formato do perfil não é um nome da superfície, mas a sua versão 2 muda o que a `sawe` lê:
+
+```jsonc
+{
+  "schema_version": 2, "name": "sawe", "domain": "software-development",
+  "preset": "dev.full-review@1",
+  "config": { "repository": "A11yDevs/sawe" }
+}
+```
+
+- **Preset.** Dado de um pacote, em JSONC estrito (comentários aceitos; chave repetida, número fora do inteiro de até nove dígitos, mais de 64 KiB e mais de 16 níveis recusados), com `schema: "sawe.preset@1"`, `id`, `version`, `domain`, `description`, `config`, `open` e `required`. O host o oferece no campo opcional `presets` de `sawe.composition.Runtime`, por `id@versão`; um host sem o campo não oferece nenhum. Os distribuídos são `dev.full-review@1`, `dev.review-by-impact@1` e `documents.checked-export@1`; um preset publicado não muda de conteúdo com o mesmo `id@versão`.
+- **Pontos abertos.** `open` são caminhos de chaves separados por pontos a partir de `config`, sem um dentro de outro; `required` é um subconjunto dos abertos. O valor do perfil em um ponto aberto substitui o ponto inteiro (lista, objeto ou `null`, sem mistura); um valor que só leva a um ponto aberto tem de ser objeto; o resto é recusado, também com o valor igual. Exigidos nos de software: `repository`; no documental: `library`. Abertos nos de software: `repository`, `issue`, `integration_branches`, `required_checks`, `acp_validator`, `acp_validator_python`, `acp_role_types`, `report_links`, `finding_links` e `operations.consumers`; no segundo, também `variants.conditions`; no documental: `library` e `operations.consumers`.
+- **Perfil.** `schema_version: 2` exige `preset` (`id@versão`) e aceita comentários; é lido pelo leitor estrito. A versão 1 continua lida pelo leitor JSON comum, como antes, e nada muda para ela. `approved` e `expires_at` continuam recusados. Depois da resolução, o perfil tem a configuração inteira em `config`, e o código do consumidor continua julgado depois da resolução (`CONSUMERS_INVALID`, `ROLE_ACTIONS`).
+- **Códigos.** `PRESET_UNKNOWN` (preset não oferecido, ou outra versão; o texto lista os oferecidos do domínio), `PRESET_DOMAIN` (preset de outro domínio), `PRESET_INVALID` (arquivo de preset fora da forma ou `id@versão` em dois arquivos; só atinge quem nomeia um preset), `OVERRIDE_NOT_OPEN` (valor fora dos abertos, com o caminho) e `PARAMETER_MISSING` (falta ponto exigido). `host.whoami@1` diz o código; `host.diagnose@1` diz o texto, com o lugar. Um perfil fora da forma é `PROFILE_UNREADABLE`.
+- **Volta para a 1.5.0.** Ela não lê um perfil da versão 2: responde `PROFILE_UNREADABLE`, sem efeito. Guarde a cópia do perfil da versão 1 para voltar; o journal não precisa ser restaurado.
+
 ## Nomes
 
 `?` marca o que pode faltar. As tabelas trazem o que é exigido em toda resposta `ok`, salvo o que tem `?`; uma resposta pode ter mais campos, e quem consome ignora os que não conhece.
@@ -194,6 +212,6 @@ Também experimental. Um domínio é servido por um host, que entrega objetos j�
 | Nome | O que é |
 | --- | --- |
 | `sawe.capabilities.main(argv, *, runtimes, config_dir=None, state_dir=None)` | Atende uma linha e devolve o código de saída. As pastas são do host; sem elas, valem as do XDG. Levanta `CompositionError` se dois runtimes servem o mesmo domínio |
-| `sawe.composition.Runtime` | O que um domínio pode ter. Só `domain` é obrigatório. O que falta não é oferecido |
+| `sawe.composition.Runtime` | O que um domínio pode ter. Só `domain` é obrigatório; `presets` é opcional e, sem ele, o host não oferece nenhum. O que falta não é oferecido |
 
 `examples/documents/documents_demo.py` é um host inteiro.

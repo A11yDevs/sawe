@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from sawe import presets
 from sawe.composition import Composition
 from sawe.domain import DESCRIPTOR, DomainError, load_domain
 from sawe.engine import Action, Decision
@@ -33,7 +34,7 @@ from sawe.layout import ConfigLayout, default_state_root
 from sawe.mediation import DECISION, POLICY, Gate
 from sawe.opa import OPA
 from sawe.planning import PlanningError
-from sawe.profile import ProjectProfile, load_profile, resolve_domain
+from sawe.profile import ProjectProfile, resolve_domain
 from sawe.requests import installation
 
 from .runtime import OrcaRuntime
@@ -273,10 +274,23 @@ def _writes(layout: ConfigLayout, path: Path, new: Any, told: str, changes: Chan
 def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool) -> None:
     path, where = layout.profile(name), f"perfil {name}"
     data = _read(path)
-    if not isinstance(data, dict) or not isinstance(data.get("domain"), str) or not isinstance(data.get("config", {}), dict):
-        changes.unsolved.append(f"{where}: não consegui ler")
-        return
-    reference = data["domain"]
+    second = False
+    if isinstance(data, dict):
+        if not isinstance(data.get("domain"), str) or not isinstance(data.get("config", {}), dict):
+            changes.unsolved.append(f"{where}: não consegui ler")
+            return
+        reference = data["domain"]
+        second = type(data.get("schema_version")) is int and data["schema_version"] == 2
+    else:
+        # A profile of version 2 may have comments; a broken one is still refused as before.
+        try:
+            read = presets.read(path)
+        except Exception:
+            read = None
+        if read is None or read.preset is None:
+            changes.unsolved.append(f"{where}: não consegui ler")
+            return
+        reference, second = read.domain, True
     directory = _referenced(layout, name, reference)
     before = _of_before(directory)
     if not before and reference != DOMAIN:
@@ -288,6 +302,8 @@ def _profile(layout: ConfigLayout, name: str, changes: Changes, planning: bool) 
         if other:
             return  # of another domain, that is of somebody else
     changes.software.append(name)
+    if second:
+        return  # a profile of version 2 is checked already resolved, and never changed here (D-PR-8)
     new, told = converted({"config": {}, **data}, before)
     if before and reference != DOMAIN:
         new["domain"] = DOMAIN
@@ -516,28 +532,34 @@ def _tried(layout: ConfigLayout, changes: Changes, composition: Composition, pla
         asked: list[tuple[ProjectProfile, Path, Path]] = []
         for name in sorted({*changes.software, *(p.stem for p in changes.files if p.parent == layout.profiles_dir)}):
             try:
-                profile = load_profile(there.profile(name))
+                raw = presets.read(there.profile(name))
                 # Only the domain that is written is read in the copy. Any other is where ``sawe`` finds it: from the copy, a path
                 # would be of another place, and a link would be hidden.
-                directory = _referenced(layout, name, profile.domain)
+                directory = _referenced(layout, name, raw.domain)
                 copied = remade and os.path.realpath(directory) == os.path.realpath(mine)
-                domain = (resolve_domain(replace(profile, domain=DOMAIN), there.domains_dir) if copied else
-                          resolve_domain(replace(profile, file=layout.profile(name)), layout.domains_dir))
+                domain = (resolve_domain(replace(raw, domain=DOMAIN), there.domains_dir) if copied else
+                          resolve_domain(replace(raw, file=layout.profile(name)), layout.domains_dir))
                 runtime = composition.select(domain)
+                profile = presets.resolved(raw, lambda: getattr(runtime, "presets", None) or {}, domain.name)
                 runtime.check_profile(profile)
             except Exception as exc:  # whatever is wrong in a file, nothing is converted by halves
                 changes.unsolved.append(f"perfil {name}: mesmo convertido, seria recusado ({exc})")
                 continue
+            if profile.preset is not None and name not in changes.new and not planning and not _plans(profile.config):
+                changes.without.append(name)
             if not planning and name not in changes.new:
                 continue
-            try:
-                runtime.check_planning(profile, domain.capabilities)
-            except PlanningError as exc:
-                said = f"perfil {name}: o catálogo {profile.config.get('planning')} não serve a ele ({exc})"
-                if planning:
-                    changes.unsolved.append(f"{said}. Acerte o perfil, ou rode sem --planning")
-                else:
-                    changes.notes.append(f"O perfil novo ainda não vai poder planejar: {said}")
+            if profile.preset is not None and profile.config.get("planning") is None:
+                pass  # a profile of version 2 has no catalog, and is not changed here
+            else:
+                try:
+                    runtime.check_planning(profile, domain.capabilities)
+                except PlanningError as exc:
+                    said = f"perfil {name}: o catálogo {profile.config.get('planning')} não serve a ele ({exc})"
+                    if planning:
+                        changes.unsolved.append(f"{said}. Acerte o perfil, ou rode sem --planning")
+                    else:
+                        changes.notes.append(f"O perfil novo ainda não vai poder planejar: {said}")
             real = Path(os.path.realpath(directory / POLICY))
             if copied and mine / POLICY in changes.files:
                 asked.append((profile, domain.directory / POLICY, real))
@@ -569,7 +591,11 @@ def _checked(composition: Composition, layout: ConfigLayout, journal: Path, say:
     for runtime in composition.runtimes:
         checks.extend(runtime.doctor(layout))
         for name in layout.list_profiles() if hasattr(runtime, "doctor_profile") else ():
-            checks.extend(runtime.doctor_profile(layout, name))
+            try:
+                profile = composition.describe(layout.profile(name), layout.domains_dir)[0]
+                checks.extend(runtime.doctor_profile(layout, profile))
+            except Exception:  # one that cannot be read or is refused is told by the installation checks
+                continue
     solve = {"opa": "instale o OPA 1.x: https://www.openpolicyagent.org", "gh-auth": "rode: gh auth login", "orca": "sem o Orca não há painel nem registro de despachos",
              "orca-workers": "não consegui ler os workers do Orca"}
     for check in checks:

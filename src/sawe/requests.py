@@ -24,7 +24,7 @@ from .rules import RuleError
 from .domain import Domain, load_domain
 from .journal import VERSION, Journal, JournalReading
 from .layout import ConfigLayout
-from .profile import ProjectProfile, load_profile, resolve_domain
+from .profile import ProjectProfile
 
 
 class Context:
@@ -80,10 +80,8 @@ def domain(ctx: Context) -> Mapping[str, Any]:
 
 
 def _described(composition: Composition, layout: ConfigLayout, name: str) -> tuple[ProjectProfile, Domain, Runtime | None]:
-    """A profile that is only looked at: its domain may be none of this composition."""
-    profile = load_profile(layout.profile(name))
-    domain = resolve_domain(profile, layout.domains_dir)
-    return profile, domain, composition.of(domain.name)
+    """A profile that is only looked at, already resolved: its domain may be none of this composition."""
+    return composition.describe(layout.profile(name), layout.domains_dir)
 
 
 def profiles(ctx: Context) -> Mapping[str, Any]:
@@ -207,11 +205,20 @@ def installation(composition: Composition, layout: ConfigLayout, journal_path: P
 
 def doctor(ctx: Context) -> Mapping[str, Any]:
     checks = installation(ctx.composition, ctx.layout, ctx.journal_path)
+    asking = None
+    if ctx.args.profile:
+        try:
+            asking = _described(ctx.composition, ctx.layout, ctx.args.profile)[0]
+        except Exception:  # what cannot be read is told by ``installation``, as one check of its own
+            asking = None
     for runtime in ctx.composition.runtimes:
         if hasattr(runtime, "doctor"):
             checks.extend(runtime.doctor(ctx.layout))
-        if ctx.args.profile and hasattr(runtime, "doctor_profile"):  # what is run of a profile is only of the one that asks
-            checks.extend(runtime.doctor_profile(ctx.layout, ctx.args.profile))
+        if asking is not None and hasattr(runtime, "doctor_profile"):  # what is run of a profile is only of the one that asks
+            try:
+                checks.extend(runtime.doctor_profile(ctx.layout, asking))
+            except (ValueError, OSError):  # what is wrong in the profile is told by ``installation``
+                pass
     return {"checks": checks}
 
 
