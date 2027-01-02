@@ -11,7 +11,7 @@ Where to go next:
 
 ## Versions
 
-The package in this tree is `1.5.0` ([notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.5.0.md)): a sequence that somebody else proposes is judged, the stages of a work and the addresses of its issue and PR are told, the configuration is diagnosed with the version and the journal, and `sawe-setup` brings planning to who already has SAWE. **It is a candidate, and not a release, while there is no tag `v1.5.0`.** Until then, what the installer below installs is 1.4.0.
+The last release is [`v1.5.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.5.0), on `b6b916d` ([notes](https://github.com/A11yDevs/sawe/blob/main/docs/releases/1.5.0.md)): a sequence that somebody else proposes is judged, the stages of a work and the addresses of its issue and PR are told, the configuration is diagnosed with the version and the journal, and `sawe-setup` brings planning to who already has SAWE. It is what the installer below installs. What was demonstrated and **what was not** are in the notes.
 
 What behaves in another way in 1.5.0:
 

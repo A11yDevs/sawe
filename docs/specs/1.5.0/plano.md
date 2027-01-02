@@ -1,6 +1,6 @@
 # 1.5.0: plano
 
-**Data:** 31/12/2026. **Destinatário:** mantenedor. **Estado:** em vigor desde 31/12/2026, com a ratificação da [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A base e as medidas estão no [parecer P0](parecer-p0.md). O andamento fica no épico, a [#200](https://github.com/A11yDevs/sawe/issues/200).
+**Data:** 31/12/2026. **Destinatário:** mantenedor. **Estado:** concluído, com a 1.5.0 publicada em 01/01/2027 ([o resultado](candidata.md#7-critérios-de-saída)). Em vigor desde 31/12/2026, com a ratificação da [SEP-0007](../../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md). A base e as medidas estão no [parecer P0](parecer-p0.md). O andamento fica no épico, a [#200](https://github.com/A11yDevs/sawe/issues/200).
 
 ## 1. Ordem recomendada
 

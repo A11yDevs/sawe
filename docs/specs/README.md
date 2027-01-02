@@ -22,9 +22,11 @@ Delimitação de responsabilidade, contrato genérico e retirada do legado ([SEP
 | [caso-real.md](1.4.0/caso-real.md) | O relato do caso real |
 | [candidata.md](1.4.0/candidata.md) | E3: a candidata, como é qualificada e instalada, e a ordem até a release |
 
-## Em andamento: 1.5.0 (SEP-0007)
+## Publicada: 1.5.0 (SEP-0007)
 
-Integração simbólica, deliberação agêntica e experiência do usuário ([SEP-0007](../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md)). Ratificada em 31/12/2026. A 1.4.0 já foi publicada, e a P3-a está em `main`, fora de qualquer release.
+As [notas](../releases/1.5.0.md) dizem o que foi demonstrado e o que não foi. A [release](https://github.com/A11yDevs/sawe/releases/tag/v1.5.0) saiu em 01/01/2027, com a wheel `2805be1f…e93e9e`, do commit `b6b916d`, e a wheel baixada dela tem esse SHA-256. Com ela saiu o [painel 0.2.0](https://github.com/A11yDevs/sawe-orca-plugin/releases/tag/v0.2.0).
+
+Integração simbólica, deliberação agêntica e experiência do usuário ([SEP-0007](../architecture/sep/sep-0007-integracao-simbolica-deliberacao-experiencia.md)). Ratificada em 31/12/2026. Todos os lotes do [plano](1.5.0/plano.md) estão na release.
 
 | Arquivo | O que é |
 | --- | --- |
@@ -38,7 +40,7 @@ Integração simbólica, deliberação agêntica e experiência do usuário ([SE
 | [especificacao-etapas.md](1.5.0/especificacao-etapas.md) | P3-c: `workflow.context@1` diz o estado das etapas a quem pede. Em `main`, na #211. [Prompt](1.5.0/prompt-etapas.md) e [protótipo](1.5.0/prototipo-etapas.patch), descartável |
 | [especificacao-painel-fluxo.md](1.5.0/especificacao-painel-fluxo.md) | P4: fluxo, plano, evidências e navegação no painel. Em `main`. Prompts da [P4-a](1.5.0/prompt-enderecos.md), no SAWE, e da [P4-b e P4-c](1.5.0/prompt-painel-fluxo.md), no painel |
 | [especificacao-painel-avisos.md](1.5.0/especificacao-painel-avisos.md) | P6: o que mudou em cada trabalho, no painel. Em `main`. [Prompt](1.5.0/prompt-painel-avisos.md) |
-| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Em vigor. Prompts da [candidata](1.5.0/prompt-candidata.md), no SAWE, da [0.2.0](1.5.0/prompt-painel-020.md) e das [correções do aceite](1.5.0/prompt-painel-correcao.md), no painel |
+| [candidata.md](1.5.0/candidata.md) | P7: qualificação do par SAWE e painel, aceite, caso real, notas e ordem até a release. Concluída. Prompts da [candidata](1.5.0/prompt-candidata.md), no SAWE, da [0.2.0](1.5.0/prompt-painel-020.md) e das [correções do aceite](1.5.0/prompt-painel-correcao.md), no painel |
 | [roteiro-caso-real.md](1.5.0/roteiro-caso-real.md) | O caso real da 1.5.0: a issue, o percurso e o que se guarda. Seguido em 01/01/2027 |
 | [caso-real.md](1.5.0/caso-real.md) | O relato do caso real: o que o plano, o SAWE e o painel fizeram em um trabalho, e o que fica para decidir depois |
 

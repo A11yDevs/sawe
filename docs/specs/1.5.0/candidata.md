@@ -1,6 +1,6 @@
 # P7: a candidata da 1.5.0
 
-**Estado:** em vigor. As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). O passo 1 está feito. O passo 2 também, na [#216](https://github.com/A11yDevs/sawe/pull/216), e o passo 3: a wheel e o que já foi conferido nela estão no [§2.4](#24-o-par-qualificado). O passo 4 tem [prompt](prompt-painel-020.md). A instalação no Mac, o caso real e a publicação pedem, cada um, a autorização do mantenedor. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
+**Estado:** concluída. A [`v1.5.0`](https://github.com/A11yDevs/sawe/releases/tag/v1.5.0) e a [`v0.2.0`](https://github.com/A11yDevs/sawe-orca-plugin/releases/tag/v0.2.0) do painel foram publicadas em 01/01/2027, no horário do mantenedor ([§7.2](#72-a-publicação)). As D-P7-1 a D-P7-7 foram ratificadas em 01/01/2027, no merge da [#214](https://github.com/A11yDevs/sawe/pull/214). Os passos 1 a 10 do [§5](#5-ordem-até-a-release) estão feitos, cada um com a autorização que pedia, e o passo 11 é a PR que traz este texto. As regras da [candidata da 1.4.0](../1.4.0/candidata.md) valem de novo, com o que muda abaixo.
 
 ## 1. Decisões
 
@@ -202,4 +202,12 @@ O par é o do [§2.4](#24-o-par-qualificado): a SAWE em `b6b916d` e o painel em 
 | R7-07 | Demonstrado | O [relato](caso-real.md), com o mesmo par do começo ao fim |
 | R7-08 | Demonstrado | Q13, Q9, Q11 e Q8; e, no aceite, o journal em uso ficou igual |
 
-**O que o mantenedor decide antes de publicar:** aceitar as duas partes não demonstradas, da R7-03 e da R7-04, ditas nas notas, ou pedir que sejam vistas antes.
+### 7.2 A publicação
+
+**O mantenedor aceitou publicar com as duas partes não demonstradas,** da R7-03 e da R7-04, em 01/01/2027. Elas continuam não demonstradas, e as notas dizem quais são.
+
+| O quê | Valor |
+| --- | --- |
+| SAWE | `v1.5.0`, sobre `b6b916d`, com a wheel aceita e o arquivo do SHA-256 dela. A wheel baixada da release tem `2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e` |
+| Painel | `v0.2.0`, sobre `85613ba`: o plugin é o de `42005b1`, e depois dele só mudaram o README e o registro do aceite |
+| Instalador | O `install.sh` com o endereço e o SHA-256 da release, rodado em Linux em uma pasta vazia: baixou, instalou, respondeu `1.5.0` e foi retirado |
