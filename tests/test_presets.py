@@ -296,9 +296,15 @@ def test_pr03_v1_cases_keep_their_refusals_and_the_same_text(tmp_path):
     p = profile_file(tmp_path, {"schema_version": 1, "name": "p", "domain": SOFTWARE, "config": {}, "extra": 1})
     with pytest.raises(ProfileError, match=r"^profile: unknown keys: extra$"):
         presets.read(p)
-    p = profile_file(tmp_path, {"schema_version": 3, "name": "p", "domain": SOFTWARE, "config": {}})
-    with pytest.raises(ProfileError, match=r"^unsupported schema_version "):
+    for wrong in (3, True):
+        p = profile_file(tmp_path, {"schema_version": wrong, "name": "p", "domain": SOFTWARE, "config": {}})
+        with pytest.raises(ProfileError) as told:
+            presets.read(p)
+        assert str(told.value) == "unsupported schema_version (expected 1)"
+    p = profile_file(tmp_path, {"name": "p", "domain": SOFTWARE, "config": {}})
+    with pytest.raises(ProfileError) as told:
         presets.read(p)
+    assert str(told.value) == "unsupported schema_version (expected 1)"
     p = profile_file(tmp_path, "[]")
     with pytest.raises(ProfileError, match=r"^profile must be an object$"):
         presets.read(p)
@@ -374,6 +380,52 @@ def test_pr04_readers_receive_the_resolved_profile(tmp_path):
     assert "lifecycle" in shown["config_keys"] and "repository" in shown["config_keys"]
 
 
+def test_rv03_doctor_profile_of_another_domain_returns_nothing_without_software_rules(tmp_path):
+    from sawe.layout import ConfigLayout
+    from sawe_orca.runtime import OrcaRuntime
+
+    domain(tmp_path, "documents-demo", "extract")
+    layout = ConfigLayout(tmp_path)
+    profile = ProjectProfile(name="d", file=tmp_path / "profiles/d.json", domain="documents-demo",
+                             config={"operations": [{"x": 1}]})
+    assert OrcaRuntime.doctor_profile(layout, profile) == []
+    # Even an old software declaration is of another domain, and is not judged by the rules of software.
+    old = ProjectProfile(name="d", file=profile.file, domain="documents-demo",
+                         config={"operations": {"compliance": {"*": {"authorization": ["unknown"]}}}})
+    assert OrcaRuntime.doctor_profile(layout, old) == []
+    # The same when the domain is given by a path.
+    by_path = ProjectProfile(name="d", file=profile.file, domain="../domains/documents-demo",
+                             config={"operations": {"compliance": {"*": {"authorization": ["unknown"]}}}})
+    assert OrcaRuntime.doctor_profile(layout, by_path) == []
+
+
+def test_rv03_core_doctor_calls_doctor_profile_only_on_the_runtime_of_the_profile_domain(tmp_path):
+    domain(tmp_path, "documents-demo", "extract")
+    profile_file(tmp_path, {"schema_version": 1, "name": "p", "domain": "documents-demo", "config": {}})
+
+    class Runtime(Offered):
+        def __init__(self, name):
+            super().__init__()
+            self.domain, self.doctored = name, []
+
+        def check_profile(self, profile):
+            pass
+
+        def doctor(self, layout):
+            return [{"check": f"doctor:{self.domain}", "ok": True}]
+
+        def doctor_profile(self, layout, profile):
+            self.doctored.append(profile.name)
+            return [{"check": f"profile:{profile.name}:acp-validator", "ok": True}]
+
+    software, documents = Runtime(SOFTWARE), Runtime("documents-demo")
+    ctx = requests.Context(SimpleNamespace(config_dir=str(tmp_path), state_dir=str(tmp_path / "state"), profile="p", name="p"),
+                           Composition([software, documents]))
+    checks = requests.doctor(ctx)["checks"]
+    assert software.doctored == [] and documents.doctored == ["p"]
+    assert any(c["check"] == "profile:p:acp-validator" for c in checks)
+
+
 def test_consumers_are_judged_after_resolution_not_before(tmp_path):
     domain(tmp_path)
     offered = presets.offered(ROOT / "src/sawe_orca/presets")
@@ -410,6 +462,7 @@ def test_pr12_the_schema_takes_the_three_distributed_presets():
 
 
 def test_pr12_the_schema_and_the_reader_refuse_the_same_bad_presets(tmp_path):
+    """Structural failures that the schema expresses are refused by both; reader-only limits are tested here and below."""
     good = json.loads((ROOT / "src/sawe_orca/presets/full-review.jsonc").read_text(encoding="utf-8"))
     bad = [
         {**good, "extra": 1},
@@ -448,16 +501,23 @@ def test_pr12_the_schema_and_the_reader_refuse_the_same_bad_presets(tmp_path):
 
 
 def test_pr12_semantic_preset_errors_are_refused_by_the_reader(tmp_path):
+    """The schema in tests/ guarantees the structural form; these semantic limits are the reader's alone."""
     good = json.loads((ROOT / "src/sawe_orca/presets/full-review.jsonc").read_text(encoding="utf-8"))
-    for index, data in enumerate((
+    semantic = (
         {**good, "required": ["not-open"]},
         {**good, "open": ["repository", "repository.x"]},
-    )):
+        {**good, "domain": "   "},
+        {**good, "description": "   "},
+        {**good, "config": {**good["config"], "limit": 1.5}},
+        {**good, "config": {**good["config"], "limit": 10000000000}},
+    )
+    for index, data in enumerate(semantic):
+        assert list(VALIDATOR.iter_errors(data)) == [], index  # the schema accepts what only the reader refuses
         path = tmp_path / f"semantic{index}.jsonc"
         path.write_text(json.dumps(data), encoding="utf-8")
         with pytest.raises(presets.PresetError) as told:
             presets.load(path)
-        assert told.value.code == "PRESET_INVALID"
+        assert told.value.code == "PRESET_INVALID", index
 
 
 # --- PR-13 · presets are read from the package, and their digests are pinned -----------------------------------------------------------------

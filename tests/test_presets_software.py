@@ -79,7 +79,8 @@ def test_the_three_presets_have_the_open_and_required_points_of_the_specificatio
 
 def fixed(blocking):
     pull = PullRequest()
-    pull.title, pull.files, pull.body = "fix: x", ["src/a.py"], "## Why\n\nArchitectural impact: none\n"
+    body = "## Why\n\n" if blocking == "undeclared" else "## Why\n\nArchitectural impact: none\n"
+    pull.title, pull.files, pull.body = "fix: x", ["src/a.py"], body
     pull.report("implementation-report")
     pull.report("technical-review", [finding()] if blocking is True else [])
     if blocking == "moved":
@@ -101,10 +102,12 @@ T3 = [
      "corrections", [], "goal_satisfied", []),
     ("moved", "implementation", None, "goal_satisfied", [],
      "technical_review", None, "plan_found", ["request_consolidation"]),
+    ("undeclared", "architectural_review", ["architectural_review"], "goal_satisfied", [],
+     "architectural_review", ["architectural_review"], "goal_satisfied", []),
 ]
 
 
-@pytest.mark.parametrize("row", T3, ids=["sem-achado", "achado-bloqueia", "head-mudou"])
+@pytest.mark.parametrize("row", T3, ids=["sem-achado", "achado-bloqueia", "head-mudou", "impacto-nao-declarado"])
 @needs_opa
 def test_pr07_table_t3(tmp_path, capsys, row):
     blocking, f_next, f_missing, f_status, f_steps, i_next, i_missing, i_status, i_steps = row

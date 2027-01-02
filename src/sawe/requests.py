@@ -205,16 +205,16 @@ def installation(composition: Composition, layout: ConfigLayout, journal_path: P
 
 def doctor(ctx: Context) -> Mapping[str, Any]:
     checks = installation(ctx.composition, ctx.layout, ctx.journal_path)
-    asking = None
+    asking, of_asking = None, None
     if ctx.args.profile:
         try:
-            asking = _described(ctx.composition, ctx.layout, ctx.args.profile)[0]
+            asking, _, of_asking = _described(ctx.composition, ctx.layout, ctx.args.profile)
         except Exception:  # what cannot be read is told by ``installation``, as one check of its own
             asking = None
     for runtime in ctx.composition.runtimes:
         if hasattr(runtime, "doctor"):
             checks.extend(runtime.doctor(ctx.layout))
-        if asking is not None and hasattr(runtime, "doctor_profile"):  # what is run of a profile is only of the one that asks
+        if asking is not None and runtime is of_asking and hasattr(runtime, "doctor_profile"):  # only the runtime of its domain
             try:
                 checks.extend(runtime.doctor_profile(ctx.layout, asking))
             except (ValueError, OSError):  # what is wrong in the profile is told by ``installation``

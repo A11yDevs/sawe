@@ -95,7 +95,7 @@ Um perfil fora da forma continua sendo `PROFILE_UNREADABLE`. Um consumidor errad
 | PR-09 | Nenhuma recusa da T1 ou da T2 lê o journal, chama programa ou cria arquivo |
 | PR-10 | O exemplo documental usa o preset dele com `sawe_dev` e `sawe_orca` bloqueados, e sem palavra de domínio em `sawe` |
 | PR-11 | O `sawe-setup`, com e sem `--planning`, deixa um perfil da versão 2 byte a byte igual, e para se ele for recusado. Um perfil da versão 1 ao lado é tratado como hoje |
-| PR-12 | O JSON Schema do preset fica em `tests/`, vale para os três, e os casos da T1 sobre o arquivo do preset são recusados por ele e pelo leitor, salvo o que só o leitor vê: chave repetida, tamanho e profundidade |
+| PR-12 | O JSON Schema do preset fica em `tests/`, vale para os três, e os casos da T1 sobre o arquivo do preset que o schema estrutural expressa são recusados por ele e pelo leitor. Só o leitor recusa chave repetida, tamanho, profundidade e as verificações semânticas que o schema não expressa: `required` fora de `open`, ponto aberto dentro de outro, `domain`/`description` só com espaços e números estritos em `config`. Teste e `current.md` fixam o que cada um garante |
 | PR-13 | Os presets vão na wheel e são lidos dela |
 | PR-14 | `current.md` e `public-surface.md` dizem o formato, os pontos, os códigos, e que um perfil da versão 2 não é lido pela 1.5.0 |
 

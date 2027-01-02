@@ -43,7 +43,7 @@ def _version_2(path: Path, data: Any) -> ProjectProfile:
     if extra:
         raise ProfileError(f"profile: unknown keys: {', '.join(extra)}")
     if type(data.get("schema_version")) is not int or data["schema_version"] != 2:
-        raise ProfileError("unsupported schema_version (expected 1 or 2)")
+        raise ProfileError("unsupported schema_version (expected 2)")
     preset = data.get("preset")
     if not isinstance(preset, str) or not PRESET_REF.fullmatch(preset):
         raise ProfileError("profile: preset must be an id@version")
@@ -90,7 +90,7 @@ def load_profile(path: Path) -> ProjectProfile:
     if not isinstance(data, dict):
         raise ProfileError("profile must be an object")
     if type(data.get("schema_version")) is not int or data["schema_version"] not in (1, 2):
-        raise ProfileError("unsupported schema_version (expected 1 or 2)")
+        raise ProfileError("unsupported schema_version (expected 1)")
     extra = sorted(set(data) - {"schema_version", "name", "domain", "config"})
     if extra:
         raise ProfileError(f"profile: unknown keys: {', '.join(extra)}")

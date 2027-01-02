@@ -1246,6 +1246,17 @@ class OrcaRuntime:
                 profile = presets.resolved(raw, presets.offered(Path(__file__).parent / "presets"), definition.name)
         except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
             return []
+        # Another domain is not judged by the rules of software: its own runtime is the one that doctors it. For a profile of
+        # this domain the rules are read first, as CE-08 requires; the domain check after them still refuses a wrong descriptor.
+        reference = profile.domain
+        if reference.endswith("/") or "/" in reference:
+            try:
+                if resolve_domain(profile, layout.domains_dir).name != DOMAIN:
+                    return []
+            except (ValueError, OSError):  # ``ProfileError`` is a ``ValueError``, as what is not UTF-8
+                return []
+        elif reference != DOMAIN:
+            return []
         OrcaRuntime._rules(profile)
         try:
             if resolve_domain(profile, layout.domains_dir).name != DOMAIN or not (path := profile.config.get("acp_validator")):

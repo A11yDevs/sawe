@@ -590,10 +590,12 @@ def _checked(composition: Composition, layout: ConfigLayout, journal: Path, say:
     checks = installation(composition, layout, journal)
     for runtime in composition.runtimes:
         checks.extend(runtime.doctor(layout))
-        for name in layout.list_profiles() if hasattr(runtime, "doctor_profile") else ():
+    if any(hasattr(runtime, "doctor_profile") for runtime in composition.runtimes):
+        for name in layout.list_profiles():
             try:
-                profile = composition.describe(layout.profile(name), layout.domains_dir)[0]
-                checks.extend(runtime.doctor_profile(layout, profile))
+                profile, _, of = composition.describe(layout.profile(name), layout.domains_dir)
+                if of is not None and hasattr(of, "doctor_profile"):  # only the runtime of the domain of the profile
+                    checks.extend(of.doctor_profile(layout, profile))
             except Exception:  # one that cannot be read or is refused is told by the installation checks
                 continue
     solve = {"opa": "instale o OPA 1.x: https://www.openpolicyagent.org", "gh-auth": "rode: gh auth login", "orca": "sem o Orca não há painel nem registro de despachos",
