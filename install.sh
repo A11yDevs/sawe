@@ -13,8 +13,8 @@ umask 022
 
 UV=https://files.pythonhosted.org/packages
 OPA=https://github.com/open-policy-agent/opa/releases/download/v1.23.2
-RELEASE=https://github.com/A11yDevs/sawe/releases/download/v1.4.0/sawe_engine-1.4.0-py3-none-any.whl
-RELEASE_SHA=92e7dae1dbe0cb4c4e9b96ea36537b121a6dc0706f5bf459eb242db659de1d90
+RELEASE=https://github.com/A11yDevs/sawe/releases/download/v1.5.0/sawe_engine-1.5.0-py3-none-any.whl
+RELEASE_SHA=2805be1f7a2f1a84ec78a0b9084d2dfc10bb6d49bd1d2d7236f2c9d810e93e9e
 
 die() { echo "Parei: $*" >&2; exit 1; }
 
